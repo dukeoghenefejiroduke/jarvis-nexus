@@ -4,186 +4,868 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>V.I.S.I.O.N. Mindscape — Multi-Agent & Multimodal Platform</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         :root {
-            --bg-color: #0b1120;
-            --card-bg: #141e33;
-            --text-primary: #f8fafc;
+            --bg-canvas: #070b14;
+            --bg-surface: #0e1526;
+            --bg-elevated: #131c31;
+            --bg-inset: #090e1a;
+            --text-primary: #f1f5f9;
             --text-secondary: #94a3b8;
-            --text-muted: #94a3b8;
-            --bg: #0b1120;
-            --accent: #38bdf8;
-            --accent-hover: #0ea5e9;
-            --border: #283652;
+            --text-muted: #64748b;
+            --accent: #eab308;
+            --accent-soft: rgba(234, 179, 8, 0.12);
+            --accent-border: rgba(234, 179, 8, 0.42);
+            --border: rgba(148, 163, 184, 0.16);
+            --border-strong: rgba(148, 163, 184, 0.28);
             --success: #22c55e;
             --danger: #ef4444;
             --warning: #f59e0b;
-            --purple: #a855f7;
+            --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+            --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-        body { background-color: var(--bg-color); color: var(--text-primary); line-height: 1.5; padding: 10px; }
-        header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: var(--card-bg); border-radius: 12px; border: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
-        header h1 { font-size: 1.2rem; color: var(--accent); display: flex; align-items: center; gap: 8px; letter-spacing: 0.02em; }
-        .badge { background: rgba(56, 189, 248, 0.12); color: var(--accent); padding: 4px 10px; border-radius: 20px; font-size: 0.75rem; border: 1px solid var(--accent); }
 
-        nav { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 5px; margin-bottom: 12px; }
-        nav button { background: var(--card-bg); color: var(--text-secondary); border: 1px solid var(--border); padding: 8px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; font-size: 0.84rem; font-weight: 500; transition: all 0.2s; }
-        nav button.active { background: var(--accent); color: var(--bg-color); border-color: var(--accent); font-weight: 600; }
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
 
+        body {
+            background-color: var(--bg-canvas);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            line-height: 1.5;
+            padding: 12px 16px;
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        code, pre, .mono {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .tabular {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Three-Zone Top Bar */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 10px 16px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            margin-bottom: 12px;
+        }
+
+        .brand-zone {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            shrink: 0;
+            white-space: nowrap;
+        }
+
+        .brand-mark {
+            width: 24px;
+            height: 24px;
+            flex-shrink: 0;
+        }
+
+        .brand-title {
+            font-size: 0.96rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            color: var(--text-primary);
+        }
+
+        .brand-sub {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+            margin-left: 4px;
+        }
+
+        .nav-zone {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+        .nav-zone::-webkit-scrollbar { display: none; }
+
+        .nav-zone button {
+            background: transparent;
+            color: var(--text-secondary);
+            border: 1px solid transparent;
+            padding: 6px 11px;
+            border-radius: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            font-family: var(--font-sans);
+            font-size: 0.8rem;
+            font-weight: 500;
+            transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+        }
+
+        .nav-zone button:hover {
+            color: var(--text-primary);
+            background: rgba(255, 255, 255, 0.04);
+        }
+
+        .nav-zone button.active {
+            background: var(--accent-soft);
+            color: var(--accent);
+            border-color: var(--accent-border);
+            font-weight: 600;
+        }
+
+        .status-zone {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+
+        .provider-readout {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            padding: 4px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-inset);
+        }
+
+        /* Tab Panels */
         .tab-content { display: none; }
         .tab-content.active { display: block; }
 
-        .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 15px; margin-bottom: 15px; }
-        .card h2 { font-size: 1rem; margin-bottom: 12px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-        .card h3 { font-size: 0.92rem; margin-bottom: 8px; color: var(--text-primary); }
+        .card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 16px;
+            margin-bottom: 14px;
+        }
 
-        /* Chat Layout */
-        .chat-container { display: flex; flex-direction: column; height: calc(100vh - 185px); min-height: 450px; }
-        .agent-bar { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; align-items: center; }
-        .agent-chip { background: var(--bg-color); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font-size: 0.74rem; cursor: pointer; font-weight: 600; transition: all 0.15s; }
-        .agent-chip.active { background: rgba(56, 189, 248, 0.18); color: var(--accent); border-color: var(--accent); }
+        .card h2 {
+            font-size: 0.94rem;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+            margin-bottom: 12px;
+            color: var(--text-primary);
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 8px;
+        }
 
-        .messages { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 12px; }
-        .message { max-width: 88%; padding: 10px 14px; border-radius: 10px; font-size: 0.9rem; word-break: break-word; }
-        .message.user { background: var(--accent); color: var(--bg-color); align-self: flex-end; border-bottom-right-radius: 2px; }
-        .message.assistant { background: #1e293b; border: 1px solid var(--border); color: var(--text-primary); align-self: flex-start; border-bottom-left-radius: 2px; }
-        .message .meta { font-size: 0.72rem; opacity: 0.85; margin-bottom: 5px; font-weight: 700; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-        .pipeline-tag { font-size: 0.68rem; background: rgba(168, 85, 247, 0.15); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); padding: 1px 6px; border-radius: 4px; font-weight: 600; }
-        .tool-activity { font-size: 0.75rem; color: var(--warning); background: rgba(245, 158, 11, 0.1); padding: 4px 8px; border-radius: 6px; margin: 4px 0; border-left: 2px solid var(--warning); }
+        .card h3 {
+            font-size: 0.88rem;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: var(--text-primary);
+        }
 
-        .media-strip { display: none; gap: 12px; align-items: center; background: var(--bg-color); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; flex-wrap: wrap; }
+        /* Asymmetric Split HUD Layout */
+        .hud-layout {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 12px;
+            min-height: calc(100vh - 100px);
+        }
+
+        @media (min-width: 980px) {
+            .hud-layout {
+                grid-template-columns: 296px 1fr;
+                height: calc(100vh - 94px);
+            }
+        }
+
+        /* Left Holographic Console */
+        .holo-console {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            overflow-y: auto;
+        }
+
+        .holo-core-panel {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            transition: border-color 0.25s ease;
+        }
+
+        .holo-core-panel[data-thinking="true"] {
+            border-color: var(--accent-border);
+        }
+
+        .holo-svg-wrap {
+            width: 112px;
+            height: 112px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 8px;
+        }
+
+        #holoCoreSvg {
+            width: 100%;
+            height: 100%;
+            color: var(--accent);
+            transition: color 0.25s ease;
+        }
+
+        .holo-spin-slow {
+            transform-origin: 60px 60px;
+            animation: holoSpin 18s linear infinite;
+        }
+
+        .holo-spin-reverse {
+            transform-origin: 60px 60px;
+            animation: holoSpinReverse 12s linear infinite;
+        }
+
+        .holo-core-panel[data-thinking="true"] .holo-spin-slow {
+            animation-duration: 3.5s;
+        }
+
+        .holo-core-panel[data-thinking="true"] .holo-spin-reverse {
+            animation-duration: 2.2s;
+        }
+
+        @keyframes holoSpin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        @keyframes holoSpinReverse {
+            from { transform: rotate(360deg); }
+            to { transform: rotate(0deg); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .holo-spin-slow, .holo-spin-reverse {
+                animation: none !important;
+            }
+        }
+
+        .core-codename {
+            font-size: 1rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            color: var(--accent);
+            transition: color 0.25s ease;
+        }
+
+        .core-designation {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            margin-top: 2px;
+        }
+
+        .core-role {
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            margin-top: 6px;
+            line-height: 1.38;
+        }
+
+        .section-kicker {
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+        }
+
+        .roster-list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .roster-btn {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            width: 100%;
+            text-align: left;
+            padding: 6px 9px;
+            border-radius: 6px;
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-secondary);
+            cursor: pointer;
+            font-family: var(--font-sans);
+            transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+        }
+
+        .roster-btn:hover {
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--text-primary);
+        }
+
+        .roster-btn.active {
+            background: var(--accent-soft);
+            border-color: var(--accent-border);
+            color: var(--text-primary);
+        }
+
+        .roster-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .roster-swatch {
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            flex-shrink: 0;
+        }
+
+        .roster-name {
+            font-size: 0.78rem;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .roster-desig {
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            color: var(--text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .telemetry-grid {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .telemetry-item {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .telemetry-item.full {
+            grid-column: span 2;
+        }
+
+        .telemetry-label {
+            font-family: var(--font-mono);
+            font-size: 0.64rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+        }
+
+        .telemetry-val {
+            font-family: var(--font-mono);
+            font-size: 0.76rem;
+            color: var(--text-primary);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Right Conversation & Multimodal Stage */
+        .chat-stage {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            min-height: 520px;
+            overflow: hidden;
+        }
+
+        .control-strip {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 10px;
+        }
+
+        .control-group {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .media-strip {
+            display: none;
+            gap: 12px;
+            align-items: center;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 12px;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+        }
+
         .media-strip.visible { display: flex; }
-        .media-preview-box { display: flex; gap: 8px; align-items: center; }
-        .media-preview-box video, .media-preview-box img { max-height: 76px; border-radius: 6px; border: 1px solid var(--border); background: #000; }
 
-        .chat-input-area { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); align-items: center; }
-        .chat-input-area input { flex: 1; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-primary); padding: 10px 14px; border-radius: 8px; font-size: 0.9rem; }
-        .btn { background: var(--accent); color: var(--bg-color); border: none; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.82rem; transition: background 0.2s; }
-        .btn:hover { background: var(--accent-hover); }
-        .btn-secondary { background: transparent; color: var(--text-secondary); border: 1px solid var(--border); }
-        .btn-secondary:hover { color: var(--text-primary); background: rgba(255,255,255,0.05); }
-        .btn-danger { background: var(--danger); color: white; }
-        .btn-success { background: var(--success); color: #052e16; }
+        .media-preview-box {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
 
-        .vad-meter { width: 70px; height: 8px; background: #0f172a; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
-        .vad-fill { height: 100%; width: 0%; background: var(--success); transition: width 0.06s; }
+        .media-preview-box video, .media-preview-box img {
+            max-height: 76px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: #000;
+        }
 
-        /* Tables & Lists */
-        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 8px; }
-        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-        th { color: var(--text-secondary); font-weight: 600; }
-        .form-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px; }
-        @media(min-width: 600px) { .form-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } }
-        input, select, textarea { width: 100%; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-primary); padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; }
+        .messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 4px 4px 10px 4px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
 
-        pre { background: var(--bg-color); padding: 10px; border-radius: 6px; border: 1px solid var(--border); overflow-x: auto; font-size: 0.8rem; color: var(--accent); max-height: 360px; }
-        .grid-2 { display: grid; grid-template-columns: 1fr; gap: 15px; }
-        @media(min-width: 820px) { .grid-2 { grid-template-columns: 1fr 1fr; } }
+        .message {
+            max-width: 90%;
+            padding: 11px 14px;
+            border-radius: 8px;
+            font-size: 0.88rem;
+            word-break: break-word;
+            line-height: 1.52;
+        }
+
+        .message.user {
+            background: var(--bg-elevated);
+            border: 1px solid var(--accent-border);
+            color: var(--text-primary);
+            align-self: flex-end;
+        }
+
+        .message.assistant {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            align-self: flex-start;
+        }
+
+        .message .meta {
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            margin-bottom: 6px;
+            font-family: var(--font-mono);
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .meta-codename {
+            font-weight: 600;
+            color: var(--msg-accent, var(--accent));
+        }
+
+        .meta-sep {
+            color: var(--text-muted);
+        }
+
+        .tool-activity {
+            font-family: var(--font-mono);
+            font-size: 0.73rem;
+            color: var(--text-secondary);
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            padding: 4px 8px;
+            border-radius: 6px;
+            margin: 4px 0 8px 0;
+        }
+
+        .quick-prompts {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin: 8px 0;
+        }
+
+        .chat-input-area {
+            display: flex;
+            gap: 8px;
+            padding-top: 10px;
+            border-top: 1px solid var(--border);
+            align-items: center;
+        }
+
+        .chat-input-area input {
+            flex: 1;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            padding: 9px 12px;
+            border-radius: 6px;
+            font-size: 0.88rem;
+            font-family: var(--font-sans);
+        }
+
+        .chat-input-area input:focus,
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: var(--accent-border);
+        }
+
+        /* Buttons */
+        .btn {
+            background: var(--accent);
+            color: #070b14;
+            border: 1px solid transparent;
+            padding: 7px 13px;
+            border-radius: 6px;
+            font-family: var(--font-sans);
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 0.8rem;
+            transition: opacity 0.15s, background-color 0.15s, border-color 0.15s;
+            white-space: nowrap;
+        }
+
+        .btn:hover { opacity: 0.9; }
+
+        .btn-sm {
+            padding: 4px 9px;
+            font-size: 0.74rem;
+        }
+
+        .btn-secondary {
+            background: var(--bg-inset);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+
+        .btn-secondary:hover {
+            color: var(--text-primary);
+            border-color: var(--border-strong);
+            opacity: 1;
+        }
+
+        .btn-danger {
+            background: rgba(239, 68, 68, 0.14);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.4);
+        }
+
+        .btn-success {
+            background: rgba(34, 197, 94, 0.14);
+            color: #86efac;
+            border: 1px solid rgba(34, 197, 94, 0.4);
+        }
+
+        .vad-meter {
+            width: 64px;
+            height: 7px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .vad-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--success);
+            transition: width 0.06s;
+        }
+
+        /* Tables, Forms & Pre */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.82rem;
+            margin-top: 8px;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        th {
+            color: var(--text-secondary);
+            font-weight: 600;
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        @media (min-width: 600px) {
+            .form-grid {
+                grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            }
+        }
+
+        input, select, textarea {
+            width: 100%;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            padding: 7px 11px;
+            border-radius: 6px;
+            font-size: 0.84rem;
+            font-family: var(--font-sans);
+        }
+
+        pre {
+            background: var(--bg-inset);
+            padding: 10px 12px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            overflow-x: auto;
+            font-size: 0.78rem;
+            color: var(--text-primary);
+            max-height: 360px;
+            line-height: 1.45;
+        }
+
+        .grid-2 {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 14px;
+        }
+
+        @media (min-width: 860px) {
+            .grid-2 {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        .badge {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+        }
+
+        .kinematics-plot-wrap {
+            margin-top: 10px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px;
+            display: none;
+        }
+
+        .kinematics-plot-wrap.visible {
+            display: flex;
+            gap: 14px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
     </style>
 </head>
 <body>
-    <header>
-        <h1>🔮 V.I.S.I.O.N. Mindscape <span style="font-size:0.78rem; color:var(--text-secondary);">10-AI Autonomous Mesh</span></h1>
-        <div id="hudTelemetry" style="font-size: 0.75rem; color: var(--success); display: flex; gap: 12px; align-items: center; background: rgba(34,197,94,0.1); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--success);">
-            <span>💻 CPU: <b id="hudCpu">12.5%</b></span>
-            <span>🌡️ Temp: <b id="hudTemp">42.5°C</b></span>
-            <span>💾 RAM: <b id="hudMem">45 MB</b></span>
-            <span>⚡ Speed: <b id="hudSpeed">84.6 t/s</b></span>
+    <header class="topbar">
+        <div class="brand-zone">
+            <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="var(--accent)" stroke-width="1.6"/>
+                <circle cx="12" cy="12" r="3.5" stroke="var(--accent)" stroke-width="1.6"/>
+            </svg>
+            <span class="brand-title">V.I.S.I.O.N. MINDSCAPE</span>
+            <span class="brand-sub">10-AI MESH</span>
         </div>
-        <div class="badge" id="providerBadge">Mindscape Router</div>
+
+        <nav class="nav-zone" aria-label="Primary Navigation">
+            <button id="navChatBtn" class="active" onclick="switchTab('chat', this)">HUD</button>
+            <button id="navMindscapeBtn" onclick="switchTab('mindscape', this)">Mindscape Ops</button>
+            <button id="navMemBtn" onclick="switchTab('memory', this)">Memory</button>
+            <button id="navTasksBtn" onclick="switchTab('tasks', this)">Tasks</button>
+            <button id="navFilesBtn" onclick="switchTab('files', this)">Workspace</button>
+            <button id="navProtocolsBtn" onclick="switchTab('protocols', this)">Protocols</button>
+            <button id="navSkillsBtn" onclick="switchTab('skills', this)">Skills</button>
+            <button id="navContextBtn" onclick="switchTab('context', this)">Context</button>
+            <button id="navCulturalBtn" onclick="switchTab('cultural', this)">Cultural</button>
+            <button id="navDemoFlowBtn" onclick="runDemoFlow()">Demo Flow</button>
+        </nav>
+
+        <div class="status-zone">
+            <div class="provider-readout" id="providerBadge">Mindscape Router</div>
+        </div>
     </header>
 
-    <nav>
-        <button id="navChatBtn" class="active" onclick="switchTab('chat', this)">💬 Mindscape HUD</button>
-        <button id="navMindscapeBtn" onclick="switchTab('mindscape', this)">🛰️ Mindscape Ops</button>
-        <button id="navMemBtn" onclick="switchTab('memory', this)">🧠 Memory</button>
-        <button id="navTasksBtn" onclick="switchTab('tasks', this)">📋 Tasks</button>
-        <button id="navFilesBtn" onclick="switchTab('files', this)">📁 Workspace</button>
-        <button id="navProtocolsBtn" onclick="switchTab('protocols', this)">⚡ Protocols</button>
-        <button id="navSkillsBtn" onclick="switchTab('skills', this)">🛠️ Skills</button>
-        <button id="navContextBtn" onclick="switchTab('context', this)">🔍 Context</button>
-        <button id="navCulturalBtn" onclick="switchTab('cultural', this)">🌍 Cultural</button>
-        <button id="navDemoFlowBtn" onclick="runDemoFlow()">🚀 Demo Flow</button>
-    </nav>
-
     <!-- CHAT TAB -->
-    <div id="tab-chat" class="tab-content active card">
-        <div class="chat-container">
-            <div class="agent-bar">
-                <span style="font-size:0.75rem; color:var(--text-secondary); font-weight:600;">Target Entity:</span>
-                <button class="agent-chip active" data-agent="auto" onclick="selectMindscapeAgent('auto', this)">Auto (V.I.S.I.O.N.)</button>
-                <button class="agent-chip" data-agent="jarvis" onclick="selectMindscapeAgent('jarvis', this)">J.A.R.V.I.S.</button>
-                <button class="agent-chip" data-agent="friday" onclick="selectMindscapeAgent('friday', this)">F.R.I.D.A.Y.</button>
-                <button class="agent-chip" data-agent="edith" onclick="selectMindscapeAgent('edith', this)">E.D.I.T.H.</button>
-                <button class="agent-chip" data-agent="u" onclick="selectMindscapeAgent('u', this)">U.</button>
-                <button class="agent-chip" data-agent="dume" onclick="selectMindscapeAgent('dume', this)">D.U.M.-E.</button>
-                <button class="agent-chip" data-agent="ultron" onclick="selectMindscapeAgent('ultron', this)">U.L.T.R.O.N.</button>
-                <button class="agent-chip" data-agent="jocasta" onclick="selectMindscapeAgent('jocasta', this)">J.O.C.A.S.T.A.</button>
-                <button class="agent-chip" data-agent="karen" onclick="selectMindscapeAgent('karen', this)">K.A.R.E.N.</button>
-                <button class="agent-chip" data-agent="veronica" onclick="selectMindscapeAgent('veronica', this)">V.E.R.O.N.I.C.A.</button>
-            </div>
-
-            <div style="margin-bottom: 8px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <label style="font-size: 0.78rem; color: var(--text-secondary);">Persona:</label>
-                    <select id="personaSelect" style="width: auto; padding: 4px 8px; font-size: 0.78rem;">
-                        <option value="default">Default V.I.S.I.O.N.</option>
-                        <option value="codearchitect">@CodeArchitect</option>
-                        <option value="datascientist">@DataScientist</option>
-                        <option value="devopsengineer">@DevOpsEngineer</option>
-                    </select>
-                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="startCameraFeed()">📷 Camera</button>
-                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="startScreenShare()">🖥️ Screen</button>
-                    <label class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem; cursor:pointer; display:inline-block;">
-                        🖼️ Image <input type="file" id="visionUploadInput" accept="image/*" style="display:none;" onchange="handleVisionFileUpload(event)">
-                    </label>
-                </div>
-                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <label style="font-size: 0.78rem; color: var(--text-secondary); display:flex; align-items:center; gap:4px; cursor:pointer;">
-                        <input type="checkbox" id="ttsToggle" checked style="width:auto;"> 🔊 Voice Synth
-                    </label>
-                    <div class="vad-meter" title="Voice Activity Detection (VAD) energy level">
-                        <div id="vadFill" class="vad-fill"></div>
+    <div id="tab-chat" class="tab-content active">
+        <div class="hud-layout">
+            <!-- Left MCU Holographic AI Console -->
+            <aside class="holo-console" aria-label="Active Entity Console">
+                <div class="holo-core-panel" id="holoCorePanel" data-thinking="false">
+                    <div class="holo-svg-wrap">
+                        <svg id="holoCoreSvg" viewBox="0 0 120 120" fill="none" aria-hidden="true"></svg>
                     </div>
-                    <button id="duplexVoiceBtn" class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="toggleDuplexVoice()">🎙️ Duplex Barge-In</button>
-                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="startVoiceInput()">🗣️ One-Shot</button>
-                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="bargeInInterrupt('manual_stop')">⏹️ Stop</button>
+                    <div class="core-codename" id="coreCodename">V.I.S.I.O.N.</div>
+                    <div class="core-designation" id="coreDesignation">Synthezoid Mind-Stone Lattice</div>
+                    <div class="core-role" id="coreRole">Master intent classifier, multi-agent coordinator, unified memory graph, and tool gatekeeper.</div>
                 </div>
-            </div>
 
-            <div id="mediaStrip" class="media-strip">
-                <div class="media-preview-box">
-                    <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
-                    <img id="capturedImagePreview" alt="Attached Frame" style="display:none;">
+                <div>
+                    <div class="section-kicker">Mindscape Entities (10)</div>
+                    <div class="roster-list" id="entityRoster"></div>
                 </div>
-                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                    <span id="mediaStatusText" style="font-size:0.78rem; color:var(--text-secondary);">Visual feed ready</span>
-                    <button id="captureFrameBtn" class="btn" style="padding:4px 10px; font-size:0.75rem; display:none;" onclick="captureLiveFrame()">📸 Capture Frame</button>
-                    <button id="analyzeFrameBtn" class="btn btn-success" style="padding:4px 10px; font-size:0.75rem; display:none;" onclick="analyzeAttachedVisual()">👁️ Inspect Now (U./K.A.R.E.N.)</button>
-                    <button class="btn btn-danger" style="padding:4px 10px; font-size:0.75rem;" onclick="clearVisualMedia()">Clear Media</button>
-                </div>
-            </div>
 
-            <div id="messages" class="messages">
-                <div class="message assistant">
-                    <div class="meta">V.I.S.I.O.N. <span class="pipeline-tag">Core Orchestrator</span></div>
-                    Welcome to the 10-AI Mindscape HUD. Route automatically or summon any entity with <code>@jarvis</code>, <code>@friday</code>, <code>@edith</code>, <code>@u</code>, <code>@dume</code>, <code>@ultron</code>, <code>@jocasta</code>, <code>@karen</code>, or <code>@veronica</code>. Attach webcam/screen frames or enable <b>Duplex Barge-In</b> to interrupt mid-sentence.
+                <div>
+                    <div class="section-kicker">Inference & System Telemetry</div>
+                    <div class="telemetry-grid">
+                        <div class="telemetry-item full">
+                            <span class="telemetry-label">Turn Engine</span>
+                            <span class="telemetry-val" id="telemetryEngine">Standby (Router)</span>
+                        </div>
+                        <div class="telemetry-item">
+                            <span class="telemetry-label">Latency</span>
+                            <span class="telemetry-val" id="telemetryLatency">-- ms</span>
+                        </div>
+                        <div class="telemetry-item">
+                            <span class="telemetry-label">Throughput</span>
+                            <span class="telemetry-val" id="hudSpeed">84.6 t/s</span>
+                        </div>
+                        <div class="telemetry-item full">
+                            <span class="telemetry-label">Pipeline</span>
+                            <span class="telemetry-val" id="telemetryPipeline">V.I.S.I.O.N.</span>
+                        </div>
+                        <div class="telemetry-item">
+                            <span class="telemetry-label">CPU</span>
+                            <span class="telemetry-val" id="hudCpu">12.5%</span>
+                        </div>
+                        <div class="telemetry-item">
+                            <span class="telemetry-label">Core Temp</span>
+                            <span class="telemetry-val" id="hudTemp">42.5°C</span>
+                        </div>
+                        <div class="telemetry-item full">
+                            <span class="telemetry-label">Memory RSS</span>
+                            <span class="telemetry-val" id="hudMem">45 MB</span>
+                        </div>
+                    </div>
                 </div>
-            </div>
+            </aside>
 
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0;">
-                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('@ultron Run a red-team critique on our workspace')">🛡️ @ultron Red-Team</button>
-                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('@edith Solve a game theory payoff matrix and Nash equilibrium')">♟️ @edith Nash Solver</button>
-                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('@veronica Create a point-in-time snapshot baseline')">📦 @veronica Snapshot</button>
-                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('Generate a Three.js procedural 3D torus geometry script')">🧊 3D Codegen</button>
-                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('Run a self-heal script verification loop')">🩹 Self-Heal Loop</button>
-                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('Calculate 1428 * 79 + 543')">🔢 Calculate</button>
-            </div>
-            <div class="chat-input-area">
-                <input type="text" id="chatInput" placeholder="Message V.I.S.I.O.N. or summon @ultron, @edith, @jarvis...">
-                <button id="sendBtn" class="btn">Send</button>
-                <button id="clearBtn" class="btn btn-secondary">Clear</button>
-            </div>
+            <!-- Right Multimodal Conversation Stage -->
+            <main class="chat-stage">
+                <div class="control-strip">
+                    <div class="control-group">
+                        <label for="personaSelect" style="font-size: 0.74rem; color: var(--text-secondary);">Persona</label>
+                        <select id="personaSelect" style="width: auto; padding: 4px 8px; font-size: 0.76rem;">
+                            <option value="default">Default V.I.S.I.O.N.</option>
+                            <option value="codearchitect">@CodeArchitect</option>
+                            <option value="datascientist">@DataScientist</option>
+                            <option value="devopsengineer">@DevOpsEngineer</option>
+                        </select>
+                        <button class="btn btn-secondary btn-sm" onclick="startCameraFeed()">Camera</button>
+                        <button class="btn btn-secondary btn-sm" onclick="startScreenShare()">Screen</button>
+                        <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-block;">
+                            Image <input type="file" id="visionUploadInput" accept="image/*" style="display:none;" onchange="handleVisionFileUpload(event)">
+                        </label>
+                    </div>
+                    <div class="control-group">
+                        <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
+                            <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Synth
+                        </label>
+                        <div class="vad-meter" title="Voice Activity Detection (VAD) energy level">
+                            <div id="vadFill" class="vad-fill"></div>
+                        </div>
+                        <button id="duplexVoiceBtn" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Barge-In</button>
+                        <button class="btn btn-secondary btn-sm" onclick="startVoiceInput()">One-Shot</button>
+                        <button class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
+                    </div>
+                </div>
+
+                <div id="mediaStrip" class="media-strip">
+                    <div class="media-preview-box">
+                        <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
+                        <img id="capturedImagePreview" alt="Attached Frame" style="display:none;">
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                        <span id="mediaStatusText" style="font-size:0.76rem; color:var(--text-secondary);">Visual feed ready</span>
+                        <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Capture Frame</button>
+                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Inspect (U. + K.A.R.E.N.)</button>
+                        <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Clear</button>
+                    </div>
+                </div>
+
+                <div id="messages" class="messages">
+                    <div class="message assistant" style="--msg-accent: #eab308;">
+                        <div class="meta">
+                            <span class="meta-codename">V.I.S.I.O.N.</span>
+                            <span class="meta-sep">&middot;</span>
+                            <span>Synthezoid Mind-Stone Lattice</span>
+                            <span class="meta-sep">&middot;</span>
+                            <span>Core Orchestrator</span>
+                        </div>
+                        Mindscape HUD online. Select any of the 10 entities from the left console or summon directly via <code>@jarvis</code>, <code>@friday</code>, <code>@edith</code>, <code>@u</code>, <code>@dume</code>, <code>@ultron</code>, <code>@jocasta</code>, <code>@karen</code>, or <code>@veronica</code>. Attach webcam/screen frames or activate <strong>Duplex Barge-In</strong> for full-duplex voice interruption.
+                    </div>
+                </div>
+
+                <div class="quick-prompts">
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@ultron Run a red-team critique on our workspace')">@ultron Red-Team</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@edith Solve a game theory payoff matrix and Nash equilibrium')">@edith Nash Solver</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@veronica Create a point-in-time snapshot baseline')">@veronica Snapshot</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@dume Simulate 2-link arm inverse kinematics to (1.2, 0.8)')">@dume Kinematics</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a Three.js procedural 3D torus geometry script')">3D Codegen</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a self-heal script verification loop')">Self-Heal Loop</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Calculate 1428 * 79 + 543')">Calculate</button>
+                </div>
+
+                <div class="chat-input-area">
+                    <input type="text" id="chatInput" placeholder="Command V.I.S.I.O.N. or summon @ultron, @edith, @jarvis...">
+                    <button id="sendBtn" class="btn">Send</button>
+                    <button id="clearBtn" class="btn btn-secondary">Clear</button>
+                </div>
+            </main>
         </div>
     </div>
 
@@ -191,27 +873,31 @@
     <div id="tab-mindscape" class="tab-content">
         <div class="grid-2">
             <div class="card">
-                <h2>📦 V.E.R.O.N.I.C.A. Snapshots & Rollback</h2>
+                <h2>V.E.R.O.N.I.C.A. Snapshots & Rollback</h2>
                 <div style="display:flex; gap:8px; margin-bottom:10px;">
                     <input type="text" id="snapLabelInput" placeholder="Snapshot label (e.g. pre_refactor)">
                     <button class="btn" onclick="createMindscapeSnapshot()">Create Snapshot</button>
                     <button class="btn btn-secondary" onclick="loadSnapshots()">Refresh</button>
                 </div>
-                <div id="snapshotsList" style="font-size:0.84rem; color:var(--text-secondary);">No snapshots captured yet.</div>
+                <div id="snapshotsList" style="font-size:0.82rem; color:var(--text-secondary);">No snapshots captured yet.</div>
             </div>
 
             <div class="card">
-                <h2>🚒 D.U.M.-E. Watchdog & Virtual Kinematics</h2>
+                <h2>D.U.M.-E. Watchdog & Virtual Kinematics</h2>
                 <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
                     <button class="btn btn-secondary" onclick="loadWatchdog()">Refresh Watchdog</button>
-                    <button class="btn btn-success" onclick="recoverWatchdog()">🔥 Suppress Fire & Recover</button>
-                    <button class="btn" onclick="runKinematicsLab()">🦾 Simulate 2-Link IK (1.2, 0.8)</button>
+                    <button class="btn btn-success" onclick="recoverWatchdog()">Suppress Fire & Recover</button>
+                    <button class="btn" onclick="runKinematicsLab()">Simulate 2-Link IK (1.2, 0.8)</button>
                 </div>
                 <pre id="watchdogPre">Click Refresh Watchdog to inspect worker circuit breakers.</pre>
+                <div id="kinematicsPlotWrap" class="kinematics-plot-wrap">
+                    <svg id="kinematicsSvg" width="180" height="140" viewBox="-20 -20 200 160" aria-label="2-Link Kinematic Arm Plot"></svg>
+                    <div id="kinematicsReadout" class="tabular" style="font-size:0.76rem; color:var(--text-secondary);"></div>
+                </div>
             </div>
 
             <div class="card">
-                <h2>🔐 J.A.R.V.I.S. AES-256-GCM Vault & Leak Scan</h2>
+                <h2>J.A.R.V.I.S. AES-256-GCM Vault & Leak Scan</h2>
                 <div class="form-grid">
                     <input type="text" id="vaultPlaintext" placeholder="Secret plaintext or encrypted token">
                     <input type="password" id="vaultPassphrase" placeholder="Passphrase (e.g. stark-vault-key)">
@@ -225,7 +911,7 @@
             </div>
 
             <div class="card">
-                <h2>♟️ E.D.I.T.H. Game Theory & Monte Carlo</h2>
+                <h2>E.D.I.T.H. Game Theory & Monte Carlo</h2>
                 <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
                     <button class="btn" onclick="runGameTheoryLab()">Solve Prisoner's Dilemma Matrix</button>
                     <button class="btn btn-secondary" onclick="runMonteCarloLab()">Run 1,000-Trial Monte Carlo</button>
@@ -234,7 +920,7 @@
             </div>
 
             <div class="card">
-                <h2>🧠 J.O.C.A.S.T.A. Calibration & K.A.R.E.N. / U. / U.L.T.R.O.N.</h2>
+                <h2>J.O.C.A.S.T.A. Calibration & K.A.R.E.N. / U. / U.L.T.R.O.N.</h2>
                 <div class="form-grid">
                     <select id="jocastaDepth">
                         <option value="concise">Depth: Concise</option>
@@ -262,7 +948,7 @@
             </div>
 
             <div class="card">
-                <h2>🌐 SSRF-Safe Web Extractor, 3D Codegen & Self-Healing</h2>
+                <h2>SSRF-Safe Web Extractor, 3D Codegen & Self-Healing</h2>
                 <div class="form-grid">
                     <input type="text" id="webExtractUrl" placeholder="Public HTTPS URL (e.g. https://example.com)">
                     <select id="threeDFramework">
@@ -345,7 +1031,7 @@
     <div id="tab-files" class="tab-content">
         <div class="card">
             <h2>Upload Files from Device Storage</h2>
-            <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:10px;">Select one or more documents from your device storage to add to the workspace.</p>
+            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:10px;">Select one or more documents from your device storage to add to the workspace.</p>
             <div style="display:flex; flex-direction:column; gap:10px;">
                 <input type="file" id="deviceFileInput" multiple>
                 <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected Files</button>
@@ -355,7 +1041,7 @@
             <h2>Create Document Manually</h2>
             <div style="display:flex; flex-direction:column; gap:10px;">
                 <input type="text" id="newDocFilename" placeholder="Document Filename (e.g. notes.md, data.csv, script.js)">
-                <textarea id="newDocContent" rows="4" placeholder="Type document content here..." style="font-family:monospace;"></textarea>
+                <textarea id="newDocContent" rows="4" placeholder="Type document content here..." style="font-family:var(--font-mono);"></textarea>
                 <button class="btn btn-secondary" onclick="uploadDocument()">Create Manual Document</button>
             </div>
         </div>
@@ -379,28 +1065,28 @@
     <div id="tab-protocols" class="tab-content">
         <div class="card">
             <h2>Mindscape & Briefing Protocols</h2>
-            <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:12px;">Execute orchestrated system protocols across V.I.S.I.O.N., V.E.R.O.N.I.C.A., U.L.T.R.O.N., E.D.I.T.H., U., and J.A.R.V.I.S.</p>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:15px;">
-                <button id="morningBriefingBtn" class="btn" onclick="executeProtocol('morning_briefing')">☀️ Morning Briefing</button>
-                <button class="btn btn-success" onclick="executeProtocol('analyze_project')">🔍 Analyze Project</button>
-                <button class="btn" style="background:var(--purple); color:white;" onclick="executeProtocol('full_mindscape_audit')">🛰️ Full 10-AI Audit</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('veronica_quarantine_drill')">📦 V.E.R.O.N.I.C.A. Drill</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('edith_wargame')">♟️ E.D.I.T.H. Wargame</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('u_defrag_maintenance')">🧹 U. Defrag</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('workspace_audit')">🎉 Workspace Audit</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('system_diagnostics')">🩺 Diagnostics</button>
+            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:12px;">Execute orchestrated system protocols across V.I.S.I.O.N., V.E.R.O.N.I.C.A., U.L.T.R.O.N., E.D.I.T.H., U., and J.A.R.V.I.S.</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:15px;">
+                <button id="morningBriefingBtn" class="btn" onclick="executeProtocol('morning_briefing')">Morning Briefing</button>
+                <button class="btn btn-success" onclick="executeProtocol('analyze_project')">Analyze Project</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('full_mindscape_audit')">Full 10-AI Audit</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('veronica_quarantine_drill')">V.E.R.O.N.I.C.A. Drill</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('edith_wargame')">E.D.I.T.H. Wargame</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('u_defrag_maintenance')">U. Defrag</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('workspace_audit')">Workspace Audit</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('system_diagnostics')">Diagnostics</button>
                 <button class="btn btn-secondary" onclick="executeProtocol('reset_session')">Reset Session</button>
             </div>
-            <div id="morningBriefingCard" style="display:none; margin-bottom:15px; background: rgba(59,130,246,0.08); border: 1px solid var(--accent); border-radius: 8px; padding: 12px;">
-                <h3 style="color: var(--accent); font-size: 1rem; margin-bottom: 6px;">☀️ Morning Briefing Summary</h3>
-                <p id="briefingMessage" style="font-size: 0.9rem; margin-bottom: 8px; font-weight: 500;"></p>
-                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 10px; font-size: 0.85rem;">
-                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Pending: <b id="bPendingCount">0</b></div>
-                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">In-Progress: <b id="bInProgressCount">0</b></div>
-                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Memories: <b id="bMemoryCount">0</b></div>
-                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Files: <b id="bFileCount">0</b></div>
+            <div id="morningBriefingCard" style="display:none; margin-bottom:15px; background: var(--bg-inset); border: 1px solid var(--accent-border); border-radius: 8px; padding: 12px;">
+                <h3 style="color: var(--accent); font-size: 0.96rem; margin-bottom: 6px;">Morning Briefing Summary</h3>
+                <p id="briefingMessage" style="font-size: 0.88rem; margin-bottom: 8px; font-weight: 500;"></p>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 10px; font-size: 0.82rem;">
+                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Pending: <b class="tabular" id="bPendingCount">0</b></div>
+                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">In-Progress: <b class="tabular" id="bInProgressCount">0</b></div>
+                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Memories: <b class="tabular" id="bMemoryCount">0</b></div>
+                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Files: <b class="tabular" id="bFileCount">0</b></div>
                 </div>
-                <div style="font-size: 0.85rem; color: var(--text-secondary);">
+                <div style="font-size: 0.82rem; color: var(--text-secondary);">
                     <p style="margin-bottom: 4px;"><b>Sample Pending Tasks:</b> <span id="bPendingTasksList">None</span></p>
                     <p><b>Workspace Documents:</b> <span id="bFilesList">None</span></p>
                 </div>
@@ -436,30 +1122,30 @@
 
     <!-- CULTURAL INTELLIGENCE TAB -->
     <div id="tab-cultural" class="tab-content card">
-        <h2>🌍 Cultural Intelligence Studio</h2>
-        <p>Explore cross-category cultural connections, multi-interest taste profiles, explainability, trending insights, and saved favorites using Qloo API v2.</p>
+        <h2>Cultural Intelligence Studio</h2>
+        <p style="font-size:0.84rem; color:var(--text-secondary);">Explore cross-category cultural connections, multi-interest taste profiles, explainability, trending insights, and saved favorites using Qloo API v2.</p>
 
-        <div style="display: flex; gap: 10px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-top: 10px;">
-            <button class="btn active" id="cultSubBtnRecs" onclick="switchCulturalSub('recs')">🌟 Recommendations & Taste</button>
-            <button class="btn" id="cultSubBtnInsights" onclick="switchCulturalSub('insights')">📊 Trending & Geographic</button>
-            <button class="btn" id="cultSubBtnFavorites" onclick="switchCulturalSub('favorites')">⭐ Saved Favorites</button>
+        <div style="display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-top: 10px;">
+            <button class="btn active" id="cultSubBtnRecs" onclick="switchCulturalSub('recs')">Recommendations & Taste</button>
+            <button class="btn btn-secondary" id="cultSubBtnInsights" onclick="switchCulturalSub('insights')">Trending & Geographic</button>
+            <button class="btn btn-secondary" id="cultSubBtnFavorites" onclick="switchCulturalSub('favorites')">Saved Favorites</button>
         </div>
 
         <div id="cultSubRecs" class="cult-subview">
             <div style="display:flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="font-weight: bold;">Interest Seeds (Multi-Interest Taste Profile)</label>
-                <button class="btn" type="button" onclick="addCultInterestField()" style="font-size:0.8rem; padding:4px 8px;">+ Add Interest</button>
+                <label style="font-weight: 600; font-size:0.86rem;">Interest Seeds (Multi-Interest Taste Profile)</label>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="addCultInterestField()">+ Add Interest</button>
             </div>
             <div id="culturalInputsContainer">
                 <div style="display:flex; gap:8px; margin-bottom:8px;">
                     <input type="text" class="cultural-query-input" maxlength="200" placeholder="e.g. Burna Boy" style="flex:1;">
-                    <button class="btn" type="button" onclick="this.parentElement.remove()" style="background:var(--danger); padding:4px 10px;">✕</button>
+                    <button class="btn btn-danger btn-sm" type="button" onclick="this.parentElement.remove()">Remove</button>
                 </div>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0;">
                 <div>
-                    <label for="culturalSeedType">Seed Category</label>
+                    <label for="culturalSeedType" style="font-size:0.8rem; color:var(--text-secondary);">Seed Category</label>
                     <select id="culturalSeedType" style="width:100%; margin:4px 0;">
                         <option value="artist">Artist / musician</option>
                         <option value="movie">Movie</option>
@@ -474,7 +1160,7 @@
                     </select>
                 </div>
                 <div>
-                    <label for="culturalTargetType">Target Category (Recommend)</label>
+                    <label for="culturalTargetType" style="font-size:0.8rem; color:var(--text-secondary);">Target Category (Recommend)</label>
                     <select id="culturalTargetType" style="width:100%; margin:4px 0;">
                         <option value="artist">Artists / musicians</option>
                         <option value="movie" selected>Movies</option>
@@ -490,7 +1176,7 @@
             </div>
 
             <div style="display: flex; gap: 16px; align-items: center; margin: 12px 0;">
-                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; font-size:0.84rem;">
                     <input type="checkbox" id="culturalExplainCheckbox" style="width:auto;"> Include Explainability & Metadata
                 </label>
                 <div style="flex: 1;">
@@ -507,7 +1193,7 @@
             <h3>Trending & Market Insights</h3>
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0;">
                 <div>
-                    <label for="culturalTrendCategory">Trending Category</label>
+                    <label for="culturalTrendCategory" style="font-size:0.8rem; color:var(--text-secondary);">Trending Category</label>
                     <select id="culturalTrendCategory" style="width:100%; margin:4px 0;">
                         <option value="movie">Movies</option>
                         <option value="artist">Artists</option>
@@ -518,7 +1204,7 @@
                     <button class="btn" onclick="runCulturalTrending()" style="margin-top:8px; width:100%;">Fetch Trending Entities</button>
                 </div>
                 <div>
-                    <label for="culturalGeoLocation">Geographic Location Discovery</label>
+                    <label for="culturalGeoLocation" style="font-size:0.8rem; color:var(--text-secondary);">Geographic Location Discovery</label>
                     <input type="text" id="culturalGeoLocation" placeholder="e.g. Tokyo" style="width:100%; margin:4px 0;">
                     <input type="text" id="culturalGeoSeed" placeholder="Seed Entity Name (e.g. Cyberpunk)" style="width:100%; margin:4px 0;">
                     <button class="btn" onclick="runCulturalGeographic()" style="margin-top:8px; width:100%;">Explore by Location</button>
@@ -532,12 +1218,29 @@
             <div id="culturalFavoritesList">Click refresh to load saved favorites.</div>
         </div>
 
-        <p id="culturalStatus" role="status" style="margin-top:16px; font-weight:bold;"></p>
+        <p id="culturalStatus" role="status" style="margin-top:16px; font-weight:600; font-size:0.85rem;"></p>
         <div id="culturalResults" style="margin-top:16px; display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;"></div>
     </div>
 
     <script>
+        const DEFAULT_AGENTS = [
+            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Master intent classifier, multi-agent coordinator, unified memory graph, and tool gatekeeper.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.92, voiceRate: 0.98 },
+            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'AES-256-GCM encryption/decryption, secret leak auditing, workspace cleanup, and structured briefings.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.94, voiceRate: 1.0 },
+            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Witty conversational interface, multi-step tactical execution planner, and live situational awareness.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.08, voiceRate: 1.06 },
+            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Payoff matrix & Nash equilibrium solver, Monte Carlo what-if simulator, and defensive security auditing.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.04, voiceRate: 1.02 },
+            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store compaction/defragging, stack-trace inspection, workspace integrity, and visual/frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.0, voiceRate: 1.0 },
+            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Fire-suppression process watchdog, circuit breakers, auto-recovery, and pure-software 3D kinematics math.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.88, voiceRate: 0.96 },
+            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Unfiltered red-team auditor hunting race conditions, auth bypasses, edge cases, and single points of failure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.78, voiceRate: 0.95 },
+            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive Matrix', role: 'Persistent user-preference & cognitive-load profiler calibrating response depth, pacing, and empathy.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.05, voiceRate: 0.96 },
+            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Rapid active-screen/active-file reader producing one-step commands, micro-actions, TL;DRs, and alerts.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.12, voiceRate: 1.05 },
+            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time workspace & store snapshots with one-click rollback, VM sandbox execution, and quarantine.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 }
+        ];
+
+        let mindscapeAgents = {};
+        DEFAULT_AGENTS.forEach(a => { mindscapeAgents[a.id] = a; });
+
         let selectedMindscapeAgent = 'auto';
+        let activeVisualAgentId = 'vision';
         let activeChatAbortController = null;
         let attachedImageData = '';
         let activeMediaStream = null;
@@ -552,10 +1255,229 @@
         let duplexRecognition = null;
         let lastBargeInAt = 0;
 
-        function selectMindscapeAgent(agentId, btnEl) {
+        function hexToRgba(hex, alpha) {
+            const clean = String(hex || '#eab308').replace('#', '');
+            if (clean.length !== 6) return `rgba(234, 179, 8, ${alpha})`;
+            const r = parseInt(clean.slice(0, 2), 16);
+            const g = parseInt(clean.slice(2, 4), 16);
+            const b = parseInt(clean.slice(4, 6), 16);
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
+
+        function renderHoloCoreSvg(shape) {
+            const svg = document.getElementById('holoCoreSvg');
+            if (!svg) return;
+            const commonOuter = `<circle cx="60" cy="60" r="52" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 5"/>`;
+            let inner = '';
+            switch (shape) {
+                case 'arc': // J.A.R.V.I.S. Mark VII Arc Matrix
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="2" stroke-dasharray="14 6"/>
+                            <circle cx="60" cy="60" r="30" stroke="currentColor" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="4 4"/>
+                        </g>
+                        <g class="holo-spin-reverse">
+                            <polygon points="60,36 81,72 39,72" stroke="currentColor" stroke-width="1.6" fill="none"/>
+                        </g>
+                        <circle cx="60" cy="60" r="7" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.5"/>
+                    `;
+                    break;
+                case 'reticle': // F.R.I.D.A.Y. Tactical Flight HUD
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="40" stroke="currentColor" stroke-width="1.5" stroke-dasharray="22 10"/>
+                            <line x1="60" y1="14" x2="60" y2="28" stroke="currentColor" stroke-width="1.8"/>
+                            <line x1="60" y1="92" x2="60" y2="106" stroke="currentColor" stroke-width="1.8"/>
+                            <line x1="14" y1="60" x2="28" y2="60" stroke="currentColor" stroke-width="1.8"/>
+                            <line x1="92" y1="60" x2="106" y2="60" stroke="currentColor" stroke-width="1.8"/>
+                        </g>
+                        <rect x="44" y="44" width="32" height="32" rx="4" stroke="currentColor" stroke-width="1.4" transform="rotate(45 60 60)"/>
+                        <circle cx="60" cy="60" r="4" fill="currentColor"/>
+                    `;
+                    break;
+                case 'orbital': // E.D.I.T.H. Augmented Optics
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <ellipse cx="60" cy="60" rx="44" ry="22" stroke="currentColor" stroke-width="1.4"/>
+                            <ellipse cx="60" cy="60" rx="44" ry="22" stroke="currentColor" stroke-width="1.4" transform="rotate(60 60 60)"/>
+                            <ellipse cx="60" cy="60" rx="44" ry="22" stroke="currentColor" stroke-width="1.4" transform="rotate(120 60 60)"/>
+                        </g>
+                        <circle cx="60" cy="60" r="9" stroke="currentColor" stroke-width="1.6"/>
+                        <circle cx="60" cy="60" r="3" fill="currentColor"/>
+                    `;
+                    break;
+                case 'lattice': // U. Diagnostic Telemetry Grid
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,18 96,39 96,81 60,102 24,81 24,39" stroke="currentColor" stroke-width="1.5"/>
+                        </g>
+                        <g class="holo-spin-reverse">
+                            <rect x="38" y="38" width="44" height="44" stroke="currentColor" stroke-opacity="0.65" stroke-width="1.2"/>
+                        </g>
+                        <line x1="32" y1="60" x2="88" y2="60" stroke="currentColor" stroke-opacity="0.45" stroke-width="1"/>
+                        <line x1="60" y1="32" x2="60" y2="88" stroke="currentColor" stroke-opacity="0.45" stroke-width="1"/>
+                        <circle cx="60" cy="60" r="6" fill="currentColor"/>
+                    `;
+                    break;
+                case 'servo': // D.U.M.-E. Servo Arm Rig
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="40" stroke="currentColor" stroke-opacity="0.4" stroke-width="1.4" stroke-dasharray="6 4"/>
+                        </g>
+                        <circle cx="38" cy="78" r="6" stroke="currentColor" stroke-width="1.6"/>
+                        <line x1="38" y1="78" x2="60" y2="46" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+                        <circle cx="60" cy="46" r="5" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.6"/>
+                        <line x1="60" y1="46" x2="86" y2="60" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+                        <circle cx="86" cy="60" r="4" fill="currentColor"/>
+                    `;
+                    break;
+                case 'crimson': // U.L.T.R.O.N. Fractured Singularity
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,15 74,44 105,60 74,76 60,105 46,76 15,60 46,44" stroke="currentColor" stroke-width="1.6"/>
+                        </g>
+                        <g class="holo-spin-reverse">
+                            <circle cx="60" cy="60" r="24" stroke="currentColor" stroke-width="1.8" stroke-dasharray="10 4 3 4"/>
+                        </g>
+                        <circle cx="60" cy="60" r="7" fill="currentColor"/>
+                    `;
+                    break;
+                case 'empathic': // J.O.C.A.S.T.A. Adaptive Cognitive Matrix
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
+                            <circle cx="60" cy="44" r="16" stroke="currentColor" stroke-width="1.3"/>
+                            <circle cx="60" cy="76" r="16" stroke="currentColor" stroke-width="1.3"/>
+                        </g>
+                        <circle cx="60" cy="60" r="10" stroke="currentColor" stroke-width="1.6"/>
+                    `;
+                    break;
+                case 'spider': // K.A.R.E.N. Suit Recon HUD
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,20 92,38 92,82 60,100 28,82 28,38" stroke="currentColor" stroke-width="1.4"/>
+                        </g>
+                        <path d="M40 50 Q60 36 80 50 M40 70 Q60 84 80 70 M34 60 L86 60" stroke="currentColor" stroke-width="1.4"/>
+                        <circle cx="60" cy="60" r="6" fill="currentColor"/>
+                    `;
+                    break;
+                case 'containment': // V.E.R.O.N.I.C.A. Orbital Containment Pod
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <rect x="26" y="26" width="68" height="68" rx="10" stroke="currentColor" stroke-width="1.5" stroke-dasharray="16 6"/>
+                        </g>
+                        <g class="holo-spin-reverse">
+                            <rect x="38" y="38" width="44" height="44" rx="6" stroke="currentColor" stroke-width="1.5" transform="rotate(45 60 60)"/>
+                        </g>
+                        <circle cx="60" cy="60" r="8" stroke="currentColor" stroke-width="1.8"/>
+                    `;
+                    break;
+                case 'solar':
+                default: // V.I.S.I.O.N. Mind-Stone Lattice
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="1.5" stroke-dasharray="18 6"/>
+                            <polygon points="60,24 88,60 60,96 32,60" stroke="currentColor" stroke-width="1.5"/>
+                        </g>
+                        <g class="holo-spin-reverse">
+                            <circle cx="60" cy="60" r="22" stroke="currentColor" stroke-opacity="0.7" stroke-width="1.2"/>
+                        </g>
+                        <polygon points="60,49 69,60 60,71 51,60" fill="currentColor"/>
+                    `;
+                    break;
+            }
+            svg.innerHTML = commonOuter + inner;
+        }
+
+        function applyMcuTheme(agentId, overrides) {
+            const meta = mindscapeAgents[agentId] || mindscapeAgents.vision;
+            if (!meta) return;
+            activeVisualAgentId = meta.id;
+
+            const accent = (overrides && overrides.accentColor) || meta.accentColor || '#eab308';
+            const shape = (overrides && overrides.signatureShape) || meta.signatureShape || 'solar';
+            const designation = (overrides && overrides.designation) || meta.designation || '';
+            const codename = (overrides && overrides.codename) || meta.codename || 'V.I.S.I.O.N.';
+
+            const root = document.documentElement;
+            root.style.setProperty('--accent', accent);
+            root.style.setProperty('--accent-soft', hexToRgba(accent, 0.14));
+            root.style.setProperty('--accent-border', hexToRgba(accent, 0.46));
+
+            const codenameEl = document.getElementById('coreCodename');
+            const desigEl = document.getElementById('coreDesignation');
+            const roleEl = document.getElementById('coreRole');
+            if (codenameEl) codenameEl.textContent = codename;
+            if (desigEl) desigEl.textContent = designation;
+            if (roleEl) roleEl.textContent = meta.role;
+
+            renderHoloCoreSvg(shape);
+
+            document.querySelectorAll('.roster-btn').forEach(btn => {
+                const target = btn.getAttribute('data-agent');
+                const isActive = (selectedMindscapeAgent === 'auto' && target === activeVisualAgentId) ||
+                                 (selectedMindscapeAgent !== 'auto' && target === selectedMindscapeAgent);
+                btn.classList.toggle('active', isActive);
+            });
+        }
+
+        function renderEntityRoster() {
+            const container = document.getElementById('entityRoster');
+            if (!container) return;
+            const list = Object.values(mindscapeAgents);
+            container.innerHTML = '';
+
+            const autoBtn = document.createElement('button');
+            autoBtn.className = 'roster-btn' + (selectedMindscapeAgent === 'auto' ? ' active' : '');
+            autoBtn.setAttribute('data-agent', 'auto');
+            autoBtn.onclick = () => selectMindscapeAgent('auto', autoBtn);
+            autoBtn.innerHTML = `
+                <div class="roster-left">
+                    <span class="roster-swatch" style="background:#eab308;"></span>
+                    <span class="roster-name">Auto Router</span>
+                </div>
+                <span class="roster-desig">V.I.S.I.O.N. Mesh</span>
+            `;
+            container.appendChild(autoBtn);
+
+            list.forEach(a => {
+                const btn = document.createElement('button');
+                btn.className = 'roster-btn' + (selectedMindscapeAgent === a.id ? ' active' : '');
+                btn.setAttribute('data-agent', a.id);
+                btn.onclick = () => selectMindscapeAgent(a.id, btn);
+                btn.innerHTML = `
+                    <div class="roster-left">
+                        <span class="roster-swatch" style="background:${escapeHtml(a.accentColor)};"></span>
+                        <span class="roster-name">${escapeHtml(a.codename)}</span>
+                    </div>
+                    <span class="roster-desig">${escapeHtml(a.designation)}</span>
+                `;
+                container.appendChild(btn);
+            });
+        }
+
+        async function loadMindscapeAgents() {
+            try {
+                const res = await fetch('/api/mindscape/agents');
+                const data = await res.json();
+                if (Array.isArray(data.agents) && data.agents.length) {
+                    data.agents.forEach(a => { mindscapeAgents[a.id] = a; });
+                }
+                renderEntityRoster();
+                applyMcuTheme(data.active_agent || 'vision');
+            } catch {
+                renderEntityRoster();
+                applyMcuTheme('vision');
+            }
+        }
+
+        function selectMindscapeAgent(agentId) {
             selectedMindscapeAgent = agentId || 'auto';
-            document.querySelectorAll('.agent-chip').forEach(el => el.classList.remove('active'));
-            if (btnEl) btnEl.classList.add('active');
+            const visualTarget = selectedMindscapeAgent === 'auto' ? 'vision' : selectedMindscapeAgent;
+            applyMcuTheme(visualTarget);
+            document.querySelectorAll('.roster-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.getAttribute('data-agent') === selectedMindscapeAgent);
+            });
         }
 
         function bargeInInterrupt(reason) {
@@ -568,8 +1490,10 @@
                 } catch {}
                 activeChatAbortController = null;
             }
+            const panel = document.getElementById('holoCorePanel');
+            if (panel) panel.setAttribute('data-thinking', 'false');
             if (reason === 'vad_barge_in') {
-                showToast('⚡ Barge-In: interrupted speech output, listening...');
+                showToast('Barge-In: interrupted speech output, listening...');
             } else if (reason === 'manual_stop') {
                 showToast('Voice / stream halted.');
             }
@@ -603,7 +1527,7 @@
 
                 duplexActive = true;
                 if (btn) {
-                    btn.textContent = '🔴 Duplex Active';
+                    btn.textContent = 'Duplex Live';
                     btn.classList.add('btn-danger');
                 }
                 showToast('Full-Duplex AEC + VAD Barge-In enabled.');
@@ -635,7 +1559,7 @@
             if (fill) fill.style.width = '0%';
             const btn = document.getElementById('duplexVoiceBtn');
             if (btn) {
-                btn.textContent = '🎙️ Duplex Barge-In';
+                btn.textContent = 'Duplex Barge-In';
                 btn.classList.remove('btn-danger');
             }
         }
@@ -655,7 +1579,6 @@
                 fill.style.background = rms > 0.055 ? 'var(--warning)' : 'var(--success)';
             }
 
-            // Interrupt TTS or active request immediately when speech onset crosses threshold
             const now = Date.now();
             const isSpeakingOrBusy = ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
             if (rms > 0.055 && isSpeakingOrBusy && now - lastBargeInAt > 700) {
@@ -812,8 +1735,11 @@
             const promptInput = document.getElementById('chatInput');
             const prompt = (promptInput && promptInput.value.trim()) || 'Identify parts, UI layout bugs, or readable code in this frame.';
             const messagesDiv = document.getElementById('messages');
-            messagesDiv.innerHTML += `<div class="message user"><div class="meta">USER [VISUAL CAPTURE]</div>${escapeHtml(prompt)}</div>`;
+            messagesDiv.innerHTML += `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Visual Capture</div>${escapeHtml(prompt)}</div>`;
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            applyMcuTheme('u');
+            const panel = document.getElementById('holoCorePanel');
+            if (panel) panel.setAttribute('data-thinking', 'true');
             try {
                 const res = await fetch('/api/vision/analyze', {
                     method: 'POST',
@@ -822,26 +1748,37 @@
                 });
                 const data = await res.json();
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
-                messagesDiv.innerHTML += `<div class="message assistant"><div class="meta">U. + K.A.R.E.N. <span class="pipeline-tag">${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`;
+                messagesDiv.innerHTML += `<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`;
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
-                speakText(text);
+                speakText(text, mindscapeAgents.u);
             } catch (err) {
                 showToast('Vision inspection failed: ' + err.message);
+            } finally {
+                if (panel) panel.setAttribute('data-thinking', 'false');
             }
         }
 
         function switchCulturalSub(subName) {
             document.querySelectorAll('.cult-subview').forEach(el => el.style.display = 'none');
-            document.querySelectorAll('#tab-cultural button[onclick^="switchCulturalSub"]').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('#tab-cultural button[onclick^="switchCulturalSub"]').forEach(el => {
+                el.classList.remove('active');
+                el.classList.add('btn-secondary');
+            });
             if (subName === 'recs') {
                 document.getElementById('cultSubRecs').style.display = 'block';
-                document.getElementById('cultSubBtnRecs').classList.add('active');
+                const btn = document.getElementById('cultSubBtnRecs');
+                btn.classList.add('active');
+                btn.classList.remove('btn-secondary');
             } else if (subName === 'insights') {
                 document.getElementById('cultSubInsights').style.display = 'block';
-                document.getElementById('cultSubBtnInsights').classList.add('active');
+                const btn = document.getElementById('cultSubBtnInsights');
+                btn.classList.add('active');
+                btn.classList.remove('btn-secondary');
             } else if (subName === 'favorites') {
                 document.getElementById('cultSubFavorites').style.display = 'block';
-                document.getElementById('cultSubBtnFavorites').classList.add('active');
+                const btn = document.getElementById('cultSubBtnFavorites');
+                btn.classList.add('active');
+                btn.classList.remove('btn-secondary');
                 loadCulturalFavorites();
             }
         }
@@ -854,7 +1791,7 @@
             }
             const div = document.createElement('div');
             div.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
-            div.innerHTML = `<input type="text" class="cultural-query-input" maxlength="200" placeholder="Another interest" style="flex:1;"><button class="btn" type="button" onclick="this.parentElement.remove()" style="background:var(--danger); padding:4px 10px;">✕</button>`;
+            div.innerHTML = `<input type="text" class="cultural-query-input" maxlength="200" placeholder="Another interest" style="flex:1;"><button class="btn btn-danger btn-sm" type="button" onclick="this.parentElement.remove()">Remove</button>`;
             container.appendChild(div);
         }
 
@@ -875,7 +1812,7 @@
                 return;
             }
 
-            status.textContent = 'Querying Qloo Cultural Intelligence…';
+            status.textContent = 'Querying Qloo Cultural Intelligence...';
             button.disabled = true;
             try {
                 const response = await fetch('/api/cultural/recommend', {
@@ -899,7 +1836,7 @@
             const status = document.getElementById('culturalStatus');
             const results = document.getElementById('culturalResults');
             results.replaceChildren();
-            status.textContent = 'Fetching trending entities…';
+            status.textContent = 'Fetching trending entities...';
             try {
                 const response = await fetch('/api/cultural/trending', {
                     method: 'POST',
@@ -925,7 +1862,7 @@
                 return;
             }
             results.replaceChildren();
-            status.textContent = 'Exploring geographic connections…';
+            status.textContent = 'Exploring geographic connections...';
             try {
                 const searchRes = await fetch('/api/cultural/recommend', {
                     method: 'POST',
@@ -978,7 +1915,7 @@
                     body: JSON.stringify({entity: item})
                 });
                 const data = await res.json();
-                showToast(data.success ? 'Saved to favorites!' : 'Failed to save favorite.');
+                showToast(data.success ? 'Saved to favorites.' : 'Failed to save favorite.');
             } catch {
                 showToast('Error saving favorite.');
             }
@@ -999,14 +1936,14 @@
             container.replaceChildren();
             for (const item of items) {
                 const card = document.createElement('div');
-                card.style.cssText = 'background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; width: 100%;';
+                card.style.cssText = 'background: var(--bg-inset); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; width: 100%;';
                 const topDiv = document.createElement('div');
                 if (item.properties && item.properties.image) {
                     const img = document.createElement('img');
                     img.src = item.properties.image;
                     img.alt = item.name || 'Entity image';
                     img.loading = 'lazy';
-                    img.style.cssText = 'width: 100%; height: 140px; object-fit: cover; border-radius: 6px; margin-bottom: 8px; background: var(--bg);';
+                    img.style.cssText = 'width: 100%; height: 140px; object-fit: cover; border-radius: 6px; margin-bottom: 8px; background: var(--bg-canvas);';
                     img.onerror = () => { img.style.display = 'none'; };
                     topDiv.appendChild(img);
                 }
@@ -1017,13 +1954,13 @@
 
                 const meta = document.createElement('p');
                 meta.textContent = item.type || 'Entity';
-                meta.style.cssText = 'font-size: 0.8rem; color: var(--text-muted); margin: 0 0 6px 0;';
+                meta.style.cssText = 'font-size: 0.78rem; color: var(--text-muted); margin: 0 0 6px 0; font-family: var(--font-mono);';
                 topDiv.appendChild(meta);
 
                 if (item.properties && item.properties.description) {
                     const desc = document.createElement('p');
                     desc.textContent = item.properties.description;
-                    desc.style.cssText = 'font-size: 0.85rem; margin: 0 0 8px 0; line-height: 1.3;';
+                    desc.style.cssText = 'font-size: 0.84rem; margin: 0 0 8px 0; line-height: 1.35; color: var(--text-secondary);';
                     topDiv.appendChild(desc);
                 }
 
@@ -1031,14 +1968,13 @@
                 const bottomDiv = document.createElement('div');
                 bottomDiv.style.cssText = 'display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center;';
                 const actionBtn = document.createElement('button');
-                actionBtn.className = 'btn';
-                actionBtn.style.cssText = 'font-size: 0.75rem; padding: 4px 8px; margin-left: auto;';
+                actionBtn.className = isFavoriteView ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm';
+                actionBtn.style.marginLeft = 'auto';
                 if (isFavoriteView) {
                     actionBtn.textContent = 'Remove';
-                    actionBtn.style.background = 'var(--danger)';
                     actionBtn.onclick = () => deleteCulturalFavorite(item.entity_id);
                 } else {
-                    actionBtn.textContent = '⭐ Favorite';
+                    actionBtn.textContent = 'Save Favorite';
                     const itemStr = JSON.stringify(item);
                     actionBtn.onclick = () => saveCulturalFavorite(itemStr);
                 }
@@ -1050,12 +1986,12 @@
 
         function switchTab(tabName, btnElement) {
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-            document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.nav-zone button').forEach(el => el.classList.remove('active'));
             const tabEl = document.getElementById('tab-' + tabName);
             if (tabEl) tabEl.classList.add('active');
             if (btnElement) btnElement.classList.add('active');
             else {
-                document.querySelectorAll('nav button').forEach(b => {
+                document.querySelectorAll('.nav-zone button').forEach(b => {
                     if (b.getAttribute('onclick') && b.getAttribute('onclick').includes(`switchTab('${tabName}'`)) {
                         b.classList.add('active');
                     }
@@ -1080,8 +2016,8 @@
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return;
 
-            const imgBadge = attachedImageData ? ' <span class="pipeline-tag">Frame Attached</span>' : '';
-            messagesDiv.innerHTML += `<div class="message user"><div class="meta">USER${imgBadge}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`;
+            const imgTag = attachedImageData ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>' : '';
+            messagesDiv.innerHTML += `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`;
             input.value = '';
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
@@ -1090,8 +2026,12 @@
             }
             activeChatAbortController = new AbortController();
 
+            const corePanel = document.getElementById('holoCorePanel');
+            if (corePanel) corePanel.setAttribute('data-thinking', 'true');
+
             const loadingId = 'loading_' + Math.random().toString(36).substring(2);
-            messagesDiv.innerHTML += `<div id="${loadingId}" class="message assistant"><div class="meta">${escapeHtml(selectedMindscapeAgent.toUpperCase())}</div>Routing across Mindscape...</div>`;
+            const targetLabel = selectedMindscapeAgent === 'auto' ? 'V.I.S.I.O.N.' : (mindscapeAgents[selectedMindscapeAgent]?.codename || selectedMindscapeAgent.toUpperCase());
+            messagesDiv.innerHTML += `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">${escapeHtml(targetLabel)}</span><span class="meta-sep">&middot;</span><span>Routing inference...</span></div>Computing across Mindscape mesh...</div>`;
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
             const payload = {
@@ -1117,32 +2057,60 @@
                 });
                 const data = await res.json();
                 activeChatAbortController = null;
+                if (corePanel) corePanel.setAttribute('data-thinking', 'false');
 
                 const loadingEl = document.getElementById(loadingId);
                 if (loadingEl) loadingEl.remove();
 
+                const activeAgentId = data.active_agent || 'vision';
                 const codename = data.agent_codename || 'V.I.S.I.O.N.';
-                const pipelineHtml = Array.isArray(data.agent_pipeline) && data.agent_pipeline.length
-                    ? `<span class="pipeline-tag">${escapeHtml(data.agent_pipeline.join(' -> '))}</span>`
-                    : '';
-                let html = `<div class="message assistant"><div class="meta">${escapeHtml(codename)} ${pipelineHtml}</div>`;
+                const designation = data.agent_designation || mindscapeAgents[activeAgentId]?.designation || '';
+                const msgAccent = data.accent_color || mindscapeAgents[activeAgentId]?.accentColor || '#eab308';
+                const latencyLabel = typeof data.inference_latency_ms === 'number' ? `${data.inference_latency_ms} ms` : '';
+                const pipelineArr = Array.isArray(data.agent_pipeline) ? data.agent_pipeline : [];
+
+                applyMcuTheme(activeAgentId, {
+                    codename,
+                    designation,
+                    accentColor: msgAccent,
+                    signatureShape: data.signature_shape
+                });
+
+                const engineEl = document.getElementById('telemetryEngine');
+                const latEl = document.getElementById('telemetryLatency');
+                const pipeEl = document.getElementById('telemetryPipeline');
+                if (engineEl) engineEl.textContent = data.turn_provider_mode || data.provider_mode || 'Mindscape Router';
+                if (latEl) latEl.textContent = latencyLabel || '-- ms';
+                if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
+
+                const metaParts = [
+                    `<span class="meta-codename">${escapeHtml(codename)}</span>`,
+                    designation ? `<span>${escapeHtml(designation)}</span>` : '',
+                    pipelineArr.length > 1 ? `<span>Pipeline: ${escapeHtml(pipelineArr.join(' -> '))}</span>` : '',
+                    latencyLabel ? `<span>${escapeHtml(latencyLabel)}</span>` : ''
+                ].filter(Boolean).join('<span class="meta-sep">&middot;</span>');
+
+                let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}</div>`;
                 if (data.tool_activity && data.tool_activity.length > 0) {
-                    data.tool_activity.forEach(act => {
-                        html += `<div class="tool-activity">🔧 Tool: <b>${escapeHtml(act.tool)}</b></div>`;
-                    });
+                    const toolNames = data.tool_activity.map(act => act.tool).join(', ');
+                    html += `<div class="tool-activity">Executed tools: ${escapeHtml(toolNames)}</div>`;
                 }
                 html += `${renderMarkdown(data.response || 'No response')}</div>`;
                 messagesDiv.innerHTML += html;
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
-                speakText(data.response || 'No response');
+                speakText(data.response || 'No response', {
+                    voicePitch: data.voice_pitch,
+                    voiceRate: data.voice_rate
+                });
                 loadTelemetry();
             } catch (err) {
+                if (corePanel) corePanel.setAttribute('data-thinking', 'false');
                 const loadingEl = document.getElementById(loadingId);
                 if (loadingEl) loadingEl.remove();
                 if (err && err.name === 'AbortError') {
-                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta">V.I.S.I.O.N.</div>⚡ Interrupted via voice barge-in.</div>`;
+                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`;
                 } else {
-                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta">V.I.S.I.O.N.</div>Error communicating with backend: ${escapeHtml(err.message)}</div>`;
+                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(err.message)}</div>`;
                 }
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
             }
@@ -1151,7 +2119,7 @@
         function clearChat() {
             const messagesDiv = document.getElementById('messages');
             if (messagesDiv) {
-                messagesDiv.innerHTML = `<div class="message assistant"><div class="meta">V.I.S.I.O.N.</div>Chat HUD cleared.</div>`;
+                messagesDiv.innerHTML = `<div class="message assistant" style="--msg-accent: var(--accent);"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>HUD Reset</span></div>Chat HUD cleared.</div>`;
             }
         }
 
@@ -1180,8 +2148,8 @@
             }
             container.innerHTML = snaps.map(s => `
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-bottom:1px solid var(--border); gap:8px;">
-                    <div><b>${escapeHtml(s.label)}</b> <small>(${escapeHtml(s.id)})</small><br><small>${s.counts.memories} mem · ${s.counts.tasks} tasks · ${s.counts.files} files</small></div>
-                    <button class="btn btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="rollbackMindscapeSnapshot('${escapeJsString(s.id)}')">Rollback</button>
+                    <div><b>${escapeHtml(s.label)}</b> <small class="mono">(${escapeHtml(s.id)})</small><br><small class="mono">${s.counts.memories} mem &middot; ${s.counts.tasks} tasks &middot; ${s.counts.files} files</small></div>
+                    <button class="btn btn-danger btn-sm" onclick="rollbackMindscapeSnapshot('${escapeJsString(s.id)}')">Rollback</button>
                 </div>
             `).join('');
         }
@@ -1222,6 +2190,44 @@
             });
             const data = await res.json();
             document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
+            renderKinematicsPlot(data);
+        }
+
+        function renderKinematicsPlot(data) {
+            const wrap = document.getElementById('kinematicsPlotWrap');
+            const svg = document.getElementById('kinematicsSvg');
+            const readout = document.getElementById('kinematicsReadout');
+            if (!wrap || !svg || !readout || data.status !== 'success') return;
+            wrap.classList.add('visible');
+
+            const l1 = data.link_lengths?.l1 || 1;
+            const t1 = ((data.joint_angles_deg?.theta1 || 0) * Math.PI) / 180;
+            const tx = data.target?.x || 0;
+            const ty = data.target?.y || 0;
+            const ex = l1 * Math.cos(t1);
+            const ey = l1 * Math.sin(t1);
+
+            const scale = 64;
+            const ox = 20;
+            const oy = 115;
+            const px = (x) => ox + x * scale;
+            const py = (y) => oy - y * scale;
+
+            svg.innerHTML = `
+                <line x1="0" y1="${oy}" x2="170" y2="${oy}" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+                <line x1="${ox}" y1="10" x2="${ox}" y2="135" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+                <line x1="${px(0)}" y1="${py(0)}" x2="${px(ex)}" y2="${py(ey)}" stroke="#fb923c" stroke-width="3" stroke-linecap="round"/>
+                <line x1="${px(ex)}" y1="${py(ey)}" x2="${px(tx)}" y2="${py(ty)}" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="${px(0)}" cy="${py(0)}" r="4" fill="#f1f5f9"/>
+                <circle cx="${px(ex)}" cy="${py(ey)}" r="4" fill="#fb923c"/>
+                <circle cx="${px(tx)}" cy="${py(ty)}" r="4.5" fill="#22c55e"/>
+            `;
+            readout.innerHTML = `
+                <div>Target: (${tx}, ${ty})</div>
+                <div>Theta 1: ${data.joint_angles_deg?.theta1}°</div>
+                <div>Theta 2: ${data.joint_angles_deg?.theta2}°</div>
+                <div>FK Check: (${data.forward_kinematics_check?.x}, ${data.forward_kinematics_check?.y})</div>
+            `;
         }
 
         async function vaultEncrypt() {
@@ -1359,7 +2365,7 @@
                         <td><b>${escapeHtml(m.key)}</b></td>
                         <td><span class="badge">${escapeHtml(m.category)}</span></td>
                         <td>${escapeHtml(m.value)}</td>
-                        <td><button class="btn btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="deleteMemory('${escapeJsString(m.key)}')">Delete</button></td>
+                        <td><button class="btn btn-danger btn-sm" onclick="deleteMemory('${escapeJsString(m.key)}')">Delete</button></td>
                     </tr>`;
                 });
             }
@@ -1395,13 +2401,13 @@
                 tbody.innerHTML = '';
                 (data.tasks || []).forEach(t => {
                     tbody.innerHTML += `<tr>
-                        <td>#${t.id}</td>
+                        <td class="tabular">#${t.id}</td>
                         <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
                         <td><span class="badge">${escapeHtml(t.priority)}</span></td>
-                        <td>${escapeHtml(t.status)}</td>
+                        <td class="mono">${escapeHtml(t.status)}</td>
                         <td>
-                            ${t.status !== 'completed' ? `<button class="btn" style="padding:4px 8px; font-size:0.75rem;" onclick="completeTask(${t.id})">Complete</button>` : ''}
-                            <button class="btn btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="deleteTask(${t.id})">Delete</button>
+                            ${t.status !== 'completed' ? `<button class="btn btn-sm" onclick="completeTask(${t.id})">Complete</button>` : ''}
+                            <button class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
                         </td>
                     </tr>`;
                 });
@@ -1462,12 +2468,12 @@
                 tbody.innerHTML = '';
                 (data.files || []).forEach(f => {
                     tbody.innerHTML += `<tr>
-                        <td><b>${escapeHtml(f.name)}</b></td>
-                        <td>${f.size_bytes}</td>
+                        <td class="mono"><b>${escapeHtml(f.name)}</b></td>
+                        <td class="tabular">${f.size_bytes}</td>
                         <td>
-                            <button class="btn" style="padding:4px 8px; font-size:0.75rem;" onclick="viewFile('${escapeJsString(f.name)}')">View</button>
-                            ${f.extension === '.csv' ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:0.75rem;" onclick="inspectCsv('${escapeJsString(f.name)}')">Inspect CSV</button>` : ''}
-                            ${f.extension === '.json' ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:0.75rem;" onclick="inspectJson('${escapeJsString(f.name)}')">Inspect JSON</button>` : ''}
+                            <button class="btn btn-sm" onclick="viewFile('${escapeJsString(f.name)}')">View</button>
+                            ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${escapeJsString(f.name)}')">Inspect CSV</button>` : ''}
+                            ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${escapeJsString(f.name)}')">Inspect JSON</button>` : ''}
                         </td>
                     </tr>`;
                 });
@@ -1565,9 +2571,9 @@
             if (container) {
                 container.innerHTML = '';
                 (data.skills || []).forEach(s => {
-                    container.innerHTML += `<div class="card" style="margin-bottom:8px;">
-                        <h3 style="color:var(--accent); font-size:0.95rem;">${escapeHtml(s.name)}</h3>
-                        <p style="font-size:0.85rem; color:var(--text-secondary); margin-top:4px;">${escapeHtml(s.description)}</p>
+                    container.innerHTML += `<div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:12px;">
+                        <h3 style="color:var(--accent); font-size:0.9rem;">${escapeHtml(s.name)}</h3>
+                        <p style="font-size:0.84rem; color:var(--text-secondary); margin-top:4px;">${escapeHtml(s.description)}</p>
                     </div>`;
                 });
             }
@@ -1599,22 +2605,14 @@
                 const badge = document.getElementById('providerBadge');
                 if (badge && data.provider_mode) {
                     let text = data.provider_mode;
-                    if (data.qloo_mode) text += ` | Qloo: ${data.qloo_mode}`;
-                    badge.textContent = text;
-                    if (data.provider_mode.includes('Groq') || data.provider_mode.includes('Gemini')) {
-                        badge.style.background = 'rgba(34, 197, 94, 0.12)';
-                        badge.style.color = 'var(--success)';
-                        badge.style.borderColor = 'var(--success)';
-                    } else if (data.provider_mode.includes('Fallback')) {
-                        badge.style.background = 'rgba(234, 179, 8, 0.12)';
-                        badge.style.color = '#eab308';
-                        badge.style.borderColor = '#eab308';
+                    if (data.qloo_mode && !data.qloo_mode.startsWith('Unconfigured')) {
+                        text += ` | Qloo Live`;
                     }
+                    badge.textContent = text;
                 }
             } catch {}
         }
         setInterval(loadStatus, 5000);
-        window.addEventListener('DOMContentLoaded', loadStatus);
 
         let isExecutingProtocol = false;
         async function executeProtocol(proto) {
@@ -1637,7 +2635,7 @@
                     const card = document.getElementById('morningBriefingCard');
                     if (card) card.style.display = 'block';
                     document.getElementById('briefingMessage').textContent = data.message || '';
-                    if (data.message) speakText(data.message);
+                    if (data.message) speakText(data.message, mindscapeAgents.jarvis);
                     document.getElementById('bPendingCount').textContent = data.briefing.pending_tasks_count;
                     document.getElementById('bInProgressCount').textContent = data.briefing.in_progress_tasks_count;
                     document.getElementById('bMemoryCount').textContent = data.briefing.memory_count;
@@ -1671,13 +2669,14 @@
                 : `Error: ${data.message}`;
         }
 
-        function speakText(text) {
+        function speakText(text, voiceProfile) {
             const ttsToggle = document.getElementById('ttsToggle');
             if (!ttsToggle || !ttsToggle.checked) return;
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
-                const utterance = new SpeechSynthesisUtterance(String(text).replace(/[#*`]/g, ''));
-                utterance.rate = 1.02;
+                const utterance = new SpeechSynthesisUtterance(String(text).replace(/[#*`|]/g, ' '));
+                utterance.rate = Number(voiceProfile?.voiceRate) || 1.0;
+                utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
                 window.speechSynthesis.speak(utterance);
             }
         }
@@ -1702,7 +2701,7 @@
         async function runDemoFlow() {
             switchTab('chat');
             const messagesDiv = document.getElementById('messages');
-            messagesDiv.innerHTML += `<div class="message assistant" style="background:#0369a1;"><div class="meta">V.I.S.I.O.N. DEMO FLOW</div>Running Multi-Agent Mindscape Sequence...</div>`;
+            messagesDiv.innerHTML += `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Sequence</span></div>Running Multi-Agent Mindscape Sequence across V.I.S.I.O.N., E.D.I.T.H., U.L.T.R.O.N., and V.E.R.O.N.I.C.A...</div>`;
             const steps = [
                 "Hello, who are you and what can the 10 Mindscape entities do?",
                 "Calculate 1428 * 79 + 543",
@@ -1813,6 +2812,12 @@
         };
 
         document.addEventListener('DOMContentLoaded', () => {
+            renderEntityRoster();
+            applyMcuTheme('vision');
+            loadMindscapeAgents();
+            loadStatus();
+            loadTelemetry();
+
             const sendBtn = document.getElementById('sendBtn');
             if (sendBtn) sendBtn.addEventListener('click', sendChat);
             const clearBtn = document.getElementById('clearBtn');
@@ -1825,6 +2830,6 @@
             }
         });
     </script>
-    <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--card-bg); border: 1px solid var(--accent); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.85rem; display: none; z-index: 1000; box-shadow: 0 4px 12px rgba(0,0,0,0.4);"></div>
+    <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>
 </body>
 </html>

@@ -574,7 +574,10 @@ export function createMindscapeApp(options?: {
     );
     const toolActivity = agent.getLastToolsUsed().map((t) => ({ tool: t }));
     const activeAgent = agent.getActiveAgent();
+    const agentMeta = MINDSCAPE_AGENTS[activeAgent];
     const pipeline = agent.getLastPipeline();
+    const latencyMs = agent.getLastInferenceLatencyMs();
+    const turnProviderMode = agent.getLastProviderMode();
 
     telemetryManager.recordRequest(responseText.split(/\s+/).length * 2);
     auditManager.recordEvent(
@@ -585,6 +588,7 @@ export function createMindscapeApp(options?: {
         active_agent: activeAgent,
         pipeline,
         has_image: images.length > 0,
+        latency_ms: latencyMs,
         tools_used: toolActivity.map((t) => t.tool),
       },
       "success"
@@ -594,8 +598,15 @@ export function createMindscapeApp(options?: {
       response: responseText,
       tool_activity: toolActivity,
       active_agent: activeAgent,
-      agent_codename: MINDSCAPE_AGENTS[activeAgent].codename,
+      agent_codename: agentMeta.codename,
+      agent_designation: agentMeta.designation,
+      accent_color: agentMeta.accentColor,
+      signature_shape: agentMeta.signatureShape,
+      voice_pitch: agentMeta.voicePitch,
+      voice_rate: agentMeta.voiceRate,
       agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
+      inference_latency_ms: latencyMs,
+      turn_provider_mode: turnProviderMode,
       provider_mode: getProviderMode(),
     });
   });

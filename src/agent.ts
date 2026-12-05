@@ -205,6 +205,8 @@ export class Agent {
   private lastToolsUsed: string[] = [];
   private activeAgent: MindscapeAgentId = "vision";
   private lastPipeline: MindscapeAgentId[] = ["vision"];
+  private lastProviderMode = "Active (Offline Mock Simulation)";
+  private lastInferenceLatencyMs = 0;
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -232,6 +234,14 @@ export class Agent {
 
   getLastPipeline(): MindscapeAgentId[] {
     return this.lastPipeline;
+  }
+
+  getLastProviderMode(): string {
+    return this.lastProviderMode;
+  }
+
+  getLastInferenceLatencyMs(): number {
+    return this.lastInferenceLatencyMs;
   }
 
   clearHistory(): void {
@@ -280,6 +290,7 @@ export class Agent {
     };
     this.messages.push(msgObj);
     this.lastToolsUsed = [];
+    const startedAt = Date.now();
     const toolDefs = this.toolRegistry.getDefinitions();
     let iteration = 0;
 
@@ -292,6 +303,7 @@ export class Agent {
           effectiveSystemPrompt || this.systemPrompt,
           toolDefs
         );
+        this.lastProviderMode = response.provider_mode || this.lastProviderMode;
 
         if (hasImages) {
           this.mindscape?.watchdog.recordSuccess("vision_router");
@@ -334,18 +346,21 @@ export class Agent {
         const finalContent =
           response.content || "I have completed your request.";
         this.messages.push({ role: "assistant", content: finalContent });
+        this.lastInferenceLatencyMs = Date.now() - startedAt;
         return finalContent;
       }
 
       const fallback =
         "I reached the maximum reasoning iterations while processing your request.";
       this.messages.push({ role: "assistant", content: fallback });
+      this.lastInferenceLatencyMs = Date.now() - startedAt;
       return fallback;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.mindscape?.watchdog.recordFailure("agent_loop", msg);
       const errorMsg = `An error occurred while processing your request: ${msg}`;
       this.messages.push({ role: "assistant", content: errorMsg });
+      this.lastInferenceLatencyMs = Date.now() - startedAt;
       return errorMsg;
     }
   }

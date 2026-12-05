@@ -480,9 +480,103 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
-      // Mindscape specialized tool result formatting
+      if (toolName === "solve_payoff_matrix") {
+        const pne = (outputData.pure_nash_equilibria as Array<{ row: string; col: string; payoff: [number, number] }>) || [];
+        const rows = ["| Equilibrium Metric | Value |", "|---|---|"];
+        rows.push(`| Dominant Row Strategy | **${outputData.dominant_row_strategy || "None"}** |`);
+        rows.push(`| Dominant Column Strategy | **${outputData.dominant_col_strategy || "None"}** |`);
+        rows.push(
+          `| Pure Nash Equilibria | ${pne.map((e) => `${e.row} / ${e.col} (${e.payoff.join(", ")})`).join("; ") || "None"} |`
+        );
+        if (outputData.row_maximin) {
+          const rm = outputData.row_maximin as { strategy: string; worstCase: number };
+          rows.push(`| Defensive Maximin | ${rm.strategy} (floor: ${rm.worstCase}) |`);
+        }
+        return {
+          content: `E.D.I.T.H. Tactical Optics Matrix Solved:\n\n${rows.join("\n")}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "simulate_what_if") {
+        return {
+          content:
+            `E.D.I.T.H. Monte Carlo Simulation (${outputData.trials} trials · ${outputData.horizon_steps} steps):\n\n` +
+            `| Percentile / Metric | Value |\n|---|---|\n` +
+            `| Expected Value | ${outputData.expected_value} |\n` +
+            `| P10 Downside | ${outputData.p10_downside} |\n` +
+            `| P50 Median | ${outputData.p50_median} |\n` +
+            `| P90 Upside | ${outputData.p90_upside} |\n` +
+            `| Loss Probability | ${Number(outputData.probability_of_loss) * 100}% |`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "redteam_audit") {
+        const findings = (outputData.findings as Array<{ severity: string; target: string; issue: string; recommendation: string }>) || [];
+        const tableRows = ["| Severity | Target | Finding | Remediation |", "|---|---|---|---|"];
+        for (const f of findings) {
+          tableRows.push(`| **${f.severity.toUpperCase()}** | \`${f.target}\` | ${f.issue} | ${f.recommendation} |`);
+        }
+        return {
+          content:
+            findings.length > 0
+              ? `U.L.T.R.O.N. Red-Team Dissection (${findings.length} weakness(es) exposed):\n\n${tableRows.join("\n")}`
+              : "U.L.T.R.O.N. scanned the workspace. Zero critical openings found—unusually disciplined.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "encrypt_secret" || toolName === "audit_workspace_secrets") {
+        return {
+          content:
+            toolName === "encrypt_secret"
+              ? `J.A.R.V.I.S. Vault sealed your payload using **AES-256-GCM**.\n\nToken:\n\`${outputData.token}\``
+              : `J.A.R.V.I.S. Secret Audit complete: scanned ${outputData.files_scanned} workspace artifact(s), status **${outputData.status}** (${outputData.findings_count} finding(s)).`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "create_snapshot" || toolName === "rollback_snapshot") {
+        return {
+          content:
+            toolName === "create_snapshot"
+              ? `V.E.R.O.N.I.C.A. orbital checkpoint locked: **\`${outputData.snapshot_id}\`** (${outputData.label}).`
+              : `V.E.R.O.N.I.C.A. rollback complete to checkpoint **\`${outputData.rolled_back_to}\`**.`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "self_heal_script" || toolName === "generate_3d_script") {
+        return {
+          content:
+            toolName === "self_heal_script"
+              ? `Self-healing loop status: **${outputData.status}** for \`${outputData.filename}\` (snapshot \`${outputData.snapshot_id}\`). Pipeline: ${(outputData.pipeline as string[] || []).join(" -> ")}.`
+              : `Generated parametric **${outputData.framework}** 3D geometry script at \`${outputData.filename}\`.`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "simulate_kinematics" || toolName === "watchdog_status") {
+        if (toolName === "simulate_kinematics") {
+          const angles = (outputData.joint_angles_deg as { theta1: number; theta2: number }) || { theta1: 0, theta2: 0 };
+          return {
+            content: `D.U.M.-E. Virtual Kinematics solved target (${(outputData.target as { x: number; y: number })?.x}, ${(outputData.target as { x: number; y: number })?.y}): **theta1 = ${angles.theta1} deg**, **theta2 = ${angles.theta2} deg** across ${(outputData.trajectory as unknown[])?.length || 0} trajectory steps.`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+      }
+
+      // Mindscape specialized fallback formatting
       return {
-        content: `### ${toolName} Result\n\`\`\`json\n${JSON.stringify(outputData, null, 2)}\n\`\`\``,
+        content: `### ${toolName}\n\`\`\`json\n${JSON.stringify(outputData, null, 2)}\n\`\`\``,
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
@@ -1097,9 +1191,31 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
-    const agentTag = systemPrompt.match(/You are ([^\.,]+)/)?.[1] || "V.I.S.I.O.N.";
+    const spUpper = systemPrompt.toUpperCase();
+    const mcuReplies: Array<[string, string]> = [
+      ["J.A.R.V.I.S.", `At your service. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes or run a workspace security audit?`],
+      ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want me to spin up tasks or check project priorities.`],
+      ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to run Nash payoff matrices or Monte Carlo scenario bounds.`],
+      ["U.L.T.R.O.N.", `I've parsed "${userContent}". Every architecture hides an unguarded assumption—summon a red-team audit if you dare.`],
+      ["D.U.M.-E.", `D.U.M.-E. standing by with fire suppression and servo kinematics telemetry for "${userContent}".`],
+      ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Recommend capturing a baseline snapshot before modifying workspace files.`],
+      ["J.O.C.A.S.T.A.", `Noted "${userContent}". Calibration matrices aligned cleanly with your preferred depth and pacing.`],
+      ["K.A.R.E.N.", `Suit HUD locked on "${userContent}". Ask for a TL;DR or attach a frame for instant visual recon.`],
+      ["U.", `Systems grid inspected "${userContent}". Store compaction and trace verification remain standing by.`],
+    ];
+
+    for (const [tag, reply] of mcuReplies) {
+      if (spUpper.includes(tag)) {
+        return {
+          content: reply,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+    }
+
     return {
-      content: `[${agentTag}] Processed: '${userContent}'. How would you like to proceed?`,
+      content: `V.I.S.I.O.N. Core synthesis complete for "${userContent}". All 10 Mindscape entities remain synchronized and ready.`,
       tool_calls: [],
       provider_mode: "Active (Mock Simulation)",
     };

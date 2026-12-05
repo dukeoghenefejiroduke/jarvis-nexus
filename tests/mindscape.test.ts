@@ -451,6 +451,15 @@ test("End-to-End Agent Tool Loop & HTTP Mindscape Endpoints", async () => {
     assert.equal(statusJson.status, "online");
     assert.equal(statusJson.service, "vision-mindscape");
 
+    // Mindscape 10-AI roster metadata
+    const rosterRes = await fetch(`${baseUrl}/api/mindscape/agents`);
+    assert.equal(rosterRes.status, 200);
+    const rosterJson = (await rosterRes.json()) as {
+      agents: Array<Record<string, unknown>>;
+    };
+    assert.equal(rosterJson.agents.length, 10);
+    assert.ok(rosterJson.agents.every((a) => a.designation && a.signatureShape && a.accentColor));
+
     // Multi-agent @edith Nash equilibrium chat
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
@@ -462,6 +471,13 @@ test("End-to-End Agent Tool Loop & HTTP Mindscape Endpoints", async () => {
     const chatJson = (await chatRes.json()) as Record<string, unknown>;
     assert.equal(chatJson.active_agent, "edith");
     assert.equal(chatJson.agent_codename, "E.D.I.T.H.");
+    assert.equal(chatJson.agent_designation, "Augmented Tactical Optics");
+    assert.equal(chatJson.signature_shape, "orbital");
+    assert.equal(chatJson.accent_color, "#818cf8");
+    assert.equal(typeof chatJson.voice_pitch, "number");
+    assert.equal(typeof chatJson.voice_rate, "number");
+    assert.equal(typeof chatJson.inference_latency_ms, "number");
+    assert.ok(String(chatJson.turn_provider_mode || "").length > 0);
     assert.match(String(chatJson.response), /Defect/);
 
     // Vision analysis endpoint
