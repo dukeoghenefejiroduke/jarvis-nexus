@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { redactSecrets } from "./security.js";
 
 export interface MemoryRecord {
@@ -14,6 +15,36 @@ export interface MemoryRecord {
 export class MemoryStore {
   private memories = new Map<string, MemoryRecord>();
   private nextId = 1;
+
+  constructor(private persistPath?: string) {
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as MemoryRecord[];
+      if (Array.isArray(raw)) {
+        this.restoreState(raw, false);
+      }
+    } catch {
+      // ignore corrupted persistence file
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(
+        this.persistPath,
+        JSON.stringify(this.exportState(), null, 2),
+        "utf-8"
+      );
+    } catch {
+      // ignore disk write errors
+    }
+  }
 
   saveMemory(key: string, value: string, category = "general"): boolean {
     if (!key) return false;
@@ -33,6 +64,7 @@ export class MemoryStore {
         updated_at: now,
       });
     }
+    this.saveToDisk();
     return true;
   }
 
@@ -46,11 +78,14 @@ export class MemoryStore {
     if (value !== undefined) existing.value = value;
     if (category !== undefined) existing.category = category;
     existing.updated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
+    this.saveToDisk();
     return true;
   }
 
   deleteMemory(key: string): boolean {
-    return this.memories.delete(key);
+    const deleted = this.memories.delete(key);
+    if (deleted) this.saveToDisk();
+    return deleted;
   }
 
   searchMemory(query: string, category?: string): MemoryRecord[] {
@@ -106,7 +141,7 @@ export class MemoryStore {
     return Array.from(this.memories.values()).map((m) => ({ ...m }));
   }
 
-  restoreState(records: MemoryRecord[]): void {
+  restoreState(records: MemoryRecord[], persist = true): void {
     this.memories.clear();
     let maxId = 0;
     for (const r of records) {
@@ -114,6 +149,7 @@ export class MemoryStore {
       if (r.id > maxId) maxId = r.id;
     }
     this.nextId = maxId + 1;
+    if (persist) this.saveToDisk();
   }
 
   defrag(): { before_count: number; after_count: number; compacted: number } {
@@ -125,6 +161,7 @@ export class MemoryStore {
       cleaned.set(trimmedKey, { ...v, key: trimmedKey });
     }
     this.memories = cleaned;
+    this.saveToDisk();
     return {
       before_count: before,
       after_count: this.memories.size,
@@ -156,6 +193,36 @@ export interface TaskRecord {
 export class TaskStore {
   private tasks = new Map<number, TaskRecord>();
   private nextId = 1;
+
+  constructor(private persistPath?: string) {
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as TaskRecord[];
+      if (Array.isArray(raw)) {
+        this.restoreState(raw, false);
+      }
+    } catch {
+      // ignore corrupted persistence file
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(
+        this.persistPath,
+        JSON.stringify(this.exportState(), null, 2),
+        "utf-8"
+      );
+    } catch {
+      // ignore disk write errors
+    }
+  }
 
   createTask(
     title: string,
@@ -189,6 +256,7 @@ export class TaskStore {
       due_at: dueAt,
       completed_at: statusLower === "completed" ? now : null,
     });
+    this.saveToDisk();
     return id;
   }
 
@@ -233,6 +301,7 @@ export class TaskStore {
     if (fields.due_at !== undefined) existing.due_at = fields.due_at;
     existing.completed_at = completedAt;
     existing.updated_at = now;
+    this.saveToDisk();
     return true;
   }
 
@@ -241,7 +310,9 @@ export class TaskStore {
   }
 
   deleteTask(taskId: number): boolean {
-    return this.tasks.delete(taskId);
+    const deleted = this.tasks.delete(taskId);
+    if (deleted) this.saveToDisk();
+    return deleted;
   }
 
   listTasks(status?: string, priority?: string): TaskRecord[] {
@@ -283,7 +354,7 @@ export class TaskStore {
     return Array.from(this.tasks.values()).map((t) => ({ ...t }));
   }
 
-  restoreState(records: TaskRecord[]): void {
+  restoreState(records: TaskRecord[], persist = true): void {
     this.tasks.clear();
     let maxId = 0;
     for (const r of records) {
@@ -291,6 +362,7 @@ export class TaskStore {
       if (r.id > maxId) maxId = r.id;
     }
     this.nextId = maxId + 1;
+    if (persist) this.saveToDisk();
   }
 
   defrag(): { before_count: number; after_count: number; compacted: number } {
@@ -301,6 +373,7 @@ export class TaskStore {
       cleaned.set(id, { ...t, title: t.title.trim() });
     }
     this.tasks = cleaned;
+    this.saveToDisk();
     return {
       before_count: before,
       after_count: this.tasks.size,
@@ -452,6 +525,32 @@ export interface AuditEvent {
 export class AuditManager {
   private events: AuditEvent[] = [];
 
+  constructor(private persistPath?: string) {
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as AuditEvent[];
+      if (Array.isArray(raw)) {
+        this.events = raw.slice(-500);
+      }
+    } catch {
+      // ignore corrupted audit store
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(this.persistPath, JSON.stringify(this.events, null, 2), "utf-8");
+    } catch {
+      // ignore disk write errors
+    }
+  }
+
   recordEvent(
     eventType: string,
     action: string,
@@ -487,6 +586,7 @@ export class AuditManager {
     if (this.events.length > 500) {
       this.events = this.events.slice(-500);
     }
+    this.saveToDisk();
     return event;
   }
 

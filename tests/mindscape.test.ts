@@ -531,5 +531,138 @@ test("End-to-End Agent Tool Loop & HTTP Mindscape Endpoints", async () => {
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(`${ws}_state`, { recursive: true, force: true });
+  }
+});
+
+test("Sequential Multi-Agent Chained Handoffs, Cross-Session Persistence & Pipeline Traces", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+
+  const ctx1 = createMindscapeApp({
+    workspaceDir: ws,
+    stateDir,
+    seedWorkspace: false,
+  });
+
+  const server1 = await new Promise<import("node:http").Server>((resolve) => {
+    const s = ctx1.app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+
+  try {
+    const addr1 = server1.address() as { port: number };
+    const base1 = `http://127.0.0.1:${addr1.port}`;
+
+    // Multi-agent @edith @ultron chained handoff in one turn
+    const chainRes = await fetch(`${base1}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "@edith @ultron Solve a payoff matrix and redteam audit",
+      }),
+    });
+    const chainJson = (await chainRes.json()) as {
+      agent_pipeline: string[];
+      handoffs: Array<{ agentId: string; codename: string; toolsUsed: string[] }>;
+      response: string;
+    };
+    assert.deepEqual(chainJson.agent_pipeline, ["E.D.I.T.H.", "U.L.T.R.O.N."]);
+    assert.equal(chainJson.handoffs.length, 2);
+    assert.equal(chainJson.handoffs[0].agentId, "edith");
+    assert.equal(chainJson.handoffs[1].agentId, "ultron");
+    assert.match(chainJson.response, /Defect/);
+    assert.match(chainJson.response, /U\.L\.T\.R\.O\.N\.|redteam/i);
+
+    // Automatic self-heal sequential pipeline (veronica -> u -> ultron)
+    const healRes = await fetch(`${base1}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "self-heal this broken script",
+      }),
+    });
+    const healJson = (await healRes.json()) as {
+      agent_pipeline: string[];
+      handoffs: Array<{ agentId: string }>;
+      response: string;
+    };
+    assert.deepEqual(healJson.agent_pipeline, ["V.E.R.O.N.I.C.A.", "U.", "U.L.T.R.O.N."]);
+    assert.equal(healJson.handoffs.length, 3);
+    assert.match(healJson.response, /42|healed/i);
+
+    // Persist memory, J.O.C.A.S.T.A. calibration profile, and task
+    await fetch(`${base1}/api/memories`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: "architecture_decision",
+        value: "groq_plus_gemini_hybrid",
+        category: "project",
+      }),
+    });
+    await fetch(`${base1}/api/mindscape/profile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        response_depth: "deep",
+        pacing: "rapid",
+        cognitive_load: "high",
+      }),
+    });
+    await fetch(`${base1}/api/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Verify cross-session disk persistence",
+        priority: "critical",
+      }),
+    });
+  } finally {
+    await new Promise<void>((resolve) => server1.close(() => resolve()));
+  }
+
+  // Boot a fresh second server instance sharing the exact same stateDir & workspaceDir
+  const ctx2 = createMindscapeApp({
+    workspaceDir: ws,
+    stateDir,
+    seedWorkspace: false,
+  });
+  const server2 = await new Promise<import("node:http").Server>((resolve) => {
+    const s = ctx2.app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+
+  try {
+    const addr2 = server2.address() as { port: number };
+    const base2 = `http://127.0.0.1:${addr2.port}`;
+
+    const memRes = await fetch(`${base2}/api/memories?query=architecture_decision`);
+    const memJson = (await memRes.json()) as { memories: Array<{ key: string; value: string }> };
+    assert.ok(memJson.memories.some((m) => m.key === "architecture_decision" && m.value === "groq_plus_gemini_hybrid"));
+
+    const profRes = await fetch(`${base2}/api/mindscape/profile`);
+    const profJson = (await profRes.json()) as { profile: { response_depth: string; pacing: string } };
+    assert.equal(profJson.profile.response_depth, "deep");
+    assert.equal(profJson.profile.pacing, "rapid");
+
+    const taskRes = await fetch(`${base2}/api/tasks`);
+    const taskJson = (await taskRes.json()) as { tasks: Array<{ title: string }> };
+    assert.ok(taskJson.tasks.some((t) => t.title === "Verify cross-session disk persistence"));
+
+    const tracesRes = await fetch(`${base2}/api/mindscape/traces?limit=10`);
+    assert.equal(tracesRes.status, 200);
+    const tracesJson = (await tracesRes.json()) as {
+      status: string;
+      total_inspected: number;
+      recent_events: Array<{ event_type: string; details?: { pipeline?: string[] } }>;
+      system_status: { memories: number; tasks: number };
+    };
+    assert.equal(tracesJson.status, "success");
+    assert.ok(tracesJson.total_inspected >= 2);
+    assert.ok(tracesJson.recent_events.some((e) => e.event_type === "chat" && Array.isArray(e.details?.pipeline)));
+    assert.ok(tracesJson.system_status.tasks >= 1);
+  } finally {
+    await new Promise<void>((resolve) => server2.close(() => resolve()));
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });

@@ -648,6 +648,7 @@ export class MindscapeService {
       total_inspected: events.length,
       error_count: errors.length,
       recent_errors: errors,
+      recent_events: events,
       watchdog: this.watchdog.getStatus(),
     };
   }

@@ -51,14 +51,17 @@ export function resolveMindscapeRoute(
     return { primary: id, pipeline: [id] };
   }
 
-  // Direct @agent summoning in prompt text
-  const mentionMatch = userMessage.match(/@([a-zA-Z0-9_-]+)/);
-  if (mentionMatch) {
-    const key = mentionMatch[1].toLowerCase();
-    if (AGENT_ALIASES[key]) {
-      const id = AGENT_ALIASES[key];
-      return { primary: id, pipeline: [id] };
+  // Multi-@agent chained summoning in prompt text (preserves order, deduplicated)
+  const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_-]+)/g));
+  const mentionedIds: MindscapeAgentId[] = [];
+  for (const m of mentionMatches) {
+    const key = m[1].toLowerCase();
+    if (AGENT_ALIASES[key] && !mentionedIds.includes(AGENT_ALIASES[key])) {
+      mentionedIds.push(AGENT_ALIASES[key]);
     }
+  }
+  if (mentionedIds.length > 0) {
+    return { primary: mentionedIds[0], pipeline: mentionedIds };
   }
 
   const lower = userMessage.toLowerCase();
@@ -199,12 +202,21 @@ export function getPersonaPrompt(persona: string): string {
   return base + DEFAULT_TOOL_INSTRUCTIONS;
 }
 
+export interface AgentHandoffRecord {
+  agentId: MindscapeAgentId;
+  codename: string;
+  designation: string;
+  toolsUsed: string[];
+  summary: string;
+}
+
 export class Agent {
   private systemPrompt: string;
   private messages: ChatMessage[] = [];
   private lastToolsUsed: string[] = [];
   private activeAgent: MindscapeAgentId = "vision";
   private lastPipeline: MindscapeAgentId[] = ["vision"];
+  private lastHandoffs: AgentHandoffRecord[] = [];
   private lastProviderMode = "Active (Offline Mock Simulation)";
   private lastInferenceLatencyMs = 0;
 
@@ -236,6 +248,10 @@ export class Agent {
     return this.lastPipeline;
   }
 
+  getLastHandoffs(): AgentHandoffRecord[] {
+    return this.lastHandoffs;
+  }
+
   getLastProviderMode(): string {
     return this.lastProviderMode;
   }
@@ -246,6 +262,105 @@ export class Agent {
 
   clearHistory(): void {
     this.messages = [];
+  }
+
+  private async runStage(
+    stageAgentId: MindscapeAgentId,
+    stageMessage: string,
+    pipelineCodenameChain: string,
+    personaOption: string | undefined,
+    explicitAgent: string | undefined,
+    images?: ImageAttachment[],
+    maxStageIters?: number
+  ): Promise<{ content: string; toolsUsed: string[] }> {
+    const agentMeta = MINDSCAPE_AGENTS[stageAgentId];
+    const profile = this.mindscape?.getUserProfile();
+    const calibrationNote = profile
+      ? ` User Calibration (J.O.C.A.S.T.A.): depth=${profile.response_depth}, pacing=${profile.pacing}, cognitive_load=${profile.cognitive_load}, tone=${profile.preferred_tone}.`
+      : "";
+
+    const basePrompt =
+      personaOption && personaOption !== "default" && !explicitAgent
+        ? getPersonaPrompt(personaOption)
+        : agentMeta.personaPrompt + DEFAULT_TOOL_INSTRUCTIONS;
+
+    const effectiveSystemPrompt =
+      basePrompt +
+      calibrationNote +
+      ` Active Mindscape Pipeline: ${pipelineCodenameChain}.`;
+
+    const hasStageImages = Boolean(images && images.length > 0);
+    const msgObj: ChatMessage = {
+      role: "user",
+      content: stageMessage,
+      ...(hasStageImages ? { images } : {}),
+    };
+    this.messages.push(msgObj);
+
+    const stageTools: string[] = [];
+    const toolDefs = this.toolRegistry.getDefinitions();
+    const limit = maxStageIters ?? this.maxIterations;
+    let iteration = 0;
+
+    while (iteration < limit) {
+      iteration++;
+      const activeMessages = this.contextManager.trimHistory(this.messages);
+      const response = await this.modelProvider.generate(
+        activeMessages,
+        effectiveSystemPrompt || this.systemPrompt,
+        toolDefs
+      );
+      this.lastProviderMode = response.provider_mode || this.lastProviderMode;
+
+      if (hasStageImages) {
+        this.mindscape?.watchdog.recordSuccess("vision_router");
+      }
+      this.mindscape?.watchdog.recordSuccess("agent_loop");
+
+      if (response.tool_calls && response.tool_calls.length > 0) {
+        this.messages.push({
+          role: "assistant",
+          content: "",
+          tool_calls: response.tool_calls,
+        });
+
+        for (const tc of response.tool_calls) {
+          stageTools.push(tc.name);
+          this.lastToolsUsed.push(tc.name);
+          let toolResult: unknown;
+          try {
+            toolResult = await this.toolRegistry.execute(
+              tc.name,
+              tc.arguments || {}
+            );
+          } catch (err) {
+            toolResult = {
+              error: err instanceof Error ? err.message : String(err),
+              correction_hint:
+                "Please adjust arguments and retry with valid parameters.",
+            };
+          }
+
+          this.messages.push({
+            role: "tool",
+            name: tc.name,
+            content: JSON.stringify(toolResult),
+            tool_call_id: tc.id,
+          });
+        }
+        continue;
+      }
+
+      const finalContent =
+        response.content || "I have completed this pipeline stage.";
+      this.messages.push({ role: "assistant", content: finalContent });
+      return { content: finalContent, toolsUsed: stageTools };
+    }
+
+    const fallback =
+      "Reached maximum reasoning iterations for this pipeline stage.";
+    this.messages.push({ role: "assistant", content: fallback });
+    return { content: fallback, toolsUsed: stageTools };
   }
 
   async chat(
@@ -264,97 +379,74 @@ export class Agent {
     );
     this.activeAgent = route.primary;
     this.lastPipeline = route.pipeline;
-
-    const agentMeta = MINDSCAPE_AGENTS[route.primary];
-    const profile = this.mindscape?.getUserProfile();
-    const calibrationNote = profile
-      ? ` User Calibration (J.O.C.A.S.T.A.): depth=${profile.response_depth}, pacing=${profile.pacing}, cognitive_load=${profile.cognitive_load}, tone=${profile.preferred_tone}.`
-      : "";
-
-    const basePrompt =
-      options?.persona && options.persona !== "default" && !options.agent
-        ? getPersonaPrompt(options.persona)
-        : agentMeta.personaPrompt + DEFAULT_TOOL_INSTRUCTIONS;
-
-    const effectiveSystemPrompt =
-      basePrompt +
-      calibrationNote +
-      ` Active Mindscape Pipeline: ${route.pipeline
-        .map((id) => MINDSCAPE_AGENTS[id].codename)
-        .join(" -> ")}.`;
-
-    const msgObj: ChatMessage = {
-      role: "user",
-      content: userMessage,
-      ...(hasImages ? { images: options?.images } : {}),
-    };
-    this.messages.push(msgObj);
     this.lastToolsUsed = [];
+    this.lastHandoffs = [];
+
     const startedAt = Date.now();
-    const toolDefs = this.toolRegistry.getDefinitions();
-    let iteration = 0;
+    const pipelineChainStr = route.pipeline
+      .map((id) => MINDSCAPE_AGENTS[id].codename)
+      .join(" -> ");
 
     try {
-      while (iteration < this.maxIterations) {
-        iteration++;
-        const activeMessages = this.contextManager.trimHistory(this.messages);
-        const response = await this.modelProvider.generate(
-          activeMessages,
-          effectiveSystemPrompt || this.systemPrompt,
-          toolDefs
+      if (route.pipeline.length === 1) {
+        const res = await this.runStage(
+          route.pipeline[0],
+          userMessage,
+          pipelineChainStr,
+          options?.persona,
+          options?.agent,
+          options?.images,
+          this.maxIterations
         );
-        this.lastProviderMode = response.provider_mode || this.lastProviderMode;
-
-        if (hasImages) {
-          this.mindscape?.watchdog.recordSuccess("vision_router");
-        }
-        this.mindscape?.watchdog.recordSuccess("agent_loop");
-
-        if (response.tool_calls && response.tool_calls.length > 0) {
-          this.messages.push({
-            role: "assistant",
-            content: "",
-            tool_calls: response.tool_calls,
-          });
-
-          for (const tc of response.tool_calls) {
-            this.lastToolsUsed.push(tc.name);
-            let toolResult: unknown;
-            try {
-              toolResult = await this.toolRegistry.execute(
-                tc.name,
-                tc.arguments || {}
-              );
-            } catch (err) {
-              toolResult = {
-                error: err instanceof Error ? err.message : String(err),
-                correction_hint:
-                  "Please adjust arguments and retry with valid parameters.",
-              };
-            }
-
-            this.messages.push({
-              role: "tool",
-              name: tc.name,
-              content: JSON.stringify(toolResult),
-              tool_call_id: tc.id,
-            });
-          }
-          continue;
-        }
-
-        const finalContent =
-          response.content || "I have completed your request.";
-        this.messages.push({ role: "assistant", content: finalContent });
+        const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
+        this.lastHandoffs = [
+          {
+            agentId: meta.id,
+            codename: meta.codename,
+            designation: meta.designation,
+            toolsUsed: res.toolsUsed,
+            summary: res.content,
+          },
+        ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
-        return finalContent;
+        return res.content;
       }
 
-      const fallback =
-        "I reached the maximum reasoning iterations while processing your request.";
-      this.messages.push({ role: "assistant", content: fallback });
+      // Sequential multi-agent handoff chain in one turn
+      const sections: string[] = [];
+      let priorSummary = "";
+      for (let idx = 0; idx < route.pipeline.length; idx++) {
+        const stageId = route.pipeline[idx];
+        const stageMeta = MINDSCAPE_AGENTS[stageId];
+        const stagePrompt =
+          idx === 0
+            ? userMessage
+            : `Handoff stage ${idx + 1}/${route.pipeline.length} for ${stageMeta.codename} (${stageMeta.title}). Original operator request: "${userMessage}". Prior ${MINDSCAPE_AGENTS[route.pipeline[idx - 1]].codename} output:\n${priorSummary}\n\nProvide ${stageMeta.codename}'s concise specialized follow-up.`;
+
+        const stageRes = await this.runStage(
+          stageId,
+          stagePrompt,
+          pipelineChainStr,
+          options?.persona,
+          stageId,
+          idx === 0 ? options?.images : undefined,
+          Math.min(this.maxIterations, 5)
+        );
+        priorSummary = stageRes.content;
+        this.lastHandoffs.push({
+          agentId: stageMeta.id,
+          codename: stageMeta.codename,
+          designation: stageMeta.designation,
+          toolsUsed: stageRes.toolsUsed,
+          summary: stageRes.content,
+        });
+        sections.push(`### ${stageMeta.codename} — ${stageMeta.title}\n${stageRes.content}`);
+      }
+
+      // Active visual badge shifts to the final responding entity in the chain
+      this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
-      return fallback;
+      return sections.join("\n\n");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.mindscape?.watchdog.recordFailure("agent_loop", msg);

@@ -615,6 +615,51 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
+    if (userContent.startsWith("Handoff stage ")) {
+      const spUpper = systemPrompt.toUpperCase();
+      if (spUpper.includes("YOU ARE K.A.R.E.N.") && hasTool("karen_hud_brief")) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_handoff_karen_1", name: "karen_hud_brief", arguments: { active_file: "architecture_spec.json" } },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      if (spUpper.includes("YOU ARE U.L.T.R.O.N.") && hasTool("redteam_audit")) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_handoff_ultron_1", name: "redteam_audit", arguments: { scope: "workspace" } },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      if (spUpper.includes("YOU ARE J.A.R.V.I.S.") && hasTool("audit_workspace_secrets")) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_handoff_jarvis_1", name: "audit_workspace_secrets", arguments: {} },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      if (spUpper.includes("YOU ARE U.") && hasTool("inspect_audit_traces")) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_handoff_u_1", name: "inspect_audit_traces", arguments: { limit: 10 } },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      return {
+        content: `Sequential handoff verified against prior stage context.`,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
     if (tools && tools.length > 0) {
       // Mindscape tool triggers
       if (

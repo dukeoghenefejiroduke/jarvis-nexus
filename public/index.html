@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>V.I.S.I.O.N. Mindscape — Multi-Agent & Multimodal Platform</title>
+    <title>V.I.S.I.O.N. Mindscape</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -54,7 +54,7 @@
             font-variant-numeric: tabular-nums;
         }
 
-        /* Three-Zone Top Bar */
+        /* Clean Three-Zone Top Bar */
         .topbar {
             display: flex;
             align-items: center;
@@ -71,28 +71,21 @@
             display: flex;
             align-items: center;
             gap: 10px;
-            shrink: 0;
+            flex-shrink: 0;
             white-space: nowrap;
         }
 
         .brand-mark {
-            width: 24px;
-            height: 24px;
+            width: 22px;
+            height: 22px;
             flex-shrink: 0;
         }
 
         .brand-title {
-            font-size: 0.96rem;
+            font-size: 0.94rem;
             font-weight: 700;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.05em;
             color: var(--text-primary);
-        }
-
-        .brand-sub {
-            font-size: 0.72rem;
-            color: var(--text-muted);
-            font-family: var(--font-mono);
-            margin-left: 4px;
         }
 
         .nav-zone {
@@ -108,7 +101,7 @@
             background: transparent;
             color: var(--text-secondary);
             border: 1px solid transparent;
-            padding: 6px 11px;
+            padding: 6px 12px;
             border-radius: 6px;
             cursor: pointer;
             white-space: nowrap;
@@ -134,7 +127,6 @@
         .status-zone {
             display: flex;
             align-items: center;
-            gap: 10px;
             flex-shrink: 0;
             white-space: nowrap;
         }
@@ -143,10 +135,6 @@
             font-family: var(--font-mono);
             font-size: 0.72rem;
             color: var(--text-secondary);
-            padding: 4px 9px;
-            border-radius: 6px;
-            border: 1px solid var(--border);
-            background: var(--bg-inset);
         }
 
         /* Tab Panels */
@@ -164,7 +152,6 @@
         .card h2 {
             font-size: 0.94rem;
             font-weight: 600;
-            letter-spacing: 0.01em;
             margin-bottom: 12px;
             color: var(--text-primary);
             border-bottom: 1px solid var(--border);
@@ -172,62 +159,63 @@
         }
 
         .card h3 {
-            font-size: 0.88rem;
+            font-size: 0.86rem;
             font-weight: 600;
             margin-bottom: 8px;
             color: var(--text-primary);
         }
 
-        /* Asymmetric Split HUD Layout */
+        /* Minimal Asymmetric HUD Layout */
         .hud-layout {
             display: grid;
             grid-template-columns: 1fr;
             gap: 12px;
-            min-height: calc(100vh - 100px);
+            min-height: calc(100vh - 96px);
         }
 
-        @media (min-width: 980px) {
+        @media (min-width: 920px) {
             .hud-layout {
-                grid-template-columns: 296px 1fr;
-                height: calc(100vh - 94px);
+                grid-template-columns: 260px 1fr;
+                height: calc(100vh - 92px);
             }
         }
 
-        /* Left Holographic Console */
+        /* Auto-Selected Holographic Core Panel */
         .holo-console {
             background: var(--bg-surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            padding: 14px;
+            padding: 16px 14px;
             display: flex;
             flex-direction: column;
-            gap: 12px;
-            overflow-y: auto;
+            justify-content: space-between;
+            gap: 14px;
         }
 
         .holo-core-panel {
-            background: var(--bg-inset);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 12px;
             display: flex;
             flex-direction: column;
             align-items: center;
             text-align: center;
-            transition: border-color 0.25s ease;
+            padding: 10px 6px;
         }
 
-        .holo-core-panel[data-thinking="true"] {
-            border-color: var(--accent-border);
+        .auto-kicker {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: 10px;
         }
 
         .holo-svg-wrap {
-            width: 112px;
-            height: 112px;
+            width: 144px;
+            height: 144px;
             display: flex;
             align-items: center;
             justify-content: center;
-            margin-bottom: 8px;
+            margin-bottom: 14px;
         }
 
         #holoCoreSvg {
@@ -248,11 +236,11 @@
         }
 
         .holo-core-panel[data-thinking="true"] .holo-spin-slow {
-            animation-duration: 3.5s;
+            animation-duration: 3.2s;
         }
 
         .holo-core-panel[data-thinking="true"] .holo-spin-reverse {
-            animation-duration: 2.2s;
+            animation-duration: 2s;
         }
 
         @keyframes holoSpin {
@@ -272,9 +260,9 @@
         }
 
         .core-codename {
-            font-size: 1rem;
+            font-size: 1.1rem;
             font-weight: 700;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.08em;
             color: var(--accent);
             transition: color 0.25s ease;
         }
@@ -283,127 +271,54 @@
             font-family: var(--font-mono);
             font-size: 0.7rem;
             color: var(--text-secondary);
-            margin-top: 2px;
+            margin-top: 3px;
         }
 
         .core-role {
-            font-size: 0.74rem;
+            font-size: 0.76rem;
             color: var(--text-muted);
-            margin-top: 6px;
-            line-height: 1.38;
-        }
-
-        .section-kicker {
-            font-family: var(--font-mono);
-            font-size: 0.68rem;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: var(--text-muted);
-            margin-bottom: 6px;
-        }
-
-        .roster-list {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-        }
-
-        .roster-btn {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            width: 100%;
-            text-align: left;
-            padding: 6px 9px;
-            border-radius: 6px;
-            background: transparent;
-            border: 1px solid transparent;
-            color: var(--text-secondary);
-            cursor: pointer;
-            font-family: var(--font-sans);
-            transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-        }
-
-        .roster-btn:hover {
-            background: rgba(255, 255, 255, 0.03);
-            color: var(--text-primary);
-        }
-
-        .roster-btn.active {
-            background: var(--accent-soft);
-            border-color: var(--accent-border);
-            color: var(--text-primary);
-        }
-
-        .roster-left {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-width: 0;
-        }
-
-        .roster-swatch {
-            width: 8px;
-            height: 8px;
-            border-radius: 2px;
-            flex-shrink: 0;
-        }
-
-        .roster-name {
-            font-size: 0.78rem;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-
-        .roster-desig {
-            font-family: var(--font-mono);
-            font-size: 0.66rem;
-            color: var(--text-muted);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            margin-top: 8px;
+            line-height: 1.42;
         }
 
         .telemetry-grid {
             background: var(--bg-inset);
             border: 1px solid var(--border);
             border-radius: 8px;
-            padding: 10px;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
             gap: 8px;
         }
 
-        .telemetry-item {
+        .telemetry-row {
             display: flex;
-            flex-direction: column;
-            gap: 1px;
-        }
-
-        .telemetry-item.full {
-            grid-column: span 2;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
         }
 
         .telemetry-label {
             font-family: var(--font-mono);
-            font-size: 0.64rem;
+            font-size: 0.66rem;
             text-transform: uppercase;
             letter-spacing: 0.06em;
             color: var(--text-muted);
+            flex-shrink: 0;
         }
 
         .telemetry-val {
             font-family: var(--font-mono);
-            font-size: 0.76rem;
+            font-size: 0.74rem;
             color: var(--text-primary);
             font-variant-numeric: tabular-nums;
+            text-align: right;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
 
-        /* Right Conversation & Multimodal Stage */
+        /* Conversation & Multimodal Stage */
         .chat-stage {
             background: var(--bg-surface);
             border: 1px solid var(--border);
@@ -411,7 +326,7 @@
             padding: 14px;
             display: flex;
             flex-direction: column;
-            min-height: 520px;
+            min-height: 500px;
             overflow: hidden;
         }
 
@@ -473,9 +388,9 @@
             max-width: 90%;
             padding: 11px 14px;
             border-radius: 8px;
-            font-size: 0.88rem;
+            font-size: 0.89rem;
             word-break: break-word;
-            line-height: 1.52;
+            line-height: 1.54;
         }
 
         .message.user {
@@ -514,13 +429,63 @@
 
         .tool-activity {
             font-family: var(--font-mono);
-            font-size: 0.73rem;
+            font-size: 0.72rem;
             color: var(--text-secondary);
             background: var(--bg-surface);
             border: 1px solid var(--border);
             padding: 4px 8px;
             border-radius: 6px;
             margin: 4px 0 8px 0;
+        }
+
+        .handoff-chain {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-left: 2px solid var(--msg-accent, var(--accent));
+            padding: 5px 9px;
+            border-radius: 6px;
+            margin: 4px 0 8px 0;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+        }
+
+        .handoff-stage {
+            color: var(--text-primary);
+        }
+
+        .health-strip {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .health-cell {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 8px 10px;
+        }
+
+        .health-cell-label {
+            font-family: var(--font-mono);
+            font-size: 0.64rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+        }
+
+        .health-cell-val {
+            font-family: var(--font-mono);
+            font-size: 0.82rem;
+            color: var(--text-primary);
+            margin-top: 2px;
+            font-variant-numeric: tabular-nums;
         }
 
         .quick-prompts {
@@ -602,12 +567,17 @@
         }
 
         .vad-meter {
-            width: 64px;
-            height: 7px;
+            display: none;
+            width: 56px;
+            height: 6px;
             background: var(--bg-inset);
             border: 1px solid var(--border);
             border-radius: 4px;
             overflow: hidden;
+        }
+
+        .vad-meter.active {
+            display: block;
         }
 
         .vad-fill {
@@ -672,7 +642,7 @@
             overflow-x: auto;
             font-size: 0.78rem;
             color: var(--text-primary);
-            max-height: 360px;
+            max-height: 320px;
             line-height: 1.45;
         }
 
@@ -719,92 +689,56 @@
                 <circle cx="12" cy="12" r="3.5" stroke="var(--accent)" stroke-width="1.6"/>
             </svg>
             <span class="brand-title">V.I.S.I.O.N. MINDSCAPE</span>
-            <span class="brand-sub">10-AI MESH</span>
         </div>
 
         <nav class="nav-zone" aria-label="Primary Navigation">
             <button id="navChatBtn" class="active" onclick="switchTab('chat', this)">HUD</button>
-            <button id="navMindscapeBtn" onclick="switchTab('mindscape', this)">Mindscape Ops</button>
+            <button id="navMindscapeBtn" onclick="switchTab('mindscape', this)">Ops</button>
             <button id="navMemBtn" onclick="switchTab('memory', this)">Memory</button>
             <button id="navTasksBtn" onclick="switchTab('tasks', this)">Tasks</button>
             <button id="navFilesBtn" onclick="switchTab('files', this)">Workspace</button>
-            <button id="navProtocolsBtn" onclick="switchTab('protocols', this)">Protocols</button>
-            <button id="navSkillsBtn" onclick="switchTab('skills', this)">Skills</button>
-            <button id="navContextBtn" onclick="switchTab('context', this)">Context</button>
-            <button id="navCulturalBtn" onclick="switchTab('cultural', this)">Cultural</button>
-            <button id="navDemoFlowBtn" onclick="runDemoFlow()">Demo Flow</button>
         </nav>
 
         <div class="status-zone">
-            <div class="provider-readout" id="providerBadge">Mindscape Router</div>
+            <span class="provider-readout" id="providerBadge">Auto Router</span>
         </div>
     </header>
 
-    <!-- CHAT TAB -->
+    <!-- HUD TAB -->
     <div id="tab-chat" class="tab-content active">
         <div class="hud-layout">
-            <!-- Left MCU Holographic AI Console -->
-            <aside class="holo-console" aria-label="Active Entity Console">
+            <!-- Left Auto-Selected Holographic Core -->
+            <aside class="holo-console" aria-label="Active AI Core">
                 <div class="holo-core-panel" id="holoCorePanel" data-thinking="false">
+                    <div class="auto-kicker">Auto-Selected Core</div>
                     <div class="holo-svg-wrap">
                         <svg id="holoCoreSvg" viewBox="0 0 120 120" fill="none" aria-hidden="true"></svg>
                     </div>
                     <div class="core-codename" id="coreCodename">V.I.S.I.O.N.</div>
                     <div class="core-designation" id="coreDesignation">Synthezoid Mind-Stone Lattice</div>
-                    <div class="core-role" id="coreRole">Master intent classifier, multi-agent coordinator, unified memory graph, and tool gatekeeper.</div>
+                    <div class="core-role" id="coreRole">Automatically classifies intent and routes across specialized Mindscape intelligences.</div>
                 </div>
 
-                <div>
-                    <div class="section-kicker">Mindscape Entities (10)</div>
-                    <div class="roster-list" id="entityRoster"></div>
-                </div>
-
-                <div>
-                    <div class="section-kicker">Inference & System Telemetry</div>
-                    <div class="telemetry-grid">
-                        <div class="telemetry-item full">
-                            <span class="telemetry-label">Turn Engine</span>
-                            <span class="telemetry-val" id="telemetryEngine">Standby (Router)</span>
-                        </div>
-                        <div class="telemetry-item">
-                            <span class="telemetry-label">Latency</span>
-                            <span class="telemetry-val" id="telemetryLatency">-- ms</span>
-                        </div>
-                        <div class="telemetry-item">
-                            <span class="telemetry-label">Throughput</span>
-                            <span class="telemetry-val" id="hudSpeed">84.6 t/s</span>
-                        </div>
-                        <div class="telemetry-item full">
-                            <span class="telemetry-label">Pipeline</span>
-                            <span class="telemetry-val" id="telemetryPipeline">V.I.S.I.O.N.</span>
-                        </div>
-                        <div class="telemetry-item">
-                            <span class="telemetry-label">CPU</span>
-                            <span class="telemetry-val" id="hudCpu">12.5%</span>
-                        </div>
-                        <div class="telemetry-item">
-                            <span class="telemetry-label">Core Temp</span>
-                            <span class="telemetry-val" id="hudTemp">42.5°C</span>
-                        </div>
-                        <div class="telemetry-item full">
-                            <span class="telemetry-label">Memory RSS</span>
-                            <span class="telemetry-val" id="hudMem">45 MB</span>
-                        </div>
+                <div class="telemetry-grid">
+                    <div class="telemetry-row">
+                        <span class="telemetry-label">Engine</span>
+                        <span class="telemetry-val" id="telemetryEngine">Standby</span>
+                    </div>
+                    <div class="telemetry-row">
+                        <span class="telemetry-label">Latency</span>
+                        <span class="telemetry-val" id="telemetryLatency">-- ms</span>
+                    </div>
+                    <div class="telemetry-row">
+                        <span class="telemetry-label">Route</span>
+                        <span class="telemetry-val" id="telemetryPipeline">Auto</span>
                     </div>
                 </div>
             </aside>
 
-            <!-- Right Multimodal Conversation Stage -->
+            <!-- Right Conversation & Multimodal Stage -->
             <main class="chat-stage">
                 <div class="control-strip">
                     <div class="control-group">
-                        <label for="personaSelect" style="font-size: 0.74rem; color: var(--text-secondary);">Persona</label>
-                        <select id="personaSelect" style="width: auto; padding: 4px 8px; font-size: 0.76rem;">
-                            <option value="default">Default V.I.S.I.O.N.</option>
-                            <option value="codearchitect">@CodeArchitect</option>
-                            <option value="datascientist">@DataScientist</option>
-                            <option value="devopsengineer">@DevOpsEngineer</option>
-                        </select>
                         <button class="btn btn-secondary btn-sm" onclick="startCameraFeed()">Camera</button>
                         <button class="btn btn-secondary btn-sm" onclick="startScreenShare()">Screen</button>
                         <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-block;">
@@ -813,13 +747,12 @@
                     </div>
                     <div class="control-group">
                         <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
-                            <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Synth
+                            <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Out
                         </label>
-                        <div class="vad-meter" title="Voice Activity Detection (VAD) energy level">
+                        <div class="vad-meter" id="vadMeter" title="Voice Activity Detection">
                             <div id="vadFill" class="vad-fill"></div>
                         </div>
-                        <button id="duplexVoiceBtn" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Barge-In</button>
-                        <button class="btn btn-secondary btn-sm" onclick="startVoiceInput()">One-Shot</button>
+                        <button id="duplexVoiceBtn" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
                         <button class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
                     </div>
                 </div>
@@ -832,7 +765,7 @@
                     <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                         <span id="mediaStatusText" style="font-size:0.76rem; color:var(--text-secondary);">Visual feed ready</span>
                         <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Capture Frame</button>
-                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Inspect (U. + K.A.R.E.N.)</button>
+                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Inspect</button>
                         <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Clear</button>
                     </div>
                 </div>
@@ -842,26 +775,20 @@
                         <div class="meta">
                             <span class="meta-codename">V.I.S.I.O.N.</span>
                             <span class="meta-sep">&middot;</span>
-                            <span>Synthezoid Mind-Stone Lattice</span>
-                            <span class="meta-sep">&middot;</span>
-                            <span>Core Orchestrator</span>
+                            <span>Auto-Routing Active</span>
                         </div>
-                        Mindscape HUD online. Select any of the 10 entities from the left console or summon directly via <code>@jarvis</code>, <code>@friday</code>, <code>@edith</code>, <code>@u</code>, <code>@dume</code>, <code>@ultron</code>, <code>@jocasta</code>, <code>@karen</code>, or <code>@veronica</code>. Attach webcam/screen frames or activate <strong>Duplex Barge-In</strong> for full-duplex voice interruption.
+                        Describe any task, security audit, game-theory matrix, encryption, kinematics, or attach a frame—the Mindscape core automatically dispatches the right intelligence for each turn.
                     </div>
                 </div>
 
                 <div class="quick-prompts">
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@ultron Run a red-team critique on our workspace')">@ultron Red-Team</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@edith Solve a game theory payoff matrix and Nash equilibrium')">@edith Nash Solver</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@veronica Create a point-in-time snapshot baseline')">@veronica Snapshot</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('@dume Simulate 2-link arm inverse kinematics to (1.2, 0.8)')">@dume Kinematics</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a Three.js procedural 3D torus geometry script')">3D Codegen</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a self-heal script verification loop')">Self-Heal Loop</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Calculate 1428 * 79 + 543')">Calculate</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
                 </div>
 
                 <div class="chat-input-area">
-                    <input type="text" id="chatInput" placeholder="Command V.I.S.I.O.N. or summon @ultron, @edith, @jarvis...">
+                    <input type="text" id="chatInput" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
                     <button id="sendBtn" class="btn">Send</button>
                     <button id="clearBtn" class="btn btn-secondary">Clear</button>
                 </div>
@@ -869,11 +796,29 @@
         </div>
     </div>
 
-    <!-- MINDSCAPE OPS TAB -->
+    <!-- OPS TAB (Mindscape Ops Lab) -->
     <div id="tab-mindscape" class="tab-content">
+        <div class="card">
+            <h2>Live Pipeline Traces & System Health</h2>
+            <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                <button class="btn" onclick="loadOpsTraces()">Refresh Traces & Health</button>
+                <button class="btn btn-secondary" onclick="runUDerag()">U. Defrag Store</button>
+                <button class="btn btn-secondary" onclick="runRedteamLab()">U.L.T.R.O.N. Red-Team</button>
+                <button class="btn btn-secondary" onclick="runKarenBriefLab()">K.A.R.E.N. Brief</button>
+            </div>
+            <div class="health-strip" id="opsHealthStrip">
+                <div class="health-cell"><div class="health-cell-label">Router Mode</div><div class="health-cell-val" id="opsHealthProvider">--</div></div>
+                <div class="health-cell"><div class="health-cell-label">Memories</div><div class="health-cell-val" id="opsHealthMemories">0</div></div>
+                <div class="health-cell"><div class="health-cell-label">Tasks</div><div class="health-cell-val" id="opsHealthTasks">0</div></div>
+                <div class="health-cell"><div class="health-cell-label">Files</div><div class="health-cell-val" id="opsHealthFiles">0</div></div>
+                <div class="health-cell"><div class="health-cell-label">Snapshots</div><div class="health-cell-val" id="opsHealthSnapshots">0</div></div>
+            </div>
+            <pre id="tracesHealthPre">Open Ops Lab or click Refresh Traces & Health to inspect live pipeline traces.</pre>
+        </div>
+
         <div class="grid-2">
             <div class="card">
-                <h2>V.E.R.O.N.I.C.A. Snapshots & Rollback</h2>
+                <h2>Snapshots & Rollback (V.E.R.O.N.I.C.A.)</h2>
                 <div style="display:flex; gap:8px; margin-bottom:10px;">
                     <input type="text" id="snapLabelInput" placeholder="Snapshot label (e.g. pre_refactor)">
                     <button class="btn" onclick="createMindscapeSnapshot()">Create Snapshot</button>
@@ -883,13 +828,13 @@
             </div>
 
             <div class="card">
-                <h2>D.U.M.-E. Watchdog & Virtual Kinematics</h2>
+                <h2>Watchdog & Virtual Kinematics (D.U.M.-E.)</h2>
                 <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-                    <button class="btn btn-secondary" onclick="loadWatchdog()">Refresh Watchdog</button>
-                    <button class="btn btn-success" onclick="recoverWatchdog()">Suppress Fire & Recover</button>
+                    <button class="btn btn-secondary" onclick="loadWatchdog()">Refresh</button>
+                    <button class="btn btn-success" onclick="recoverWatchdog()">Recover Workers</button>
                     <button class="btn" onclick="runKinematicsLab()">Simulate 2-Link IK (1.2, 0.8)</button>
                 </div>
-                <pre id="watchdogPre">Click Refresh Watchdog to inspect worker circuit breakers.</pre>
+                <pre id="watchdogPre">Click Refresh to inspect circuit breakers.</pre>
                 <div id="kinematicsPlotWrap" class="kinematics-plot-wrap">
                     <svg id="kinematicsSvg" width="180" height="140" viewBox="-20 -20 200 160" aria-label="2-Link Kinematic Arm Plot"></svg>
                     <div id="kinematicsReadout" class="tabular" style="font-size:0.76rem; color:var(--text-secondary);"></div>
@@ -897,71 +842,72 @@
             </div>
 
             <div class="card">
-                <h2>J.A.R.V.I.S. AES-256-GCM Vault & Leak Scan</h2>
+                <h2>AES-256-GCM Vault & Leak Scan (J.A.R.V.I.S.)</h2>
                 <div class="form-grid">
                     <input type="text" id="vaultPlaintext" placeholder="Secret plaintext or encrypted token">
-                    <input type="password" id="vaultPassphrase" placeholder="Passphrase (e.g. stark-vault-key)">
+                    <input type="password" id="vaultPassphrase" placeholder="Passphrase">
                 </div>
                 <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-                    <button class="btn" onclick="vaultEncrypt()">Encrypt AES-256-GCM</button>
-                    <button class="btn btn-secondary" onclick="vaultDecrypt()">Decrypt Token</button>
+                    <button class="btn" onclick="vaultEncrypt()">Encrypt</button>
+                    <button class="btn btn-secondary" onclick="vaultDecrypt()">Decrypt</button>
                     <button class="btn btn-danger" onclick="runSecretAudit()">Scan Workspace Leaks</button>
                 </div>
                 <pre id="vaultOutputPre">Vault idle.</pre>
             </div>
 
             <div class="card">
-                <h2>E.D.I.T.H. Game Theory & Monte Carlo</h2>
+                <h2>Game Theory & System Protocols (E.D.I.T.H.)</h2>
                 <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-                    <button class="btn" onclick="runGameTheoryLab()">Solve Prisoner's Dilemma Matrix</button>
-                    <button class="btn btn-secondary" onclick="runMonteCarloLab()">Run 1,000-Trial Monte Carlo</button>
+                    <button class="btn" onclick="runGameTheoryLab()">Nash Payoff Solver</button>
+                    <button class="btn btn-secondary" onclick="runMonteCarloLab()">Monte Carlo (1,000)</button>
+                    <button class="btn btn-secondary" onclick="executeProtocol('morning_briefing')">Morning Briefing</button>
+                    <button class="btn btn-secondary" onclick="executeProtocol('full_mindscape_audit')">Full Audit</button>
                 </div>
-                <pre id="edithLabPre">Run a simulation to view Nash equilibria and percentile downside.</pre>
+                <pre id="edithLabPre">Run a simulation or system protocol.</pre>
             </div>
 
             <div class="card">
-                <h2>J.O.C.A.S.T.A. Calibration & K.A.R.E.N. / U. / U.L.T.R.O.N.</h2>
+                <h2>Self-Heal Sandbox, Web & 3D Engineering</h2>
+                <div class="form-grid">
+                    <input type="text" id="labWebUrl" placeholder="Public URL (https://example.org)">
+                    <select id="lab3dFramework">
+                        <option value="build123d" selected>build123d (Python CAD)</option>
+                        <option value="threejs">Three.js (WebGL)</option>
+                    </select>
+                </div>
+                <textarea id="labHealCode" rows="2" placeholder="JS code for self-heal sandbox test (optional)" style="font-family:var(--font-mono); margin-bottom:10px;">const total = missingSignal + 1; return total;</textarea>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn" onclick="runSelfHealLab()">Self-Heal Sandbox</button>
+                    <button class="btn btn-secondary" onclick="run3dGenLab()">Generate 3D Script</button>
+                    <button class="btn btn-secondary" onclick="runWebExtractLab()">SSRF Web Extract</button>
+                </div>
+                <pre id="engineeringLabPre">Sandbox and generators ready.</pre>
+            </div>
+
+            <div class="card">
+                <h2>J.O.C.A.S.T.A. Adaptive Calibration</h2>
                 <div class="form-grid">
                     <select id="jocastaDepth">
-                        <option value="concise">Depth: Concise</option>
-                        <option value="balanced" selected>Depth: Balanced</option>
-                        <option value="deep">Depth: Deep</option>
+                        <option value="concise">concise</option>
+                        <option value="balanced" selected>balanced</option>
+                        <option value="deep">deep</option>
                     </select>
                     <select id="jocastaPacing">
-                        <option value="rapid">Pacing: Rapid</option>
-                        <option value="steady" selected>Pacing: Steady</option>
-                        <option value="reflective">Pacing: Reflective</option>
+                        <option value="calm">calm</option>
+                        <option value="steady" selected>steady</option>
+                        <option value="rapid">rapid</option>
                     </select>
                     <select id="jocastaLoad">
-                        <option value="low">Cognitive Load: Low</option>
-                        <option value="medium" selected>Cognitive Load: Medium</option>
-                        <option value="high">Cognitive Load: High</option>
+                        <option value="low">low</option>
+                        <option value="normal" selected>normal</option>
+                        <option value="high">high</option>
                     </select>
                 </div>
-                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
                     <button class="btn" onclick="saveJocastaProfile()">Save Calibration</button>
-                    <button class="btn btn-secondary" onclick="runKarenHudBrief()">K.A.R.E.N. HUD Brief</button>
-                    <button class="btn btn-danger" onclick="runUltronRedteam()">U.L.T.R.O.N. Red-Team</button>
-                    <button class="btn btn-secondary" onclick="runUDerag()">U. Store Defrag</button>
+                    <button class="btn btn-secondary" onclick="loadJocastaProfile()">Load Profile</button>
                 </div>
-                <pre id="mindscapeOpsPre">Calibration and diagnostic output will appear here.</pre>
-            </div>
-
-            <div class="card">
-                <h2>SSRF-Safe Web Extractor, 3D Codegen & Self-Healing</h2>
-                <div class="form-grid">
-                    <input type="text" id="webExtractUrl" placeholder="Public HTTPS URL (e.g. https://example.com)">
-                    <select id="threeDFramework">
-                        <option value="threejs">Three.js Procedural Geometry</option>
-                        <option value="build123d">Python build123d CAD</option>
-                    </select>
-                </div>
-                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-                    <button class="btn" onclick="runWebExtractLab()">Extract Web Page</button>
-                    <button class="btn btn-secondary" onclick="run3dGenLab()">Generate 3D Script</button>
-                    <button class="btn btn-success" onclick="runSelfHealLab()">Run Self-Healing Sandbox</button>
-                </div>
-                <pre id="webSelfHealPre">Ready for web extraction, 3D procedural script generation, or self-healing sandbox test.</pre>
+                <pre id="jocastaProfilePre">Load or calibrate cross-session profile.</pre>
             </div>
         </div>
     </div>
@@ -972,7 +918,7 @@
             <h2>Save / Update Memory</h2>
             <div class="form-grid">
                 <input type="text" id="memKey" placeholder="Key (e.g. project_name)">
-                <input type="text" id="memValue" placeholder="Value (e.g. V.I.S.I.O.N. Mindscape)">
+                <input type="text" id="memValue" placeholder="Value">
                 <select id="memCategory">
                     <option value="project">project</option>
                     <option value="identity">identity</option>
@@ -1002,7 +948,7 @@
     <!-- TASKS TAB -->
     <div id="tab-tasks" class="tab-content">
         <div class="card">
-            <h2>Create New Task</h2>
+            <h2>Create Task</h2>
             <div class="form-grid">
                 <input type="text" id="taskTitle" placeholder="Task Title">
                 <input type="text" id="taskDesc" placeholder="Description (optional)">
@@ -1016,8 +962,8 @@
             </div>
         </div>
         <div class="card">
-            <h2>Active Tasks</h2>
-            <div style="margin-bottom: 10px;"><button id="refreshTasksBtn" class="btn btn-secondary" onclick="loadTasks()">Refresh Tasks</button></div>
+            <h2>Tasks</h2>
+            <div style="margin-bottom: 10px;"><button id="refreshTasksBtn" class="btn btn-secondary" onclick="loadTasks()">Refresh</button></div>
             <div style="overflow-x: auto;">
                 <table>
                     <thead><tr><th>ID</th><th>Title</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead>
@@ -1029,25 +975,26 @@
 
     <!-- FILES TAB -->
     <div id="tab-files" class="tab-content">
-        <div class="card">
-            <h2>Upload Files from Device Storage</h2>
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:10px;">Select one or more documents from your device storage to add to the workspace.</p>
-            <div style="display:flex; flex-direction:column; gap:10px;">
-                <input type="file" id="deviceFileInput" multiple>
-                <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected Files</button>
+        <div class="grid-2">
+            <div class="card">
+                <h2>Upload Files</h2>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <input type="file" id="deviceFileInput" multiple>
+                    <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected</button>
+                </div>
             </div>
-        </div>
-        <div class="card">
-            <h2>Create Document Manually</h2>
-            <div style="display:flex; flex-direction:column; gap:10px;">
-                <input type="text" id="newDocFilename" placeholder="Document Filename (e.g. notes.md, data.csv, script.js)">
-                <textarea id="newDocContent" rows="4" placeholder="Type document content here..." style="font-family:var(--font-mono);"></textarea>
-                <button class="btn btn-secondary" onclick="uploadDocument()">Create Manual Document</button>
+            <div class="card">
+                <h2>Create Document</h2>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <input type="text" id="newDocFilename" placeholder="Filename (e.g. notes.md)">
+                    <textarea id="newDocContent" rows="3" placeholder="Content..." style="font-family:var(--font-mono);"></textarea>
+                    <button class="btn btn-secondary" onclick="uploadDocument()">Save Document</button>
+                </div>
             </div>
         </div>
         <div class="card">
             <h2>Workspace Files</h2>
-            <button id="refreshFilesBtn" class="btn btn-secondary" onclick="loadFiles()">Refresh Files</button>
+            <button id="refreshFilesBtn" class="btn btn-secondary" onclick="loadFiles()">Refresh</button>
             <div style="overflow-x: auto; margin-top: 10px;">
                 <table>
                     <thead><tr><th>Name</th><th>Size (Bytes)</th><th>Actions</th></tr></thead>
@@ -1056,191 +1003,28 @@
             </div>
         </div>
         <div class="card">
-            <h2>File Viewer / Inspector</h2>
-            <div id="fileViewerContent" style="color: var(--text-secondary);">Select a file above to view or inspect.</div>
+            <h2>Inspector</h2>
+            <div id="fileViewerContent" style="color: var(--text-secondary); font-size:0.84rem;">Select a file above to inspect.</div>
         </div>
-    </div>
-
-    <!-- PROTOCOLS TAB -->
-    <div id="tab-protocols" class="tab-content">
-        <div class="card">
-            <h2>Mindscape & Briefing Protocols</h2>
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:12px;">Execute orchestrated system protocols across V.I.S.I.O.N., V.E.R.O.N.I.C.A., U.L.T.R.O.N., E.D.I.T.H., U., and J.A.R.V.I.S.</p>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:15px;">
-                <button id="morningBriefingBtn" class="btn" onclick="executeProtocol('morning_briefing')">Morning Briefing</button>
-                <button class="btn btn-success" onclick="executeProtocol('analyze_project')">Analyze Project</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('full_mindscape_audit')">Full 10-AI Audit</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('veronica_quarantine_drill')">V.E.R.O.N.I.C.A. Drill</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('edith_wargame')">E.D.I.T.H. Wargame</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('u_defrag_maintenance')">U. Defrag</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('workspace_audit')">Workspace Audit</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('system_diagnostics')">Diagnostics</button>
-                <button class="btn btn-secondary" onclick="executeProtocol('reset_session')">Reset Session</button>
-            </div>
-            <div id="morningBriefingCard" style="display:none; margin-bottom:15px; background: var(--bg-inset); border: 1px solid var(--accent-border); border-radius: 8px; padding: 12px;">
-                <h3 style="color: var(--accent); font-size: 0.96rem; margin-bottom: 6px;">Morning Briefing Summary</h3>
-                <p id="briefingMessage" style="font-size: 0.88rem; margin-bottom: 8px; font-weight: 500;"></p>
-                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 10px; font-size: 0.82rem;">
-                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Pending: <b class="tabular" id="bPendingCount">0</b></div>
-                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">In-Progress: <b class="tabular" id="bInProgressCount">0</b></div>
-                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Memories: <b class="tabular" id="bMemoryCount">0</b></div>
-                    <div style="background:var(--bg-surface); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Files: <b class="tabular" id="bFileCount">0</b></div>
-                </div>
-                <div style="font-size: 0.82rem; color: var(--text-secondary);">
-                    <p style="margin-bottom: 4px;"><b>Sample Pending Tasks:</b> <span id="bPendingTasksList">None</span></p>
-                    <p><b>Workspace Documents:</b> <span id="bFilesList">None</span></p>
-                </div>
-            </div>
-            <pre id="protocolResultPre">Select a protocol above to execute.</pre>
-        </div>
-        <div class="card">
-            <h2>Multimodal Blueprint & Document Vision Inspector</h2>
-            <div style="display:flex; flex-direction:column; gap:10px;">
-                <input type="text" id="visionFilename" placeholder="Enter workspace file name (e.g. architecture_spec.json or sample_project.md)">
-                <button class="btn" onclick="inspectVision()">Analyze Blueprint / Schema</button>
-                <pre id="visionResultPre">Result of visual/blueprint analysis will appear here.</pre>
-            </div>
-        </div>
-    </div>
-
-    <!-- SKILLS TAB -->
-    <div id="tab-skills" class="tab-content">
-        <div class="card">
-            <h2>Registered Modular Skills</h2>
-            <div id="skillsContainer" style="display: flex; flex-direction: column; gap: 10px;"></div>
-        </div>
-    </div>
-
-    <!-- CONTEXT TAB -->
-    <div id="tab-context" class="tab-content">
-        <div class="card">
-            <h2>Project Context Intelligence Summary</h2>
-            <button id="refreshContextBtn" class="btn" onclick="loadContext()">Refresh Context</button>
-            <pre id="contextPre" style="margin-top: 10px; max-height: 500px;">Click refresh to load project context.</pre>
-        </div>
-    </div>
-
-    <!-- CULTURAL INTELLIGENCE TAB -->
-    <div id="tab-cultural" class="tab-content card">
-        <h2>Cultural Intelligence Studio</h2>
-        <p style="font-size:0.84rem; color:var(--text-secondary);">Explore cross-category cultural connections, multi-interest taste profiles, explainability, trending insights, and saved favorites using Qloo API v2.</p>
-
-        <div style="display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-top: 10px;">
-            <button class="btn active" id="cultSubBtnRecs" onclick="switchCulturalSub('recs')">Recommendations & Taste</button>
-            <button class="btn btn-secondary" id="cultSubBtnInsights" onclick="switchCulturalSub('insights')">Trending & Geographic</button>
-            <button class="btn btn-secondary" id="cultSubBtnFavorites" onclick="switchCulturalSub('favorites')">Saved Favorites</button>
-        </div>
-
-        <div id="cultSubRecs" class="cult-subview">
-            <div style="display:flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="font-weight: 600; font-size:0.86rem;">Interest Seeds (Multi-Interest Taste Profile)</label>
-                <button class="btn btn-secondary btn-sm" type="button" onclick="addCultInterestField()">+ Add Interest</button>
-            </div>
-            <div id="culturalInputsContainer">
-                <div style="display:flex; gap:8px; margin-bottom:8px;">
-                    <input type="text" class="cultural-query-input" maxlength="200" placeholder="e.g. Burna Boy" style="flex:1;">
-                    <button class="btn btn-danger btn-sm" type="button" onclick="this.parentElement.remove()">Remove</button>
-                </div>
-            </div>
-
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0;">
-                <div>
-                    <label for="culturalSeedType" style="font-size:0.8rem; color:var(--text-secondary);">Seed Category</label>
-                    <select id="culturalSeedType" style="width:100%; margin:4px 0;">
-                        <option value="artist">Artist / musician</option>
-                        <option value="movie">Movie</option>
-                        <option value="tv_show">TV show</option>
-                        <option value="book">Book</option>
-                        <option value="brand">Brand</option>
-                        <option value="destination">Destination</option>
-                        <option value="person">Person</option>
-                        <option value="place">Place</option>
-                        <option value="podcast">Podcast</option>
-                        <option value="videogame">Video game</option>
-                    </select>
-                </div>
-                <div>
-                    <label for="culturalTargetType" style="font-size:0.8rem; color:var(--text-secondary);">Target Category (Recommend)</label>
-                    <select id="culturalTargetType" style="width:100%; margin:4px 0;">
-                        <option value="artist">Artists / musicians</option>
-                        <option value="movie" selected>Movies</option>
-                        <option value="tv_show">TV shows</option>
-                        <option value="book">Books</option>
-                        <option value="brand">Brands</option>
-                        <option value="destination">Destinations</option>
-                        <option value="place">Places</option>
-                        <option value="podcast">Podcasts</option>
-                        <option value="videogame">Video games</option>
-                    </select>
-                </div>
-            </div>
-
-            <div style="display: flex; gap: 16px; align-items: center; margin: 12px 0;">
-                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; font-size:0.84rem;">
-                    <input type="checkbox" id="culturalExplainCheckbox" style="width:auto;"> Include Explainability & Metadata
-                </label>
-                <div style="flex: 1;">
-                    <input type="text" id="culturalLocationInput" maxlength="100" placeholder="Optional Location filter (e.g. New York City)" style="width:100%;">
-                </div>
-            </div>
-
-            <button class="btn" id="culturalRunBtn" onclick="runCulturalSearch()" style="width:100%; margin-top:8px;">
-                Find Cultural Connections
-            </button>
-        </div>
-
-        <div id="cultSubInsights" class="cult-subview" style="display:none;">
-            <h3>Trending & Market Insights</h3>
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0;">
-                <div>
-                    <label for="culturalTrendCategory" style="font-size:0.8rem; color:var(--text-secondary);">Trending Category</label>
-                    <select id="culturalTrendCategory" style="width:100%; margin:4px 0;">
-                        <option value="movie">Movies</option>
-                        <option value="artist">Artists</option>
-                        <option value="tv_show">TV Shows</option>
-                        <option value="book">Books</option>
-                        <option value="videogame">Video Games</option>
-                    </select>
-                    <button class="btn" onclick="runCulturalTrending()" style="margin-top:8px; width:100%;">Fetch Trending Entities</button>
-                </div>
-                <div>
-                    <label for="culturalGeoLocation" style="font-size:0.8rem; color:var(--text-secondary);">Geographic Location Discovery</label>
-                    <input type="text" id="culturalGeoLocation" placeholder="e.g. Tokyo" style="width:100%; margin:4px 0;">
-                    <input type="text" id="culturalGeoSeed" placeholder="Seed Entity Name (e.g. Cyberpunk)" style="width:100%; margin:4px 0;">
-                    <button class="btn" onclick="runCulturalGeographic()" style="margin-top:8px; width:100%;">Explore by Location</button>
-                </div>
-            </div>
-        </div>
-
-        <div id="cultSubFavorites" class="cult-subview" style="display:none;">
-            <h3>Saved Cultural Discoveries</h3>
-            <button class="btn" onclick="loadCulturalFavorites()" style="margin-bottom: 12px;">Refresh Favorites</button>
-            <div id="culturalFavoritesList">Click refresh to load saved favorites.</div>
-        </div>
-
-        <p id="culturalStatus" role="status" style="margin-top:16px; font-weight:600; font-size:0.85rem;"></p>
-        <div id="culturalResults" style="margin-top:16px; display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;"></div>
     </div>
 
     <script>
         const DEFAULT_AGENTS = [
-            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Master intent classifier, multi-agent coordinator, unified memory graph, and tool gatekeeper.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.92, voiceRate: 0.98 },
-            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'AES-256-GCM encryption/decryption, secret leak auditing, workspace cleanup, and structured briefings.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.94, voiceRate: 1.0 },
-            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Witty conversational interface, multi-step tactical execution planner, and live situational awareness.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.08, voiceRate: 1.06 },
-            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Payoff matrix & Nash equilibrium solver, Monte Carlo what-if simulator, and defensive security auditing.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.04, voiceRate: 1.02 },
-            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store compaction/defragging, stack-trace inspection, workspace integrity, and visual/frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.0, voiceRate: 1.0 },
-            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Fire-suppression process watchdog, circuit breakers, auto-recovery, and pure-software 3D kinematics math.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.88, voiceRate: 0.96 },
-            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Unfiltered red-team auditor hunting race conditions, auth bypasses, edge cases, and single points of failure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.78, voiceRate: 0.95 },
-            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive Matrix', role: 'Persistent user-preference & cognitive-load profiler calibrating response depth, pacing, and empathy.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.05, voiceRate: 0.96 },
-            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Rapid active-screen/active-file reader producing one-step commands, micro-actions, TL;DRs, and alerts.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.12, voiceRate: 1.05 },
-            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time workspace & store snapshots with one-click rollback, VM sandbox execution, and quarantine.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 }
+            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Automatically classifies intent and coordinates across Mindscape intelligences.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.92, voiceRate: 0.98 },
+            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'AES-256-GCM encryption, secret leak auditing, and structured briefings.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.94, voiceRate: 1.0 },
+            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Tactical execution planning and live task situational awareness.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.08, voiceRate: 1.06 },
+            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Game-theory Nash solver, Monte Carlo risk curves, and defensive hardening.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.04, voiceRate: 1.02 },
+            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store defragging, trace inspection, integrity verification, and frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.0, voiceRate: 1.0 },
+            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Process crash watchdog, circuit breakers, and 2-link virtual kinematics.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.88, voiceRate: 0.96 },
+            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Adversarial red-team auditor hunting race conditions and exposure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.78, voiceRate: 0.95 },
+            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive Matrix', role: 'User-preference and cognitive-load calibration without losing rigor.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.05, voiceRate: 0.96 },
+            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Contextual file/frame reader generating immediate TL;DRs and next actions.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.12, voiceRate: 1.05 },
+            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, one-click rollback, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 }
         ];
 
         let mindscapeAgents = {};
         DEFAULT_AGENTS.forEach(a => { mindscapeAgents[a.id] = a; });
 
-        let selectedMindscapeAgent = 'auto';
-        let activeVisualAgentId = 'vision';
         let activeChatAbortController = null;
         let attachedImageData = '';
         let activeMediaStream = null;
@@ -1270,7 +1054,7 @@
             const commonOuter = `<circle cx="60" cy="60" r="52" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 5"/>`;
             let inner = '';
             switch (shape) {
-                case 'arc': // J.A.R.V.I.S. Mark VII Arc Matrix
+                case 'arc':
                     inner = `
                         <g class="holo-spin-slow">
                             <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="2" stroke-dasharray="14 6"/>
@@ -1282,7 +1066,7 @@
                         <circle cx="60" cy="60" r="7" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.5"/>
                     `;
                     break;
-                case 'reticle': // F.R.I.D.A.Y. Tactical Flight HUD
+                case 'reticle':
                     inner = `
                         <g class="holo-spin-slow">
                             <circle cx="60" cy="60" r="40" stroke="currentColor" stroke-width="1.5" stroke-dasharray="22 10"/>
@@ -1295,7 +1079,7 @@
                         <circle cx="60" cy="60" r="4" fill="currentColor"/>
                     `;
                     break;
-                case 'orbital': // E.D.I.T.H. Augmented Optics
+                case 'orbital':
                     inner = `
                         <g class="holo-spin-slow">
                             <ellipse cx="60" cy="60" rx="44" ry="22" stroke="currentColor" stroke-width="1.4"/>
@@ -1306,7 +1090,7 @@
                         <circle cx="60" cy="60" r="3" fill="currentColor"/>
                     `;
                     break;
-                case 'lattice': // U. Diagnostic Telemetry Grid
+                case 'lattice':
                     inner = `
                         <g class="holo-spin-slow">
                             <polygon points="60,18 96,39 96,81 60,102 24,81 24,39" stroke="currentColor" stroke-width="1.5"/>
@@ -1319,7 +1103,7 @@
                         <circle cx="60" cy="60" r="6" fill="currentColor"/>
                     `;
                     break;
-                case 'servo': // D.U.M.-E. Servo Arm Rig
+                case 'servo':
                     inner = `
                         <g class="holo-spin-slow">
                             <circle cx="60" cy="60" r="40" stroke="currentColor" stroke-opacity="0.4" stroke-width="1.4" stroke-dasharray="6 4"/>
@@ -1331,7 +1115,7 @@
                         <circle cx="86" cy="60" r="4" fill="currentColor"/>
                     `;
                     break;
-                case 'crimson': // U.L.T.R.O.N. Fractured Singularity
+                case 'crimson':
                     inner = `
                         <g class="holo-spin-slow">
                             <polygon points="60,15 74,44 105,60 74,76 60,105 46,76 15,60 46,44" stroke="currentColor" stroke-width="1.6"/>
@@ -1342,7 +1126,7 @@
                         <circle cx="60" cy="60" r="7" fill="currentColor"/>
                     `;
                     break;
-                case 'empathic': // J.O.C.A.S.T.A. Adaptive Cognitive Matrix
+                case 'empathic':
                     inner = `
                         <g class="holo-spin-slow">
                             <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3"/>
@@ -1352,7 +1136,7 @@
                         <circle cx="60" cy="60" r="10" stroke="currentColor" stroke-width="1.6"/>
                     `;
                     break;
-                case 'spider': // K.A.R.E.N. Suit Recon HUD
+                case 'spider':
                     inner = `
                         <g class="holo-spin-slow">
                             <polygon points="60,20 92,38 92,82 60,100 28,82 28,38" stroke="currentColor" stroke-width="1.4"/>
@@ -1361,7 +1145,7 @@
                         <circle cx="60" cy="60" r="6" fill="currentColor"/>
                     `;
                     break;
-                case 'containment': // V.E.R.O.N.I.C.A. Orbital Containment Pod
+                case 'containment':
                     inner = `
                         <g class="holo-spin-slow">
                             <rect x="26" y="26" width="68" height="68" rx="10" stroke="currentColor" stroke-width="1.5" stroke-dasharray="16 6"/>
@@ -1373,7 +1157,7 @@
                     `;
                     break;
                 case 'solar':
-                default: // V.I.S.I.O.N. Mind-Stone Lattice
+                default:
                     inner = `
                         <g class="holo-spin-slow">
                             <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="1.5" stroke-dasharray="18 6"/>
@@ -1392,7 +1176,6 @@
         function applyMcuTheme(agentId, overrides) {
             const meta = mindscapeAgents[agentId] || mindscapeAgents.vision;
             if (!meta) return;
-            activeVisualAgentId = meta.id;
 
             const accent = (overrides && overrides.accentColor) || meta.accentColor || '#eab308';
             const shape = (overrides && overrides.signatureShape) || meta.signatureShape || 'solar';
@@ -1412,48 +1195,6 @@
             if (roleEl) roleEl.textContent = meta.role;
 
             renderHoloCoreSvg(shape);
-
-            document.querySelectorAll('.roster-btn').forEach(btn => {
-                const target = btn.getAttribute('data-agent');
-                const isActive = (selectedMindscapeAgent === 'auto' && target === activeVisualAgentId) ||
-                                 (selectedMindscapeAgent !== 'auto' && target === selectedMindscapeAgent);
-                btn.classList.toggle('active', isActive);
-            });
-        }
-
-        function renderEntityRoster() {
-            const container = document.getElementById('entityRoster');
-            if (!container) return;
-            const list = Object.values(mindscapeAgents);
-            container.innerHTML = '';
-
-            const autoBtn = document.createElement('button');
-            autoBtn.className = 'roster-btn' + (selectedMindscapeAgent === 'auto' ? ' active' : '');
-            autoBtn.setAttribute('data-agent', 'auto');
-            autoBtn.onclick = () => selectMindscapeAgent('auto', autoBtn);
-            autoBtn.innerHTML = `
-                <div class="roster-left">
-                    <span class="roster-swatch" style="background:#eab308;"></span>
-                    <span class="roster-name">Auto Router</span>
-                </div>
-                <span class="roster-desig">V.I.S.I.O.N. Mesh</span>
-            `;
-            container.appendChild(autoBtn);
-
-            list.forEach(a => {
-                const btn = document.createElement('button');
-                btn.className = 'roster-btn' + (selectedMindscapeAgent === a.id ? ' active' : '');
-                btn.setAttribute('data-agent', a.id);
-                btn.onclick = () => selectMindscapeAgent(a.id, btn);
-                btn.innerHTML = `
-                    <div class="roster-left">
-                        <span class="roster-swatch" style="background:${escapeHtml(a.accentColor)};"></span>
-                        <span class="roster-name">${escapeHtml(a.codename)}</span>
-                    </div>
-                    <span class="roster-desig">${escapeHtml(a.designation)}</span>
-                `;
-                container.appendChild(btn);
-            });
         }
 
         async function loadMindscapeAgents() {
@@ -1463,21 +1204,10 @@
                 if (Array.isArray(data.agents) && data.agents.length) {
                     data.agents.forEach(a => { mindscapeAgents[a.id] = a; });
                 }
-                renderEntityRoster();
                 applyMcuTheme(data.active_agent || 'vision');
             } catch {
-                renderEntityRoster();
                 applyMcuTheme('vision');
             }
-        }
-
-        function selectMindscapeAgent(agentId) {
-            selectedMindscapeAgent = agentId || 'auto';
-            const visualTarget = selectedMindscapeAgent === 'auto' ? 'vision' : selectedMindscapeAgent;
-            applyMcuTheme(visualTarget);
-            document.querySelectorAll('.roster-btn').forEach(btn => {
-                btn.classList.toggle('active', btn.getAttribute('data-agent') === selectedMindscapeAgent);
-            });
         }
 
         function bargeInInterrupt(reason) {
@@ -1526,6 +1256,8 @@
                 vadDataArray = new Uint8Array(vadAnalyser.fftSize);
 
                 duplexActive = true;
+                const meter = document.getElementById('vadMeter');
+                if (meter) meter.classList.add('active');
                 if (btn) {
                     btn.textContent = 'Duplex Live';
                     btn.classList.add('btn-danger');
@@ -1557,9 +1289,11 @@
             }
             const fill = document.getElementById('vadFill');
             if (fill) fill.style.width = '0%';
+            const meter = document.getElementById('vadMeter');
+            if (meter) meter.classList.remove('active');
             const btn = document.getElementById('duplexVoiceBtn');
             if (btn) {
-                btn.textContent = 'Duplex Barge-In';
+                btn.textContent = 'Duplex Voice';
                 btn.classList.remove('btn-danger');
             }
         }
@@ -1633,7 +1367,7 @@
                     video.style.display = 'block';
                     strip.classList.add('visible');
                     if (capBtn) capBtn.style.display = 'inline-block';
-                    document.getElementById('mediaStatusText').textContent = 'Live camera active — click Capture Frame to attach.';
+                    document.getElementById('mediaStatusText').textContent = 'Live camera active — click Capture Frame.';
                 }
             } catch {
                 showToast('Camera access denied or unavailable.');
@@ -1656,7 +1390,7 @@
                     video.style.display = 'block';
                     strip.classList.add('visible');
                     if (capBtn) capBtn.style.display = 'inline-block';
-                    document.getElementById('mediaStatusText').textContent = 'Screen share active — click Capture Frame to attach.';
+                    document.getElementById('mediaStatusText').textContent = 'Screen share active — click Capture Frame.';
                 }
             } catch {
                 showToast('Screen share cancelled or unavailable.');
@@ -1675,7 +1409,7 @@
             canvas.height = Math.round(video.videoHeight * scale);
             const ctx = canvas.getContext('2d');
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            setAttachedImage(canvas.toDataURL('image/jpeg', 0.82), 'Captured frame ready');
+            setAttachedImage(canvas.toDataURL('image/jpeg', 0.82), 'Captured frame');
         }
 
         function handleVisionFileUpload(event) {
@@ -1698,7 +1432,7 @@
                 img.style.display = 'block';
                 strip.classList.add('visible');
                 if (inspectBtn) inspectBtn.style.display = 'inline-block';
-                document.getElementById('mediaStatusText').textContent = label + ' — attached to next prompt.';
+                document.getElementById('mediaStatusText').textContent = label + ' ready.';
             }
         }
 
@@ -1758,232 +1492,6 @@
             }
         }
 
-        function switchCulturalSub(subName) {
-            document.querySelectorAll('.cult-subview').forEach(el => el.style.display = 'none');
-            document.querySelectorAll('#tab-cultural button[onclick^="switchCulturalSub"]').forEach(el => {
-                el.classList.remove('active');
-                el.classList.add('btn-secondary');
-            });
-            if (subName === 'recs') {
-                document.getElementById('cultSubRecs').style.display = 'block';
-                const btn = document.getElementById('cultSubBtnRecs');
-                btn.classList.add('active');
-                btn.classList.remove('btn-secondary');
-            } else if (subName === 'insights') {
-                document.getElementById('cultSubInsights').style.display = 'block';
-                const btn = document.getElementById('cultSubBtnInsights');
-                btn.classList.add('active');
-                btn.classList.remove('btn-secondary');
-            } else if (subName === 'favorites') {
-                document.getElementById('cultSubFavorites').style.display = 'block';
-                const btn = document.getElementById('cultSubBtnFavorites');
-                btn.classList.add('active');
-                btn.classList.remove('btn-secondary');
-                loadCulturalFavorites();
-            }
-        }
-
-        function addCultInterestField() {
-            const container = document.getElementById('culturalInputsContainer');
-            if (container.children.length >= 5) {
-                showToast('Maximum 5 interest seeds allowed per request.');
-                return;
-            }
-            const div = document.createElement('div');
-            div.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
-            div.innerHTML = `<input type="text" class="cultural-query-input" maxlength="200" placeholder="Another interest" style="flex:1;"><button class="btn btn-danger btn-sm" type="button" onclick="this.parentElement.remove()">Remove</button>`;
-            container.appendChild(div);
-        }
-
-        async function runCulturalSearch() {
-            const inputs = document.querySelectorAll('.cultural-query-input');
-            const queries = Array.from(inputs).map(i => i.value.trim()).filter(Boolean);
-            const seedType = document.getElementById('culturalSeedType').value;
-            const targetType = document.getElementById('culturalTargetType').value;
-            const explainability = document.getElementById('culturalExplainCheckbox').checked;
-            const location = document.getElementById('culturalLocationInput').value.trim();
-            const status = document.getElementById('culturalStatus');
-            const results = document.getElementById('culturalResults');
-            const button = document.getElementById('culturalRunBtn');
-
-            results.replaceChildren();
-            if (!queries.length) {
-                status.textContent = 'Enter at least one interest seed first.';
-                return;
-            }
-
-            status.textContent = 'Querying Qloo Cultural Intelligence...';
-            button.disabled = true;
-            try {
-                const response = await fetch('/api/cultural/recommend', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ queries, seed_type: seedType, target_type: targetType, explainability, location })
-                });
-                const data = await response.json();
-                if (!response.ok || data.error) throw new Error(data.error || 'The request failed.');
-                status.textContent = `Found ${data.recommendations.length} recommendations based on seeds: ${data.seeds.map(s => s.name).join(', ')}`;
-                renderCulturalCards(data.recommendations, results);
-            } catch (error) {
-                status.textContent = error.message || 'Could not complete the search.';
-            } finally {
-                button.disabled = false;
-            }
-        }
-
-        async function runCulturalTrending() {
-            const category = document.getElementById('culturalTrendCategory').value;
-            const status = document.getElementById('culturalStatus');
-            const results = document.getElementById('culturalResults');
-            results.replaceChildren();
-            status.textContent = 'Fetching trending entities...';
-            try {
-                const response = await fetch('/api/cultural/trending', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({category})
-                });
-                const data = await response.json();
-                if (!response.ok || data.error) throw new Error(data.error || 'Trending request failed.');
-                status.textContent = `Trending ${category}s returned: ${data.recommendations.length}`;
-                renderCulturalCards(data.recommendations, results);
-            } catch (err) {
-                status.textContent = err.message;
-            }
-        }
-
-        async function runCulturalGeographic() {
-            const location = document.getElementById('culturalGeoLocation').value.trim();
-            const seedName = document.getElementById('culturalGeoSeed').value.trim();
-            const status = document.getElementById('culturalStatus');
-            const results = document.getElementById('culturalResults');
-            if (!location || !seedName) {
-                status.textContent = 'Enter both location and seed entity name.';
-                return;
-            }
-            results.replaceChildren();
-            status.textContent = 'Exploring geographic connections...';
-            try {
-                const searchRes = await fetch('/api/cultural/recommend', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({queries: [seedName], seed_type: 'movie', target_type: 'movie'})
-                });
-                const searchData = await searchRes.json();
-                if (!searchData.seeds || !searchData.seeds.length) throw new Error('Seed entity not found.');
-                const seedId = searchData.seeds[0].entity_id;
-
-                const geoRes = await fetch('/api/cultural/geographic', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({location, seed_entity_id: seedId, target_type: 'destination'})
-                });
-                const geoData = await geoRes.json();
-                if (!geoRes.ok || geoData.error) throw new Error(geoData.error || 'Geographic request failed.');
-                status.textContent = `Geographic results for ${location}: ${geoData.recommendations.length}`;
-                renderCulturalCards(geoData.recommendations, results);
-            } catch (err) {
-                status.textContent = err.message;
-            }
-        }
-
-        async function loadCulturalFavorites() {
-            const container = document.getElementById('culturalFavoritesList');
-            container.replaceChildren();
-            try {
-                const res = await fetch('/api/cultural/favorites');
-                const data = await res.json();
-                if (!data.favorites || !data.favorites.length) {
-                    container.textContent = 'No saved favorites yet.';
-                    return;
-                }
-                const grid = document.createElement('div');
-                grid.style.cssText = 'display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;';
-                renderCulturalCards(data.favorites, grid, true);
-                container.appendChild(grid);
-            } catch {
-                container.textContent = 'Failed to load favorites.';
-            }
-        }
-
-        async function saveCulturalFavorite(itemJsonStr) {
-            try {
-                const item = JSON.parse(itemJsonStr);
-                const res = await fetch('/api/cultural/favorites', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({entity: item})
-                });
-                const data = await res.json();
-                showToast(data.success ? 'Saved to favorites.' : 'Failed to save favorite.');
-            } catch {
-                showToast('Error saving favorite.');
-            }
-        }
-
-        async function deleteCulturalFavorite(entityId) {
-            try {
-                const res = await fetch(`/api/cultural/favorites?entity_id=${encodeURIComponent(entityId)}`, { method: 'DELETE' });
-                const data = await res.json();
-                if (data.success) loadCulturalFavorites();
-                else showToast('Failed to remove favorite.');
-            } catch {
-                showToast('Error removing favorite.');
-            }
-        }
-
-        function renderCulturalCards(items, container, isFavoriteView = false) {
-            container.replaceChildren();
-            for (const item of items) {
-                const card = document.createElement('div');
-                card.style.cssText = 'background: var(--bg-inset); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; width: 100%;';
-                const topDiv = document.createElement('div');
-                if (item.properties && item.properties.image) {
-                    const img = document.createElement('img');
-                    img.src = item.properties.image;
-                    img.alt = item.name || 'Entity image';
-                    img.loading = 'lazy';
-                    img.style.cssText = 'width: 100%; height: 140px; object-fit: cover; border-radius: 6px; margin-bottom: 8px; background: var(--bg-canvas);';
-                    img.onerror = () => { img.style.display = 'none'; };
-                    topDiv.appendChild(img);
-                }
-                const title = document.createElement('h4');
-                title.textContent = item.name;
-                title.style.margin = '0 0 4px 0';
-                topDiv.appendChild(title);
-
-                const meta = document.createElement('p');
-                meta.textContent = item.type || 'Entity';
-                meta.style.cssText = 'font-size: 0.78rem; color: var(--text-muted); margin: 0 0 6px 0; font-family: var(--font-mono);';
-                topDiv.appendChild(meta);
-
-                if (item.properties && item.properties.description) {
-                    const desc = document.createElement('p');
-                    desc.textContent = item.properties.description;
-                    desc.style.cssText = 'font-size: 0.84rem; margin: 0 0 8px 0; line-height: 1.35; color: var(--text-secondary);';
-                    topDiv.appendChild(desc);
-                }
-
-                card.appendChild(topDiv);
-                const bottomDiv = document.createElement('div');
-                bottomDiv.style.cssText = 'display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center;';
-                const actionBtn = document.createElement('button');
-                actionBtn.className = isFavoriteView ? 'btn btn-danger btn-sm' : 'btn btn-secondary btn-sm';
-                actionBtn.style.marginLeft = 'auto';
-                if (isFavoriteView) {
-                    actionBtn.textContent = 'Remove';
-                    actionBtn.onclick = () => deleteCulturalFavorite(item.entity_id);
-                } else {
-                    actionBtn.textContent = 'Save Favorite';
-                    const itemStr = JSON.stringify(item);
-                    actionBtn.onclick = () => saveCulturalFavorite(itemStr);
-                }
-                bottomDiv.appendChild(actionBtn);
-                card.appendChild(bottomDiv);
-                container.appendChild(card);
-            }
-        }
-
         function switchTab(tabName, btnElement) {
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
             document.querySelectorAll('.nav-zone button').forEach(el => el.classList.remove('active'));
@@ -2000,9 +1508,7 @@
             if (tabName === 'memory') loadMemories();
             if (tabName === 'tasks') loadTasks();
             if (tabName === 'files') loadFiles();
-            if (tabName === 'skills') loadSkills();
-            if (tabName === 'context') loadContext();
-            if (tabName === 'mindscape') { loadSnapshots(); loadWatchdog(); }
+            if (tabName === 'mindscape') { loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); }
         }
 
         async function sendChat() {
@@ -2011,8 +1517,6 @@
             const msg = input.value.trim();
             if (!msg && !attachedImageData) return;
 
-            const personaSelect = document.getElementById('personaSelect');
-            const persona = personaSelect ? personaSelect.value : 'default';
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return;
 
@@ -2030,14 +1534,13 @@
             if (corePanel) corePanel.setAttribute('data-thinking', 'true');
 
             const loadingId = 'loading_' + Math.random().toString(36).substring(2);
-            const targetLabel = selectedMindscapeAgent === 'auto' ? 'V.I.S.I.O.N.' : (mindscapeAgents[selectedMindscapeAgent]?.codename || selectedMindscapeAgent.toUpperCase());
-            messagesDiv.innerHTML += `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">${escapeHtml(targetLabel)}</span><span class="meta-sep">&middot;</span><span>Routing inference...</span></div>Computing across Mindscape mesh...</div>`;
+            messagesDiv.innerHTML += `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Selecting</span></div>Routing intent across Mindscape...</div>`;
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
             const payload = {
                 message: msg,
-                persona,
-                agent: selectedMindscapeAgent,
+                persona: 'default',
+                agent: 'auto',
                 image_data: attachedImageData || undefined
             };
             if (attachedImageData) {
@@ -2079,21 +1582,30 @@
                 const engineEl = document.getElementById('telemetryEngine');
                 const latEl = document.getElementById('telemetryLatency');
                 const pipeEl = document.getElementById('telemetryPipeline');
-                if (engineEl) engineEl.textContent = data.turn_provider_mode || data.provider_mode || 'Mindscape Router';
+                if (engineEl) engineEl.textContent = data.turn_provider_mode || data.provider_mode || 'Auto Router';
                 if (latEl) latEl.textContent = latencyLabel || '-- ms';
                 if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
 
                 const metaParts = [
                     `<span class="meta-codename">${escapeHtml(codename)}</span>`,
                     designation ? `<span>${escapeHtml(designation)}</span>` : '',
-                    pipelineArr.length > 1 ? `<span>Pipeline: ${escapeHtml(pipelineArr.join(' -> '))}</span>` : '',
+                    pipelineArr.length > 1 ? `<span>${escapeHtml(pipelineArr.join(' -> '))}</span>` : '',
                     latencyLabel ? `<span>${escapeHtml(latencyLabel)}</span>` : ''
                 ].filter(Boolean).join('<span class="meta-sep">&middot;</span>');
 
                 let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}</div>`;
-                if (data.tool_activity && data.tool_activity.length > 0) {
+                const handoffs = Array.isArray(data.handoffs) ? data.handoffs : [];
+                if (handoffs.length > 1) {
+                    const chainHtml = handoffs.map((h, idx) => {
+                        const tools = Array.isArray(h.toolsUsed) && h.toolsUsed.length
+                            ? ` (${h.toolsUsed.join(', ')})`
+                            : '';
+                        return `<span class="handoff-stage">${idx + 1}. ${escapeHtml(h.codename || h.agentId)}${escapeHtml(tools)}</span>`;
+                    }).join('<span>&rarr;</span>');
+                    html += `<div class="handoff-chain"><span>Chain:</span>${chainHtml}</div>`;
+                } else if (data.tool_activity && data.tool_activity.length > 0) {
                     const toolNames = data.tool_activity.map(act => act.tool).join(', ');
-                    html += `<div class="tool-activity">Executed tools: ${escapeHtml(toolNames)}</div>`;
+                    html += `<div class="tool-activity">Tools: ${escapeHtml(toolNames)}</div>`;
                 }
                 html += `${renderMarkdown(data.response || 'No response')}</div>`;
                 messagesDiv.innerHTML += html;
@@ -2102,7 +1614,6 @@
                     voicePitch: data.voice_pitch,
                     voiceRate: data.voice_rate
                 });
-                loadTelemetry();
             } catch (err) {
                 if (corePanel) corePanel.setAttribute('data-thinking', 'false');
                 const loadingEl = document.getElementById(loadingId);
@@ -2119,11 +1630,12 @@
         function clearChat() {
             const messagesDiv = document.getElementById('messages');
             if (messagesDiv) {
-                messagesDiv.innerHTML = `<div class="message assistant" style="--msg-accent: var(--accent);"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>HUD Reset</span></div>Chat HUD cleared.</div>`;
+                applyMcuTheme('vision');
+                messagesDiv.innerHTML = `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Routing Active</span></div>Chat cleared.</div>`;
             }
         }
 
-        // ---- Mindscape Ops Functions ----
+        // ---- Ops Functions ----
         async function createMindscapeSnapshot() {
             const label = document.getElementById('snapLabelInput').value.trim() || 'manual_checkpoint';
             const res = await fetch('/api/mindscape/snapshots', {
@@ -2179,7 +1691,7 @@
             });
             const data = await res.json();
             document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
-            showToast('D.U.M.-E. fire suppression complete.');
+            showToast('Workers recovered.');
         }
 
         async function runKinematicsLab() {
@@ -2283,73 +1795,122 @@
             document.getElementById('edithLabPre').textContent = JSON.stringify(await res.json(), null, 2);
         }
 
-        async function saveJocastaProfile() {
-            const payload = {
-                response_depth: document.getElementById('jocastaDepth').value,
-                pacing: document.getElementById('jocastaPacing').value,
-                cognitive_load: document.getElementById('jocastaLoad').value
-            };
-            const res = await fetch('/api/mindscape/profile', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(payload)
-            });
-            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
-            showToast('J.O.C.A.S.T.A. calibration updated.');
+        async function executeProtocol(proto) {
+            const pre = document.getElementById('edithLabPre');
+            if (pre) pre.textContent = 'Executing protocol ' + proto + '...';
+            try {
+                const res = await fetch('/api/protocols', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({protocol: proto})
+                });
+                const data = await res.json();
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                loadTasks(); loadMemories(); loadFiles();
+            } catch (err) {
+                if (pre) pre.textContent = 'Error executing protocol: ' + err.message;
+            }
         }
 
-        async function runKarenHudBrief() {
-            const res = await fetch('/api/mindscape/karen');
-            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+        async function loadOpsTraces() {
+            try {
+                const res = await fetch('/api/mindscape/traces?limit=15');
+                const data = await res.json();
+                const sys = data.system_status || {};
+                const pEl = document.getElementById('opsHealthProvider');
+                const mEl = document.getElementById('opsHealthMemories');
+                const tEl = document.getElementById('opsHealthTasks');
+                const fEl = document.getElementById('opsHealthFiles');
+                const sEl = document.getElementById('opsHealthSnapshots');
+                if (pEl) pEl.textContent = sys.provider_mode || '--';
+                if (mEl) mEl.textContent = String(sys.memories ?? 0);
+                if (tEl) tEl.textContent = String(sys.tasks ?? 0);
+                if (fEl) fEl.textContent = String(sys.files ?? 0);
+                if (sEl) sEl.textContent = String(sys.snapshots ?? 0);
+                const pre = document.getElementById('tracesHealthPre');
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                const pre = document.getElementById('tracesHealthPre');
+                if (pre) pre.textContent = 'Error loading traces: ' + err.message;
+            }
         }
 
-        async function runUltronRedteam() {
+        async function runUDerag() {
+            const res = await fetch('/api/mindscape/defrag', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) });
+            const data = await res.json();
+            document.getElementById('tracesHealthPre').textContent = JSON.stringify(data, null, 2);
+            showToast('Store defragmentation complete.');
+        }
+
+        async function runRedteamLab() {
             const res = await fetch('/api/mindscape/redteam', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ scope: 'workspace' })
             });
-            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+            document.getElementById('tracesHealthPre').textContent = JSON.stringify(await res.json(), null, 2);
         }
 
-        async function runUDerag() {
-            const res = await fetch('/api/mindscape/defrag', { method: 'POST' });
-            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+        async function runKarenBriefLab() {
+            const res = await fetch('/api/mindscape/karen');
+            document.getElementById('tracesHealthPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function runSelfHealLab() {
+            const code = document.getElementById('labHealCode')?.value || '';
+            const res = await fetch('/api/mindscape/selfheal', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ code, filename: 'ops_healed.js' })
+            });
+            document.getElementById('engineeringLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+            loadSnapshots();
+            loadFiles();
+        }
+
+        async function run3dGenLab() {
+            const framework = document.getElementById('lab3dFramework')?.value || 'build123d';
+            const res = await fetch('/api/mindscape/3d', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ framework, shape: 'arc_core', radius: 10 })
+            });
+            document.getElementById('engineeringLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+            loadFiles();
         }
 
         async function runWebExtractLab() {
-            const url = document.getElementById('webExtractUrl').value.trim() || 'https://example.com';
+            const url = document.getElementById('labWebUrl')?.value.trim() || 'https://example.org';
             const res = await fetch('/api/mindscape/web', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({ url })
             });
-            document.getElementById('webSelfHealPre').textContent = JSON.stringify(await res.json(), null, 2);
+            document.getElementById('engineeringLabPre').textContent = JSON.stringify(await res.json(), null, 2);
         }
 
-        async function run3dGenLab() {
-            const framework = document.getElementById('threeDFramework').value;
-            const res = await fetch('/api/mindscape/3d', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ framework, shape: 'torus_reactor_core', radius: 12 })
-            });
-            document.getElementById('webSelfHealPre').textContent = JSON.stringify(await res.json(), null, 2);
-            loadFiles();
+        async function loadJocastaProfile() {
+            const res = await fetch('/api/mindscape/profile');
+            const data = await res.json();
+            const p = data.profile || {};
+            if (p.response_depth && document.getElementById('jocastaDepth')) document.getElementById('jocastaDepth').value = p.response_depth;
+            if (p.pacing && document.getElementById('jocastaPacing')) document.getElementById('jocastaPacing').value = p.pacing;
+            if (p.cognitive_load && document.getElementById('jocastaLoad')) document.getElementById('jocastaLoad').value = p.cognitive_load;
+            const pre = document.getElementById('jocastaProfilePre');
+            if (pre) pre.textContent = JSON.stringify(data, null, 2);
         }
 
-        async function runSelfHealLab() {
-            const res = await fetch('/api/mindscape/selfheal', {
+        async function saveJocastaProfile() {
+            const response_depth = document.getElementById('jocastaDepth')?.value || 'balanced';
+            const pacing = document.getElementById('jocastaPacing')?.value || 'steady';
+            const cognitive_load = document.getElementById('jocastaLoad')?.value || 'normal';
+            const res = await fetch('/api/mindscape/profile', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    code: 'const output = missingSignal + 1;\nreturn output;',
-                    filename: 'healed_reactor_check.js'
-                })
+                body: JSON.stringify({ response_depth, pacing, cognitive_load })
             });
-            document.getElementById('webSelfHealPre').textContent = JSON.stringify(await res.json(), null, 2);
-            loadSnapshots();
-            loadFiles();
+            document.getElementById('jocastaProfilePre').textContent = JSON.stringify(await res.json(), null, 2);
+            showToast('J.O.C.A.S.T.A. calibration saved across sessions.');
         }
 
         async function loadMemories() {
@@ -2427,23 +1988,7 @@
             document.getElementById('taskTitle').value = '';
             document.getElementById('taskDesc').value = '';
             loadTasks();
-            showToast('Task created successfully');
-        }
-
-        async function approveProposedTask(title, description, priority) {
-            const res = await fetch('/api/tasks', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({title, description, priority, status: 'pending'})
-            });
-            const data = await res.json();
-            if (data.task_id !== undefined) {
-                showToast('Created approved task #' + data.task_id);
-                loadTasks();
-                switchTab('tasks');
-            } else {
-                showToast(data.error || 'Failed to create task');
-            }
+            showToast('Task created');
         }
 
         async function completeTask(id) {
@@ -2472,8 +2017,8 @@
                         <td class="tabular">${f.size_bytes}</td>
                         <td>
                             <button class="btn btn-sm" onclick="viewFile('${escapeJsString(f.name)}')">View</button>
-                            ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${escapeJsString(f.name)}')">Inspect CSV</button>` : ''}
-                            ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${escapeJsString(f.name)}')">Inspect JSON</button>` : ''}
+                            ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${escapeJsString(f.name)}')">CSV</button>` : ''}
+                            ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${escapeJsString(f.name)}')">JSON</button>` : ''}
                         </td>
                     </tr>`;
                 });
@@ -2489,7 +2034,7 @@
             const data = await res.json();
             const viewer = document.getElementById('fileViewerContent');
             if (data.status === 'success') {
-                viewer.innerHTML = `<h3>File: ${escapeHtml(filename)}</h3><pre>${escapeHtml(data.content)}</pre>`;
+                viewer.innerHTML = `<h3>${escapeHtml(filename)}</h3><pre>${escapeHtml(data.content)}</pre>`;
             } else {
                 viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(data.message)}</span>`;
             }
@@ -2502,7 +2047,7 @@
                 body: JSON.stringify({filename})
             });
             const data = await res.json();
-            document.getElementById('fileViewerContent').innerHTML = `<h3>CSV Inspection: ${escapeHtml(filename)}</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+            document.getElementById('fileViewerContent').innerHTML = `<h3>${escapeHtml(filename)} (CSV)</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
         }
 
         async function inspectJson(filename) {
@@ -2512,7 +2057,7 @@
                 body: JSON.stringify({filename})
             });
             const data = await res.json();
-            document.getElementById('fileViewerContent').innerHTML = `<h3>JSON Inspection: ${escapeHtml(filename)}</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+            document.getElementById('fileViewerContent').innerHTML = `<h3>${escapeHtml(filename)} (JSON)</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
         }
 
         async function uploadDocument() {
@@ -2529,7 +2074,7 @@
             });
             const data = await res.json();
             if (data.status === 'success') {
-                showToast('Document created.');
+                showToast('Document saved.');
                 filenameInput.value = '';
                 contentInput.value = '';
                 loadFiles();
@@ -2564,110 +2109,17 @@
             loadFiles();
         }
 
-        async function loadSkills() {
-            const res = await fetch('/api/skills');
-            const data = await res.json();
-            const container = document.getElementById('skillsContainer');
-            if (container) {
-                container.innerHTML = '';
-                (data.skills || []).forEach(s => {
-                    container.innerHTML += `<div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:12px;">
-                        <h3 style="color:var(--accent); font-size:0.9rem;">${escapeHtml(s.name)}</h3>
-                        <p style="font-size:0.84rem; color:var(--text-secondary); margin-top:4px;">${escapeHtml(s.description)}</p>
-                    </div>`;
-                });
-            }
-        }
-
-        async function loadContext() {
-            const res = await fetch('/api/context');
-            const data = await res.json();
-            const pre = document.getElementById('contextPre');
-            if (pre) pre.textContent = JSON.stringify(data, null, 2);
-        }
-
-        async function loadTelemetry() {
-            try {
-                const res = await fetch('/api/telemetry');
-                const data = await res.json();
-                document.getElementById('hudCpu').textContent = data.cpu_percent + '%';
-                document.getElementById('hudTemp').textContent = data.core_temperature_c + '°C';
-                document.getElementById('hudMem').textContent = data.memory_rss_mb + ' MB';
-                document.getElementById('hudSpeed').textContent = data.tokens_per_sec + ' t/s';
-            } catch {}
-        }
-        setInterval(loadTelemetry, 5000);
-
         async function loadStatus() {
             try {
                 const res = await fetch('/api/status');
                 const data = await res.json();
                 const badge = document.getElementById('providerBadge');
                 if (badge && data.provider_mode) {
-                    let text = data.provider_mode;
-                    if (data.qloo_mode && !data.qloo_mode.startsWith('Unconfigured')) {
-                        text += ` | Qloo Live`;
-                    }
-                    badge.textContent = text;
+                    badge.textContent = data.provider_mode;
                 }
             } catch {}
         }
         setInterval(loadStatus, 5000);
-
-        let isExecutingProtocol = false;
-        async function executeProtocol(proto) {
-            if (isExecutingProtocol) return;
-            isExecutingProtocol = true;
-            const pre = document.getElementById('protocolResultPre');
-            const btn = document.getElementById('morningBriefingBtn');
-            if (btn) btn.disabled = true;
-            if (pre) pre.textContent = 'Executing protocol ' + proto + '...';
-            try {
-                const res = await fetch('/api/protocols', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({protocol: proto})
-                });
-                const data = await res.json();
-                if (pre) pre.textContent = JSON.stringify(data, null, 2);
-
-                if (proto.toLowerCase().includes('briefing') && data.briefing) {
-                    const card = document.getElementById('morningBriefingCard');
-                    if (card) card.style.display = 'block';
-                    document.getElementById('briefingMessage').textContent = data.message || '';
-                    if (data.message) speakText(data.message, mindscapeAgents.jarvis);
-                    document.getElementById('bPendingCount').textContent = data.briefing.pending_tasks_count;
-                    document.getElementById('bInProgressCount').textContent = data.briefing.in_progress_tasks_count;
-                    document.getElementById('bMemoryCount').textContent = data.briefing.memory_count;
-                    document.getElementById('bFileCount').textContent = data.briefing.file_count;
-                    document.getElementById('bPendingTasksList').textContent = (data.briefing.pending_tasks || []).join(', ') || 'None';
-                    document.getElementById('bFilesList').textContent = (data.briefing.workspace_files || []).join(', ') || 'None';
-                }
-                loadTasks(); loadMemories(); loadFiles(); loadTelemetry();
-            } catch (err) {
-                if (pre) pre.textContent = 'Error executing protocol: ' + err.message;
-            } finally {
-                isExecutingProtocol = false;
-                if (btn) btn.disabled = false;
-            }
-        }
-
-        async function inspectVision() {
-            const filenameInput = document.getElementById('visionFilename');
-            const pre = document.getElementById('visionResultPre');
-            if (!filenameInput || !pre) return;
-            const filename = filenameInput.value.trim() || 'architecture_spec.json';
-            filenameInput.value = filename;
-            const res = await fetch('/api/files/read', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({filename})
-            });
-            const data = await res.json();
-            pre.textContent = data.status === 'success'
-                ? `=== VISION & SCHEMA ANALYSIS ===\nFile: ${filename}\n${data.content}`
-                : `Error: ${data.message}`;
-        }
 
         function speakText(text, voiceProfile) {
             const ttsToggle = document.getElementById('ttsToggle');
@@ -2678,45 +2130,6 @@
                 utterance.rate = Number(voiceProfile?.voiceRate) || 1.0;
                 utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
                 window.speechSynthesis.speak(utterance);
-            }
-        }
-
-        function startVoiceInput() {
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition) return showToast('Speech Recognition unavailable in this browser.');
-            bargeInInterrupt('one_shot');
-            const recognition = new SpeechRecognition();
-            recognition.lang = 'en-US';
-            recognition.start();
-            recognition.onresult = function(event) {
-                const transcript = event.results[0][0].transcript;
-                const input = document.getElementById('chatInput');
-                if (input) {
-                    input.value = transcript;
-                    sendChat();
-                }
-            };
-        }
-
-        async function runDemoFlow() {
-            switchTab('chat');
-            const messagesDiv = document.getElementById('messages');
-            messagesDiv.innerHTML += `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Sequence</span></div>Running Multi-Agent Mindscape Sequence across V.I.S.I.O.N., E.D.I.T.H., U.L.T.R.O.N., and V.E.R.O.N.I.C.A...</div>`;
-            const steps = [
-                "Hello, who are you and what can the 10 Mindscape entities do?",
-                "Calculate 1428 * 79 + 543",
-                "@edith Solve a game theory Nash equilibrium payoff matrix",
-                "@ultron Run a red-team vulnerability critique on our workspace",
-                "@veronica Create a snapshot checkpoint",
-                "Run a self-heal script verification loop"
-            ];
-            for (const step of steps) {
-                await new Promise(r => setTimeout(r, 650));
-                const input = document.getElementById('chatInput');
-                if (input) {
-                    input.value = step;
-                    await sendChat();
-                }
             }
         }
 
@@ -2800,7 +2213,7 @@
             if (!toast) return;
             toast.textContent = message;
             toast.style.display = 'block';
-            setTimeout(() => { toast.style.display = 'none'; }, 3200);
+            setTimeout(() => { toast.style.display = 'none'; }, 3000);
         }
 
         window.onerror = function(msg, url, line) {
@@ -2812,11 +2225,9 @@
         };
 
         document.addEventListener('DOMContentLoaded', () => {
-            renderEntityRoster();
             applyMcuTheme('vision');
             loadMindscapeAgents();
             loadStatus();
-            loadTelemetry();
 
             const sendBtn = document.getElementById('sendBtn');
             if (sendBtn) sendBtn.addEventListener('click', sendChat);

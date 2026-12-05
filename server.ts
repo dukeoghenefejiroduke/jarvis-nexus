@@ -155,6 +155,7 @@ export interface ServerContext {
 
 export function createMindscapeApp(options?: {
   workspaceDir?: string;
+  stateDir?: string;
   seedWorkspace?: boolean;
 }): ServerContext {
   const rateLimiter = new RateLimiter(40, 60);
@@ -174,12 +175,18 @@ export function createMindscapeApp(options?: {
     return ip;
   }
 
-  const memoryStore = new MemoryStore();
-  const taskStore = new TaskStore();
   const fileManager = new FileManager(
     options?.workspaceDir || process.env.JARVIS_WORKSPACE
   );
-  const auditManager = new AuditManager();
+  const resolvedStateDir =
+    options?.stateDir ||
+    (options?.workspaceDir
+      ? path.join(path.dirname(fileManager.workspaceDir), `${path.basename(fileManager.workspaceDir)}_state`)
+      : path.join(path.dirname(fileManager.workspaceDir), "state"));
+
+  const memoryStore = new MemoryStore(path.join(resolvedStateDir, "memories.json"));
+  const taskStore = new TaskStore(path.join(resolvedStateDir, "tasks.json"));
+  const auditManager = new AuditManager(path.join(resolvedStateDir, "audit.json"));
   const skillRegistry = new SkillRegistry();
   registerBuiltinSkills(skillRegistry);
   const contextManager = new ContextManager(
@@ -576,6 +583,7 @@ export function createMindscapeApp(options?: {
     const activeAgent = agent.getActiveAgent();
     const agentMeta = MINDSCAPE_AGENTS[activeAgent];
     const pipeline = agent.getLastPipeline();
+    const handoffs = agent.getLastHandoffs();
     const latencyMs = agent.getLastInferenceLatencyMs();
     const turnProviderMode = agent.getLastProviderMode();
 
@@ -587,6 +595,7 @@ export function createMindscapeApp(options?: {
         persona,
         active_agent: activeAgent,
         pipeline,
+        handoff_count: handoffs.length,
         has_image: images.length > 0,
         latency_ms: latencyMs,
         tools_used: toolActivity.map((t) => t.tool),
@@ -605,6 +614,7 @@ export function createMindscapeApp(options?: {
       voice_pitch: agentMeta.voicePitch,
       voice_rate: agentMeta.voiceRate,
       agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
+      handoffs,
       inference_latency_ms: latencyMs,
       turn_provider_mode: turnProviderMode,
       provider_mode: getProviderMode(),
@@ -690,6 +700,22 @@ export function createMindscapeApp(options?: {
       agents: Object.values(MINDSCAPE_AGENTS),
       active_agent: agent.getActiveAgent(),
       last_pipeline: agent.getLastPipeline(),
+    });
+  });
+
+  app.get("/api/mindscape/traces", (req: Request, res: Response) => {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
+    res.json({
+      ...mindscape.inspectAuditTraces(limit),
+      system_status: {
+        provider_mode: getProviderMode(),
+        groq_configured: new GroqProvider().isConfigured(),
+        gemini_configured: new GeminiProvider().isConfigured(),
+        memories: memoryStore.listMemories().length,
+        tasks: taskStore.listTasks().length,
+        files: fileManager.listFiles().length,
+        snapshots: mindscape.listSnapshots().length,
+      },
     });
   });
 
