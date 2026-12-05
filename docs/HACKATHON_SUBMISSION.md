@@ -1,62 +1,45 @@
-# JARVIS Nexus — Hackathon Submission
-
-> **Event:** Nebius x NVIDIA Global AI Hackathon 2026
+# V.I.S.I.O.N. Mindscape — Hackathon Submission
 
 ## 1. Project Title
-**JARVIS Nexus: Advanced Model-Driven AI Assistant & Autonomous Task Intelligence Framework**
+**V.I.S.I.O.N. Mindscape: 10-AI Autonomous Multi-Agent & Multimodal Assistant Platform**
 
 ## 2. One-Line Tagline
-An enterprise-grade, offline-capable modular AI assistant powered by NVIDIA Nemotron via Nebius Token Factory, featuring persistent memory, tool calling, file intelligence, and secure agent workflows.
+A pure-software 10-entity autonomous AI mesh with Groq + Gemini multimodal routing, AES-256-GCM vault security, game-theory & Monte Carlo solvers, V.E.R.O.N.I.C.A. snapshot rollback, self-healing sandboxing, and a full-duplex barge-in voice HUD.
 
 ## 3. Short Description
-JARVIS Nexus bridges the gap between static LLM chats and autonomous local execution. Designed for robust offline operation and cloud scalability, JARVIS integrates a model-driven agent reasoning loop with SQLite persistent memory, secure workspace file inspection, task automation, modular skills, and a responsive mobile-first Web UI. It supports dual model providers: an offline mock simulator and a production Nebius Token Factory adapter configured for NVIDIA Nemotron.
+V.I.S.I.O.N. Mindscape upgrades JARVIS Nexus into a Node.js 22 + TypeScript + Express multi-agent ecosystem. Built for zero-key offline reliability and high-speed cloud intelligence, it routes text/tool reasoning to **Groq** (`openai/gpt-oss-20b`), vision/frame analysis to **Google Gemini** (`@google/genai`), and falls back seamlessly to `MockModelProvider` offline. All 10 Mindscape entities (`V.I.S.I.O.N.`, `J.A.R.V.I.S.`, `F.R.I.D.A.Y.`, `E.D.I.T.H.`, `U.`, `D.U.M.-E.`, `U.L.T.R.O.N.`, `J.O.C.A.S.T.A.`, `K.A.R.E.N.`, `V.E.R.O.N.I.C.A.`) collaborate through `@agent` summoning, automated pipelines, and the Mindscape Ops Lab.
 
 ## 4. Problem
-Traditional AI assistants lack reliable offline continuity, struggle with secure local workspace interaction, lose context across sessions, and require heavy cloud dependencies or complex deployment stacks that are cumbersome to run on edge devices like Android/Termux.
+Single-model chat interfaces lack domain separation, cannot safely test and roll back code modifications, provide no adversarial red-team review, ignore visual workspace/screen context, and lock users into rigid turn-by-turn audio without natural voice interruption.
 
 ## 5. Solution
-JARVIS Nexus provides a lightweight, secure, modular AI framework that runs seamlessly offline or in the cloud. It features strict workspace isolation, bounded tool execution, deterministic memory scoring, persistent task management, and a touch-friendly dashboard accessible on any local device.
+V.I.S.I.O.N. Mindscape unifies:
+- **10 Specialized AI Roles** sharing memory, tasks, and workspace state.
+- **Intelligent Multi-Provider Routing** (`RouterModelProvider` across Groq, Gemini, Nebius, and Mock).
+- **Containment & Self-Healing** (V.E.R.O.N.I.C.A. snapshots + `node:vm` sandbox + U./U.L.T.R.O.N. patch & verify).
+- **Full-Duplex Multimodal HUD** (AEC + VAD barge-in voice + camera/screen capture).
 
 ## 6. Key Features
-- **Model-Driven Agent Loop**: Autonomous multi-step tool execution with iteration limits and fault isolation.
-- **Persistent Structured Memory**: SQLite-backed cross-instance memory store categorized by project, identity, and preferences.
-- **Persistent Task & Workflow Management**: Full task lifecycle tracking with priorities and statuses.
-- **Secure File & Data Intelligence**: Safe workspace containment with path traversal defense, symlink protection, and CSV/JSON statistical analysis.
-- **Modular Skills System**: Extensible skill registry (`Data Analyst`, `Project Assistant`, `Research Assistant`, `Productivity Assistant`).
-- **Advanced Context Management**: Intelligent prompt assembly combining memories, tasks, files, and skills with budget controls.
-- **Production Security**: Automated secret redaction (`[REDACTED]`) and configuration validation.
-- **Mobile-Friendly Web UI**: Built entirely on Python's standard library (`http.server`) for fast, zero-dependency local deployment.
+- **Groq & Gemini Routing**: Low-latency text/tool calling (`openai/gpt-oss-20b`) + multimodal `inlineData` image analysis (`gemini-4-hydrogen`).
+- **J.A.R.V.I.S. Vault & Leak Scanner**: Real `AES-256-GCM` encryption/decryption and workspace secret scanning.
+- **E.D.I.T.H. Simulation Engine**: 2-player payoff matrix Nash/dominant-strategy solver + Monte Carlo what-if simulation.
+- **D.U.M.-E. Software Watchdog & Kinematics**: Circuit-breaker worker supervisor ("fire suppression") and pure-software 2-link planar IK/FK kinematics.
+- **U.L.T.R.O.N. & K.A.R.E.N.**: Unfiltered red-team audits and instant HUD TL;DRs/alerts.
+- **SSRF-Safe Web Research & 3D Codegen**: Public-URL extractor + `build123d` / Three.js script generation + Qloo Cultural Discovery.
 
 ## 7. Technical Architecture
-Built in clean Python 3.14 using standard library primitives and lightweight SQLite databases. Fully modular design separating agent reasoning, tool execution, storage, and model provider adapters (`MockModelProvider` & `NebiusProvider`).
+Built cleanly in TypeScript (`NodeNext` ESM) and Express (`server.ts`) with modular providers (`src/groqProvider.ts`, `src/geminiProvider.ts`, `src/models.ts`), agent router (`src/agent.ts`), 10-AI engines (`src/mindscape.ts`), web/self-healing skills (`src/webAndSelfHeal.ts`), stores (`src/stores.ts`), and `public/index.html`.
 
-## 8. Nebius Usage
-- Configured via OpenAI-compatible API adapter (`NebiusProvider`) pointing to Nebius Token Factory (`https://api.tokenfactory.nebius.com/v1/`).
-- Handles chat completions, system prompts, and native tool-calling schemas.
-- *Status Note:* Live API execution is configured and ready in code, but pending live credential verification due to payment onboarding requirements.
+## 8. Security
+- Strict `FileManager` workspace containment and symlink validation.
+- SSRF guard (`validateSafePublicUrl`) blocking private IPs, loopback, and metadata addresses.
+- Secret redaction (`[REDACTED]`), bounded tool execution, `node:vm` timeout isolation, and `PUBLIC_DEMO_MODE` guards.
 
-## 9. NVIDIA Model Usage
-- Configured for **NVIDIA Nemotron** (`nvidia/Nemotron-3_5-Lightning`) via Nebius Token Factory for high-speed reasoning and tool orchestration.
+## 9. Offline Capabilities & Verification
+Fully operational offline via `MockModelProvider` (`MODEL_PROVIDER=mock` or automatic fallback). Verified via `npm test` (`tsx --test tests/*.test.ts` — 8 test suites passing), `npm run lint` (`tsc --noEmit`), and `npm run build`.
 
-## 10. Agentic Capabilities
-JARVIS autonomously inspects user prompts, decides when to invoke tools (calculator, memory save/recall, CSV analysis, task creation, project context aggregation), processes tool results, and delivers synthesized natural-language answers.
-
-## 11. Security
-- Strict workspace file containment.
-- Path traversal & absolute path rejection.
-- Secret redaction utilities scrubbing API keys and tokens.
-- Bounded tool execution preventing infinite loops and flood attacks.
-
-## 12. Offline Capabilities
-Fully functional offline via `MODEL_PROVIDER=mock`, allowing developers and judges to run all 67 unit/hardening tests and the Web UI instantly without internet access, API keys, or billing.
-
-## 13. Demo Flow
-1. Start Web UI (`PYTHONPATH=. python demo_ui.py`).
-2. Open `http://127.0.0.1:8000`.
-3. Test chat, calculations, memory persistence, CSV inspection, task creation, and project context.
-4. Click **🚀 Demo Flow** for the automated 7-step showcase.
-
-## 14. Future Improvements
-- Expand WebSocket support for real-time streaming tokens.
-- Add multi-agent collaboration channels.
-- Implement advanced vector search for large document corpuses.
+## 10. Demo Flow
+1. Start the server with `npm run dev`.
+2. Open `http://127.0.0.1:3000`.
+3. Summon `@edith`, `@ultron`, `@veronica`, capture a camera/screen frame, or explore the **🛰️ Mindscape Ops** and **⚡ Protocols** tabs.
+4. Click **🚀 Demo Flow** for the automated multi-agent walkthrough.

@@ -1,0 +1,1310 @@
+import { Config } from "./config.js";
+import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
+import { GroqProvider } from "./groqProvider.js";
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  name?: string;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  images?: ImageAttachment[];
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface ModelResponse {
+  content: string | null;
+  tool_calls: ToolCall[];
+  provider_mode: string;
+}
+
+export interface BaseModelProvider {
+  generate(
+    messages: ChatMessage[],
+    systemPrompt: string,
+    tools?: ToolDefinition[]
+  ): Promise<ModelResponse>;
+}
+
+function escapeHtmlAttr(str: string): string {
+  return str.replace(/'/g, "&#39;").replace(/"/g, "&quot;");
+}
+
+export class MockModelProvider implements BaseModelProvider {
+  async generate(
+    messages: ChatMessage[],
+    systemPrompt: string,
+    tools?: ToolDefinition[]
+  ): Promise<ModelResponse> {
+    if (!messages || messages.length === 0) {
+      return {
+        content:
+          "Hello! I am V.I.S.I.O.N. Mindscape (Offline Mode). How can I help you?",
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    const lastMsg = messages[messages.length - 1];
+
+    if (lastMsg.role === "tool") {
+      const toolName = lastMsg.name || "";
+      let outputData: Record<string, unknown>;
+      try {
+        outputData = JSON.parse(lastMsg.content) as Record<string, unknown>;
+      } catch {
+        outputData = { result: lastMsg.content };
+      }
+
+      if (toolName === "inspect_csv") {
+        if (outputData.status === "error") {
+          return {
+            content: `Error inspecting CSV: ${outputData.message}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        const fname = String(outputData.filename || "CSV");
+        const rows = Number(outputData.row_count || 0);
+        const cols = Number(outputData.column_count || 0);
+        const cnames = outputData.column_names || [];
+        const stats = (outputData.numeric_statistics || {}) as Record<
+          string,
+          { mean: number; min: number; max: number }
+        >;
+        const userMsgs = messages
+          .filter((m) => m.role === "user")
+          .map((m) => m.content);
+        const latestUser = userMsgs[userMsgs.length - 1] || "";
+        if (
+          latestUser.toLowerCase().includes("save") &&
+          latestUser.toLowerCase().includes("task")
+        ) {
+          return {
+            content: null,
+            tool_calls: [
+              {
+                id: "call_workflow_task_1",
+                name: "create_task",
+                arguments: {
+                  title: `Analyze ${fname} results`,
+                  description: `Analyzed ${fname}: ${rows} rows, stats: ${JSON.stringify(stats)}`,
+                  priority: "high",
+                },
+              },
+            ],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        const statsStr = Object.entries(stats)
+          .map(
+            ([col, s]) =>
+              `${col}: mean=${s.mean.toFixed(2)}, min=${s.min}, max=${s.max}`
+          )
+          .join(", ");
+        return {
+          content: `Inspected CSV '${fname}': ${rows} rows, ${cols} columns.\nColumns: ${JSON.stringify(cnames)}\nNumeric Statistics: ${statsStr || "None"}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "create_task") {
+        if (outputData.status === "error") {
+          return {
+            content: String(outputData.message || "Failed to create task."),
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: String(
+            outputData.message || `Created task #${outputData.task_id}`
+          ),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "get_task") {
+        if (outputData.status === "not_found") {
+          return {
+            content: String(outputData.message || "Task not found."),
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        const t = (outputData.task || {}) as Record<string, unknown>;
+        return {
+          content: `Task #${t.id}: ${t.title} [${String(t.status || "").toUpperCase()} - ${String(t.priority || "").toUpperCase()} priority]`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "update_task" || toolName === "complete_task") {
+        return {
+          content: String(
+            outputData.message || "Task updated successfully."
+          ),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "delete_task") {
+        return {
+          content: String(
+            outputData.message || "Task deleted successfully."
+          ),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "list_tasks") {
+        const tasks = (outputData.tasks || []) as Array<Record<string, unknown>>;
+        const statusF = outputData.status_filter;
+        const prioF = outputData.priority_filter;
+        if (tasks.length > 0) {
+          let prefix = `You have ${tasks.length} matching tasks:`;
+          if (statusF) prefix = `You have ${tasks.length} ${statusF} tasks:`;
+          else if (prioF) prefix = `Here are your ${prioF}-priority tasks:`;
+          const rows = ["| ID | Title | Priority | Status |", "|---|---|---|---|"];
+          for (const t of tasks) {
+            rows.push(
+              `| #${t.id} | ${String(t.title || "").replace(/\|/g, "\\|")} | ${t.priority || "medium"} | ${t.status || "pending"} |`
+            );
+          }
+          return {
+            content: `${prefix}\n\n${rows.join("\n")}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "You have no tasks matching the criteria.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "search_tasks") {
+        const tasks = (outputData.tasks || []) as Array<Record<string, unknown>>;
+        if (tasks.length > 0) {
+          const rows = ["| ID | Title | Status |", "|---|---|---|"];
+          for (const t of tasks) {
+            rows.push(
+              `| #${t.id} | ${String(t.title || "").replace(/\|/g, "\\|")} | ${t.status || "pending"} |`
+            );
+          }
+          return {
+            content: `Found ${tasks.length} matching task(s):\n\n${rows.join("\n")}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "No matching tasks found.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "list_skills") {
+        const skills = (outputData.skills || []) as Array<Record<string, unknown>>;
+        if (skills.length > 0) {
+          const rows = ["| Skill Name | Description |", "|---|---|"];
+          for (const s of skills) {
+            rows.push(
+              `| **${String(s.name || "").replace(/\|/g, "\\|")}** | ${String(s.description || "").replace(/\|/g, "\\|")} |`
+            );
+          }
+          return {
+            content: `I have ${skills.length} modular skills available:\n\n${rows.join("\n")}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "No modular skills are currently registered.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "list_files") {
+        const files = (outputData.files || []) as Array<Record<string, unknown>>;
+        if (files.length > 0) {
+          const rows = ["| Filename | Size (Bytes) | Extension |", "|---|---|---|"];
+          for (const f of files) {
+            rows.push(
+              `| \`${String(f.name || "").replace(/\|/g, "\\|")}\` | ${f.size_bytes || 0} | ${f.extension || ""} |`
+            );
+          }
+          return {
+            content: `You currently have ${files.length} file(s) in your workspace:\n\n${rows.join("\n")}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "Your workspace directory is currently empty.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "read_file") {
+        if (outputData.status === "error") {
+          return {
+            content: `Error reading file: ${outputData.message}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: `Contents of ${outputData.filename || "file"}:\n\n${outputData.content || ""}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "inspect_json") {
+        if (outputData.status === "error") {
+          return {
+            content: `Error inspecting JSON: ${outputData.message}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: `JSON file '${outputData.filename}' structure (${outputData.data_type}):\nKeys: ${JSON.stringify(outputData.top_level_keys)}\nPreview:\n${outputData.preview}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "get_project_context") {
+        const mems = (outputData.memories || []) as Array<Record<string, unknown>>;
+        const tasks = (outputData.pending_tasks || []) as Array<Record<string, unknown>>;
+        const files = (outputData.workspace_files || []) as Array<Record<string, unknown>>;
+        const skills = (outputData.available_skills || []) as Array<Record<string, unknown>>;
+        const sections = ["Here is your project context summary:"];
+
+        if (mems.length > 0) {
+          sections.push("\n### Memories\n| Key | Value |\n|---|---|");
+          for (const m of mems) {
+            sections.push(
+              `| \`${String(m.key || "").replace(/\|/g, "\\|")}\` | ${String(m.value || "").replace(/\|/g, "\\|")} |`
+            );
+          }
+        } else {
+          sections.push("\n### Memories\nNo stored memories.");
+        }
+
+        if (tasks.length > 0) {
+          sections.push(
+            "\n### Pending Tasks\n| ID | Title | Priority | Status |\n|---|---|---|---|"
+          );
+          for (const t of tasks) {
+            sections.push(
+              `| #${t.id} | ${String(t.title || "").replace(/\|/g, "\\|")} | ${t.priority || "medium"} | ${t.status || "pending"} |`
+            );
+          }
+        } else {
+          sections.push("\n### Pending Tasks\nNo pending tasks.");
+        }
+
+        if (files.length > 0) {
+          sections.push(
+            "\n### Workspace Files\n| Filename | Size (Bytes) | Extension |\n|---|---|---|"
+          );
+          for (const f of files) {
+            sections.push(
+              `| \`${String(f.name || "").replace(/\|/g, "\\|")}\` | ${f.size_bytes || 0} | ${f.extension || ""} |`
+            );
+          }
+        } else {
+          sections.push("\n### Workspace Files\nNo workspace files.");
+        }
+
+        if (skills.length > 0) {
+          sections.push(
+            "\n### Registered Skills\n| Skill Name | Description |\n|---|---|"
+          );
+          for (const s of skills) {
+            sections.push(
+              `| **${String(s.name || "").replace(/\|/g, "\\|")}** | ${String(s.description || "").replace(/\|/g, "\\|")} |`
+            );
+          }
+        }
+
+        return {
+          content: sections.join("\n"),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "get_current_time") {
+        return {
+          content: `It is currently ${outputData.formatted} (${outputData.timezone}).`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "calculator") {
+        const res = outputData.result ?? outputData.error ?? "unknown";
+        return {
+          content: `${outputData.expression} = ${res}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "save_memory") {
+        return {
+          content: "Got it. I'll remember that.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "get_memory") {
+        const mem = outputData.memory as Record<string, unknown> | undefined;
+        if (mem) {
+          return {
+            content: `Your ${mem.key} is ${mem.value}.`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "I couldn't find that in my memory.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "search_memory") {
+        const results = (outputData.results || []) as Array<Record<string, unknown>>;
+        if (results.length > 0) {
+          const rows = ["| Key | Value |", "|---|---|"];
+          for (const r of results) {
+            rows.push(
+              `| \`${String(r.key || "").replace(/\|/g, "\\|")}\` | ${String(r.value || "").replace(/\|/g, "\\|")} |`
+            );
+          }
+          return {
+            content: `Here is what I found in memory:\n\n${rows.join("\n")}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "I couldn't find any matching memories.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "list_memories") {
+        const mems = (outputData.memories || []) as Array<Record<string, unknown>>;
+        if (mems.length > 0) {
+          const rows = ["| Key | Value | Category |", "|---|---|---|"];
+          for (const m of mems) {
+            rows.push(
+              `| \`${String(m.key || "").replace(/\|/g, "\\|")}\` | ${String(m.value || "").replace(/\|/g, "\\|")} | ${m.category || "general"} |`
+            );
+          }
+          return {
+            content: `Here are all my stored memories:\n\n${rows.join("\n")}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: "My memory store is currently empty.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        [
+          "qloo_recommend",
+          "qloo_trending",
+          "qloo_geographic",
+          "qloo_compare",
+        ].includes(toolName)
+      ) {
+        const recs = (outputData.recommendations || []) as Array<
+          Record<string, unknown>
+        >;
+        if (recs.length > 0) {
+          let html = `<div style='margin-bottom: 8px; font-weight: 600;'>Cultural recommendations:</div>`;
+          html +=
+            "<div style='display: flex; overflow-x: auto; gap: 12px; padding: 8px 0;'>";
+          for (const r of recs) {
+            const name = escapeHtmlAttr(String(r.name || "Unnamed"));
+            const rtype = escapeHtmlAttr(String(r.type || "Entity"));
+            html += `<div style="background: var(--card-bg, #1e293b); border: 1px solid var(--border, #334155); border-radius: 8px; padding: 12px; flex: 0 0 260px;">
+              <h4 style="margin:0 0 4px 0;">${name}</h4>
+              <p style="font-size:0.8rem; color:var(--text-secondary);">${rtype}</p>
+            </div>`;
+          }
+          html += "</div>";
+          return {
+            content: html,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: `Qloo Cultural Intelligence result: ${outputData.error || "No recommendations found."}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      // Mindscape specialized tool result formatting
+      return {
+        content: `### ${toolName} Result\n\`\`\`json\n${JSON.stringify(outputData, null, 2)}\n\`\`\``,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    const userContent = lastMsg.content.trim();
+    const lower = userContent.toLowerCase();
+    const hasTool = (name: string) => tools?.some((t) => t.name === name);
+
+    // If image attachment is present, trigger visual analysis tool or summarize directly
+    if (lastMsg.images && lastMsg.images.length > 0) {
+      const img = lastMsg.images[0];
+      const approxKb = Math.round((img.base64Data.length * 3) / 4 / 1024);
+      if (hasTool("analyze_visual_media")) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_vision_media_1",
+              name: "analyze_visual_media",
+              arguments: {
+                prompt: userContent || "Inspect this visual frame.",
+                mime_type: img.mimeType,
+                size_kb: approxKb,
+                label: img.label || "camera_or_screen_frame",
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      return {
+        content: `Visual frame received (${img.mimeType}, ~${approxKb} KB). Configure GEMINI_API_KEY for live multimodal vision inference on Gemini.`,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    if (tools && tools.length > 0) {
+      // Mindscape tool triggers
+      if (
+        (lower.includes("encrypt") || lower.includes("vault")) &&
+        hasTool("encrypt_secret")
+      ) {
+        const match = userContent.match(/encrypt\s+(.+)/i);
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_jarvis_enc_1",
+              name: "encrypt_secret",
+              arguments: {
+                plaintext: match ? match[1].trim() : userContent,
+                passphrase: "mindscape-session-key",
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("leak") || lower.includes("secret audit")) &&
+        hasTool("audit_workspace_secrets")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_jarvis_leak_1",
+              name: "audit_workspace_secrets",
+              arguments: {},
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("payoff") ||
+          lower.includes("nash") ||
+          lower.includes("game theory")) &&
+        hasTool("solve_payoff_matrix")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_edith_gt_1",
+              name: "solve_payoff_matrix",
+              arguments: {
+                matrix: [
+                  [
+                    [3, 3],
+                    [0, 5],
+                  ],
+                  [
+                    [5, 0],
+                    [1, 1],
+                  ],
+                ],
+                row_strategies: ["Cooperate", "Defect"],
+                col_strategies: ["Cooperate", "Defect"],
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("monte carlo") || lower.includes("what-if") || lower.includes("simulate risk")) &&
+        hasTool("simulate_what_if")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_edith_mc_1",
+              name: "simulate_what_if",
+              arguments: {
+                base_value: 10000,
+                mean_return: 0.08,
+                volatility: 0.22,
+                trials: 1000,
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("defrag") || lower.includes("vacuum")) &&
+        hasTool("defrag_optimize_store")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_u_defrag_1",
+              name: "defrag_optimize_store",
+              arguments: {},
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("watchdog") || lower.includes("fire suppression")) &&
+        hasTool("watchdog_status")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_dume_wd_1",
+              name: "watchdog_status",
+              arguments: {},
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("kinematics") || lower.includes("trajectory")) &&
+        hasTool("simulate_kinematics")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_dume_kin_1",
+              name: "simulate_kinematics",
+              arguments: { target_x: 1.2, target_y: 0.8, l1: 1.0, l2: 1.0 },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("red team") ||
+          lower.includes("red-team") ||
+          lower.includes("critique") ||
+          lower.includes("vulnerability")) &&
+        hasTool("redteam_audit")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_ultron_rt_1",
+              name: "redteam_audit",
+              arguments: { scope: "workspace" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("snapshot") || lower.includes("rollback")) &&
+        hasTool("create_snapshot")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_veronica_snap_1",
+              name: "create_snapshot",
+              arguments: { label: "auto_checkpoint" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("3d") ||
+          lower.includes("build123d") ||
+          lower.includes("three.js") ||
+          lower.includes("geometry")) &&
+        hasTool("generate_3d_script")
+      ) {
+        const framework = lower.includes("build123d") ? "build123d" : "threejs";
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_3d_gen_1",
+              name: "generate_3d_script",
+              arguments: {
+                framework,
+                shape: "torus_reactor_core",
+                filename:
+                  framework === "build123d"
+                    ? "reactor_core.py"
+                    : "reactor_core_three.js",
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("self-heal") || lower.includes("self heal")) &&
+        hasTool("self_heal_script")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_self_heal_1",
+              name: "self_heal_script",
+              arguments: {
+                code: "const result = undefinedVariable + 1;\nreturn result;",
+                filename: "healed_module.js",
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("hud brief") || lower.includes("tldr")) &&
+        hasTool("karen_hud_brief")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_karen_hud_1",
+              name: "karen_hud_brief",
+              arguments: { active_file: "architecture_spec.json" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      // Standard JARVIS Nexus triggers
+      if (
+        [
+          "trending",
+          "trend right now",
+          "trending movies",
+          "trending artists",
+          "trending books",
+        ].some((kw) => lower.includes(kw)) &&
+        hasTool("qloo_trending")
+      ) {
+        let category = "movie";
+        if (lower.includes("artist")) category = "artist";
+        else if (lower.includes("book")) category = "book";
+        else if (lower.includes("tv") || lower.includes("show"))
+          category = "tv_show";
+        else if (lower.includes("brand")) category = "brand";
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_qloo_trend_1",
+              name: "qloo_trending",
+              arguments: { category },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        [
+          "recommend",
+          "similar to",
+          "artists like",
+          "movies like",
+          "taste profile",
+        ].some((kw) => lower.includes(kw)) &&
+        hasTool("qloo_recommend")
+      ) {
+        const match = userContent.match(
+          /(?:recommend\s+(?:movies|artists|books|shows|tv shows|brands)?\s*(?:similar\s+to|like)?|similar\s+to|like)\s+(.+)/i
+        );
+        const query = match ? match[1].replace(/\?+$/, "").trim() : "Burna Boy";
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_qloo_rec_1",
+              name: "qloo_recommend",
+              arguments: {
+                query,
+                seed_type: "artist",
+                target_type: "movie",
+                explainability: true,
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        [
+          "what am i working on",
+          "what should i work on next",
+          "what do you know about this project",
+          "current priorities",
+        ].some((kw) => lower.includes(kw)) &&
+        hasTool("get_project_context")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_proj_ctx_1",
+              name: "get_project_context",
+              arguments: { query: userContent },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        ((lower.includes("create") && lower.includes("task")) ||
+          lower.includes("remind me to") ||
+          lower.includes("add task")) &&
+        hasTool("create_task")
+      ) {
+        const match = userContent.match(
+          /(?:create\s+(?:a\s+)?(?:high-priority\s+|medium-priority\s+|low-priority\s+|high\s+priority\s+|medium\s+priority\s+|low\s+priority\s+)?task\s*(?::|to|called)?\s*|remind\s+me\s+to\s+|add\s+task\s+)(.+)/i
+        );
+        const title = match ? match[1].replace(/\.+$/, "").trim() : userContent;
+        const priority = [
+          "high",
+          "urgent",
+          "critical",
+          "demo",
+          "readme",
+          "hackathon",
+        ].some((kw) => lower.includes(kw))
+          ? "high"
+          : "medium";
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_create_task_1",
+              name: "create_task",
+              arguments: { title, priority },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        ["what tasks", "pending tasks", "do i have tasks", "list tasks"].some(
+          (kw) => lower.includes(kw)
+        ) &&
+        hasTool("list_tasks")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_list_tasks_1",
+              name: "list_tasks",
+              arguments: { status: "pending" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        [
+          "what skills",
+          "skills do you have",
+          "what can you help me with",
+          "available skills",
+        ].some((kw) => lower.includes(kw)) &&
+        hasTool("list_skills")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_list_skills_1", name: "list_skills", arguments: {} },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        ["what files", "list files", "my files", "files do i have"].some(
+          (kw) => lower.includes(kw)
+        ) &&
+        hasTool("list_files")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_list_files_1", name: "list_files", arguments: {} },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        ["what's inside", "inspect", "contents of", "analyze"].some((kw) =>
+          lower.includes(kw)
+        )
+      ) {
+        if (
+          (lower.includes("sales.csv") || lower.includes(".csv")) &&
+          hasTool("inspect_csv")
+        ) {
+          const match = userContent.match(/([\w\-.]+\.csv)/i);
+          const fname = match
+            ? match[1]
+            : lower.includes("sales.csv")
+              ? "sales.csv"
+              : "financial_data.csv";
+          return {
+            content: null,
+            tool_calls: [
+              {
+                id: "call_inspect_csv_1",
+                name: "inspect_csv",
+                arguments: { filename: fname },
+              },
+            ],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        if (lower.includes(".json") && hasTool("inspect_json")) {
+          const match = userContent.match(/([\w\-.]+\.json)/i);
+          const fname = match ? match[1] : "project.json";
+          return {
+            content: null,
+            tool_calls: [
+              {
+                id: "call_inspect_json_1",
+                name: "inspect_json",
+                arguments: { filename: fname },
+              },
+            ],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+      }
+
+      if (
+        (lower.startsWith("what is my ") ||
+          lower.startsWith("what's my ") ||
+          lower.startsWith("what is our ") ||
+          lower.includes("search memory") ||
+          lower.includes("recall") ||
+          lower.includes("what do you remember")) &&
+        hasTool("search_memory")
+      ) {
+        const match = userContent.match(
+          /(?:what is my|what's my|what is our|search memory|recall|what do you remember about)\s+(.+)/i
+        );
+        const query = match ? match[1].replace(/\?+$/, "").trim() : userContent;
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_mem_search_1",
+              name: "search_memory",
+              arguments: { query },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        ["time", "clock", "date", "what time"].some((kw) =>
+          lower.includes(kw)
+        ) &&
+        hasTool("get_current_time")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_time_1", name: "get_current_time", arguments: {} },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      const calcMatch = lower.match(
+        /(?:calculate|compute|what is)\s+([\d.+\-*/()\s]+)/
+      );
+      if (
+        (calcMatch ||
+          (["+", "-", "*", "/"].some((op) => userContent.includes(op)) &&
+            /\d/.test(userContent))) &&
+        hasTool("calculator")
+      ) {
+        const expr = calcMatch ? calcMatch[1].trim() : userContent;
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_calc_1",
+              name: "calculator",
+              arguments: { expression: expr },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("remember") || lower.includes("save memory")) &&
+        hasTool("save_memory")
+      ) {
+        let key = "user_note";
+        let value = userContent;
+        let category = "general";
+        if (lower.includes("name")) {
+          const match = userContent.match(/(?:name\s+is|=)\s+([a-zA-Z0-9_\s]+)/i);
+          key = "user_name";
+          value = match ? match[1].trim() : "User";
+          category = "identity";
+        } else {
+          const match = userContent.match(
+            /remember\s+(?:that\s+)?(.+?)\s+(?:is|=)\s+(.+)/i
+          );
+          if (match) {
+            key = match[1].trim();
+            value = match[2].trim();
+          }
+        }
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_mem_save_1",
+              name: "save_memory",
+              arguments: { key, value, category },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+    }
+
+    // Persona-flavored offline fallback response
+    if (
+      [
+        "who are you",
+        "what can you do",
+        "capabilities",
+        "introduce yourself",
+      ].some((kw) => lower.includes(kw))
+    ) {
+      return {
+        content:
+          "I am **V.I.S.I.O.N. Mindscape**, a 10-entity autonomous multi-agent & multimodal platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E., U.L.T.R.O.N., J.O.C.A.S.T.A., K.A.R.E.N., and V.E.R.O.N.I.C.A. Ask any entity directly with `@agent` or let V.I.S.I.O.N. orchestrate automatically.",
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    const agentTag = systemPrompt.match(/You are ([^\.,]+)/)?.[1] || "V.I.S.I.O.N.";
+    return {
+      content: `[${agentTag}] Processed: '${userContent}'. How would you like to proceed?`,
+      tool_calls: [],
+      provider_mode: "Active (Mock Simulation)",
+    };
+  }
+}
+
+export class NebiusProvider implements BaseModelProvider {
+  isConfigured(): boolean {
+    const apiKey = Config.NEBIUS_API_KEY;
+    return Boolean(
+      apiKey &&
+        !["your_api_key_here", "your_actual_nebius_api_key_here"].includes(
+          apiKey.trim()
+        )
+    );
+  }
+
+  async generate(
+    messages: ChatMessage[],
+    systemPrompt: string,
+    tools?: ToolDefinition[]
+  ): Promise<ModelResponse> {
+    if (!this.isConfigured()) {
+      throw new Error("NEBIUS_API_KEY is missing.");
+    }
+    const url = `${Config.NEBIUS_BASE_URL.replace(/\/+$/, "")}/chat/completions`;
+    const apiMessages: Array<Record<string, unknown>> = [
+      { role: "system", content: systemPrompt },
+    ];
+    for (const msg of messages) {
+      const m: Record<string, unknown> = {
+        role: msg.role,
+        content: msg.content || "",
+      };
+      if (msg.name) m.name = msg.name;
+      if (msg.tool_call_id) m.tool_call_id = msg.tool_call_id;
+      if (msg.tool_calls && msg.tool_calls.length > 0) {
+        m.tool_calls = msg.tool_calls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+        }));
+      }
+      apiMessages.push(m);
+    }
+
+    const payload: Record<string, unknown> = {
+      model: Config.NEBIUS_MODEL,
+      messages: apiMessages,
+      temperature: 0.7,
+      max_tokens: 1024,
+    };
+    if (tools && tools.length > 0) {
+      payload.tools = tools.map((t) => ({
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        },
+      }));
+      payload.tool_choice = "auto";
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${Config.NEBIUS_API_KEY}`,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!res.ok) throw new Error(`Nebius HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{
+            id?: string;
+            function?: { name?: string; arguments?: string | Record<string, unknown> };
+          }>;
+        };
+      }>;
+    };
+    const message = data.choices?.[0]?.message ?? {};
+    const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((tc, i) => {
+      let args: Record<string, unknown> = {};
+      if (typeof tc.function?.arguments === "string") {
+        try {
+          args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+        } catch {
+          args = {};
+        }
+      } else if (tc.function?.arguments) {
+        args = tc.function.arguments;
+      }
+      return {
+        id: tc.id || `call_nebius_${i}`,
+        name: tc.function?.name || "",
+        arguments: args,
+      };
+    });
+
+    return {
+      content: message.content ?? null,
+      tool_calls: toolCalls,
+      provider_mode: "Active (Nebius Token Factory / NVIDIA Nemotron)",
+    };
+  }
+}
+
+export class RouterModelProvider implements BaseModelProvider {
+  private readonly groq: GroqProvider;
+  private readonly gemini: GeminiProvider;
+  private readonly nebius: NebiusProvider;
+  private readonly mock: MockModelProvider;
+
+  constructor(deps?: {
+    groq?: GroqProvider;
+    gemini?: GeminiProvider;
+    nebius?: NebiusProvider;
+    mock?: MockModelProvider;
+  }) {
+    this.groq = deps?.groq ?? new GroqProvider();
+    this.gemini = deps?.gemini ?? new GeminiProvider();
+    this.nebius = deps?.nebius ?? new NebiusProvider();
+    this.mock = deps?.mock ?? new MockModelProvider();
+  }
+
+  private hasVisualTurn(messages: ChatMessage[]): boolean {
+    return messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
+  }
+
+  async generate(
+    messages: ChatMessage[],
+    systemPrompt: string,
+    tools?: ToolDefinition[]
+  ): Promise<ModelResponse> {
+    const mode = Config.MODEL_PROVIDER;
+
+    if (mode === "mock") {
+      return this.mock.generate(messages, systemPrompt, tools);
+    }
+
+    const isVisionTurn = this.hasVisualTurn(messages);
+
+    // Route multimodal vision turns to Gemini first
+    if (isVisionTurn || mode === "gemini") {
+      if (this.gemini.isConfigured()) {
+        try {
+          return await this.gemini.generate(messages, systemPrompt, tools);
+        } catch {
+          // Graceful fallback
+        }
+      }
+      if (isVisionTurn) {
+        const mockRes = await this.mock.generate(messages, systemPrompt, tools);
+        mockRes.provider_mode =
+          "Offline Fallback (Mock Vision - Missing/Unavailable Gemini Key)";
+        return mockRes;
+      }
+    }
+
+    // Route text & tool-heavy turns to Groq (openai/gpt-oss-20b) first
+    if (mode === "auto" || mode === "groq") {
+      if (this.groq.isConfigured()) {
+        try {
+          return await this.groq.generate(messages, systemPrompt, tools);
+        } catch {
+          // Fall through to Nebius -> Gemini -> Mock
+        }
+      }
+    }
+
+    if (mode === "nebius" || mode === "auto") {
+      if (this.nebius.isConfigured()) {
+        try {
+          return await this.nebius.generate(messages, systemPrompt, tools);
+        } catch {
+          // Fall through
+        }
+      }
+    }
+
+    if (this.gemini.isConfigured()) {
+      try {
+        return await this.gemini.generate(messages, systemPrompt, tools);
+      } catch {
+        // Fall through
+      }
+    }
+
+    const fallback = await this.mock.generate(messages, systemPrompt, tools);
+    if (mode !== "mock") {
+      fallback.provider_mode =
+        "Active (Offline Mock Fallback - Configure GROQ_API_KEY / GEMINI_API_KEY for Cloud)";
+    }
+    return fallback;
+  }
+}
+
+export function getModelProvider(providerName?: string): BaseModelProvider {
+  const name = (providerName || Config.MODEL_PROVIDER).toLowerCase();
+  if (name === "mock") return new MockModelProvider();
+  return new RouterModelProvider();
+}

@@ -1,46 +1,35 @@
-# JARVIS Nexus — Project Overview & Architecture Guide
+# V.I.S.I.O.N. Mindscape — Project Overview & Architecture Guide
 
 ## 1. Project Title
-**JARVIS Nexus: Advanced Model-Driven AI Assistant & Autonomous Task Intelligence Framework**
+**V.I.S.I.O.N. Mindscape: 10-AI Autonomous Multi-Agent & Multimodal Platform**
 
 ## 2. One-Line Tagline
-An enterprise-grade, offline-capable modular AI assistant powered by high-performance cloud intelligence (Nebius & Google Gemini), featuring persistent memory, tool calling, file intelligence, and secure agent workflows.
+A pure-software 10-entity autonomous assistant framework combining Groq + Gemini multimodal routing, AES-256-GCM security, game-theory simulation, V.E.R.O.N.I.C.A. snapshot rollback, self-healing code loops, and a full-duplex barge-in HUD.
 
 ## 3. Short Description
-JARVIS Nexus bridges the gap between static LLM chats and autonomous local execution. Designed for robust offline operation and cloud scalability, JARVIS integrates a model-driven agent reasoning loop with SQLite persistent memory, secure workspace file inspection, task automation, modular skills, and a responsive mobile-first Web UI. It supports multi-provider cloud and offline simulation adapters.
+V.I.S.I.O.N. Mindscape evolves JARVIS Nexus into a TypeScript + Express multi-agent platform running on Node.js 22. It pairs an intelligent `RouterModelProvider` with persistent memory/task stores, sandboxed file intelligence, cryptographic and red-team security tools, strategic decision solvers, and a multimodal browser HUD (`public/index.html`).
 
 ## 4. Problem
-Traditional AI assistants lack reliable offline continuity, struggle with secure local workspace interaction, lose context across sessions, and require heavy cloud dependencies or complex deployment stacks that are cumbersome to run on edge devices like Android/Termux.
+Single-agent chat tools lose session continuity, lack isolated dry-run/rollback safety for generated scripts, cannot inspect live camera/screen frames or critique their own security flaws, and force rigid uninterruptible speech turns.
 
 ## 5. Solution
-JARVIS Nexus provides a lightweight, secure, modular AI framework that runs seamlessly offline or in the cloud. It features strict workspace isolation, bounded tool execution, deterministic memory scoring, persistent task management, and a touch-friendly dashboard accessible on any local device.
+V.I.S.I.O.N. Mindscape delegates work across 10 specialized AI entities sharing unified context, backed by `V.E.R.O.N.I.C.A.` snapshots/rollback, `D.U.M.-E.` circuit-breaker watchdogs, `J.O.C.A.S.T.A.` cognitive calibration, and zero-key offline fallback.
 
 ## 6. Key Features
-- **Model-Driven Agent Loop & Self-Correction**: Autonomous multi-step tool execution with automated error self-healing feedback loops and iteration bounds.
-- **SQLite FTS5 Structured Memory**: High-performance full-text search with BM25 relevance ranking across project, identity, and preference categories.
-- **Persistent Task & Workflow Management**: Full task lifecycle tracking with priorities and statuses.
-- **Secure File & Data Intelligence**: Safe workspace containment with path traversal defense, symlink protection, CSV/JSON analysis, pre-seeded sample files, and **direct device file uploads** from local computer storage.
-- **Multi-Agent Personas & Skills**: Extensible skill registry and instant persona switching (`@CodeArchitect`, `@DataScientist`, `@DevOpsEngineer`).
-- **MCU Cinematic Capabilities**: Realtime device telemetry HUD (CPU utilization, RAM RSS, core temperature), system protocols (`reset_session`, `workspace_audit`, `system_diagnostics`), and browser voice synthesis (TTS) & speech recognition.
-- **Advanced Context Management**: Intelligent prompt assembly combining memories, tasks, files, and skills with budget controls.
-- **Production Security**: Automated secret redaction (`[REDACTED]`) and configuration validation.
-- **Mobile-Friendly Web UI**: Built entirely on Python's standard library (`http.server`) for fast, zero-dependency local deployment.
+- **Multi-Provider Routing (`src/models.ts`)**: Automatic dispatch to Groq (`openai/gpt-oss-20b`) for text/tools, Google Gemini (`@google/genai`) for visual frames, optional Nebius backup, and offline `MockModelProvider`.
+- **10-AI Entity Mesh (`src/agent.ts`, `src/mindscape.ts`)**: Supports `@agent` summoning and automated multi-agent pipelines across `V.I.S.I.O.N.`, `J.A.R.V.I.S.`, `F.R.I.D.A.Y.`, `E.D.I.T.H.`, `U.`, `D.U.M.-E.`, `U.L.T.R.O.N.`, `J.O.C.A.S.T.A.`, `K.A.R.E.N.`, and `V.E.R.O.N.I.C.A.`.
+- **Vision, Web & Self-Coding (`src/webAndSelfHeal.ts`)**: Live webcam/screen frame inspection, SSRF-guarded URL extraction, procedural `build123d` / Three.js 3D codegen, and self-healing VM execution loops.
+- **Full-Duplex Barge-In HUD (`public/index.html`)**: Web Audio AEC + VAD energy interruption canceling speech output and aborting active HTTP requests on speech onset, plus the interactive Mindscape Ops Lab and Qloo Cultural Studio.
+- **Production Security (`src/security.ts`, `src/fileManager.ts`)**: Path/symlink sanitization, SSRF IP/protocol blocks, secret redaction (`[REDACTED]`), bounded `node:vm` execution, and `PUBLIC_DEMO_MODE` restrictions.
 
 ## 7. Technical Architecture
-Built in clean Python using standard library primitives and lightweight SQLite databases. Fully modular design separating agent reasoning, tool execution, storage, and model provider adapters (`MockModelProvider`, `NebiusProvider`, `GeminiProvider`).
+Modular TypeScript (`NodeNext`) backend (`server.ts` + `src/*.ts`) compiled via `tsc`, tested via `tsx --test tests/*.test.ts` (`npm test`), and served on port `3000`.
 
 ## 8. Cloud Provider Integration
-- Configured via OpenAI-compatible API adapters (`NebiusProvider` and `GeminiProvider`) pointing to cloud endpoints.
-- Handles chat completions, system prompts, and native tool-calling schemas with automatic failover.
+- **`GroqProvider` (`src/groqProvider.ts`)**: OpenAI-compatible client pointing to `https://api.groq.com/openai/v1` with `GROQ_MODEL=openai/gpt-oss-20b`.
+- **`GeminiProvider` (`src/geminiProvider.ts`)**: Native `@google/genai` client supporting multimodal `inlineData` images and `functionDeclarations`.
+- **`NebiusProvider` (`src/models.ts`)**: OpenAI-compatible backup adapter for Nebius Token Factory.
 
-## 9. Agentic Capabilities
-JARVIS autonomously inspects user prompts, decides when to invoke tools (calculator, memory save/recall, CSV analysis, task creation, project context aggregation), processes tool results, and delivers synthesized natural-language answers.
-
-## 10. Security
-- Strict workspace file containment.
-- Path traversal & absolute path rejection.
-- Secret redaction utilities scrubbing API keys and tokens.
-- Bounded tool execution preventing infinite loops and flood attacks.
-
-## 11. Offline Capabilities
-Fully functional offline via `MODEL_PROVIDER=mock`, allowing developers to run all unit and hardening tests and the Web UI instantly without internet access, API keys, or billing.
+## 9. Security & Offline Capabilities
+- Works 100% offline with zero API keys via `MockModelProvider`.
+- Verified end-to-end with unit and live HTTP integration tests (`npm test`), TypeScript type checking (`npm run lint`), and production compilation (`npm run build`).

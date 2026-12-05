@@ -1,169 +1,147 @@
-# JARVIS Nexus
+# V.I.S.I.O.N. Mindscape (JARVIS Nexus v2)
 
-> An enterprise-grade, offline-capable modular AI assistant framework powered by high-performance cloud intelligence (Nebius & Google Gemini).
+> A pure-software 10-AI autonomous multi-agent and multimodal assistant platform powered by Node.js, TypeScript, Express, Groq (`openai/gpt-oss-20b`), Google Gemini (`@google/genai`), and full offline simulation.
 
 ---
 
 ## What It Does
-JARVIS Nexus is an advanced model-driven AI assistant framework designed for autonomous local execution and high-performance cloud intelligence. It bridges the gap between static LLM chats and practical developer tooling by combining:
-- **Model-Driven Agent Loop**: Multi-step tool execution with iteration bounding and fault isolation.
-- **Persistent Structured Memory**: SQLite-backed cross-instance memory store categorized by project, identity, and preferences.
-- **Persistent Task Automation**: Full task lifecycle tracking with status queues and priority ordering.
-- **Secure Workspace File Intelligence**: Workspace containment with path traversal defense, symlink protection, and CSV/JSON statistical analysis.
-- **Modular Skills System**: Extensible skill registry (`Data Analyst`, `Project Assistant`, `Research Assistant`, `Productivity Assistant`).
-- **Advanced Context Management**: Intelligent prompt budgeting combining memories, tasks, files, and skills.
-- **Production-Grade Security**: Automated secret redaction (`[REDACTED]`) and strict configuration validation.
-- **Mobile-First Web UI**: Zero-dependency responsive dashboard built on Python's standard library (`http.server`).
+V.I.S.I.O.N. Mindscape upgrades JARVIS Nexus from a single-agent framework into a 10-entity autonomous AI mesh and multimodal HUD combining:
+- **Intelligent Multi-Provider LLM Routing (`src/models.ts`, `src/groqProvider.ts`, `src/geminiProvider.ts`)**: Routes low-latency text and tool-calling turns to **Groq** (`openai/gpt-oss-20b`), routes webcam/screen/image vision turns to **Google Gemini** (`@google/genai`), supports optional Nebius fallback, and runs 100% offline via `MockModelProvider` when API keys are omitted or rate-limited.
+- **Full 10-AI VisionQuest Mindscape Architecture (`src/agent.ts`, `src/mindscape.ts`)**: Supports `@agent` direct summoning, automatic intent classification, multi-agent pipelines, and shared context across all 10 specialized entities (100% pure software, zero physical hardware).
+- **Multimodal Vision, Web Automation & Self-Coding (`src/webAndSelfHeal.ts`, `src/tools.ts`)**: Live camera/screen/image frame analysis, SSRF-guarded URL fetching and multi-step extraction, procedural `build123d` / Three.js 3D script generation, and a V.E.R.O.N.I.C.A.-backed self-healing sandbox loop.
+- **True Full-Duplex Barge-In Voice & Mindscape HUD (`public/index.html`)**: Browser Web Audio API Acoustic Echo Cancellation (`echoCancellation: true`, `noiseSuppression: true`) + real-time Voice Activity Detection (VAD) that cancels active `speechSynthesis` and aborts in-flight `/api/chat` requests via `AbortController` so you can interrupt any agent naturally mid-sentence.
+- **Persistent State, Workspace Security & Cultural Intelligence (`src/stores.ts`, `src/fileManager.ts`, `src/qloo.ts`)**: In-session key-value memory and task lifecycle stores, sandboxed workspace operations (`.txt`, `.md`, `.csv`, `.json`, `.js`, `.py`, `.ts`), automated secret redaction (`[REDACTED]`), and Qloo Cultural Intelligence integration.
 
 ---
 
-## Why It Matters
-Developers need AI assistants that maintain context across sessions, securely inspect local workspaces, automate workflows, and operate reliably even when cloud connectivity or billing access is unavailable. JARVIS Nexus delivers an offline-first architecture that runs instantly on any Python environment (including Android/Termux) while remaining fully ready to scale to cloud intelligence via Nebius Token Factory or Google Gemini API.
+## The 10 Mindscape Entities
+
+| Codename | Role | Core Capabilities |
+| :--- | :--- | :--- |
+| **V.I.S.I.O.N.** | Core Orchestrator | Master intent classification, multi-agent pipelines, unified context, tool permission gatekeeper |
+| **J.A.R.V.I.S.** | Security, Housekeeping & Encryption | Authenticated AES-256-GCM encryption/decryption (`encrypt_secret`/`decrypt_secret`), workspace secret leak audits, temp/cache cleanup, briefings |
+| **F.R.I.D.A.Y.** | Socialization, Humor & Tactical Ops | Witty conversational interface, tactical execution planning, live task/project awareness |
+| **E.D.I.T.H.** | Game Theory, Defense & Simulation | Payoff matrix solver (dominant strategies, pure Nash & 2x2 mixed equilibria, maximin) & Monte Carlo what-if risk modeling |
+| **U.** | Maintenance, Defragger & Media Analyzer | Memory/task store compaction (`defragOptimizeStore`), audit trace inspection, JSON integrity verification, multimodal frame inspection |
+| **D.U.M.-E.** | Crash Watchdog & Virtual Kinematics | Circuit-breaker worker supervisor ("fire suppression") & pure-software 2-link planar IK/FK kinematics with cubic Hermite trajectories |
+| **U.L.T.R.O.N.** | Adversarial Red-Team & Critic | Unfiltered security/architecture auditor hunting exposed secrets, dynamic `eval`/`Function` usage, DOM sinks, and missing rollback baselines |
+| **J.O.C.A.S.T.A.** | Human Context & Preference Synthesis | Persistent user-preference & cognitive-load profiler (`response_depth`, `pacing`, `cognitive_load`, `preferred_tone`) calibrating prompts dynamically |
+| **K.A.R.E.N.** | Contextual HUD Copilot | Rapid active-file & queue reader generating TL;DRs, immediate one-step commands, micro-actions, and high-signal alerts |
+| **V.E.R.O.N.I.C.A.** | Containment, Sandboxing & Rollback | Point-in-time memory/task/file snapshots with one-click rollback, isolated `node:vm` sandbox execution with strict timeouts, and module quarantine |
 
 ---
 
 ## Architecture
 
 ```
-[User / Web UI Dashboard]
-           │
-           ▼
-     [Agent Core]  <───>  [ContextManager]
-           │
-           ├──► [MemoryStore] (SQLite)
-           ├──► [TaskStore]   (SQLite)
-           ├──► [FileManager] (Workspace Isolation)
-           └──► [ToolRegistry]
-                      │
-                      ▼
-               [Model Provider]
-                ├── MockModelProvider (Offline / Testing)
-                ├── NebiusProvider (Cloud / OpenAI-Compatible)
-                └── GeminiProvider (Google Gemini API Fallback)
+[Browser HUD: Barge-In Voice (AEC + VAD) | Camera / Screen Share | Mindscape Ops Lab]
+                                       │
+                                       ▼
+                        [Express Server (server.ts :3000)]
+                                       │
+                                       ▼
+                [V.I.S.I.O.N. Orchestrator (src/agent.ts)] ◄──► [ContextManager & J.O.C.A.S.T.A.]
+                     │                 │                 │
+                     ▼                 ▼                 ▼
+              [MindscapeService]  [ToolRegistry]   [Stores & FileManager]
+            (AES-256-GCM, Nash,   (40+ tools,       (Memories, Tasks, Audit,
+             Watchdog, Kinematics, SSRF Web, 3D,     Sandboxed Workspace)
+             VM Sandbox, Rollback) Self-Heal)
+                     │
+                     ▼
+             [RouterModelProvider (src/models.ts)]
+              ├── Text / Tools ──► GroqProvider (openai/gpt-oss-20b)
+              ├── Vision Frames ─► GeminiProvider (@google/genai)
+              ├── Cloud Backup ──► NebiusProvider
+              └── Offline / CI ──► MockModelProvider
 ```
 
 ---
 
-## Features
-1. **Multi-Provider Architecture**: Seamlessly switch between local offline simulation (`MockModelProvider`), Nebius Token Factory (`NebiusProvider`), and Google Gemini API (`GeminiProvider`).
-2. **Autonomous Error Self-Correction Loop**: Agent reasons through tool calls and automatically catches and self-heals from tool exceptions using corrective feedback observations.
-3. **SQLite FTS5 Full-Text Search**: Fast SQLite FTS5 full-text memory search with BM25 relevance ranking and multi-category indexing.
-4. **Multi-Agent Personas**: Instantly switch agent personas (`@CodeArchitect`, `@DataScientist`, `@DevOpsEngineer`) in the Web UI.
-5. **Realtime Device Telemetry HUD**: Live device resource monitoring displaying CPU utilization, RAM RSS, core temperature, and token throughput.
-6. **System Protocols & Automated Macros**: Built-in automated workflows for Reset Session (`reset_session`), Workspace Audit (`workspace_audit`), and System Diagnostics (`system_diagnostics`).
-7. **Voice Synthesis & Speech Recognition**: Browser-based Text-to-Speech audio feedback and microphone speech input.
-8. **Direct Device File Upload**: Select and upload files directly from local computer/device storage into the workspace.
-9. **Cultural Intelligence Studio (Qloo Integration)**: Cross-category cultural discovery powered by Qloo API v2 (`https://hackathon.api.qloo.com`) featuring multi-interest taste profiles, explainability, trending/geographic insights, tag exploration, and saved favorites.
-10. **Zero-Dependency Web UI**: Fast responsive dashboard (`demo_ui.py`) accessible at `http://127.0.0.1:8000`.
-
----
-
-## Main Differentiator: "Analyze My Project"
-JARVIS Nexus turns scattered project information into **evidence-backed next actions**:
-1. **Context Aggregation**: Automatically gathers available files, pending tasks, and saved memories.
-2. **Evidence Separation**: Clearly distinguishes **observed facts** (file counts, task statuses) from **inferences** (recommended next steps) and **unknowns** (uninspected dependencies or external network latency).
-3. **Actionable Task Creation**: Allows users to instantly approve and create high-priority tasks derived directly from evidence.
-
----
-
-## Known Limitations & Honest Disclosures
-- **Persistence on Cloud PaaS**: Deployed environments (e.g., Render) may use ephemeral file systems unless persistent storage disks are attached; SQLite databases and workspace files will reset on restart.
-- **Model vs. Offline Fallback**: Live tool calling and reasoning depend on cloud API connectivity; when offline, JARVIS Nexus transparently falls back to `MockModelProvider` (or Gemini API fallback).
-- **Speech Recognition**: Browser-based TTS and speech recognition capabilities depend on browser support (Web Speech API).
+## Main Differentiators
+1. **Self-Healing Coding Loop (`self_heal_script`)**: Takes a V.E.R.O.N.I.C.A. snapshot -> executes code inside an isolated `node:vm` sandbox -> on runtime failure routes stderr to **U.** (trace analysis) and **U.L.T.R.O.N.** (root-cause critique) -> patches and re-verifies inside the sandbox, or rolls back cleanly if unrecoverable.
+2. **Evidence-Backed Project Analysis (`analyze_project`)**: Separates **observed facts** (file counts, task statuses, inspected snippets) from **inferences** and explicit **unknowns**, with user-approved task creation.
+3. **Orchestrated System Protocols (`src/protocols.ts`)**: Includes `full_mindscape_audit`, `veronica_quarantine_drill`, `edith_wargame`, `u_defrag_maintenance`, `morning_briefing`, `analyze_project`, `workspace_audit`, `system_diagnostics`, and `reset_session`.
 
 ---
 
 ## Security
-- **Secret Redaction**: Sanitizes API keys, Bearer tokens, and credentials from all exception traces and logs (`[REDACTED]`).
-- **Workspace Containment**: Strict path sanitization (`_sanitize_path`) blocking path traversal (`../`) and absolute paths outside `data/workspace`.
-- **Symlink Protection**: Resolves real paths to prevent symlink escaping.
-- **File Size Limits**: Enforces 10 MB maximum file limits to prevent denial-of-service.
-- **Bounded Execution**: Maximum iteration guards on agent loops.
+- **Secret Redaction**: Sanitizes API keys, Bearer tokens, and credentials from logs and error responses (`[REDACTED]`).
+- **Workspace Containment**: Strict path sanitization rejecting path traversal (`../`), absolute escapes, symlink escapes, and oversized files (> 10 MB).
+- **SSRF Guard (`validateSafePublicUrl`)**: Blocks non-HTTP(S) schemes, embedded URL credentials, `localhost`, `127.0.0.1`, `169.254.169.254`, and RFC 1918 private network targets before web fetching.
+- **VM Isolation & Public Demo Guard**: `V.E.R.O.N.I.C.A.` runs untrusted snippets inside a restricted `node:vm` context with bounded timeouts; `PUBLIC_DEMO_MODE=true` disables state-mutating endpoints and tools while enforcing per-IP rate limiting.
 
 ---
 
-## Offline Mode
-JARVIS Nexus operates 100% offline out-of-the-box using the default `MODEL_PROVIDER=mock`. No API keys, internet connection, or billing setup are required for local execution, testing, or running the Web UI.
-
----
-
-## Demo UI
-Launch the interactive web dashboard:
-```bash
-PYTHONPATH=. python demo_ui.py
-```
-Open in your browser at: **`http://127.0.0.1:8000`**
-
----
-
-## Cloud Provider Integration
-- **`NebiusProvider`**: OpenAI-compatible adapter for Nebius Token Factory (`https://api.tokenfactory.nebius.com/v1/`).
-- **`GeminiProvider`**: OpenAI-compatible adapter for Google Gemini API (`https://generativelanguage.googleapis.com/v1beta/openai/`).
-- **Automatic Fallback**: If Nebius is unavailable or unconfigured, JARVIS transparently fails over to Google Gemini API (if configured), and finally to `MockModelProvider`.
+## Known Limitations & Disclosures
+- **Runtime Storage**: Stores (`MemoryStore`, `TaskStore`, V.E.R.O.N.I.C.A. snapshots) reside in-memory per server process unless persisted to external storage; workspace documents are stored under `data/workspace`.
+- **Cloud vs. Offline Routing**: Live Groq and Gemini inference require `GROQ_API_KEY` and `GEMINI_API_KEY` in `.env`. Without keys (or on transient API errors), `RouterModelProvider` transparently falls back to `MockModelProvider`.
+- **Browser APIs**: Barge-in microphone VAD, Web Speech recognition, camera capture (`getUserMedia`), and screen sharing (`getDisplayMedia`) depend on modern browser permissions and HTTPS/localhost contexts.
 
 ---
 
 ## Quick Start
 
-1. **Clone & Setup Virtual Environment**:
+1. **Install Dependencies**:
    ```bash
-   python -m venv .venv
-   source .venv/bin/activate
+   npm install
    ```
 
-2. **Install Dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **Configure Environment**:
+2. **Configure Environment**:
    ```bash
    cp .env.example .env
    ```
+   Optional keys in `.env`:
+   - `GROQ_API_KEY` (`GROQ_MODEL=openai/gpt-oss-20b`)
+   - `GEMINI_API_KEY` (`GEMINI_MODEL=gemini-4-hydrogen` / `gemini-3.8-flash`)
+   - `QLOO_API_KEY` (for Cultural Intelligence Studio)
+   - `MODEL_PROVIDER=auto` (or `mock` for strict offline mode)
 
-4. **Run Test Suite (Passing Unit Tests)**:
+3. **Run Tests & Type Check**:
    ```bash
-   PYTHONPATH=. python -m pytest tests/
+   npm test
+   npm run lint
    ```
 
-5. **Launch Web UI**:
+4. **Launch Development Server**:
    ```bash
-   PYTHONPATH=. python demo_ui.py
+   npm run dev
    ```
+   Open in your browser at: **`http://127.0.0.1:3000`**
 
----
-
-## Cultural Intelligence Studio (Qloo Integration)
-JARVIS Nexus features a robust integration with Qloo API v2 (`https://hackathon.api.qloo.com`) for cross-category cultural intelligence:
-- **Configuration**: Set `QLOO_API_KEY` in your local `.env` file (which is git-ignored and never exposed to browser JavaScript or logs).
-- **Multi-Interest Taste Profiles**: Combine multiple entity seeds (artists, movies, TV shows, books, brands, destinations, video games) to generate blended cross-category recommendations.
-- **Explainability**: Enable `feature.explainability=true` to view transparent affinity reasoning returned by Qloo.
-- **Trending & Geographic Insights**: Discover trending entities across categories and filter recommendations by geographic location.
-- **Saved Favorites**: Save, view, and manage favorite discoveries persistently across restarts using SQLite (`MemoryStore`).
+5. **Production Build**:
+   ```bash
+   npm run build
+   npm start
+   ```
 
 ---
 
 ## Project Structure
 ```
 jarvis-nexus/
-├── jarvis_nexus/        # Core agent package
-│   ├── agent.py         # Autonomous reasoning loop
-│   ├── client.py        # Cloud client wrapper
-│   ├── config.py        # Environment & validation
-│   ├── context.py       # Context assembly & budgeting
-│   ├── file_manager.py  # Sandboxed workspace manager
-│   ├── memory.py        # SQLite persistent memory
-│   ├── models.py        # Model provider factory & mock
-│   ├── nebius_provider.py # Nebius Token Factory adapter
-│   ├── gemini_provider.py # Google Gemini API adapter
-│   ├── tasks.py         # Persistent task automation
-│   ├── tools.py         # Tool registry & execution
-│   └── skills/          # Modular skill registry
-├── tests/               # Comprehensive unit test suite
-├── docs/                # Architecture, runbooks & guides
-├── demo_ui.py           # Web UI dashboard server
-├── requirements.txt     # Python dependencies
-└── README.md            # Project documentation
+├── server.ts                  # Express server, API routes & workspace seeding (:3000)
+├── public/
+│   └── index.html             # V.I.S.I.O.N. Mindscape HUD (voice barge-in, vision, ops lab)
+├── src/
+│   ├── agent.ts               # V.I.S.I.O.N. Core Orchestrator & @agent routing
+│   ├── config.ts              # Environment configuration & model validation
+│   ├── context.ts             # Prompt context assembly & budgeting
+│   ├── fileManager.ts         # Sandboxed workspace file manager
+│   ├── geminiProvider.ts      # @google/genai multimodal vision & tool adapter
+│   ├── groqProvider.ts        # OpenAI-compatible Groq adapter (gpt-oss-20b)
+│   ├── mindscape.ts           # 10-AI capabilities (vault, Nash, Monte Carlo, watchdog, IK, VM, rollback)
+│   ├── models.ts              # RouterModelProvider, NebiusProvider & MockModelProvider
+│   ├── protocols.ts           # System & Mindscape protocol engine
+│   ├── qloo.ts                # Qloo Cultural Intelligence API v2 handlers
+│   ├── security.ts            # Secret redaction & Public Demo guard
+│   ├── stores.ts              # MemoryStore, TaskStore, SkillRegistry, AuditManager, TelemetryManager
+│   ├── tools.ts               # ToolRegistry (40+ registered tools)
+│   └── webAndSelfHeal.ts      # SSRF-safe web extractor, build123d/Three.js codegen & self-healing loop
+├── tests/
+│   └── mindscape.test.ts      # Unit & HTTP integration test suite
+├── docs/                      # Architecture, runbooks & guides
+└── package.json
 ```
 
 ---

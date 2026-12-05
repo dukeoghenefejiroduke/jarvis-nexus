@@ -1,6 +1,6 @@
-# JARVIS Nexus — 3-Minute Demo Script
+# V.I.S.I.O.N. Mindscape — 3-Minute Demo Script
 
-> **Target Duration:** 2:30 – 2:50  
+> **Target Duration:** 2:45 – 3:15
 
 ---
 
@@ -8,22 +8,19 @@
 
 | Time | Section | Action & Narrative |
 | :--- | :--- | :--- |
-| **0:00 – 0:15** | **Introduction** | *"Hello! Welcome to the demonstration of **JARVIS Nexus**, an advanced AI assistant framework. JARVIS Nexus brings autonomous agentic reasoning, persistent SQLite memory, secure workspace file intelligence, and multi-tool workflows to local and cloud environments."* |
-| **0:15 – 0:35** | **Demo UI & Chat** | *"Here we are running the lightweight Web UI dashboard accessible at `http://127.0.0.1:8000`. Let's greet JARVIS: 'Hello JARVIS, please introduce yourself.'"* (Shows instant local response). |
-| **0:35 – 0:55** | **Tool Calling** | *"Next, let's test reasoning and tool execution. Asking: 'What is 27 multiplied by 14?' Notice how JARVIS automatically detects the need for calculation, invokes the secure calculator tool, and returns the exact result: 378."* |
-| **0:55 – 1:20** | **Persistent Memory** | *"JARVIS features structured persistent memory. Let's teach JARVIS a preference: 'Remember that my favorite project is JARVIS Nexus.' When we ask 'What is my favorite project?', JARVIS queries our SQLite memory store and recalls it instantly."* |
-| **1:20 – 1:45** | **File Intelligence** | *"JARVIS can inspect local files securely. Asking: 'Analyze sales.csv and tell me the average price.' JARVIS reads the controlled CSV workspace, computes statistics, and summarizes the rows."* |
-| **1:45 – 2:05** | **Task Automation** | *"Let's bridge analysis into productivity. Asking: 'Create a high-priority task to test the final JARVIS demo.' JARVIS creates and persists task #3 in our task database with high priority."* |
-| **2:05 – 2:25** | **Project Context** | *"Asking: 'What am I currently working on?' JARVIS invokes its `ContextManager` to synthesize relevant long-term memories, pending tasks, and workspace files into a unified project summary."* |
-| **2:25 – 2:45** | **Architecture & Cloud** | *"Under the hood, JARVIS is powered by a clean, modular Python architecture with multi-provider support. It supports Nebius Token Factory and Google Gemini API, while remaining fully operational offline via our mock provider for instant developer testing."* |
-| **2:45 – 3:00** | **Conclusion** | *"Thank you! JARVIS Nexus delivers robust, secure, offline-first agent intelligence ready for production."* |
+| **0:00 – 0:20** | **Introduction** | *"Welcome to **V.I.S.I.O.N. Mindscape**, a 10-AI autonomous multi-agent and multimodal platform built on Node.js, TypeScript, and Express. It routes text and tool execution to Groq, visual frames to Gemini, and runs offline-first with full simulation support."* |
+| **0:20 – 0:45** | **Mindscape HUD & Tools** | *"Opening `http://127.0.0.1:3000`, let's run a deterministic calculation ('Calculate 1428 * 79 + 543') and inspect workspace CSV metrics ('Inspect financial_data.csv'). Every answer is backed by real tool execution."* |
+| **0:45 – 1:25** | **10-AI `@agent` Routing** | *"We can let V.I.S.I.O.N. orchestrate automatically or summon specialists directly: `@edith Solve a game theory Nash matrix` computes dominant and equilibrium strategies, while `@ultron Run a red-team audit` scans for security risks and missing snapshots."* |
+| **1:25 – 2:00** | **Self-Healing & V.E.R.O.N.I.C.A.** | *"In the **Mindscape Ops** tab, V.E.R.O.N.I.C.A. captures point-in-time snapshots across memory, tasks, and files. Running our self-healing loop executes code in an isolated `node:vm` sandbox, routes tracebacks to U. and U.L.T.R.O.N., patches the bug, and verifies success."* |
+| **2:00 – 2:35** | **Multimodal & Barge-In Voice** | *"Using browser camera, screen share, or image upload, U. and K.A.R.E.N. inspect visual frames in-place, while Web Audio AEC and VAD let users interrupt voice playback naturally mid-sentence."* |
+| **2:35 – 3:05** | **Encryption, Kinematics & Closing** | *"From J.A.R.V.I.S. AES-256-GCM vaults and D.U.M.-E. pure-software kinematics to Qloo Cultural Discovery, V.I.S.I.O.N. Mindscape is verified end-to-end with `npm test` and ready for production or offline edge deployment."* |
 
 ---
 
 ## Ending Variants
 
-### Variant A: Offline / Demo-Safe Ending (Recommended for offline evaluation)
-> *"Demonstrating JARVIS Nexus using our robust offline MockModelProvider, running all unit and hardening tests successfully with zero external dependencies, alongside full live cloud support via Nebius and Gemini."*
+### Variant A: Offline / Demo-Safe Ending
+> *"Demonstrating V.I.S.I.O.N. Mindscape using offline `MockModelProvider` routing alongside mocked Groq/Gemini unit tests, passing `npm test`, `tsc --noEmit`, and `npm run build` cleanly with zero external network requirements."*
 
-### Variant B: Live Cloud Ending (To be used after verified cloud API onboarding)
-> *"Powered live by cloud intelligence via Nebius Token Factory and Google Gemini API, JARVIS Nexus successfully executed all cloud-backed reasoning and tool-calling flows in real-time."*
+### Variant B: Live Cloud Ending
+> *"Powered live by Groq (`openai/gpt-oss-20b`) for low-latency tool calling and Google Gemini for multimodal frame inspection, V.I.S.I.O.N. Mindscape executed all 10-AI workflows in real time."*

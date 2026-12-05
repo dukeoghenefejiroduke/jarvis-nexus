@@ -1,48 +1,36 @@
-# JARVIS Nexus — Devpost Submission Copy
-
-> **Event:** Nebius x NVIDIA Global AI Hackathon 2026
+# V.I.S.I.O.N. Mindscape — Devpost Submission Copy
 
 ## Project Title
-**JARVIS Nexus: Advanced Model-Driven AI Assistant & Autonomous Task Intelligence Framework**
+**V.I.S.I.O.N. Mindscape: 10-AI Autonomous Multi-Agent & Multimodal Assistant Platform**
 
 ## Inspiration
-Modern AI assistant interfaces are often stateless chat boxes disconnected from local developer workflows, persistent memory, and secure workspace files. We wanted to build an enterprise-grade, offline-first assistant framework powered by high-performance cloud intelligence (NVIDIA Nemotron via Nebius Token Factory) that can run seamlessly anywhere—from cloud servers to mobile Android/Termux environments.
+Modern AI interfaces remain mostly single-persona chat boxes with no rollback safety, no adversarial self-review, no visual screen/camera grounding, and brittle voice turns that cannot be interrupted. We evolved JARVIS Nexus into **V.I.S.I.O.N. Mindscape**—a pure-software 10-entity autonomous mesh combining ultra-fast cloud routing with local cryptographic security, game-theoretic simulation, isolated sandbox self-healing, and full-duplex voice barge-in.
 
 ## What It Does
-JARVIS Nexus is a modular AI assistant that combines:
-- A model-driven agent reasoning loop with multi-step tool execution.
-- Structured SQLite persistent memory that survives across separate agent instances.
-- Secure workspace file inspection (reading `.txt`, `.md`, `.csv`, `.json` with workspace containment and path traversal defense).
-- Persistent task and workflow automation with priority queues.
-- Modular skill discovery (`Data Analyst`, `Project Assistant`, `Research Assistant`, `Productivity Assistant`).
-- Advanced context management combining memories, tasks, files, and skills.
-- A zero-dependency mobile-friendly Web UI built with Python's standard library `http.server`.
-- Dual-provider support supporting both an offline mock simulator and Nebius Token Factory with NVIDIA Nemotron.
+- **Multi-Provider Routing**: Dispatches low-latency text and tool calls to **Groq** (`openai/gpt-oss-20b`), routes webcam/screen/image vision turns to **Google Gemini** (`@google/genai`), supports optional **Nebius** fallback, and runs 100% offline via `MockModelProvider`.
+- **10-AI Mindscape Entities**:
+  - **V.I.S.I.O.N.** (Orchestrator), **J.A.R.V.I.S.** (AES-256-GCM Vault & Leak Scanner), **F.R.I.D.A.Y.** (Tactical Ops), **E.D.I.T.H.** (Payoff Matrix Nash Solver & Monte Carlo Simulator), **U.** (Defrag, Trace & Media Inspector), **D.U.M.-E.** (Circuit-Breaker Watchdog & Pure-Software 2-Link Kinematics), **U.L.T.R.O.N.** (Adversarial Red-Team Auditor), **J.O.C.A.S.T.A.** (Cognitive-Load & Pacing Profiler), **K.A.R.E.N.** (HUD Copilot), and **V.E.R.O.N.I.C.A.** (Snapshots, Rollback, `node:vm` Sandbox & Quarantine).
+- **Multimodal & Self-Healing Skills**: Browser camera/screen capture analysis, SSRF-safe web extraction, procedural `build123d` / Three.js 3D code generation, and an automated V.E.R.O.N.I.C.A. + U. + U.L.T.R.O.N. self-healing loop.
+- **Full-Duplex Barge-In Voice HUD**: Web Audio API Acoustic Echo Cancellation + Voice Activity Detection interrupting `speechSynthesis` and aborting in-flight requests via `AbortController`.
 
 ## How We Built It
-- **Language**: Python 3.14 (Pure standard library + SQLite).
-- **Agent Architecture**: Custom reasoning loop with tool detection, execution bounding, and error resilience.
-- **Security**: Secret redaction utilities (`[REDACTED]`), configuration validation, and path sanitization.
-- **Web UI**: Single-file responsive HTML/CSS/JS dashboard served via lightweight Python HTTP server.
+- **Runtime & Language**: Node.js 22, TypeScript (`NodeNext`), and Express 5 (`server.ts`).
+- **Cloud AI Adapters**: OpenAI-compatible `GroqProvider` (`openai/gpt-oss-20b`), official `@google/genai` SDK `GeminiProvider`, `NebiusProvider`, and offline `MockModelProvider`.
+- **Security & Containment**: `node:crypto` AES-256-GCM encryption, `node:vm` timeout-bounded sandbox, workspace path/symlink sanitization, SSRF IP/protocol filtering, and secret redaction.
+- **Frontend HUD**: Zero-build responsive dashboard (`public/index.html`) featuring agent switching, pipeline badges, Web Audio VAD meter, canvas frame capture, and Qloo Cultural Discovery.
 
-## Challenges We Ran Overcame
-- Ensuring strict workspace isolation and path traversal defense against malicious input.
-- Managing database connection lifecycles cleanly to eliminate resource leaks.
-- Designing deterministic relevance scoring and prompt budgeting for context intelligence without external vector databases.
+## Challenges We Overcame
+- Orchestrating 10 distinct agent personas and multi-agent pipelines without losing deterministic tool behavior offline.
+- Implementing safe VM sandboxing, snapshot rollback across memories/tasks/files, and SSRF URL guards cleanly in pure Node.js standard modules.
+- Building full-duplex browser voice barge-in with `echoCancellation` and `AbortController` cancellation.
 
 ## Accomplishments We're Proud Of
-- 100% offline functionality with 67 passing unit and hardening tests.
-- Zero external web framework dependencies for the Web UI.
-- Production-grade security hardening and secret redaction.
-
-## What's Next
-- Live token streaming via WebSockets.
-- Multi-agent collaboration protocols.
-- Advanced vector search embedding integrations.
+- Complete 10-AI Mindscape implementation passing unit and live HTTP integration tests (`npm test`, `tsc --noEmit`, `npm run build`).
+- Zero API key requirement out of the box alongside live Groq + Gemini multimodal routing.
+- Real AES-256-GCM encryption, Nash equilibrium solver, Monte Carlo risk simulator, 2-link inverse kinematics, and self-healing code loop accessible via both chat tools and the Mindscape Ops Lab.
 
 ## Built With
-- Python 3.14
-- SQLite
-- Nebius Token Factory
-- NVIDIA Nemotron
-- HTML5 / CSS3 / JavaScript
+- TypeScript / Node.js 22 / Express
+- Groq (`openai/gpt-oss-20b`) & Google Gemini (`@google/genai`)
+- Qloo Cultural Intelligence API v2
+- Web Audio API / Web Speech API / HTML5 Canvas

@@ -1,0 +1,1124 @@
+import { ContextManager } from "./context.js";
+import { FileManager } from "./fileManager.js";
+import { MindscapeService, UserProfile } from "./mindscape.js";
+import { ToolDefinition } from "./models.js";
+import {
+  handleCulturalCompare,
+  handleCulturalGeographic,
+  handleCulturalRecommend,
+  handleCulturalTrending,
+} from "./qloo.js";
+import { isPublicDemo } from "./security.js";
+import { AuditManager, MemoryStore, SkillRegistry, TaskStore } from "./stores.js";
+import {
+  generate3dScript,
+  selfHealScript,
+  webFetchExtract,
+  webWorkflow,
+} from "./webAndSelfHeal.js";
+
+type ToolFn = (args: Record<string, unknown>) => Promise<unknown> | unknown;
+
+function safeEvaluateArithmetic(expression: string): number {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < expression.length) {
+    const ch = expression[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if ("+-*/()".includes(ch)) {
+      if (ch === "*" && expression[i + 1] === "*") {
+        tokens.push("**");
+        i += 2;
+      } else {
+        tokens.push(ch);
+        i++;
+      }
+      continue;
+    }
+    const numMatch = expression.slice(i).match(/^\d+(\.\d+)?/);
+    if (numMatch) {
+      tokens.push(numMatch[0]);
+      i += numMatch[0].length;
+      continue;
+    }
+    throw new Error(`Unsupported character '${ch}' in expression.`);
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parseExpr(): number {
+    let val = parseTerm();
+    while (peek() === "+" || peek() === "-") {
+      const op = consume();
+      const right = parseTerm();
+      val = op === "+" ? val + right : val - right;
+    }
+    return val;
+  }
+
+  function parseTerm(): number {
+    let val = parsePower();
+    while (peek() === "*" || peek() === "/") {
+      const op = consume();
+      const right = parsePower();
+      if (op === "/") {
+        if (right === 0) throw new Error("Division by zero.");
+        val = val / right;
+      } else {
+        val = val * right;
+      }
+    }
+    return val;
+  }
+
+  function parsePower(): number {
+    const base = parseUnary();
+    if (peek() === "**") {
+      consume();
+      const exp = parsePower();
+      return base ** exp;
+    }
+    return base;
+  }
+
+  function parseUnary(): number {
+    if (peek() === "-") {
+      consume();
+      return -parseUnary();
+    }
+    if (peek() === "+") {
+      consume();
+      return parseUnary();
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary(): number {
+    const tok = peek();
+    if (tok === undefined) throw new Error("Unexpected end of expression.");
+    if (tok === "(") {
+      consume();
+      const val = parseExpr();
+      if (consume() !== ")") throw new Error("Mismatched parentheses.");
+      return val;
+    }
+    const num = Number(tok);
+    if (!Number.isNaN(num)) {
+      consume();
+      return num;
+    }
+    throw new Error(`Unexpected token '${tok}'.`);
+  }
+
+  const result = parseExpr();
+  if (pos < tokens.length) {
+    throw new Error(`Unexpected trailing token '${tokens[pos]}'.`);
+  }
+  return result;
+}
+
+export class ToolRegistry {
+  private tools = new Map<string, ToolFn>();
+  private definitions: ToolDefinition[] = [];
+  public readonly mindscape: MindscapeService;
+
+  constructor(
+    private memoryStore: MemoryStore,
+    private taskStore: TaskStore,
+    private fileManager: FileManager,
+    private skillRegistry: SkillRegistry,
+    public readonly contextManager: ContextManager,
+    mindscape?: MindscapeService
+  ) {
+    this.mindscape =
+      mindscape ??
+      new MindscapeService(
+        memoryStore,
+        taskStore,
+        fileManager,
+        new AuditManager()
+      );
+    this.registerDefaultTools();
+  }
+
+  register(
+    name: string,
+    description: string,
+    parameters: Record<string, unknown>,
+    fn: ToolFn
+  ): void {
+    this.tools.set(name, fn);
+    this.definitions.push({ name, description, parameters });
+  }
+
+  getDefinitions(): ToolDefinition[] {
+    return this.definitions;
+  }
+
+  async execute(name: string, args: Record<string, unknown>): Promise<unknown> {
+    if (isPublicDemo()) {
+      const restricted = new Set([
+        "create_task",
+        "update_task",
+        "complete_task",
+        "delete_task",
+        "save_memory",
+        "update_memory",
+        "delete_memory",
+        "rollback_snapshot",
+        "quarantine_module",
+        "sandbox_execute",
+        "self_heal_script",
+        "generate_3d_script",
+        "update_user_profile",
+        "defrag_optimize_store",
+      ]);
+      if (restricted.has(name)) {
+        return { error: `Tool '${name}' is disabled in Public Demo mode.` };
+      }
+    }
+
+    const fn = this.tools.get(name);
+    if (!fn) return { error: `Tool '${name}' not found.` };
+    try {
+      const res = await fn(args || {});
+      this.mindscape.watchdog.recordSuccess("tool_executor");
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.mindscape.watchdog.recordFailure("tool_executor", msg);
+      return {
+        error: `Error executing tool '${name}': ${msg}`,
+      };
+    }
+  }
+
+  private registerDefaultTools(): void {
+    this.register(
+      "get_current_time",
+      "Get the current date and time.",
+      { type: "object", properties: {}, required: [] },
+      () => {
+        const now = new Date();
+        return {
+          iso: now.toISOString(),
+          formatted: now.toISOString().replace("T", " ").slice(0, 19),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+        };
+      }
+    );
+
+    this.register(
+      "calculator",
+      "Perform safe mathematical calculations.",
+      {
+        type: "object",
+        properties: {
+          expression: {
+            type: "string",
+            description: "The mathematical expression to evaluate.",
+          },
+        },
+        required: ["expression"],
+      },
+      (args) => {
+        const expr = String(args.expression || "");
+        try {
+          const result = safeEvaluateArithmetic(expr.trim());
+          return { expression: expr, result };
+        } catch (err) {
+          return {
+            expression: expr,
+            error: `Invalid expression or calculation error: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      }
+    );
+
+    this.register(
+      "save_memory",
+      "Save information to persistent local memory (categories: identity, preference, project, fact, task, general).",
+      {
+        type: "object",
+        properties: {
+          key: { type: "string" },
+          value: { type: "string" },
+          category: { type: "string" },
+        },
+        required: ["key", "value"],
+      },
+      (args) => {
+        const key = String(args.key || "");
+        const value = String(args.value || "");
+        const category = String(args.category || "general");
+        const success = this.memoryStore.saveMemory(key, value, category);
+        return success
+          ? {
+              status: "success",
+              message: `Successfully saved memory '${key}' under category '${category}'.`,
+            }
+          : { status: "error", message: `Failed to save memory '${key}'.` };
+      }
+    );
+
+    this.register(
+      "get_memory",
+      "Retrieve a specific memory record by key.",
+      {
+        type: "object",
+        properties: { key: { type: "string" } },
+        required: ["key"],
+      },
+      (args) => {
+        const key = String(args.key || "");
+        const rec = this.memoryStore.getMemory(key);
+        return rec
+          ? { status: "found", memory: rec }
+          : { status: "not_found", message: `Memory '${key}' not found.` };
+      }
+    );
+
+    this.register(
+      "update_memory",
+      "Update an existing memory key's value and/or category.",
+      {
+        type: "object",
+        properties: {
+          key: { type: "string" },
+          value: { type: "string" },
+          category: { type: "string" },
+        },
+        required: ["key"],
+      },
+      (args) => {
+        const key = String(args.key || "");
+        const success = this.memoryStore.updateMemory(
+          key,
+          args.value !== undefined ? String(args.value) : undefined,
+          args.category !== undefined ? String(args.category) : undefined
+        );
+        return success
+          ? { status: "success", message: `Successfully updated memory '${key}'.` }
+          : {
+              status: "error",
+              message: `Memory '${key}' not found or update failed.`,
+            };
+      }
+    );
+
+    this.register(
+      "delete_memory",
+      "Delete a memory item by key.",
+      {
+        type: "object",
+        properties: { key: { type: "string" } },
+        required: ["key"],
+      },
+      (args) => {
+        const key = String(args.key || "");
+        const success = this.memoryStore.deleteMemory(key);
+        return success
+          ? { status: "success", message: `Successfully deleted memory '${key}'.` }
+          : { status: "error", message: `Memory '${key}' not found.` };
+      }
+    );
+
+    this.register(
+      "search_memory",
+      "Search stored memories by query string and optional category.",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          category: { type: "string" },
+        },
+        required: ["query"],
+      },
+      (args) => {
+        const query = String(args.query || "");
+        const category = args.category ? String(args.category) : undefined;
+        const results = this.memoryStore.searchMemory(query, category);
+        return { query, category: category ?? null, results, count: results.length };
+      }
+    );
+
+    this.register(
+      "list_memories",
+      "List all stored memories, optionally filtered by category.",
+      {
+        type: "object",
+        properties: { category: { type: "string" } },
+        required: [],
+      },
+      (args) => {
+        const category = args.category ? String(args.category) : undefined;
+        const memories = this.memoryStore.listMemories(category);
+        return {
+          category: category ?? null,
+          memories,
+          count: memories.length,
+        };
+      }
+    );
+
+    // File tools
+    this.register(
+      "list_files",
+      "List all available files in the workspace directory.",
+      { type: "object", properties: {}, required: [] },
+      () => {
+        const files = this.fileManager.listFiles();
+        return { count: files.length, files };
+      }
+    );
+
+    this.register(
+      "read_file",
+      "Read the contents of a text (.txt) or markdown (.md) file.",
+      {
+        type: "object",
+        properties: {
+          filename: { type: "string" },
+          max_lines: { type: "integer" },
+        },
+        required: ["filename"],
+      },
+      (args) =>
+        this.fileManager.readFile(
+          String(args.filename || ""),
+          args.max_lines ? Number(args.max_lines) : 100
+        )
+    );
+
+    this.register(
+      "inspect_csv",
+      "Inspect a CSV file (row count, columns, sample rows, and numeric statistics).",
+      {
+        type: "object",
+        properties: {
+          filename: { type: "string" },
+          sample_rows: { type: "integer" },
+        },
+        required: ["filename"],
+      },
+      (args) =>
+        this.fileManager.inspectCsv(
+          String(args.filename || ""),
+          args.sample_rows ? Number(args.sample_rows) : 5
+        )
+    );
+
+    this.register(
+      "inspect_json",
+      "Inspect a JSON file structure, keys, item count, and content summary.",
+      {
+        type: "object",
+        properties: { filename: { type: "string" } },
+        required: ["filename"],
+      },
+      (args) => this.fileManager.inspectJson(String(args.filename || ""))
+    );
+
+    this.register(
+      "search_files",
+      "Search workspace files for a text phrase or keyword snippet.",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          extension: { type: "string" },
+        },
+        required: ["query"],
+      },
+      (args) => {
+        const query = String(args.query || "");
+        const ext = args.extension ? String(args.extension) : undefined;
+        const results = this.fileManager.searchFiles(query, ext);
+        return {
+          query,
+          extension: ext ?? null,
+          results,
+          count: results.length,
+        };
+      }
+    );
+
+    // Skill tools
+    this.register(
+      "list_skills",
+      "List all available modular skills and their capabilities.",
+      { type: "object", properties: {}, required: [] },
+      () => {
+        const skills = this.skillRegistry.listSkills();
+        return { count: skills.length, skills };
+      }
+    );
+
+    this.register(
+      "get_skill_info",
+      "Get detailed information, version, and required tools for a specific skill.",
+      {
+        type: "object",
+        properties: { skill_name: { type: "string" } },
+        required: ["skill_name"],
+      },
+      (args) => {
+        const skillName = String(args.skill_name || "");
+        const skill = this.skillRegistry.getSkill(skillName);
+        return skill
+          ? { status: "found", skill }
+          : {
+              status: "not_found",
+              message: `Skill '${skillName}' not found.`,
+            };
+      }
+    );
+
+    // Task tools
+    this.register(
+      "create_task",
+      "Create a new persistent task with title, description, priority, and optional due date.",
+      {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          description: { type: "string" },
+          priority: { type: "string" },
+          due_at: { type: "string" },
+        },
+        required: ["title"],
+      },
+      (args) => {
+        const title = String(args.title || "");
+        const taskId = this.taskStore.createTask(
+          title,
+          String(args.description || ""),
+          String(args.priority || "medium"),
+          "pending",
+          args.due_at ? String(args.due_at) : null
+        );
+        return {
+          status: "success",
+          task_id: taskId,
+          message: `Created task #${taskId}: ${title}`,
+        };
+      }
+    );
+
+    this.register(
+      "get_task",
+      "Retrieve a specific task by ID.",
+      {
+        type: "object",
+        properties: { task_id: { type: "integer" } },
+        required: ["task_id"],
+      },
+      (args) => {
+        const tid = Number(args.task_id);
+        const task = this.taskStore.getTask(tid);
+        return task
+          ? { status: "found", task }
+          : { status: "not_found", message: `Task #${tid} not found.` };
+      }
+    );
+
+    this.register(
+      "update_task",
+      "Update an existing task.",
+      {
+        type: "object",
+        properties: {
+          task_id: { type: "integer" },
+          title: { type: "string" },
+          description: { type: "string" },
+          status: { type: "string" },
+          priority: { type: "string" },
+          due_at: { type: "string" },
+        },
+        required: ["task_id"],
+      },
+      (args) => {
+        const tid = Number(args.task_id);
+        const success = this.taskStore.updateTask(tid, {
+          title: args.title !== undefined ? String(args.title) : undefined,
+          description:
+            args.description !== undefined
+              ? String(args.description)
+              : undefined,
+          status: args.status !== undefined ? String(args.status) : undefined,
+          priority:
+            args.priority !== undefined ? String(args.priority) : undefined,
+          due_at: args.due_at !== undefined ? String(args.due_at) : undefined,
+        });
+        return success
+          ? { status: "success", message: `Successfully updated task #${tid}.` }
+          : {
+              status: "error",
+              message: `Task #${tid} not found or update failed.`,
+            };
+      }
+    );
+
+    this.register(
+      "complete_task",
+      "Mark a task as completed by ID.",
+      {
+        type: "object",
+        properties: { task_id: { type: "integer" } },
+        required: ["task_id"],
+      },
+      (args) => {
+        const tid = Number(args.task_id);
+        const success = this.taskStore.completeTask(tid);
+        return success
+          ? { status: "success", message: `Task #${tid} is now completed.` }
+          : { status: "error", message: `Task #${tid} not found.` };
+      }
+    );
+
+    this.register(
+      "delete_task",
+      "Delete a task by ID.",
+      {
+        type: "object",
+        properties: { task_id: { type: "integer" } },
+        required: ["task_id"],
+      },
+      (args) => {
+        const tid = Number(args.task_id);
+        const success = this.taskStore.deleteTask(tid);
+        return success
+          ? { status: "success", message: `Successfully deleted task #${tid}.` }
+          : { status: "error", message: `Task #${tid} not found.` };
+      }
+    );
+
+    this.register(
+      "list_tasks",
+      "List tasks, optionally filtered by status and/or priority.",
+      {
+        type: "object",
+        properties: {
+          status: { type: "string" },
+          priority: { type: "string" },
+        },
+        required: [],
+      },
+      (args) => {
+        const status = args.status ? String(args.status) : undefined;
+        const priority = args.priority ? String(args.priority) : undefined;
+        const tasks = this.taskStore.listTasks(status, priority);
+        return {
+          status_filter: status ?? null,
+          priority_filter: priority ?? null,
+          tasks,
+          count: tasks.length,
+        };
+      }
+    );
+
+    this.register(
+      "search_tasks",
+      "Search persistent tasks by query string.",
+      {
+        type: "object",
+        properties: { query: { type: "string" } },
+        required: ["query"],
+      },
+      (args) => {
+        const query = String(args.query || "");
+        const tasks = this.taskStore.searchTasks(query);
+        return { query, tasks, count: tasks.length };
+      }
+    );
+
+    // Context tool
+    this.register(
+      "get_project_context",
+      "Retrieve aggregated project context (relevant memories, pending tasks, workspace files, and available skills).",
+      {
+        type: "object",
+        properties: { query: { type: "string" } },
+        required: [],
+      },
+      (args) =>
+        this.contextManager.getProjectContext(
+          args.query ? String(args.query) : undefined
+        )
+    );
+
+    // Qloo tools
+    this.register(
+      "qloo_recommend",
+      "Search Qloo for cultural recommendations across categories with optional explainability and location filtering.",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          queries: { type: "array", items: { type: "string" } },
+          seed_type: { type: "string" },
+          target_type: { type: "string" },
+          explainability: { type: "boolean" },
+          location: { type: "string" },
+        },
+        required: [],
+      },
+      (args) => handleCulturalRecommend(args)
+    );
+
+    this.register(
+      "qloo_trending",
+      "Get currently trending cultural entities for a category.",
+      {
+        type: "object",
+        properties: { category: { type: "string" } },
+        required: [],
+      },
+      (args) => handleCulturalTrending(args)
+    );
+
+    this.register(
+      "qloo_geographic",
+      "Get location-filtered cultural recommendations for a specific city/region based on a seed entity ID.",
+      {
+        type: "object",
+        properties: {
+          location: { type: "string" },
+          seed_entity_id: { type: "string" },
+          target_type: { type: "string" },
+        },
+        required: ["location", "seed_entity_id"],
+      },
+      (args) => handleCulturalGeographic(args)
+    );
+
+    this.register(
+      "qloo_compare",
+      "Compare multiple interest entity IDs to generate cross-interest cultural recommendations and insights.",
+      {
+        type: "object",
+        properties: {
+          entity_ids: { type: "array", items: { type: "string" } },
+          target_type: { type: "string" },
+        },
+        required: ["entity_ids"],
+      },
+      (args) => handleCulturalCompare(args)
+    );
+
+    // ---- J.A.R.V.I.S. Security & Housekeeping ----
+    this.register(
+      "encrypt_secret",
+      "Encrypt sensitive text using authenticated AES-256-GCM encryption (J.A.R.V.I.S.).",
+      {
+        type: "object",
+        properties: {
+          plaintext: { type: "string" },
+          passphrase: { type: "string" },
+        },
+        required: ["plaintext"],
+      },
+      (args) =>
+        this.mindscape.encryptSecret(
+          String(args.plaintext || ""),
+          String(args.passphrase || "")
+        )
+    );
+
+    this.register(
+      "decrypt_secret",
+      "Decrypt an AES-256-GCM token produced by encrypt_secret (J.A.R.V.I.S.).",
+      {
+        type: "object",
+        properties: {
+          token: { type: "string" },
+          passphrase: { type: "string" },
+        },
+        required: ["token"],
+      },
+      (args) =>
+        this.mindscape.decryptSecret(
+          String(args.token || ""),
+          String(args.passphrase || "")
+        )
+    );
+
+    this.register(
+      "audit_workspace_secrets",
+      "Scan workspace artifacts for leaked API keys, tokens, or hardcoded credentials (J.A.R.V.I.S.).",
+      { type: "object", properties: {}, required: [] },
+      () => this.mindscape.auditWorkspaceSecrets()
+    );
+
+    this.register(
+      "workspace_housekeeping",
+      "Inspect workspace files for temporary/cache clutter (J.A.R.V.I.S.).",
+      { type: "object", properties: {}, required: [] },
+      () => this.mindscape.workspaceHousekeeping()
+    );
+
+    // ---- E.D.I.T.H. Game Theory & Simulation ----
+    this.register(
+      "solve_payoff_matrix",
+      "Solve a 2-player strategic payoff matrix for dominant strategies, pure Nash equilibria, maximin, and 2x2 mixed equilibria (E.D.I.T.H.).",
+      {
+        type: "object",
+        properties: {
+          matrix: { type: "array" },
+          row_strategies: { type: "array", items: { type: "string" } },
+          col_strategies: { type: "array", items: { type: "string" } },
+        },
+        required: ["matrix"],
+      },
+      (args) =>
+        this.mindscape.solvePayoffMatrix({
+          matrix: (args.matrix as Array<Array<[number, number]>>) || [],
+          row_strategies: args.row_strategies as string[] | undefined,
+          col_strategies: args.col_strategies as string[] | undefined,
+        })
+    );
+
+    this.register(
+      "simulate_what_if",
+      "Run a Monte Carlo what-if risk-reward simulation returning expected value, P10/P50/P90 percentiles, and loss probability (E.D.I.T.H.).",
+      {
+        type: "object",
+        properties: {
+          base_value: { type: "number" },
+          mean_return: { type: "number" },
+          volatility: { type: "number" },
+          trials: { type: "integer" },
+          horizon_steps: { type: "integer" },
+        },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.simulateWhatIf({
+          base_value:
+            args.base_value !== undefined ? Number(args.base_value) : undefined,
+          mean_return:
+            args.mean_return !== undefined ? Number(args.mean_return) : undefined,
+          volatility:
+            args.volatility !== undefined ? Number(args.volatility) : undefined,
+          trials: args.trials !== undefined ? Number(args.trials) : undefined,
+          horizon_steps:
+            args.horizon_steps !== undefined
+              ? Number(args.horizon_steps)
+              : undefined,
+        })
+    );
+
+    // ---- U. Maintenance, Defrag & Visual Media ----
+    this.register(
+      "defrag_optimize_store",
+      "Compact memory and task indices and report workspace fragmentation metrics (U.).",
+      { type: "object", properties: {}, required: [] },
+      () => this.mindscape.defragOptimizeStore()
+    );
+
+    this.register(
+      "inspect_audit_traces",
+      "Inspect recent application/audit execution events and worker error traces (U.).",
+      {
+        type: "object",
+        properties: { limit: { type: "integer" } },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.inspectAuditTraces(
+          args.limit ? Number(args.limit) : 20
+        )
+    );
+
+    this.register(
+      "check_workspace_integrity",
+      "Verify JSON syntax and file health across all workspace files (U.).",
+      { type: "object", properties: {}, required: [] },
+      () => this.mindscape.checkWorkspaceIntegrity()
+    );
+
+    this.register(
+      "analyze_visual_media",
+      "Analyze captured webcam frames, screen captures, or uploaded images (U.).",
+      {
+        type: "object",
+        properties: {
+          prompt: { type: "string" },
+          mime_type: { type: "string" },
+          size_kb: { type: "number" },
+          label: { type: "string" },
+          image_data: { type: "string" },
+        },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.analyzeVisualMediaOffline({
+          prompt: args.prompt ? String(args.prompt) : undefined,
+          mime_type: args.mime_type ? String(args.mime_type) : undefined,
+          size_kb: args.size_kb !== undefined ? Number(args.size_kb) : undefined,
+          label: args.label ? String(args.label) : undefined,
+          image_data: args.image_data ? String(args.image_data) : undefined,
+        })
+    );
+
+    // ---- D.U.M.-E. Watchdog & Virtual Kinematics ----
+    this.register(
+      "watchdog_status",
+      "Check D.U.M.-E. worker supervisor health, failures, and circuit breaker states.",
+      { type: "object", properties: {}, required: [] },
+      () => ({ status: "success", workers: this.mindscape.watchdog.getStatus() })
+    );
+
+    this.register(
+      "watchdog_recover",
+      "Trigger D.U.M.-E. fire suppression to reset open circuit breakers and restart degraded workers.",
+      {
+        type: "object",
+        properties: { worker: { type: "string" } },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.watchdog.suppressFireAndRecover(
+          args.worker ? String(args.worker) : undefined
+        )
+    );
+
+    this.register(
+      "simulate_kinematics",
+      "Compute pure-software 2-link planar inverse/forward kinematics and smooth cubic trajectory waypoints (D.U.M.-E.).",
+      {
+        type: "object",
+        properties: {
+          target_x: { type: "number" },
+          target_y: { type: "number" },
+          l1: { type: "number" },
+          l2: { type: "number" },
+          steps: { type: "integer" },
+        },
+        required: ["target_x", "target_y"],
+      },
+      (args) =>
+        this.mindscape.simulateKinematics({
+          target_x: Number(args.target_x ?? 1),
+          target_y: Number(args.target_y ?? 1),
+          l1: args.l1 !== undefined ? Number(args.l1) : undefined,
+          l2: args.l2 !== undefined ? Number(args.l2) : undefined,
+          steps: args.steps !== undefined ? Number(args.steps) : undefined,
+        })
+    );
+
+    // ---- U.L.T.R.O.N. Adversarial Red-Team ----
+    this.register(
+      "redteam_audit",
+      "Run an unfiltered adversarial red-team audit scanning for secrets, dynamic code eval, DOM sinks, and missing rollback snapshots (U.L.T.R.O.N.).",
+      {
+        type: "object",
+        properties: { scope: { type: "string" } },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.redteamAudit(args.scope ? String(args.scope) : "workspace")
+    );
+
+    // ---- J.O.C.A.S.T.A. User Context & Preferences ----
+    this.register(
+      "get_user_profile",
+      "Retrieve J.O.C.A.S.T.A.'s persistent user-preference and cognitive-load profile.",
+      { type: "object", properties: {}, required: [] },
+      () => ({ status: "success", profile: this.mindscape.getUserProfile() })
+    );
+
+    this.register(
+      "update_user_profile",
+      "Calibrate J.O.C.A.S.T.A. response depth, pacing, cognitive load, and preferred tone.",
+      {
+        type: "object",
+        properties: {
+          response_depth: { type: "string" },
+          pacing: { type: "string" },
+          cognitive_load: { type: "string" },
+          preferred_tone: { type: "string" },
+        },
+        required: [],
+      },
+      (args) => ({
+        status: "success",
+        profile: this.mindscape.updateUserProfile({
+          response_depth: args.response_depth as
+            | UserProfile["response_depth"]
+            | undefined,
+          pacing: args.pacing as UserProfile["pacing"] | undefined,
+          cognitive_load: args.cognitive_load as
+            | UserProfile["cognitive_load"]
+            | undefined,
+          preferred_tone: args.preferred_tone
+            ? String(args.preferred_tone)
+            : undefined,
+        }),
+      })
+    );
+
+    // ---- K.A.R.E.N. Contextual HUD Copilot ----
+    this.register(
+      "karen_hud_brief",
+      "Generate an immediate TL;DR, one-step command, micro-actions, and high-signal alerts for the active workspace context (K.A.R.E.N.).",
+      {
+        type: "object",
+        properties: { active_file: { type: "string" } },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.karenHudBrief(
+          args.active_file ? String(args.active_file) : undefined
+        )
+    );
+
+    // ---- V.E.R.O.N.I.C.A. Snapshots, Rollback & Sandbox ----
+    this.register(
+      "create_snapshot",
+      "Capture a point-in-time snapshot of memories, tasks, and workspace files (V.E.R.O.N.I.C.A.).",
+      {
+        type: "object",
+        properties: { label: { type: "string" } },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.createSnapshot(
+          args.label ? String(args.label) : "manual_snapshot"
+        )
+    );
+
+    this.register(
+      "list_snapshots",
+      "List all V.E.R.O.N.I.C.A. point-in-time snapshots.",
+      { type: "object", properties: {}, required: [] },
+      () => ({
+        status: "success",
+        snapshots: this.mindscape.listSnapshots(),
+      })
+    );
+
+    this.register(
+      "rollback_snapshot",
+      "Roll back memories, tasks, and workspace files to a saved V.E.R.O.N.I.C.A. snapshot ID.",
+      {
+        type: "object",
+        properties: { snapshot_id: { type: "string" } },
+        required: ["snapshot_id"],
+      },
+      (args) =>
+        this.mindscape.rollbackSnapshot(String(args.snapshot_id || ""))
+    );
+
+    this.register(
+      "quarantine_module",
+      "Quarantine a failing module or skill inside V.E.R.O.N.I.C.A. containment.",
+      {
+        type: "object",
+        properties: {
+          module_name: { type: "string" },
+          reason: { type: "string" },
+        },
+        required: ["module_name"],
+      },
+      (args) =>
+        this.mindscape.quarantineModule(
+          String(args.module_name || ""),
+          String(args.reason || "")
+        )
+    );
+
+    this.register(
+      "sandbox_execute",
+      "Execute JavaScript inside an isolated V.E.R.O.N.I.C.A. VM context with strict timeout.",
+      {
+        type: "object",
+        properties: {
+          code: { type: "string" },
+          timeout_ms: { type: "integer" },
+        },
+        required: ["code"],
+      },
+      (args) =>
+        this.mindscape.sandboxExecute(
+          String(args.code || ""),
+          args.timeout_ms ? Number(args.timeout_ms) : 1500
+        )
+    );
+
+    // ---- Web Research, 3D Codegen & Self-Healing Loop ----
+    this.register(
+      "web_fetch_extract",
+      "Safely fetch a public HTTP/HTTPS URL (SSRF-guarded) and extract title, headings, links, and text.",
+      {
+        type: "object",
+        properties: { url: { type: "string" } },
+        required: ["url"],
+      },
+      (args) => webFetchExtract(String(args.url || ""))
+    );
+
+    this.register(
+      "web_workflow",
+      "Run a multi-URL safe web extraction research workflow.",
+      {
+        type: "object",
+        properties: {
+          urls: { type: "array", items: { type: "string" } },
+          goal: { type: "string" },
+        },
+        required: ["urls"],
+      },
+      (args) =>
+        webWorkflow(
+          Array.isArray(args.urls) ? args.urls.map(String) : [],
+          String(args.goal || "research")
+        )
+    );
+
+    this.register(
+      "generate_3d_script",
+      "Generate a clean procedural build123d (Python) or Three.js (JavaScript) 3D geometry script in the sandboxed workspace.",
+      {
+        type: "object",
+        properties: {
+          framework: { type: "string" },
+          shape: { type: "string" },
+          filename: { type: "string" },
+          radius: { type: "number" },
+        },
+        required: [],
+      },
+      (args) =>
+        generate3dScript(this.fileManager, {
+          framework: args.framework ? String(args.framework) : undefined,
+          shape: args.shape ? String(args.shape) : undefined,
+          filename: args.filename ? String(args.filename) : undefined,
+          radius: args.radius !== undefined ? Number(args.radius) : undefined,
+        })
+    );
+
+    this.register(
+      "self_heal_script",
+      "Execute a script inside a V.E.R.O.N.I.C.A. snapshot + sandbox; on failure route stderr to U. and U.L.T.R.O.N., patch, and re-verify or rollback.",
+      {
+        type: "object",
+        properties: {
+          code: { type: "string" },
+          filename: { type: "string" },
+        },
+        required: ["code"],
+      },
+      (args) =>
+        selfHealScript(this.mindscape, this.fileManager, {
+          code: String(args.code || ""),
+          filename: args.filename ? String(args.filename) : undefined,
+        })
+    );
+  }
+}

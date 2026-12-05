@@ -1,0 +1,1830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>V.I.S.I.O.N. Mindscape — Multi-Agent & Multimodal Platform</title>
+    <style>
+        :root {
+            --bg-color: #0b1120;
+            --card-bg: #141e33;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --text-muted: #94a3b8;
+            --bg: #0b1120;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+            --border: #283652;
+            --success: #22c55e;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --purple: #a855f7;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        body { background-color: var(--bg-color); color: var(--text-primary); line-height: 1.5; padding: 10px; }
+        header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; background: var(--card-bg); border-radius: 12px; border: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
+        header h1 { font-size: 1.2rem; color: var(--accent); display: flex; align-items: center; gap: 8px; letter-spacing: 0.02em; }
+        .badge { background: rgba(56, 189, 248, 0.12); color: var(--accent); padding: 4px 10px; border-radius: 20px; font-size: 0.75rem; border: 1px solid var(--accent); }
+
+        nav { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 5px; margin-bottom: 12px; }
+        nav button { background: var(--card-bg); color: var(--text-secondary); border: 1px solid var(--border); padding: 8px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; font-size: 0.84rem; font-weight: 500; transition: all 0.2s; }
+        nav button.active { background: var(--accent); color: var(--bg-color); border-color: var(--accent); font-weight: 600; }
+
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 15px; margin-bottom: 15px; }
+        .card h2 { font-size: 1rem; margin-bottom: 12px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+        .card h3 { font-size: 0.92rem; margin-bottom: 8px; color: var(--text-primary); }
+
+        /* Chat Layout */
+        .chat-container { display: flex; flex-direction: column; height: calc(100vh - 185px); min-height: 450px; }
+        .agent-bar { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; align-items: center; }
+        .agent-chip { background: var(--bg-color); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font-size: 0.74rem; cursor: pointer; font-weight: 600; transition: all 0.15s; }
+        .agent-chip.active { background: rgba(56, 189, 248, 0.18); color: var(--accent); border-color: var(--accent); }
+
+        .messages { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 12px; }
+        .message { max-width: 88%; padding: 10px 14px; border-radius: 10px; font-size: 0.9rem; word-break: break-word; }
+        .message.user { background: var(--accent); color: var(--bg-color); align-self: flex-end; border-bottom-right-radius: 2px; }
+        .message.assistant { background: #1e293b; border: 1px solid var(--border); color: var(--text-primary); align-self: flex-start; border-bottom-left-radius: 2px; }
+        .message .meta { font-size: 0.72rem; opacity: 0.85; margin-bottom: 5px; font-weight: 700; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .pipeline-tag { font-size: 0.68rem; background: rgba(168, 85, 247, 0.15); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+        .tool-activity { font-size: 0.75rem; color: var(--warning); background: rgba(245, 158, 11, 0.1); padding: 4px 8px; border-radius: 6px; margin: 4px 0; border-left: 2px solid var(--warning); }
+
+        .media-strip { display: none; gap: 12px; align-items: center; background: var(--bg-color); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; flex-wrap: wrap; }
+        .media-strip.visible { display: flex; }
+        .media-preview-box { display: flex; gap: 8px; align-items: center; }
+        .media-preview-box video, .media-preview-box img { max-height: 76px; border-radius: 6px; border: 1px solid var(--border); background: #000; }
+
+        .chat-input-area { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); align-items: center; }
+        .chat-input-area input { flex: 1; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-primary); padding: 10px 14px; border-radius: 8px; font-size: 0.9rem; }
+        .btn { background: var(--accent); color: var(--bg-color); border: none; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.82rem; transition: background 0.2s; }
+        .btn:hover { background: var(--accent-hover); }
+        .btn-secondary { background: transparent; color: var(--text-secondary); border: 1px solid var(--border); }
+        .btn-secondary:hover { color: var(--text-primary); background: rgba(255,255,255,0.05); }
+        .btn-danger { background: var(--danger); color: white; }
+        .btn-success { background: var(--success); color: #052e16; }
+
+        .vad-meter { width: 70px; height: 8px; background: #0f172a; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+        .vad-fill { height: 100%; width: 0%; background: var(--success); transition: width 0.06s; }
+
+        /* Tables & Lists */
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 8px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+        th { color: var(--text-secondary); font-weight: 600; }
+        .form-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 12px; }
+        @media(min-width: 600px) { .form-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } }
+        input, select, textarea { width: 100%; background: var(--bg-color); border: 1px solid var(--border); color: var(--text-primary); padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; }
+
+        pre { background: var(--bg-color); padding: 10px; border-radius: 6px; border: 1px solid var(--border); overflow-x: auto; font-size: 0.8rem; color: var(--accent); max-height: 360px; }
+        .grid-2 { display: grid; grid-template-columns: 1fr; gap: 15px; }
+        @media(min-width: 820px) { .grid-2 { grid-template-columns: 1fr 1fr; } }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🔮 V.I.S.I.O.N. Mindscape <span style="font-size:0.78rem; color:var(--text-secondary);">10-AI Autonomous Mesh</span></h1>
+        <div id="hudTelemetry" style="font-size: 0.75rem; color: var(--success); display: flex; gap: 12px; align-items: center; background: rgba(34,197,94,0.1); padding: 6px 12px; border-radius: 8px; border: 1px solid var(--success);">
+            <span>💻 CPU: <b id="hudCpu">12.5%</b></span>
+            <span>🌡️ Temp: <b id="hudTemp">42.5°C</b></span>
+            <span>💾 RAM: <b id="hudMem">45 MB</b></span>
+            <span>⚡ Speed: <b id="hudSpeed">84.6 t/s</b></span>
+        </div>
+        <div class="badge" id="providerBadge">Mindscape Router</div>
+    </header>
+
+    <nav>
+        <button id="navChatBtn" class="active" onclick="switchTab('chat', this)">💬 Mindscape HUD</button>
+        <button id="navMindscapeBtn" onclick="switchTab('mindscape', this)">🛰️ Mindscape Ops</button>
+        <button id="navMemBtn" onclick="switchTab('memory', this)">🧠 Memory</button>
+        <button id="navTasksBtn" onclick="switchTab('tasks', this)">📋 Tasks</button>
+        <button id="navFilesBtn" onclick="switchTab('files', this)">📁 Workspace</button>
+        <button id="navProtocolsBtn" onclick="switchTab('protocols', this)">⚡ Protocols</button>
+        <button id="navSkillsBtn" onclick="switchTab('skills', this)">🛠️ Skills</button>
+        <button id="navContextBtn" onclick="switchTab('context', this)">🔍 Context</button>
+        <button id="navCulturalBtn" onclick="switchTab('cultural', this)">🌍 Cultural</button>
+        <button id="navDemoFlowBtn" onclick="runDemoFlow()">🚀 Demo Flow</button>
+    </nav>
+
+    <!-- CHAT TAB -->
+    <div id="tab-chat" class="tab-content active card">
+        <div class="chat-container">
+            <div class="agent-bar">
+                <span style="font-size:0.75rem; color:var(--text-secondary); font-weight:600;">Target Entity:</span>
+                <button class="agent-chip active" data-agent="auto" onclick="selectMindscapeAgent('auto', this)">Auto (V.I.S.I.O.N.)</button>
+                <button class="agent-chip" data-agent="jarvis" onclick="selectMindscapeAgent('jarvis', this)">J.A.R.V.I.S.</button>
+                <button class="agent-chip" data-agent="friday" onclick="selectMindscapeAgent('friday', this)">F.R.I.D.A.Y.</button>
+                <button class="agent-chip" data-agent="edith" onclick="selectMindscapeAgent('edith', this)">E.D.I.T.H.</button>
+                <button class="agent-chip" data-agent="u" onclick="selectMindscapeAgent('u', this)">U.</button>
+                <button class="agent-chip" data-agent="dume" onclick="selectMindscapeAgent('dume', this)">D.U.M.-E.</button>
+                <button class="agent-chip" data-agent="ultron" onclick="selectMindscapeAgent('ultron', this)">U.L.T.R.O.N.</button>
+                <button class="agent-chip" data-agent="jocasta" onclick="selectMindscapeAgent('jocasta', this)">J.O.C.A.S.T.A.</button>
+                <button class="agent-chip" data-agent="karen" onclick="selectMindscapeAgent('karen', this)">K.A.R.E.N.</button>
+                <button class="agent-chip" data-agent="veronica" onclick="selectMindscapeAgent('veronica', this)">V.E.R.O.N.I.C.A.</button>
+            </div>
+
+            <div style="margin-bottom: 8px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <label style="font-size: 0.78rem; color: var(--text-secondary);">Persona:</label>
+                    <select id="personaSelect" style="width: auto; padding: 4px 8px; font-size: 0.78rem;">
+                        <option value="default">Default V.I.S.I.O.N.</option>
+                        <option value="codearchitect">@CodeArchitect</option>
+                        <option value="datascientist">@DataScientist</option>
+                        <option value="devopsengineer">@DevOpsEngineer</option>
+                    </select>
+                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="startCameraFeed()">📷 Camera</button>
+                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="startScreenShare()">🖥️ Screen</button>
+                    <label class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem; cursor:pointer; display:inline-block;">
+                        🖼️ Image <input type="file" id="visionUploadInput" accept="image/*" style="display:none;" onchange="handleVisionFileUpload(event)">
+                    </label>
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <label style="font-size: 0.78rem; color: var(--text-secondary); display:flex; align-items:center; gap:4px; cursor:pointer;">
+                        <input type="checkbox" id="ttsToggle" checked style="width:auto;"> 🔊 Voice Synth
+                    </label>
+                    <div class="vad-meter" title="Voice Activity Detection (VAD) energy level">
+                        <div id="vadFill" class="vad-fill"></div>
+                    </div>
+                    <button id="duplexVoiceBtn" class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="toggleDuplexVoice()">🎙️ Duplex Barge-In</button>
+                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="startVoiceInput()">🗣️ One-Shot</button>
+                    <button class="btn btn-secondary" style="padding:4px 9px; font-size:0.75rem;" onclick="bargeInInterrupt('manual_stop')">⏹️ Stop</button>
+                </div>
+            </div>
+
+            <div id="mediaStrip" class="media-strip">
+                <div class="media-preview-box">
+                    <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
+                    <img id="capturedImagePreview" alt="Attached Frame" style="display:none;">
+                </div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <span id="mediaStatusText" style="font-size:0.78rem; color:var(--text-secondary);">Visual feed ready</span>
+                    <button id="captureFrameBtn" class="btn" style="padding:4px 10px; font-size:0.75rem; display:none;" onclick="captureLiveFrame()">📸 Capture Frame</button>
+                    <button id="analyzeFrameBtn" class="btn btn-success" style="padding:4px 10px; font-size:0.75rem; display:none;" onclick="analyzeAttachedVisual()">👁️ Inspect Now (U./K.A.R.E.N.)</button>
+                    <button class="btn btn-danger" style="padding:4px 10px; font-size:0.75rem;" onclick="clearVisualMedia()">Clear Media</button>
+                </div>
+            </div>
+
+            <div id="messages" class="messages">
+                <div class="message assistant">
+                    <div class="meta">V.I.S.I.O.N. <span class="pipeline-tag">Core Orchestrator</span></div>
+                    Welcome to the 10-AI Mindscape HUD. Route automatically or summon any entity with <code>@jarvis</code>, <code>@friday</code>, <code>@edith</code>, <code>@u</code>, <code>@dume</code>, <code>@ultron</code>, <code>@jocasta</code>, <code>@karen</code>, or <code>@veronica</code>. Attach webcam/screen frames or enable <b>Duplex Barge-In</b> to interrupt mid-sentence.
+                </div>
+            </div>
+
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0;">
+                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('@ultron Run a red-team critique on our workspace')">🛡️ @ultron Red-Team</button>
+                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('@edith Solve a game theory payoff matrix and Nash equilibrium')">♟️ @edith Nash Solver</button>
+                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('@veronica Create a point-in-time snapshot baseline')">📦 @veronica Snapshot</button>
+                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('Generate a Three.js procedural 3D torus geometry script')">🧊 3D Codegen</button>
+                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('Run a self-heal script verification loop')">🩹 Self-Heal Loop</button>
+                <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="setPrompt('Calculate 1428 * 79 + 543')">🔢 Calculate</button>
+            </div>
+            <div class="chat-input-area">
+                <input type="text" id="chatInput" placeholder="Message V.I.S.I.O.N. or summon @ultron, @edith, @jarvis...">
+                <button id="sendBtn" class="btn">Send</button>
+                <button id="clearBtn" class="btn btn-secondary">Clear</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MINDSCAPE OPS TAB -->
+    <div id="tab-mindscape" class="tab-content">
+        <div class="grid-2">
+            <div class="card">
+                <h2>📦 V.E.R.O.N.I.C.A. Snapshots & Rollback</h2>
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                    <input type="text" id="snapLabelInput" placeholder="Snapshot label (e.g. pre_refactor)">
+                    <button class="btn" onclick="createMindscapeSnapshot()">Create Snapshot</button>
+                    <button class="btn btn-secondary" onclick="loadSnapshots()">Refresh</button>
+                </div>
+                <div id="snapshotsList" style="font-size:0.84rem; color:var(--text-secondary);">No snapshots captured yet.</div>
+            </div>
+
+            <div class="card">
+                <h2>🚒 D.U.M.-E. Watchdog & Virtual Kinematics</h2>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn btn-secondary" onclick="loadWatchdog()">Refresh Watchdog</button>
+                    <button class="btn btn-success" onclick="recoverWatchdog()">🔥 Suppress Fire & Recover</button>
+                    <button class="btn" onclick="runKinematicsLab()">🦾 Simulate 2-Link IK (1.2, 0.8)</button>
+                </div>
+                <pre id="watchdogPre">Click Refresh Watchdog to inspect worker circuit breakers.</pre>
+            </div>
+
+            <div class="card">
+                <h2>🔐 J.A.R.V.I.S. AES-256-GCM Vault & Leak Scan</h2>
+                <div class="form-grid">
+                    <input type="text" id="vaultPlaintext" placeholder="Secret plaintext or encrypted token">
+                    <input type="password" id="vaultPassphrase" placeholder="Passphrase (e.g. stark-vault-key)">
+                </div>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn" onclick="vaultEncrypt()">Encrypt AES-256-GCM</button>
+                    <button class="btn btn-secondary" onclick="vaultDecrypt()">Decrypt Token</button>
+                    <button class="btn btn-danger" onclick="runSecretAudit()">Scan Workspace Leaks</button>
+                </div>
+                <pre id="vaultOutputPre">Vault idle.</pre>
+            </div>
+
+            <div class="card">
+                <h2>♟️ E.D.I.T.H. Game Theory & Monte Carlo</h2>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn" onclick="runGameTheoryLab()">Solve Prisoner's Dilemma Matrix</button>
+                    <button class="btn btn-secondary" onclick="runMonteCarloLab()">Run 1,000-Trial Monte Carlo</button>
+                </div>
+                <pre id="edithLabPre">Run a simulation to view Nash equilibria and percentile downside.</pre>
+            </div>
+
+            <div class="card">
+                <h2>🧠 J.O.C.A.S.T.A. Calibration & K.A.R.E.N. / U. / U.L.T.R.O.N.</h2>
+                <div class="form-grid">
+                    <select id="jocastaDepth">
+                        <option value="concise">Depth: Concise</option>
+                        <option value="balanced" selected>Depth: Balanced</option>
+                        <option value="deep">Depth: Deep</option>
+                    </select>
+                    <select id="jocastaPacing">
+                        <option value="rapid">Pacing: Rapid</option>
+                        <option value="steady" selected>Pacing: Steady</option>
+                        <option value="reflective">Pacing: Reflective</option>
+                    </select>
+                    <select id="jocastaLoad">
+                        <option value="low">Cognitive Load: Low</option>
+                        <option value="medium" selected>Cognitive Load: Medium</option>
+                        <option value="high">Cognitive Load: High</option>
+                    </select>
+                </div>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn" onclick="saveJocastaProfile()">Save Calibration</button>
+                    <button class="btn btn-secondary" onclick="runKarenHudBrief()">K.A.R.E.N. HUD Brief</button>
+                    <button class="btn btn-danger" onclick="runUltronRedteam()">U.L.T.R.O.N. Red-Team</button>
+                    <button class="btn btn-secondary" onclick="runUDerag()">U. Store Defrag</button>
+                </div>
+                <pre id="mindscapeOpsPre">Calibration and diagnostic output will appear here.</pre>
+            </div>
+
+            <div class="card">
+                <h2>🌐 SSRF-Safe Web Extractor, 3D Codegen & Self-Healing</h2>
+                <div class="form-grid">
+                    <input type="text" id="webExtractUrl" placeholder="Public HTTPS URL (e.g. https://example.com)">
+                    <select id="threeDFramework">
+                        <option value="threejs">Three.js Procedural Geometry</option>
+                        <option value="build123d">Python build123d CAD</option>
+                    </select>
+                </div>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn" onclick="runWebExtractLab()">Extract Web Page</button>
+                    <button class="btn btn-secondary" onclick="run3dGenLab()">Generate 3D Script</button>
+                    <button class="btn btn-success" onclick="runSelfHealLab()">Run Self-Healing Sandbox</button>
+                </div>
+                <pre id="webSelfHealPre">Ready for web extraction, 3D procedural script generation, or self-healing sandbox test.</pre>
+            </div>
+        </div>
+    </div>
+
+    <!-- MEMORY TAB -->
+    <div id="tab-memory" class="tab-content">
+        <div class="card">
+            <h2>Save / Update Memory</h2>
+            <div class="form-grid">
+                <input type="text" id="memKey" placeholder="Key (e.g. project_name)">
+                <input type="text" id="memValue" placeholder="Value (e.g. V.I.S.I.O.N. Mindscape)">
+                <select id="memCategory">
+                    <option value="project">project</option>
+                    <option value="identity">identity</option>
+                    <option value="preference">preference</option>
+                    <option value="fact">fact</option>
+                    <option value="task">task</option>
+                    <option value="general" selected>general</option>
+                </select>
+                <button id="saveMemBtn" class="btn" onclick="saveMemory()">Save Memory</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Stored Memories</h2>
+            <div style="margin-bottom: 10px; display:flex; gap:8px;">
+                <input type="text" id="memSearchQuery" placeholder="Search memories..." oninput="loadMemories()">
+                <button id="refreshMemBtn" class="btn btn-secondary" onclick="loadMemories()">Refresh</button>
+            </div>
+            <div style="overflow-x: auto;">
+                <table>
+                    <thead><tr><th>Key</th><th>Category</th><th>Value</th><th>Actions</th></tr></thead>
+                    <tbody id="memoryTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- TASKS TAB -->
+    <div id="tab-tasks" class="tab-content">
+        <div class="card">
+            <h2>Create New Task</h2>
+            <div class="form-grid">
+                <input type="text" id="taskTitle" placeholder="Task Title">
+                <input type="text" id="taskDesc" placeholder="Description (optional)">
+                <select id="taskPriority">
+                    <option value="low">Low</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="high">High</option>
+                    <option value="critical">Critical</option>
+                </select>
+                <button id="createTaskBtn" class="btn" onclick="createTask()">Create Task</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Active Tasks</h2>
+            <div style="margin-bottom: 10px;"><button id="refreshTasksBtn" class="btn btn-secondary" onclick="loadTasks()">Refresh Tasks</button></div>
+            <div style="overflow-x: auto;">
+                <table>
+                    <thead><tr><th>ID</th><th>Title</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody id="taskTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- FILES TAB -->
+    <div id="tab-files" class="tab-content">
+        <div class="card">
+            <h2>Upload Files from Device Storage</h2>
+            <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:10px;">Select one or more documents from your device storage to add to the workspace.</p>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <input type="file" id="deviceFileInput" multiple>
+                <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected Files</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Create Document Manually</h2>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <input type="text" id="newDocFilename" placeholder="Document Filename (e.g. notes.md, data.csv, script.js)">
+                <textarea id="newDocContent" rows="4" placeholder="Type document content here..." style="font-family:monospace;"></textarea>
+                <button class="btn btn-secondary" onclick="uploadDocument()">Create Manual Document</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>Workspace Files</h2>
+            <button id="refreshFilesBtn" class="btn btn-secondary" onclick="loadFiles()">Refresh Files</button>
+            <div style="overflow-x: auto; margin-top: 10px;">
+                <table>
+                    <thead><tr><th>Name</th><th>Size (Bytes)</th><th>Actions</th></tr></thead>
+                    <tbody id="fileTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card">
+            <h2>File Viewer / Inspector</h2>
+            <div id="fileViewerContent" style="color: var(--text-secondary);">Select a file above to view or inspect.</div>
+        </div>
+    </div>
+
+    <!-- PROTOCOLS TAB -->
+    <div id="tab-protocols" class="tab-content">
+        <div class="card">
+            <h2>Mindscape & Briefing Protocols</h2>
+            <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:12px;">Execute orchestrated system protocols across V.I.S.I.O.N., V.E.R.O.N.I.C.A., U.L.T.R.O.N., E.D.I.T.H., U., and J.A.R.V.I.S.</p>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:15px;">
+                <button id="morningBriefingBtn" class="btn" onclick="executeProtocol('morning_briefing')">☀️ Morning Briefing</button>
+                <button class="btn btn-success" onclick="executeProtocol('analyze_project')">🔍 Analyze Project</button>
+                <button class="btn" style="background:var(--purple); color:white;" onclick="executeProtocol('full_mindscape_audit')">🛰️ Full 10-AI Audit</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('veronica_quarantine_drill')">📦 V.E.R.O.N.I.C.A. Drill</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('edith_wargame')">♟️ E.D.I.T.H. Wargame</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('u_defrag_maintenance')">🧹 U. Defrag</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('workspace_audit')">🎉 Workspace Audit</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('system_diagnostics')">🩺 Diagnostics</button>
+                <button class="btn btn-secondary" onclick="executeProtocol('reset_session')">Reset Session</button>
+            </div>
+            <div id="morningBriefingCard" style="display:none; margin-bottom:15px; background: rgba(59,130,246,0.08); border: 1px solid var(--accent); border-radius: 8px; padding: 12px;">
+                <h3 style="color: var(--accent); font-size: 1rem; margin-bottom: 6px;">☀️ Morning Briefing Summary</h3>
+                <p id="briefingMessage" style="font-size: 0.9rem; margin-bottom: 8px; font-weight: 500;"></p>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 10px; font-size: 0.85rem;">
+                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Pending: <b id="bPendingCount">0</b></div>
+                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">In-Progress: <b id="bInProgressCount">0</b></div>
+                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Memories: <b id="bMemoryCount">0</b></div>
+                    <div style="background:var(--bg-color); padding:6px 10px; border-radius:6px; border:1px solid var(--border);">Files: <b id="bFileCount">0</b></div>
+                </div>
+                <div style="font-size: 0.85rem; color: var(--text-secondary);">
+                    <p style="margin-bottom: 4px;"><b>Sample Pending Tasks:</b> <span id="bPendingTasksList">None</span></p>
+                    <p><b>Workspace Documents:</b> <span id="bFilesList">None</span></p>
+                </div>
+            </div>
+            <pre id="protocolResultPre">Select a protocol above to execute.</pre>
+        </div>
+        <div class="card">
+            <h2>Multimodal Blueprint & Document Vision Inspector</h2>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <input type="text" id="visionFilename" placeholder="Enter workspace file name (e.g. architecture_spec.json or sample_project.md)">
+                <button class="btn" onclick="inspectVision()">Analyze Blueprint / Schema</button>
+                <pre id="visionResultPre">Result of visual/blueprint analysis will appear here.</pre>
+            </div>
+        </div>
+    </div>
+
+    <!-- SKILLS TAB -->
+    <div id="tab-skills" class="tab-content">
+        <div class="card">
+            <h2>Registered Modular Skills</h2>
+            <div id="skillsContainer" style="display: flex; flex-direction: column; gap: 10px;"></div>
+        </div>
+    </div>
+
+    <!-- CONTEXT TAB -->
+    <div id="tab-context" class="tab-content">
+        <div class="card">
+            <h2>Project Context Intelligence Summary</h2>
+            <button id="refreshContextBtn" class="btn" onclick="loadContext()">Refresh Context</button>
+            <pre id="contextPre" style="margin-top: 10px; max-height: 500px;">Click refresh to load project context.</pre>
+        </div>
+    </div>
+
+    <!-- CULTURAL INTELLIGENCE TAB -->
+    <div id="tab-cultural" class="tab-content card">
+        <h2>🌍 Cultural Intelligence Studio</h2>
+        <p>Explore cross-category cultural connections, multi-interest taste profiles, explainability, trending insights, and saved favorites using Qloo API v2.</p>
+
+        <div style="display: flex; gap: 10px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-top: 10px;">
+            <button class="btn active" id="cultSubBtnRecs" onclick="switchCulturalSub('recs')">🌟 Recommendations & Taste</button>
+            <button class="btn" id="cultSubBtnInsights" onclick="switchCulturalSub('insights')">📊 Trending & Geographic</button>
+            <button class="btn" id="cultSubBtnFavorites" onclick="switchCulturalSub('favorites')">⭐ Saved Favorites</button>
+        </div>
+
+        <div id="cultSubRecs" class="cult-subview">
+            <div style="display:flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <label style="font-weight: bold;">Interest Seeds (Multi-Interest Taste Profile)</label>
+                <button class="btn" type="button" onclick="addCultInterestField()" style="font-size:0.8rem; padding:4px 8px;">+ Add Interest</button>
+            </div>
+            <div id="culturalInputsContainer">
+                <div style="display:flex; gap:8px; margin-bottom:8px;">
+                    <input type="text" class="cultural-query-input" maxlength="200" placeholder="e.g. Burna Boy" style="flex:1;">
+                    <button class="btn" type="button" onclick="this.parentElement.remove()" style="background:var(--danger); padding:4px 10px;">✕</button>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0;">
+                <div>
+                    <label for="culturalSeedType">Seed Category</label>
+                    <select id="culturalSeedType" style="width:100%; margin:4px 0;">
+                        <option value="artist">Artist / musician</option>
+                        <option value="movie">Movie</option>
+                        <option value="tv_show">TV show</option>
+                        <option value="book">Book</option>
+                        <option value="brand">Brand</option>
+                        <option value="destination">Destination</option>
+                        <option value="person">Person</option>
+                        <option value="place">Place</option>
+                        <option value="podcast">Podcast</option>
+                        <option value="videogame">Video game</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="culturalTargetType">Target Category (Recommend)</label>
+                    <select id="culturalTargetType" style="width:100%; margin:4px 0;">
+                        <option value="artist">Artists / musicians</option>
+                        <option value="movie" selected>Movies</option>
+                        <option value="tv_show">TV shows</option>
+                        <option value="book">Books</option>
+                        <option value="brand">Brands</option>
+                        <option value="destination">Destinations</option>
+                        <option value="place">Places</option>
+                        <option value="podcast">Podcasts</option>
+                        <option value="videogame">Video games</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: flex; gap: 16px; align-items: center; margin: 12px 0;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                    <input type="checkbox" id="culturalExplainCheckbox" style="width:auto;"> Include Explainability & Metadata
+                </label>
+                <div style="flex: 1;">
+                    <input type="text" id="culturalLocationInput" maxlength="100" placeholder="Optional Location filter (e.g. New York City)" style="width:100%;">
+                </div>
+            </div>
+
+            <button class="btn" id="culturalRunBtn" onclick="runCulturalSearch()" style="width:100%; margin-top:8px;">
+                Find Cultural Connections
+            </button>
+        </div>
+
+        <div id="cultSubInsights" class="cult-subview" style="display:none;">
+            <h3>Trending & Market Insights</h3>
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0;">
+                <div>
+                    <label for="culturalTrendCategory">Trending Category</label>
+                    <select id="culturalTrendCategory" style="width:100%; margin:4px 0;">
+                        <option value="movie">Movies</option>
+                        <option value="artist">Artists</option>
+                        <option value="tv_show">TV Shows</option>
+                        <option value="book">Books</option>
+                        <option value="videogame">Video Games</option>
+                    </select>
+                    <button class="btn" onclick="runCulturalTrending()" style="margin-top:8px; width:100%;">Fetch Trending Entities</button>
+                </div>
+                <div>
+                    <label for="culturalGeoLocation">Geographic Location Discovery</label>
+                    <input type="text" id="culturalGeoLocation" placeholder="e.g. Tokyo" style="width:100%; margin:4px 0;">
+                    <input type="text" id="culturalGeoSeed" placeholder="Seed Entity Name (e.g. Cyberpunk)" style="width:100%; margin:4px 0;">
+                    <button class="btn" onclick="runCulturalGeographic()" style="margin-top:8px; width:100%;">Explore by Location</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="cultSubFavorites" class="cult-subview" style="display:none;">
+            <h3>Saved Cultural Discoveries</h3>
+            <button class="btn" onclick="loadCulturalFavorites()" style="margin-bottom: 12px;">Refresh Favorites</button>
+            <div id="culturalFavoritesList">Click refresh to load saved favorites.</div>
+        </div>
+
+        <p id="culturalStatus" role="status" style="margin-top:16px; font-weight:bold;"></p>
+        <div id="culturalResults" style="margin-top:16px; display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;"></div>
+    </div>
+
+    <script>
+        let selectedMindscapeAgent = 'auto';
+        let activeChatAbortController = null;
+        let attachedImageData = '';
+        let activeMediaStream = null;
+
+        // Full-duplex Voice + AEC + VAD state
+        let duplexActive = false;
+        let duplexStream = null;
+        let audioCtx = null;
+        let vadAnalyser = null;
+        let vadDataArray = null;
+        let vadRafId = null;
+        let duplexRecognition = null;
+        let lastBargeInAt = 0;
+
+        function selectMindscapeAgent(agentId, btnEl) {
+            selectedMindscapeAgent = agentId || 'auto';
+            document.querySelectorAll('.agent-chip').forEach(el => el.classList.remove('active'));
+            if (btnEl) btnEl.classList.add('active');
+        }
+
+        function bargeInInterrupt(reason) {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+            }
+            if (activeChatAbortController) {
+                try {
+                    activeChatAbortController.abort();
+                } catch {}
+                activeChatAbortController = null;
+            }
+            if (reason === 'vad_barge_in') {
+                showToast('⚡ Barge-In: interrupted speech output, listening...');
+            } else if (reason === 'manual_stop') {
+                showToast('Voice / stream halted.');
+            }
+        }
+
+        async function toggleDuplexVoice() {
+            const btn = document.getElementById('duplexVoiceBtn');
+            if (duplexActive) {
+                stopDuplexVoice();
+                return;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Web Audio getUserMedia unavailable in this browser.');
+                return;
+            }
+            try {
+                duplexStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }
+                });
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioCtx();
+                const source = audioCtx.createMediaStreamSource(duplexStream);
+                vadAnalyser = audioCtx.createAnalyser();
+                vadAnalyser.fftSize = 512;
+                source.connect(vadAnalyser);
+                vadDataArray = new Uint8Array(vadAnalyser.fftSize);
+
+                duplexActive = true;
+                if (btn) {
+                    btn.textContent = '🔴 Duplex Active';
+                    btn.classList.add('btn-danger');
+                }
+                showToast('Full-Duplex AEC + VAD Barge-In enabled.');
+                runVadLoop();
+                startContinuousSpeechRecognition();
+            } catch (err) {
+                showToast('Microphone permission denied or unavailable.');
+                console.error('Duplex mic error:', err);
+            }
+        }
+
+        function stopDuplexVoice() {
+            duplexActive = false;
+            if (vadRafId) cancelAnimationFrame(vadRafId);
+            vadRafId = null;
+            if (duplexRecognition) {
+                try { duplexRecognition.stop(); } catch {}
+                duplexRecognition = null;
+            }
+            if (duplexStream) {
+                duplexStream.getTracks().forEach(t => t.stop());
+                duplexStream = null;
+            }
+            if (audioCtx) {
+                try { audioCtx.close(); } catch {}
+                audioCtx = null;
+            }
+            const fill = document.getElementById('vadFill');
+            if (fill) fill.style.width = '0%';
+            const btn = document.getElementById('duplexVoiceBtn');
+            if (btn) {
+                btn.textContent = '🎙️ Duplex Barge-In';
+                btn.classList.remove('btn-danger');
+            }
+        }
+
+        function runVadLoop() {
+            if (!duplexActive || !vadAnalyser || !vadDataArray) return;
+            vadAnalyser.getByteTimeDomainData(vadDataArray);
+            let sumSq = 0;
+            for (let i = 0; i < vadDataArray.length; i++) {
+                const norm = (vadDataArray[i] - 128) / 128;
+                sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / vadDataArray.length);
+            const fill = document.getElementById('vadFill');
+            if (fill) {
+                fill.style.width = Math.min(100, Math.round(rms * 420)) + '%';
+                fill.style.background = rms > 0.055 ? 'var(--warning)' : 'var(--success)';
+            }
+
+            // Interrupt TTS or active request immediately when speech onset crosses threshold
+            const now = Date.now();
+            const isSpeakingOrBusy = ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
+            if (rms > 0.055 && isSpeakingOrBusy && now - lastBargeInAt > 700) {
+                lastBargeInAt = now;
+                bargeInInterrupt('vad_barge_in');
+            }
+            vadRafId = requestAnimationFrame(runVadLoop);
+        }
+
+        function startContinuousSpeechRecognition() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition || !duplexActive) return;
+            duplexRecognition = new SpeechRecognition();
+            duplexRecognition.lang = 'en-US';
+            duplexRecognition.continuous = true;
+            duplexRecognition.interimResults = false;
+            duplexRecognition.onresult = function(event) {
+                const last = event.results[event.results.length - 1];
+                if (last && last.isFinal) {
+                    const transcript = last[0].transcript.trim();
+                    if (transcript) {
+                        bargeInInterrupt('speech_final');
+                        const input = document.getElementById('chatInput');
+                        if (input) {
+                            input.value = transcript;
+                            sendChat();
+                        }
+                    }
+                }
+            };
+            duplexRecognition.onend = function() {
+                if (duplexActive) {
+                    try { duplexRecognition.start(); } catch {}
+                }
+            };
+            try { duplexRecognition.start(); } catch {}
+        }
+
+        async function startCameraFeed() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Camera API unavailable in this browser.');
+                return;
+            }
+            stopLiveMediaStream();
+            try {
+                activeMediaStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                const video = document.getElementById('liveVideoPreview');
+                const strip = document.getElementById('mediaStrip');
+                const capBtn = document.getElementById('captureFrameBtn');
+                if (video && strip) {
+                    video.srcObject = activeMediaStream;
+                    video.style.display = 'block';
+                    strip.classList.add('visible');
+                    if (capBtn) capBtn.style.display = 'inline-block';
+                    document.getElementById('mediaStatusText').textContent = 'Live camera active — click Capture Frame to attach.';
+                }
+            } catch {
+                showToast('Camera access denied or unavailable.');
+            }
+        }
+
+        async function startScreenShare() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+                showToast('Screen Share API unavailable.');
+                return;
+            }
+            stopLiveMediaStream();
+            try {
+                activeMediaStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+                const video = document.getElementById('liveVideoPreview');
+                const strip = document.getElementById('mediaStrip');
+                const capBtn = document.getElementById('captureFrameBtn');
+                if (video && strip) {
+                    video.srcObject = activeMediaStream;
+                    video.style.display = 'block';
+                    strip.classList.add('visible');
+                    if (capBtn) capBtn.style.display = 'inline-block';
+                    document.getElementById('mediaStatusText').textContent = 'Screen share active — click Capture Frame to attach.';
+                }
+            } catch {
+                showToast('Screen share cancelled or unavailable.');
+            }
+        }
+
+        function captureLiveFrame() {
+            const video = document.getElementById('liveVideoPreview');
+            if (!video || !video.videoWidth) {
+                showToast('Video stream not ready yet.');
+                return;
+            }
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(1, 960 / video.videoWidth);
+            canvas.width = Math.round(video.videoWidth * scale);
+            canvas.height = Math.round(video.videoHeight * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            setAttachedImage(canvas.toDataURL('image/jpeg', 0.82), 'Captured frame ready');
+        }
+
+        function handleVisionFileUpload(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                setAttachedImage(String(e.target.result || ''), `Uploaded ${file.name}`);
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function setAttachedImage(dataUrl, label) {
+            attachedImageData = dataUrl;
+            const img = document.getElementById('capturedImagePreview');
+            const strip = document.getElementById('mediaStrip');
+            const inspectBtn = document.getElementById('analyzeFrameBtn');
+            if (img && strip) {
+                img.src = dataUrl;
+                img.style.display = 'block';
+                strip.classList.add('visible');
+                if (inspectBtn) inspectBtn.style.display = 'inline-block';
+                document.getElementById('mediaStatusText').textContent = label + ' — attached to next prompt.';
+            }
+        }
+
+        function stopLiveMediaStream() {
+            if (activeMediaStream) {
+                activeMediaStream.getTracks().forEach(t => t.stop());
+                activeMediaStream = null;
+            }
+            const video = document.getElementById('liveVideoPreview');
+            if (video) {
+                video.srcObject = null;
+                video.style.display = 'none';
+            }
+            const capBtn = document.getElementById('captureFrameBtn');
+            if (capBtn) capBtn.style.display = 'none';
+        }
+
+        function clearVisualMedia() {
+            stopLiveMediaStream();
+            attachedImageData = '';
+            const img = document.getElementById('capturedImagePreview');
+            if (img) {
+                img.src = '';
+                img.style.display = 'none';
+            }
+            const inspectBtn = document.getElementById('analyzeFrameBtn');
+            if (inspectBtn) inspectBtn.style.display = 'none';
+            const strip = document.getElementById('mediaStrip');
+            if (strip) strip.classList.remove('visible');
+        }
+
+        async function analyzeAttachedVisual() {
+            if (!attachedImageData) return showToast('Capture or upload an image first.');
+            const promptInput = document.getElementById('chatInput');
+            const prompt = (promptInput && promptInput.value.trim()) || 'Identify parts, UI layout bugs, or readable code in this frame.';
+            const messagesDiv = document.getElementById('messages');
+            messagesDiv.innerHTML += `<div class="message user"><div class="meta">USER [VISUAL CAPTURE]</div>${escapeHtml(prompt)}</div>`;
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            try {
+                const res = await fetch('/api/vision/analyze', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture' })
+                });
+                const data = await res.json();
+                const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
+                messagesDiv.innerHTML += `<div class="message assistant"><div class="meta">U. + K.A.R.E.N. <span class="pipeline-tag">${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`;
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+                speakText(text);
+            } catch (err) {
+                showToast('Vision inspection failed: ' + err.message);
+            }
+        }
+
+        function switchCulturalSub(subName) {
+            document.querySelectorAll('.cult-subview').forEach(el => el.style.display = 'none');
+            document.querySelectorAll('#tab-cultural button[onclick^="switchCulturalSub"]').forEach(el => el.classList.remove('active'));
+            if (subName === 'recs') {
+                document.getElementById('cultSubRecs').style.display = 'block';
+                document.getElementById('cultSubBtnRecs').classList.add('active');
+            } else if (subName === 'insights') {
+                document.getElementById('cultSubInsights').style.display = 'block';
+                document.getElementById('cultSubBtnInsights').classList.add('active');
+            } else if (subName === 'favorites') {
+                document.getElementById('cultSubFavorites').style.display = 'block';
+                document.getElementById('cultSubBtnFavorites').classList.add('active');
+                loadCulturalFavorites();
+            }
+        }
+
+        function addCultInterestField() {
+            const container = document.getElementById('culturalInputsContainer');
+            if (container.children.length >= 5) {
+                showToast('Maximum 5 interest seeds allowed per request.');
+                return;
+            }
+            const div = document.createElement('div');
+            div.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
+            div.innerHTML = `<input type="text" class="cultural-query-input" maxlength="200" placeholder="Another interest" style="flex:1;"><button class="btn" type="button" onclick="this.parentElement.remove()" style="background:var(--danger); padding:4px 10px;">✕</button>`;
+            container.appendChild(div);
+        }
+
+        async function runCulturalSearch() {
+            const inputs = document.querySelectorAll('.cultural-query-input');
+            const queries = Array.from(inputs).map(i => i.value.trim()).filter(Boolean);
+            const seedType = document.getElementById('culturalSeedType').value;
+            const targetType = document.getElementById('culturalTargetType').value;
+            const explainability = document.getElementById('culturalExplainCheckbox').checked;
+            const location = document.getElementById('culturalLocationInput').value.trim();
+            const status = document.getElementById('culturalStatus');
+            const results = document.getElementById('culturalResults');
+            const button = document.getElementById('culturalRunBtn');
+
+            results.replaceChildren();
+            if (!queries.length) {
+                status.textContent = 'Enter at least one interest seed first.';
+                return;
+            }
+
+            status.textContent = 'Querying Qloo Cultural Intelligence…';
+            button.disabled = true;
+            try {
+                const response = await fetch('/api/cultural/recommend', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ queries, seed_type: seedType, target_type: targetType, explainability, location })
+                });
+                const data = await response.json();
+                if (!response.ok || data.error) throw new Error(data.error || 'The request failed.');
+                status.textContent = `Found ${data.recommendations.length} recommendations based on seeds: ${data.seeds.map(s => s.name).join(', ')}`;
+                renderCulturalCards(data.recommendations, results);
+            } catch (error) {
+                status.textContent = error.message || 'Could not complete the search.';
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function runCulturalTrending() {
+            const category = document.getElementById('culturalTrendCategory').value;
+            const status = document.getElementById('culturalStatus');
+            const results = document.getElementById('culturalResults');
+            results.replaceChildren();
+            status.textContent = 'Fetching trending entities…';
+            try {
+                const response = await fetch('/api/cultural/trending', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({category})
+                });
+                const data = await response.json();
+                if (!response.ok || data.error) throw new Error(data.error || 'Trending request failed.');
+                status.textContent = `Trending ${category}s returned: ${data.recommendations.length}`;
+                renderCulturalCards(data.recommendations, results);
+            } catch (err) {
+                status.textContent = err.message;
+            }
+        }
+
+        async function runCulturalGeographic() {
+            const location = document.getElementById('culturalGeoLocation').value.trim();
+            const seedName = document.getElementById('culturalGeoSeed').value.trim();
+            const status = document.getElementById('culturalStatus');
+            const results = document.getElementById('culturalResults');
+            if (!location || !seedName) {
+                status.textContent = 'Enter both location and seed entity name.';
+                return;
+            }
+            results.replaceChildren();
+            status.textContent = 'Exploring geographic connections…';
+            try {
+                const searchRes = await fetch('/api/cultural/recommend', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({queries: [seedName], seed_type: 'movie', target_type: 'movie'})
+                });
+                const searchData = await searchRes.json();
+                if (!searchData.seeds || !searchData.seeds.length) throw new Error('Seed entity not found.');
+                const seedId = searchData.seeds[0].entity_id;
+
+                const geoRes = await fetch('/api/cultural/geographic', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({location, seed_entity_id: seedId, target_type: 'destination'})
+                });
+                const geoData = await geoRes.json();
+                if (!geoRes.ok || geoData.error) throw new Error(geoData.error || 'Geographic request failed.');
+                status.textContent = `Geographic results for ${location}: ${geoData.recommendations.length}`;
+                renderCulturalCards(geoData.recommendations, results);
+            } catch (err) {
+                status.textContent = err.message;
+            }
+        }
+
+        async function loadCulturalFavorites() {
+            const container = document.getElementById('culturalFavoritesList');
+            container.replaceChildren();
+            try {
+                const res = await fetch('/api/cultural/favorites');
+                const data = await res.json();
+                if (!data.favorites || !data.favorites.length) {
+                    container.textContent = 'No saved favorites yet.';
+                    return;
+                }
+                const grid = document.createElement('div');
+                grid.style.cssText = 'display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;';
+                renderCulturalCards(data.favorites, grid, true);
+                container.appendChild(grid);
+            } catch {
+                container.textContent = 'Failed to load favorites.';
+            }
+        }
+
+        async function saveCulturalFavorite(itemJsonStr) {
+            try {
+                const item = JSON.parse(itemJsonStr);
+                const res = await fetch('/api/cultural/favorites', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({entity: item})
+                });
+                const data = await res.json();
+                showToast(data.success ? 'Saved to favorites!' : 'Failed to save favorite.');
+            } catch {
+                showToast('Error saving favorite.');
+            }
+        }
+
+        async function deleteCulturalFavorite(entityId) {
+            try {
+                const res = await fetch(`/api/cultural/favorites?entity_id=${encodeURIComponent(entityId)}`, { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) loadCulturalFavorites();
+                else showToast('Failed to remove favorite.');
+            } catch {
+                showToast('Error removing favorite.');
+            }
+        }
+
+        function renderCulturalCards(items, container, isFavoriteView = false) {
+            container.replaceChildren();
+            for (const item of items) {
+                const card = document.createElement('div');
+                card.style.cssText = 'background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; width: 100%;';
+                const topDiv = document.createElement('div');
+                if (item.properties && item.properties.image) {
+                    const img = document.createElement('img');
+                    img.src = item.properties.image;
+                    img.alt = item.name || 'Entity image';
+                    img.loading = 'lazy';
+                    img.style.cssText = 'width: 100%; height: 140px; object-fit: cover; border-radius: 6px; margin-bottom: 8px; background: var(--bg);';
+                    img.onerror = () => { img.style.display = 'none'; };
+                    topDiv.appendChild(img);
+                }
+                const title = document.createElement('h4');
+                title.textContent = item.name;
+                title.style.margin = '0 0 4px 0';
+                topDiv.appendChild(title);
+
+                const meta = document.createElement('p');
+                meta.textContent = item.type || 'Entity';
+                meta.style.cssText = 'font-size: 0.8rem; color: var(--text-muted); margin: 0 0 6px 0;';
+                topDiv.appendChild(meta);
+
+                if (item.properties && item.properties.description) {
+                    const desc = document.createElement('p');
+                    desc.textContent = item.properties.description;
+                    desc.style.cssText = 'font-size: 0.85rem; margin: 0 0 8px 0; line-height: 1.3;';
+                    topDiv.appendChild(desc);
+                }
+
+                card.appendChild(topDiv);
+                const bottomDiv = document.createElement('div');
+                bottomDiv.style.cssText = 'display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center;';
+                const actionBtn = document.createElement('button');
+                actionBtn.className = 'btn';
+                actionBtn.style.cssText = 'font-size: 0.75rem; padding: 4px 8px; margin-left: auto;';
+                if (isFavoriteView) {
+                    actionBtn.textContent = 'Remove';
+                    actionBtn.style.background = 'var(--danger)';
+                    actionBtn.onclick = () => deleteCulturalFavorite(item.entity_id);
+                } else {
+                    actionBtn.textContent = '⭐ Favorite';
+                    const itemStr = JSON.stringify(item);
+                    actionBtn.onclick = () => saveCulturalFavorite(itemStr);
+                }
+                bottomDiv.appendChild(actionBtn);
+                card.appendChild(bottomDiv);
+                container.appendChild(card);
+            }
+        }
+
+        function switchTab(tabName, btnElement) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
+            const tabEl = document.getElementById('tab-' + tabName);
+            if (tabEl) tabEl.classList.add('active');
+            if (btnElement) btnElement.classList.add('active');
+            else {
+                document.querySelectorAll('nav button').forEach(b => {
+                    if (b.getAttribute('onclick') && b.getAttribute('onclick').includes(`switchTab('${tabName}'`)) {
+                        b.classList.add('active');
+                    }
+                });
+            }
+            if (tabName === 'memory') loadMemories();
+            if (tabName === 'tasks') loadTasks();
+            if (tabName === 'files') loadFiles();
+            if (tabName === 'skills') loadSkills();
+            if (tabName === 'context') loadContext();
+            if (tabName === 'mindscape') { loadSnapshots(); loadWatchdog(); }
+        }
+
+        async function sendChat() {
+            const input = document.getElementById('chatInput');
+            if (!input) return;
+            const msg = input.value.trim();
+            if (!msg && !attachedImageData) return;
+
+            const personaSelect = document.getElementById('personaSelect');
+            const persona = personaSelect ? personaSelect.value : 'default';
+            const messagesDiv = document.getElementById('messages');
+            if (!messagesDiv) return;
+
+            const imgBadge = attachedImageData ? ' <span class="pipeline-tag">Frame Attached</span>' : '';
+            messagesDiv.innerHTML += `<div class="message user"><div class="meta">USER${imgBadge}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`;
+            input.value = '';
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+            if (activeChatAbortController) {
+                try { activeChatAbortController.abort(); } catch {}
+            }
+            activeChatAbortController = new AbortController();
+
+            const loadingId = 'loading_' + Math.random().toString(36).substring(2);
+            messagesDiv.innerHTML += `<div id="${loadingId}" class="message assistant"><div class="meta">${escapeHtml(selectedMindscapeAgent.toUpperCase())}</div>Routing across Mindscape...</div>`;
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+            const payload = {
+                message: msg,
+                persona,
+                agent: selectedMindscapeAgent,
+                image_data: attachedImageData || undefined
+            };
+            if (attachedImageData) {
+                attachedImageData = '';
+                const img = document.getElementById('capturedImagePreview');
+                if (img) img.style.display = 'none';
+                const inspectBtn = document.getElementById('analyzeFrameBtn');
+                if (inspectBtn) inspectBtn.style.display = 'none';
+            }
+
+            try {
+                const res = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload),
+                    signal: activeChatAbortController.signal
+                });
+                const data = await res.json();
+                activeChatAbortController = null;
+
+                const loadingEl = document.getElementById(loadingId);
+                if (loadingEl) loadingEl.remove();
+
+                const codename = data.agent_codename || 'V.I.S.I.O.N.';
+                const pipelineHtml = Array.isArray(data.agent_pipeline) && data.agent_pipeline.length
+                    ? `<span class="pipeline-tag">${escapeHtml(data.agent_pipeline.join(' -> '))}</span>`
+                    : '';
+                let html = `<div class="message assistant"><div class="meta">${escapeHtml(codename)} ${pipelineHtml}</div>`;
+                if (data.tool_activity && data.tool_activity.length > 0) {
+                    data.tool_activity.forEach(act => {
+                        html += `<div class="tool-activity">🔧 Tool: <b>${escapeHtml(act.tool)}</b></div>`;
+                    });
+                }
+                html += `${renderMarkdown(data.response || 'No response')}</div>`;
+                messagesDiv.innerHTML += html;
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+                speakText(data.response || 'No response');
+                loadTelemetry();
+            } catch (err) {
+                const loadingEl = document.getElementById(loadingId);
+                if (loadingEl) loadingEl.remove();
+                if (err && err.name === 'AbortError') {
+                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta">V.I.S.I.O.N.</div>⚡ Interrupted via voice barge-in.</div>`;
+                } else {
+                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta">V.I.S.I.O.N.</div>Error communicating with backend: ${escapeHtml(err.message)}</div>`;
+                }
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            }
+        }
+
+        function clearChat() {
+            const messagesDiv = document.getElementById('messages');
+            if (messagesDiv) {
+                messagesDiv.innerHTML = `<div class="message assistant"><div class="meta">V.I.S.I.O.N.</div>Chat HUD cleared.</div>`;
+            }
+        }
+
+        // ---- Mindscape Ops Functions ----
+        async function createMindscapeSnapshot() {
+            const label = document.getElementById('snapLabelInput').value.trim() || 'manual_checkpoint';
+            const res = await fetch('/api/mindscape/snapshots', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({label})
+            });
+            const data = await res.json();
+            showToast(data.status === 'success' ? `Snapshot ${data.snapshot_id} captured.` : (data.error || 'Snapshot failed'));
+            loadSnapshots();
+        }
+
+        async function loadSnapshots() {
+            const res = await fetch('/api/mindscape/snapshots');
+            const data = await res.json();
+            const container = document.getElementById('snapshotsList');
+            if (!container) return;
+            const snaps = data.snapshots || [];
+            if (!snaps.length) {
+                container.textContent = 'No snapshots captured yet.';
+                return;
+            }
+            container.innerHTML = snaps.map(s => `
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-bottom:1px solid var(--border); gap:8px;">
+                    <div><b>${escapeHtml(s.label)}</b> <small>(${escapeHtml(s.id)})</small><br><small>${s.counts.memories} mem · ${s.counts.tasks} tasks · ${s.counts.files} files</small></div>
+                    <button class="btn btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="rollbackMindscapeSnapshot('${escapeJsString(s.id)}')">Rollback</button>
+                </div>
+            `).join('');
+        }
+
+        async function rollbackMindscapeSnapshot(snapshotId) {
+            const res = await fetch('/api/mindscape/rollback', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({snapshot_id: snapshotId})
+            });
+            const data = await res.json();
+            showToast(data.status === 'success' ? `Rolled back to ${snapshotId}` : (data.message || data.error));
+            loadMemories(); loadTasks(); loadFiles();
+        }
+
+        async function loadWatchdog() {
+            const res = await fetch('/api/mindscape/watchdog');
+            const data = await res.json();
+            document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function recoverWatchdog() {
+            const res = await fetch('/api/mindscape/watchdog/recover', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
+            showToast('D.U.M.-E. fire suppression complete.');
+        }
+
+        async function runKinematicsLab() {
+            const res = await fetch('/api/mindscape/kinematics', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ target_x: 1.2, target_y: 0.8, l1: 1.0, l2: 1.0, steps: 6 })
+            });
+            const data = await res.json();
+            document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function vaultEncrypt() {
+            const plaintext = document.getElementById('vaultPlaintext').value;
+            const passphrase = document.getElementById('vaultPassphrase').value;
+            const res = await fetch('/api/mindscape/encrypt', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ plaintext, passphrase })
+            });
+            const data = await res.json();
+            if (data.token) document.getElementById('vaultPlaintext').value = data.token;
+            document.getElementById('vaultOutputPre').textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function vaultDecrypt() {
+            const token = document.getElementById('vaultPlaintext').value;
+            const passphrase = document.getElementById('vaultPassphrase').value;
+            const res = await fetch('/api/mindscape/decrypt', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ token, passphrase })
+            });
+            const data = await res.json();
+            document.getElementById('vaultOutputPre').textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function runSecretAudit() {
+            const res = await fetch('/api/mindscape/secrets/audit');
+            const data = await res.json();
+            document.getElementById('vaultOutputPre').textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function runGameTheoryLab() {
+            const res = await fetch('/api/mindscape/gametheory', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    matrix: [[[3, 3], [0, 5]], [[5, 0], [1, 1]]],
+                    row_strategies: ['Cooperate', 'Defect'],
+                    col_strategies: ['Cooperate', 'Defect']
+                })
+            });
+            document.getElementById('edithLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function runMonteCarloLab() {
+            const res = await fetch('/api/mindscape/montecarlo', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ base_value: 50000, mean_return: 0.1, volatility: 0.25, trials: 1000, horizon_steps: 12 })
+            });
+            document.getElementById('edithLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function saveJocastaProfile() {
+            const payload = {
+                response_depth: document.getElementById('jocastaDepth').value,
+                pacing: document.getElementById('jocastaPacing').value,
+                cognitive_load: document.getElementById('jocastaLoad').value
+            };
+            const res = await fetch('/api/mindscape/profile', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
+            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+            showToast('J.O.C.A.S.T.A. calibration updated.');
+        }
+
+        async function runKarenHudBrief() {
+            const res = await fetch('/api/mindscape/karen');
+            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function runUltronRedteam() {
+            const res = await fetch('/api/mindscape/redteam', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ scope: 'workspace' })
+            });
+            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function runUDerag() {
+            const res = await fetch('/api/mindscape/defrag', { method: 'POST' });
+            document.getElementById('mindscapeOpsPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function runWebExtractLab() {
+            const url = document.getElementById('webExtractUrl').value.trim() || 'https://example.com';
+            const res = await fetch('/api/mindscape/web', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ url })
+            });
+            document.getElementById('webSelfHealPre').textContent = JSON.stringify(await res.json(), null, 2);
+        }
+
+        async function run3dGenLab() {
+            const framework = document.getElementById('threeDFramework').value;
+            const res = await fetch('/api/mindscape/3d', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ framework, shape: 'torus_reactor_core', radius: 12 })
+            });
+            document.getElementById('webSelfHealPre').textContent = JSON.stringify(await res.json(), null, 2);
+            loadFiles();
+        }
+
+        async function runSelfHealLab() {
+            const res = await fetch('/api/mindscape/selfheal', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    code: 'const output = missingSignal + 1;\nreturn output;',
+                    filename: 'healed_reactor_check.js'
+                })
+            });
+            document.getElementById('webSelfHealPre').textContent = JSON.stringify(await res.json(), null, 2);
+            loadSnapshots();
+            loadFiles();
+        }
+
+        async function loadMemories() {
+            const searchInput = document.getElementById('memSearchQuery');
+            const q = searchInput ? searchInput.value : '';
+            const res = await fetch('/api/memories?query=' + encodeURIComponent(q));
+            const data = await res.json();
+            const tbody = document.getElementById('memoryTableBody');
+            if (tbody) {
+                tbody.innerHTML = '';
+                (data.memories || []).forEach(m => {
+                    tbody.innerHTML += `<tr>
+                        <td><b>${escapeHtml(m.key)}</b></td>
+                        <td><span class="badge">${escapeHtml(m.category)}</span></td>
+                        <td>${escapeHtml(m.value)}</td>
+                        <td><button class="btn btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="deleteMemory('${escapeJsString(m.key)}')">Delete</button></td>
+                    </tr>`;
+                });
+            }
+        }
+
+        async function saveMemory() {
+            const key = document.getElementById('memKey').value;
+            const value = document.getElementById('memValue').value;
+            const category = document.getElementById('memCategory').value;
+            if (!key || !value) return showToast('Key and value required');
+            await fetch('/api/memories', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({key, value, category})
+            });
+            document.getElementById('memKey').value = '';
+            document.getElementById('memValue').value = '';
+            loadMemories();
+            showToast('Memory saved');
+        }
+
+        async function deleteMemory(key) {
+            await fetch('/api/memories?key=' + encodeURIComponent(key), {method: 'DELETE'});
+            loadMemories();
+            showToast('Memory deleted');
+        }
+
+        async function loadTasks() {
+            const res = await fetch('/api/tasks');
+            const data = await res.json();
+            const tbody = document.getElementById('taskTableBody');
+            if (tbody) {
+                tbody.innerHTML = '';
+                (data.tasks || []).forEach(t => {
+                    tbody.innerHTML += `<tr>
+                        <td>#${t.id}</td>
+                        <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
+                        <td><span class="badge">${escapeHtml(t.priority)}</span></td>
+                        <td>${escapeHtml(t.status)}</td>
+                        <td>
+                            ${t.status !== 'completed' ? `<button class="btn" style="padding:4px 8px; font-size:0.75rem;" onclick="completeTask(${t.id})">Complete</button>` : ''}
+                            <button class="btn btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="deleteTask(${t.id})">Delete</button>
+                        </td>
+                    </tr>`;
+                });
+            }
+        }
+
+        async function createTask() {
+            const title = document.getElementById('taskTitle').value;
+            const description = document.getElementById('taskDesc').value;
+            const priority = document.getElementById('taskPriority').value;
+            if (!title) return showToast('Task title required');
+            await fetch('/api/tasks', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title, description, priority, status: 'pending'})
+            });
+            document.getElementById('taskTitle').value = '';
+            document.getElementById('taskDesc').value = '';
+            loadTasks();
+            showToast('Task created successfully');
+        }
+
+        async function approveProposedTask(title, description, priority) {
+            const res = await fetch('/api/tasks', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title, description, priority, status: 'pending'})
+            });
+            const data = await res.json();
+            if (data.task_id !== undefined) {
+                showToast('Created approved task #' + data.task_id);
+                loadTasks();
+                switchTab('tasks');
+            } else {
+                showToast(data.error || 'Failed to create task');
+            }
+        }
+
+        async function completeTask(id) {
+            await fetch('/api/tasks/complete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({id})
+            });
+            loadTasks();
+        }
+
+        async function deleteTask(id) {
+            await fetch('/api/tasks?id=' + id, {method: 'DELETE'});
+            loadTasks();
+        }
+
+        async function loadFiles() {
+            const res = await fetch('/api/files');
+            const data = await res.json();
+            const tbody = document.getElementById('fileTableBody');
+            if (tbody) {
+                tbody.innerHTML = '';
+                (data.files || []).forEach(f => {
+                    tbody.innerHTML += `<tr>
+                        <td><b>${escapeHtml(f.name)}</b></td>
+                        <td>${f.size_bytes}</td>
+                        <td>
+                            <button class="btn" style="padding:4px 8px; font-size:0.75rem;" onclick="viewFile('${escapeJsString(f.name)}')">View</button>
+                            ${f.extension === '.csv' ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:0.75rem;" onclick="inspectCsv('${escapeJsString(f.name)}')">Inspect CSV</button>` : ''}
+                            ${f.extension === '.json' ? `<button class="btn btn-secondary" style="padding:4px 8px; font-size:0.75rem;" onclick="inspectJson('${escapeJsString(f.name)}')">Inspect JSON</button>` : ''}
+                        </td>
+                    </tr>`;
+                });
+            }
+        }
+
+        async function viewFile(filename) {
+            const res = await fetch('/api/files/read', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({filename})
+            });
+            const data = await res.json();
+            const viewer = document.getElementById('fileViewerContent');
+            if (data.status === 'success') {
+                viewer.innerHTML = `<h3>File: ${escapeHtml(filename)}</h3><pre>${escapeHtml(data.content)}</pre>`;
+            } else {
+                viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(data.message)}</span>`;
+            }
+        }
+
+        async function inspectCsv(filename) {
+            const res = await fetch('/api/files/inspect_csv', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({filename})
+            });
+            const data = await res.json();
+            document.getElementById('fileViewerContent').innerHTML = `<h3>CSV Inspection: ${escapeHtml(filename)}</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        }
+
+        async function inspectJson(filename) {
+            const res = await fetch('/api/files/inspect_json', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({filename})
+            });
+            const data = await res.json();
+            document.getElementById('fileViewerContent').innerHTML = `<h3>JSON Inspection: ${escapeHtml(filename)}</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        }
+
+        async function uploadDocument() {
+            const filenameInput = document.getElementById('newDocFilename');
+            const contentInput = document.getElementById('newDocContent');
+            if (!filenameInput || !contentInput) return;
+            const filename = filenameInput.value.trim();
+            const content = contentInput.value;
+            if (!filename) return showToast('Enter a document filename.');
+            const res = await fetch('/api/files/create', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({filename, content})
+            });
+            const data = await res.json();
+            if (data.status === 'success') {
+                showToast('Document created.');
+                filenameInput.value = '';
+                contentInput.value = '';
+                loadFiles();
+            } else {
+                showToast('Error: ' + (data.message || data.error));
+            }
+        }
+
+        async function uploadFilesFromDevice() {
+            const fileInput = document.getElementById('deviceFileInput');
+            if (!fileInput || fileInput.files.length === 0) return showToast('Select files first.');
+            let uploadedCount = 0;
+            for (let i = 0; i < fileInput.files.length; i++) {
+                const file = fileInput.files[i];
+                await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = async function(e) {
+                        const res = await fetch('/api/files/create', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({filename: file.name, content: e.target.result})
+                        });
+                        const data = await res.json();
+                        if (data.status === 'success') uploadedCount++;
+                        resolve();
+                    };
+                    reader.readAsText(file);
+                });
+            }
+            showToast(`Uploaded ${uploadedCount} file(s).`);
+            fileInput.value = '';
+            loadFiles();
+        }
+
+        async function loadSkills() {
+            const res = await fetch('/api/skills');
+            const data = await res.json();
+            const container = document.getElementById('skillsContainer');
+            if (container) {
+                container.innerHTML = '';
+                (data.skills || []).forEach(s => {
+                    container.innerHTML += `<div class="card" style="margin-bottom:8px;">
+                        <h3 style="color:var(--accent); font-size:0.95rem;">${escapeHtml(s.name)}</h3>
+                        <p style="font-size:0.85rem; color:var(--text-secondary); margin-top:4px;">${escapeHtml(s.description)}</p>
+                    </div>`;
+                });
+            }
+        }
+
+        async function loadContext() {
+            const res = await fetch('/api/context');
+            const data = await res.json();
+            const pre = document.getElementById('contextPre');
+            if (pre) pre.textContent = JSON.stringify(data, null, 2);
+        }
+
+        async function loadTelemetry() {
+            try {
+                const res = await fetch('/api/telemetry');
+                const data = await res.json();
+                document.getElementById('hudCpu').textContent = data.cpu_percent + '%';
+                document.getElementById('hudTemp').textContent = data.core_temperature_c + '°C';
+                document.getElementById('hudMem').textContent = data.memory_rss_mb + ' MB';
+                document.getElementById('hudSpeed').textContent = data.tokens_per_sec + ' t/s';
+            } catch {}
+        }
+        setInterval(loadTelemetry, 5000);
+
+        async function loadStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+                const badge = document.getElementById('providerBadge');
+                if (badge && data.provider_mode) {
+                    let text = data.provider_mode;
+                    if (data.qloo_mode) text += ` | Qloo: ${data.qloo_mode}`;
+                    badge.textContent = text;
+                    if (data.provider_mode.includes('Groq') || data.provider_mode.includes('Gemini')) {
+                        badge.style.background = 'rgba(34, 197, 94, 0.12)';
+                        badge.style.color = 'var(--success)';
+                        badge.style.borderColor = 'var(--success)';
+                    } else if (data.provider_mode.includes('Fallback')) {
+                        badge.style.background = 'rgba(234, 179, 8, 0.12)';
+                        badge.style.color = '#eab308';
+                        badge.style.borderColor = '#eab308';
+                    }
+                }
+            } catch {}
+        }
+        setInterval(loadStatus, 5000);
+        window.addEventListener('DOMContentLoaded', loadStatus);
+
+        let isExecutingProtocol = false;
+        async function executeProtocol(proto) {
+            if (isExecutingProtocol) return;
+            isExecutingProtocol = true;
+            const pre = document.getElementById('protocolResultPre');
+            const btn = document.getElementById('morningBriefingBtn');
+            if (btn) btn.disabled = true;
+            if (pre) pre.textContent = 'Executing protocol ' + proto + '...';
+            try {
+                const res = await fetch('/api/protocols', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({protocol: proto})
+                });
+                const data = await res.json();
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+
+                if (proto.toLowerCase().includes('briefing') && data.briefing) {
+                    const card = document.getElementById('morningBriefingCard');
+                    if (card) card.style.display = 'block';
+                    document.getElementById('briefingMessage').textContent = data.message || '';
+                    if (data.message) speakText(data.message);
+                    document.getElementById('bPendingCount').textContent = data.briefing.pending_tasks_count;
+                    document.getElementById('bInProgressCount').textContent = data.briefing.in_progress_tasks_count;
+                    document.getElementById('bMemoryCount').textContent = data.briefing.memory_count;
+                    document.getElementById('bFileCount').textContent = data.briefing.file_count;
+                    document.getElementById('bPendingTasksList').textContent = (data.briefing.pending_tasks || []).join(', ') || 'None';
+                    document.getElementById('bFilesList').textContent = (data.briefing.workspace_files || []).join(', ') || 'None';
+                }
+                loadTasks(); loadMemories(); loadFiles(); loadTelemetry();
+            } catch (err) {
+                if (pre) pre.textContent = 'Error executing protocol: ' + err.message;
+            } finally {
+                isExecutingProtocol = false;
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function inspectVision() {
+            const filenameInput = document.getElementById('visionFilename');
+            const pre = document.getElementById('visionResultPre');
+            if (!filenameInput || !pre) return;
+            const filename = filenameInput.value.trim() || 'architecture_spec.json';
+            filenameInput.value = filename;
+            const res = await fetch('/api/files/read', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({filename})
+            });
+            const data = await res.json();
+            pre.textContent = data.status === 'success'
+                ? `=== VISION & SCHEMA ANALYSIS ===\nFile: ${filename}\n${data.content}`
+                : `Error: ${data.message}`;
+        }
+
+        function speakText(text) {
+            const ttsToggle = document.getElementById('ttsToggle');
+            if (!ttsToggle || !ttsToggle.checked) return;
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(String(text).replace(/[#*`]/g, ''));
+                utterance.rate = 1.02;
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        function startVoiceInput() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) return showToast('Speech Recognition unavailable in this browser.');
+            bargeInInterrupt('one_shot');
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'en-US';
+            recognition.start();
+            recognition.onresult = function(event) {
+                const transcript = event.results[0][0].transcript;
+                const input = document.getElementById('chatInput');
+                if (input) {
+                    input.value = transcript;
+                    sendChat();
+                }
+            };
+        }
+
+        async function runDemoFlow() {
+            switchTab('chat');
+            const messagesDiv = document.getElementById('messages');
+            messagesDiv.innerHTML += `<div class="message assistant" style="background:#0369a1;"><div class="meta">V.I.S.I.O.N. DEMO FLOW</div>Running Multi-Agent Mindscape Sequence...</div>`;
+            const steps = [
+                "Hello, who are you and what can the 10 Mindscape entities do?",
+                "Calculate 1428 * 79 + 543",
+                "@edith Solve a game theory Nash equilibrium payoff matrix",
+                "@ultron Run a red-team vulnerability critique on our workspace",
+                "@veronica Create a snapshot checkpoint",
+                "Run a self-heal script verification loop"
+            ];
+            for (const step of steps) {
+                await new Promise(r => setTimeout(r, 650));
+                const input = document.getElementById('chatInput');
+                if (input) {
+                    input.value = step;
+                    await sendChat();
+                }
+            }
+        }
+
+        function renderMarkdown(text) {
+            if (!text) return '';
+            const strText = String(text).trim();
+            if (strText.startsWith('<div')) return strText;
+            const lines = String(text).split('\n');
+            const htmlLines = [];
+            let inTable = false;
+            let tableRows = [];
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (line.startsWith('|') && line.endsWith('|')) {
+                    if (!inTable) { inTable = true; tableRows = []; }
+                    tableRows.push(line);
+                    continue;
+                } else if (inTable) {
+                    htmlLines.push(renderTable(tableRows));
+                    inTable = false;
+                    tableRows = [];
+                }
+                if (line.startsWith('### ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(4))}</h3>`); continue; }
+                if (line.startsWith('#### ')) { htmlLines.push(`<h4>${escapeHtml(line.substring(5))}</h4>`); continue; }
+                const formatted = escapeHtml(line)
+                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                    .replace(/`([^`]+)`/g, '<code>$1</code>');
+                htmlLines.push(formatted === '' ? '<br>' : `<div>${formatted}</div>`);
+            }
+            if (inTable) htmlLines.push(renderTable(tableRows));
+            return htmlLines.join('\n');
+        }
+
+        function renderTable(rows) {
+            if (!rows.length) return '';
+            let html = '<div style="overflow-x:auto; margin: 8px 0;"><table>';
+            let headerProcessed = false;
+            for (let r = 0; r < rows.length; r++) {
+                if (rows[r].match(/^\|\s*[\-\:]+[\s\-\:]*\|/)) { headerProcessed = true; continue; }
+                const cells = rows[r].split('|').slice(1, -1).map(c => c.trim());
+                const tag = (!headerProcessed && r === 0) ? 'th' : 'td';
+                html += '<tr>';
+                for (const c of cells) {
+                    const cellContent = escapeHtml(c).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+                    html += `<${tag}>${cellContent}</${tag}>`;
+                }
+                html += '</tr>';
+                if (!headerProcessed && r === 0) headerProcessed = true;
+            }
+            html += '</table></div>';
+            return html;
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function escapeJsString(str) {
+            if (str === null || str === undefined) return '';
+            return escapeHtml(String(str)
+                .replace(/\\/g, "\\\\")
+                .replace(/'/g, "\\'")
+                .replace(/\r/g, "\\r")
+                .replace(/\n/g, "\\n"));
+        }
+
+        function setPrompt(text) {
+            const input = document.getElementById('chatInput');
+            if (input) { input.value = text; input.focus(); }
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            if (!toast) return;
+            toast.textContent = message;
+            toast.style.display = 'block';
+            setTimeout(() => { toast.style.display = 'none'; }, 3200);
+        }
+
+        window.onerror = function(msg, url, line) {
+            fetch('/api/log', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({level: 'error', message: `${msg} (${url}:${line})`})
+            }).catch(() => {});
+        };
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const sendBtn = document.getElementById('sendBtn');
+            if (sendBtn) sendBtn.addEventListener('click', sendChat);
+            const clearBtn = document.getElementById('clearBtn');
+            if (clearBtn) clearBtn.addEventListener('click', clearChat);
+            const chatInput = document.getElementById('chatInput');
+            if (chatInput) {
+                chatInput.addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') sendChat();
+                });
+            }
+        });
+    </script>
+    <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--card-bg); border: 1px solid var(--accent); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.85rem; display: none; z-index: 1000; box-shadow: 0 4px 12px rgba(0,0,0,0.4);"></div>
+</body>
+</html>

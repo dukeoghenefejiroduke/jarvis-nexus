@@ -1,0 +1,913 @@
+import express, { Express, NextFunction, Request, Response } from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { Agent } from "./src/agent.js";
+import { Config } from "./src/config.js";
+import { ContextManager } from "./src/context.js";
+import { FileManager } from "./src/fileManager.js";
+import {
+  GeminiProvider,
+  type ImageAttachment,
+  parseDataUrlImage,
+} from "./src/geminiProvider.js";
+import { GroqProvider } from "./src/groqProvider.js";
+import {
+  MINDSCAPE_AGENTS,
+  MindscapeService,
+  UserProfile,
+} from "./src/mindscape.js";
+import { getModelProvider, RouterModelProvider } from "./src/models.js";
+import { ProtocolEngine } from "./src/protocols.js";
+import {
+  handleCulturalCompare,
+  handleCulturalFavoritesDelete,
+  handleCulturalFavoritesGet,
+  handleCulturalFavoritesPost,
+  handleCulturalGeographic,
+  handleCulturalRecommend,
+  handleCulturalTrending,
+} from "./src/qloo.js";
+import { isPublicDemo, redactSecrets, safeExceptionMessage } from "./src/security.js";
+import {
+  AuditManager,
+  MemoryStore,
+  registerBuiltinSkills,
+  SkillRegistry,
+  TaskStore,
+  TelemetryManager,
+} from "./src/stores.js";
+import { ToolRegistry } from "./src/tools.js";
+import {
+  generate3dScript,
+  selfHealScript,
+  webFetchExtract,
+  webWorkflow,
+} from "./src/webAndSelfHeal.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+class RateLimiter {
+  private requests = new Map<string, number[]>();
+  constructor(
+    private maxRequests = 40,
+    private windowSeconds = 60
+  ) {}
+
+  isAllowed(clientIp: string): boolean {
+    const now = Date.now() / 1000;
+    const windowStart = now - this.windowSeconds;
+    const recent = (this.requests.get(clientIp) || []).filter(
+      (t) => t > windowStart
+    );
+    if (recent.length >= this.maxRequests) {
+      this.requests.set(clientIp, recent);
+      return false;
+    }
+    recent.push(now);
+    this.requests.set(clientIp, recent);
+    return true;
+  }
+}
+
+function validCommitSha(val?: string): string | null {
+  const candidate = (val || "").trim();
+  if (/^[0-9a-fA-F]{7,64}$/.test(candidate)) return candidate;
+  return null;
+}
+
+function getDeploymentInfo(): Record<string, unknown> {
+  const version = (process.env.APP_VERSION || "").trim() || "unknown";
+  const onRender =
+    (process.env.RENDER || "").trim().toLowerCase() === "true" ||
+    "RENDER_GIT_COMMIT" in process.env;
+
+  const sha = onRender
+    ? validCommitSha(process.env.RENDER_GIT_COMMIT)
+    : validCommitSha(process.env.APP_COMMIT_SHA);
+  const source = onRender ? "RENDER_GIT_COMMIT" : "APP_COMMIT_SHA";
+
+  return {
+    version,
+    commit_sha: sha || "unknown",
+    commit_source: sha ? source : "unavailable",
+    deployment_platform: onRender ? "render" : "local",
+    deployment_identity_available: sha !== null,
+  };
+}
+
+export function getProviderMode(): string {
+  const groq = new GroqProvider();
+  const gemini = new GeminiProvider();
+  const nebiusConfigured = Boolean(
+    Config.NEBIUS_API_KEY &&
+      !["your_api_key_here", "your_actual_nebius_api_key_here"].includes(
+        Config.NEBIUS_API_KEY
+      )
+  );
+
+  if (Config.MODEL_PROVIDER === "mock") {
+    return "Active (Offline Mock Simulation)";
+  }
+  if (Config.MODEL_PROVIDER === "groq") {
+    return groq.isConfigured()
+      ? `Active (Groq: ${Config.GROQ_MODEL})`
+      : "Offline Fallback (Mock Simulation - Missing GROQ_API_KEY)";
+  }
+  if (Config.MODEL_PROVIDER === "gemini") {
+    return gemini.isConfigured()
+      ? `Active (Google Gemini: ${Config.GEMINI_MODEL})`
+      : "Offline Fallback (Mock Simulation - Missing GEMINI_API_KEY)";
+  }
+  if (Config.MODEL_PROVIDER === "nebius") {
+    return nebiusConfigured
+      ? "Active (Nebius Token Factory / NVIDIA Nemotron)"
+      : "Offline Fallback (Mock Simulation - Missing NEBIUS_API_KEY)";
+  }
+
+  // auto router summary
+  const activeEngines: string[] = [];
+  if (groq.isConfigured()) activeEngines.push(`Groq ${Config.GROQ_MODEL}`);
+  if (gemini.isConfigured()) activeEngines.push(`Gemini ${Config.GEMINI_MODEL}`);
+  if (nebiusConfigured) activeEngines.push("Nebius");
+  if (activeEngines.length > 0) {
+    return `Active Router (${activeEngines.join(" + ")})`;
+  }
+  return "Active (Mindscape Offline Mode)";
+}
+
+export interface ServerContext {
+  app: Express;
+  memoryStore: MemoryStore;
+  taskStore: TaskStore;
+  fileManager: FileManager;
+  auditManager: AuditManager;
+  skillRegistry: SkillRegistry;
+  contextManager: ContextManager;
+  mindscape: MindscapeService;
+  toolRegistry: ToolRegistry;
+  agent: Agent;
+  protocolEngine: ProtocolEngine;
+  telemetryManager: TelemetryManager;
+}
+
+export function createMindscapeApp(options?: {
+  workspaceDir?: string;
+  seedWorkspace?: boolean;
+}): ServerContext {
+  const rateLimiter = new RateLimiter(40, 60);
+
+  function getClientIp(req: Request): string {
+    let ip = req.socket.remoteAddress || "unknown";
+    if (
+      ["true", "1", "yes"].includes(
+        (process.env.JARVIS_TRUST_PROXY || "").toLowerCase()
+      )
+    ) {
+      const xff = req.headers["x-forwarded-for"];
+      if (typeof xff === "string" && xff.trim()) {
+        ip = xff.split(",")[0].trim();
+      }
+    }
+    return ip;
+  }
+
+  const memoryStore = new MemoryStore();
+  const taskStore = new TaskStore();
+  const fileManager = new FileManager(
+    options?.workspaceDir || process.env.JARVIS_WORKSPACE
+  );
+  const auditManager = new AuditManager();
+  const skillRegistry = new SkillRegistry();
+  registerBuiltinSkills(skillRegistry);
+  const contextManager = new ContextManager(
+    memoryStore,
+    taskStore,
+    fileManager,
+    skillRegistry
+  );
+  const mindscape = new MindscapeService(
+    memoryStore,
+    taskStore,
+    fileManager,
+    auditManager
+  );
+  const toolRegistry = new ToolRegistry(
+    memoryStore,
+    taskStore,
+    fileManager,
+    skillRegistry,
+    contextManager,
+    mindscape
+  );
+  const agent = new Agent(
+    getModelProvider(),
+    toolRegistry,
+    contextManager,
+    undefined,
+    10,
+    mindscape
+  );
+  const protocolEngine = new ProtocolEngine(
+    memoryStore,
+    taskStore,
+    fileManager,
+    mindscape
+  );
+  const telemetryManager = new TelemetryManager();
+
+  if (options?.seedWorkspace !== false) {
+    try {
+      fs.mkdirSync(fileManager.workspaceDir, { recursive: true });
+      fileManager.writeFile(
+        "notes.md",
+        "# V.I.S.I.O.N. Mindscape Notes\n- Milestone: 10-AI Autonomous Mesh & Multimodal HUD\n"
+      );
+      fileManager.writeFile(
+        "sales.csv",
+        "product,price,units_sold\nGPU,1200.0,50\nCPU,450.0,120\n"
+      );
+      fileManager.writeFile(
+        "project.json",
+        JSON.stringify(
+          { project: "V.I.S.I.O.N. Mindscape", version: "2.0.0" },
+          null,
+          2
+        )
+      );
+      fileManager.writeFile(
+        "financial_data.csv",
+        "quarter,revenue,expenses,profit\nQ1,150000,90000,60000\nQ2,180000,105000,75000\nQ3,210000,120000,90000\nQ4,250000,135000,115000\n"
+      );
+      fileManager.writeFile(
+        "sample_project.md",
+        "# V.I.S.I.O.N. Mindscape Project Notes\n\n- 10-AI Multi-Agent Orchestrator Active\n- Groq + Gemini Multimodal Routing Ready\n- V.E.R.O.N.I.C.A. Snapshot & Rollback Guard Active\n"
+      );
+      fileManager.writeFile(
+        "architecture_spec.json",
+        JSON.stringify(
+          {
+            system: "V.I.S.I.O.N. Mindscape",
+            version: "2.0.0",
+            entities: Object.keys(MINDSCAPE_AGENTS),
+            routing: {
+              text_tools: Config.GROQ_MODEL,
+              vision_multimodal: Config.GEMINI_MODEL,
+            },
+          },
+          null,
+          2
+        )
+      );
+    } catch {
+      // ignore seed error
+    }
+  }
+
+  const app = express();
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    if (req.method === "OPTIONS") {
+      res.status(200).end();
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "8mb" }));
+
+  app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+    if (isPublicDemo() && !rateLimiter.isAllowed(getClientIp(req))) {
+      res.status(429).json({
+        error: "Rate limit exceeded (max 40 requests per minute). Please try again later.",
+      });
+      return;
+    }
+    next();
+  });
+
+  const publicDir = fs.existsSync(path.join(__dirname, "public"))
+    ? path.join(__dirname, "public")
+    : path.resolve(__dirname, "..", "public");
+  const indexPath = path.join(publicDir, "index.html");
+
+  app.get(["/", "/index.html"], (_req: Request, res: Response) => {
+    res.sendFile(indexPath);
+  });
+
+  app.get("/health", (_req: Request, res: Response) => {
+    res.json({
+      status: "healthy",
+      service: "vision-mindscape",
+      ...getDeploymentInfo(),
+    });
+  });
+
+  app.get("/api/status", (_req: Request, res: Response) => {
+    const groqConfigured = new GroqProvider().isConfigured();
+    const geminiConfigured = new GeminiProvider().isConfigured();
+    const qlooConfigured = Boolean(
+      Config.QLOO_API_KEY &&
+        !["your_api_key_here", "your_qloo_api_key_here"].includes(
+          Config.QLOO_API_KEY
+        )
+    );
+    res.json({
+      status: "online",
+      service: "vision-mindscape",
+      provider: Config.MODEL_PROVIDER,
+      provider_mode: getProviderMode(),
+      groq_configured: groqConfigured,
+      groq_model: Config.GROQ_MODEL,
+      gemini_configured: geminiConfigured,
+      gemini_model: Config.GEMINI_MODEL,
+      qloo_configured: qlooConfigured,
+      qloo_mode: qlooConfigured
+        ? "Live Qloo API Active"
+        : "Unconfigured (Missing API Key)",
+      memories: memoryStore.listMemories().length,
+      tasks: taskStore.listTasks().length,
+      files: fileManager.listFiles().length,
+      snapshots: mindscape.listSnapshots().length,
+      active_agent: agent.getActiveAgent(),
+      ...getDeploymentInfo(),
+    });
+  });
+
+  app.get("/api/telemetry", (_req: Request, res: Response) => {
+    res.json(telemetryManager.getTelemetry());
+  });
+
+  app.get("/api/audit/export", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({
+        error: "Audit export is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const fmt = String(req.query.format || "json").trim().toLowerCase();
+    if (fmt === "json") {
+      res.type("application/json").send(auditManager.exportJson());
+    } else if (fmt === "markdown" || fmt === "md") {
+      res.type("text/markdown").send(auditManager.exportMarkdown());
+    } else {
+      res.status(400).json({
+        error: `Invalid format '${fmt}'. Supported formats: json, markdown`,
+      });
+    }
+  });
+
+  app.get("/api/memories", (req: Request, res: Response) => {
+    const q = String(req.query.query || "");
+    const memories = q
+      ? memoryStore.searchMemory(q)
+      : memoryStore.listMemories();
+    res.json({ memories });
+  });
+
+  app.post("/api/memories", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const key = String(req.body?.key || "");
+    const value = String(req.body?.value || "");
+    const category = String(req.body?.category || "general");
+    res.json({ success: memoryStore.saveMemory(key, value, category) });
+  });
+
+  app.delete("/api/memories", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({
+        success: false,
+        error: "State modification is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const key = String(req.query.key || "");
+    res.json({ success: key ? memoryStore.deleteMemory(key) : false });
+  });
+
+  app.get("/api/tasks", (_req: Request, res: Response) => {
+    res.json({ tasks: taskStore.listTasks() });
+  });
+
+  app.post("/api/tasks", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const title = String(req.body?.title || "").trim();
+    const description = String(req.body?.description || "");
+    const priority = String(req.body?.priority || "medium");
+    const status = String(req.body?.status || "pending");
+    if (!title) {
+      res.json({ error: "Task title is required." });
+      return;
+    }
+    const existing = [
+      ...taskStore.listTasks("pending"),
+      ...taskStore.listTasks("in_progress"),
+    ];
+    if (existing.some((t) => t.title.trim().toLowerCase() === title.toLowerCase())) {
+      res.json({
+        error: `A task with title '${title}' already exists (duplicate prevention).`,
+      });
+      return;
+    }
+    try {
+      const taskId = taskStore.createTask(title, description, priority, status);
+      res.json({ task_id: taskId });
+    } catch (err) {
+      res.json({ error: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/tasks/complete", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const id = Number(req.body?.id);
+    res.json({ success: id ? taskStore.completeTask(id) : false });
+  });
+
+  app.delete("/api/tasks", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({
+        success: false,
+        error: "State modification is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const id = Number(req.query.id);
+    res.json({ success: id ? taskStore.deleteTask(id) : false });
+  });
+
+  app.get("/api/files", (_req: Request, res: Response) => {
+    res.json({ files: fileManager.listFiles() });
+  });
+
+  app.post("/api/files/read", (req: Request, res: Response) => {
+    res.json(fileManager.readFile(String(req.body?.filename || "")));
+  });
+
+  app.post("/api/files/inspect_csv", (req: Request, res: Response) => {
+    res.json(fileManager.inspectCsv(String(req.body?.filename || "")));
+  });
+
+  app.post("/api/files/inspect_json", (req: Request, res: Response) => {
+    res.json(fileManager.inspectJson(String(req.body?.filename || "")));
+  });
+
+  app.post("/api/files/create", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({
+        error: "File writing and audit export are disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const filename = String(req.body?.filename || "").trim();
+    const content = String(req.body?.content || "");
+    if (!filename) {
+      res.json({ status: "error", message: "Filename is required." });
+      return;
+    }
+    try {
+      const success = fileManager.writeFile(filename, content);
+      if (success) {
+        res.json({ status: "success", filename });
+      } else {
+        res.json({ status: "error", message: "Failed to write file." });
+      }
+    } catch (err) {
+      res.json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/skills", (_req: Request, res: Response) => {
+    res.json({ skills: skillRegistry.listSkills() });
+  });
+
+  app.get("/api/context", (req: Request, res: Response) => {
+    const q = String(req.query.query || "project");
+    res.json(contextManager.getProjectContext(q));
+  });
+
+  app.get("/api/cultural/favorites", (_req: Request, res: Response) => {
+    res.json(handleCulturalFavoritesGet(memoryStore));
+  });
+
+  app.post("/api/cultural/recommend", async (req: Request, res: Response) => {
+    res.json(await handleCulturalRecommend(req.body || {}));
+  });
+
+  app.post("/api/cultural/trending", async (req: Request, res: Response) => {
+    res.json(await handleCulturalTrending(req.body || {}));
+  });
+
+  app.post("/api/cultural/geographic", async (req: Request, res: Response) => {
+    res.json(await handleCulturalGeographic(req.body || {}));
+  });
+
+  app.post("/api/cultural/compare", async (req: Request, res: Response) => {
+    res.json(await handleCulturalCompare(req.body || {}));
+  });
+
+  app.post("/api/cultural/favorites", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    res.json(handleCulturalFavoritesPost(req.body || {}, memoryStore));
+  });
+
+  app.delete("/api/cultural/favorites", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({
+        success: false,
+        error: "State modification is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const entityId = String(req.query.entity_id || "");
+    res.json(handleCulturalFavoritesDelete(entityId, memoryStore));
+  });
+
+  app.post("/api/chat", async (req: Request, res: Response) => {
+    const msg = String(req.body?.message || "");
+    const persona = String(req.body?.persona || "default");
+    const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
+    const rawImage = req.body?.image_data ? String(req.body.image_data) : "";
+
+    const images: ImageAttachment[] = [];
+    if (rawImage) {
+      const parsed = parseDataUrlImage(rawImage);
+      if (parsed) {
+        images.push({
+          ...parsed,
+          label: String(req.body?.image_label || "hud_capture"),
+        });
+      }
+    }
+
+    if (!msg && images.length === 0) {
+      res.json({ response: "Please provide a message.", tool_activity: [] });
+      return;
+    }
+
+    const responseText = await agent.chat(
+      msg || "Analyze this visual capture and provide HUD observations.",
+      {
+        agent: explicitAgent,
+        persona,
+        images,
+      }
+    );
+    const toolActivity = agent.getLastToolsUsed().map((t) => ({ tool: t }));
+    const activeAgent = agent.getActiveAgent();
+    const pipeline = agent.getLastPipeline();
+
+    telemetryManager.recordRequest(responseText.split(/\s+/).length * 2);
+    auditManager.recordEvent(
+      "chat",
+      msg || "[vision_frame]",
+      {
+        persona,
+        active_agent: activeAgent,
+        pipeline,
+        has_image: images.length > 0,
+        tools_used: toolActivity.map((t) => t.tool),
+      },
+      "success"
+    );
+
+    res.json({
+      response: responseText,
+      tool_activity: toolActivity,
+      active_agent: activeAgent,
+      agent_codename: MINDSCAPE_AGENTS[activeAgent].codename,
+      agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
+      provider_mode: getProviderMode(),
+    });
+  });
+
+  app.post("/api/vision/analyze", async (req: Request, res: Response) => {
+    const prompt = String(
+      req.body?.prompt ||
+        "Inspect this image/screen capture for components, UI defects, and readable code."
+    );
+    const imageData = String(req.body?.image_data || "");
+    const label = String(req.body?.label || "hud_frame");
+
+    const parsed = imageData ? parseDataUrlImage(imageData) : null;
+    if (!parsed) {
+      const offline = mindscape.analyzeVisualMediaOffline({
+        prompt,
+        label,
+        image_data: imageData,
+      });
+      res.json(offline);
+      return;
+    }
+
+    const router = new RouterModelProvider();
+    try {
+      const modelRes = await router.generate(
+        [
+          {
+            role: "user",
+            content: prompt,
+            images: [{ ...parsed, label }],
+          },
+        ],
+        `${MINDSCAPE_AGENTS.u.personaPrompt} Coordinate with ${MINDSCAPE_AGENTS.karen.codename} to deliver a crisp visual inspection.`
+      );
+      mindscape.watchdog.recordSuccess("vision_router");
+      const sizeKb = Math.round((parsed.base64Data.length * 3) / 4 / 1024);
+      auditManager.recordEvent(
+        "vision",
+        prompt,
+        { label, mime: parsed.mimeType, size_kb: sizeKb },
+        "success"
+      );
+      res.json({
+        status: "success",
+        analyzer: "U. & K.A.R.E.N. Multimodal Vision",
+        mime_type: parsed.mimeType,
+        approx_size_kb: sizeKb,
+        provider_mode: modelRes.provider_mode,
+        analysis: modelRes.content,
+      });
+    } catch (err) {
+      const msg = safeExceptionMessage(err);
+      mindscape.watchdog.recordFailure("vision_router", msg);
+      res.json(
+        mindscape.analyzeVisualMediaOffline({
+          prompt,
+          label,
+          image_data: imageData,
+        })
+      );
+    }
+  });
+
+  app.post("/api/protocols", async (req: Request, res: Response) => {
+    const proto = String(req.body?.protocol || "");
+    const result = await protocolEngine.executeProtocol(proto);
+    telemetryManager.recordRequest(100);
+    auditManager.recordEvent(
+      "protocol",
+      proto,
+      { result },
+      result.status !== "error" ? "success" : "error"
+    );
+    res.json(result);
+  });
+
+  // ---- Mindscape 10-AI Specialized Routes ----
+  app.get("/api/mindscape/agents", (_req: Request, res: Response) => {
+    res.json({
+      agents: Object.values(MINDSCAPE_AGENTS),
+      active_agent: agent.getActiveAgent(),
+      last_pipeline: agent.getLastPipeline(),
+    });
+  });
+
+  app.get("/api/mindscape/snapshots", (_req: Request, res: Response) => {
+    res.json({ snapshots: mindscape.listSnapshots() });
+  });
+
+  app.post("/api/mindscape/snapshots", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const label = String(req.body?.label || "manual_snapshot");
+    res.json(mindscape.createSnapshot(label));
+  });
+
+  app.post("/api/mindscape/rollback", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const id = String(req.body?.snapshot_id || "");
+    res.json(mindscape.rollbackSnapshot(id));
+  });
+
+  app.get("/api/mindscape/quarantine", (_req: Request, res: Response) => {
+    res.json({ quarantined: mindscape.listQuarantined() });
+  });
+
+  app.post("/api/mindscape/quarantine", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    res.json(
+      mindscape.quarantineModule(
+        String(req.body?.module_name || ""),
+        String(req.body?.reason || "")
+      )
+    );
+  });
+
+  app.get("/api/mindscape/profile", (_req: Request, res: Response) => {
+    res.json({ profile: mindscape.getUserProfile() });
+  });
+
+  app.post("/api/mindscape/profile", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const patch = (req.body || {}) as Partial<UserProfile>;
+    res.json({ status: "success", profile: mindscape.updateUserProfile(patch) });
+  });
+
+  app.get("/api/mindscape/watchdog", (_req: Request, res: Response) => {
+    res.json({ workers: mindscape.watchdog.getStatus() });
+  });
+
+  app.post("/api/mindscape/watchdog/recover", (req: Request, res: Response) => {
+    const worker = req.body?.worker ? String(req.body.worker) : undefined;
+    res.json(mindscape.watchdog.suppressFireAndRecover(worker));
+  });
+
+  app.post("/api/mindscape/encrypt", (req: Request, res: Response) => {
+    res.json(
+      mindscape.encryptSecret(
+        String(req.body?.plaintext || ""),
+        String(req.body?.passphrase || "")
+      )
+    );
+  });
+
+  app.post("/api/mindscape/decrypt", (req: Request, res: Response) => {
+    res.json(
+      mindscape.decryptSecret(
+        String(req.body?.token || ""),
+        String(req.body?.passphrase || "")
+      )
+    );
+  });
+
+  app.get("/api/mindscape/secrets/audit", (_req: Request, res: Response) => {
+    res.json(mindscape.auditWorkspaceSecrets());
+  });
+
+  app.post("/api/mindscape/gametheory", (req: Request, res: Response) => {
+    res.json(
+      mindscape.solvePayoffMatrix({
+        matrix:
+          (req.body?.matrix as Array<Array<[number, number]>>) || [
+            [
+              [3, 3],
+              [0, 5],
+            ],
+            [
+              [5, 0],
+              [1, 1],
+            ],
+          ],
+        row_strategies: req.body?.row_strategies as string[] | undefined,
+        col_strategies: req.body?.col_strategies as string[] | undefined,
+      })
+    );
+  });
+
+  app.post("/api/mindscape/montecarlo", (req: Request, res: Response) => {
+    res.json(mindscape.simulateWhatIf(req.body || {}));
+  });
+
+  app.post("/api/mindscape/defrag", (_req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    res.json(mindscape.defragOptimizeStore());
+  });
+
+  app.post("/api/mindscape/kinematics", (req: Request, res: Response) => {
+    res.json(
+      mindscape.simulateKinematics({
+        target_x: Number(req.body?.target_x ?? 1.2),
+        target_y: Number(req.body?.target_y ?? 0.8),
+        l1: req.body?.l1 !== undefined ? Number(req.body.l1) : undefined,
+        l2: req.body?.l2 !== undefined ? Number(req.body.l2) : undefined,
+        steps: req.body?.steps !== undefined ? Number(req.body.steps) : undefined,
+      })
+    );
+  });
+
+  app.post("/api/mindscape/redteam", (req: Request, res: Response) => {
+    res.json(
+      mindscape.redteamAudit(
+        req.body?.scope ? String(req.body.scope) : "workspace"
+      )
+    );
+  });
+
+  app.get("/api/mindscape/karen", (req: Request, res: Response) => {
+    const activeFile = req.query.file ? String(req.query.file) : undefined;
+    res.json(mindscape.karenHudBrief(activeFile));
+  });
+
+  app.post("/api/mindscape/web", async (req: Request, res: Response) => {
+    if (Array.isArray(req.body?.urls)) {
+      res.json(
+        await webWorkflow(
+          req.body.urls.map(String),
+          String(req.body?.goal || "research")
+        )
+      );
+      return;
+    }
+    res.json(await webFetchExtract(String(req.body?.url || "")));
+  });
+
+  app.post("/api/mindscape/3d", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    res.json(
+      generate3dScript(fileManager, {
+        framework: req.body?.framework ? String(req.body.framework) : undefined,
+        shape: req.body?.shape ? String(req.body.shape) : undefined,
+        filename: req.body?.filename ? String(req.body.filename) : undefined,
+        radius:
+          req.body?.radius !== undefined ? Number(req.body.radius) : undefined,
+      })
+    );
+  });
+
+  app.post("/api/mindscape/selfheal", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    res.json(
+      selfHealScript(mindscape, fileManager, {
+        code: String(req.body?.code || ""),
+        filename: req.body?.filename ? String(req.body.filename) : undefined,
+      })
+    );
+  });
+
+  app.post("/api/log", (req: Request, res: Response) => {
+    const level = String(req.body?.level || "info").slice(0, 20);
+    const message = redactSecrets(String(req.body?.message || "")).slice(
+      0,
+      500
+    );
+    console.log(`[BROWSER ${level.toUpperCase()}] ${message}`);
+    res.json({ logged: true });
+  });
+
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    if ("type" in err && (err as { type?: string }).type === "entity.too.large") {
+      res.status(413).json({
+        error: "Request payload too large (maximum 8MB allowed).",
+      });
+      return;
+    }
+    res.status(500).json({ error: safeExceptionMessage(err) });
+  });
+
+  return {
+    app,
+    memoryStore,
+    taskStore,
+    fileManager,
+    auditManager,
+    skillRegistry,
+    contextManager,
+    mindscape,
+    toolRegistry,
+    agent,
+    protocolEngine,
+    telemetryManager,
+  };
+}
+
+const isEntrypoint =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isEntrypoint && process.env.START_SERVER !== "false") {
+  const { app } = createMindscapeApp();
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, "0.0.0.0", () => {
+    console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
+  });
+}
