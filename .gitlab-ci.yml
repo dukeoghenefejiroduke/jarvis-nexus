@@ -9,16 +9,15 @@ stages:
   - package
 
 variables:
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  PYTHONDONTWRITEBYTECODE: "1"
+  NODE_ENV: "test"
 
 verify:
   stage: verify
-  image: python:3.12-slim
+  image: node:22-slim
   script:
-    - |
-      set -o pipefail
-      python -m unittest discover -s tests -v 2>&1 | tee test-results.txt
+    - npm ci
+    - npm run lint
+    - npm test 2>&1 | tee test-results.txt
   artifacts:
     when: always
     paths:
@@ -27,21 +26,19 @@ verify:
 
 security:
   stage: secure
-  image: python:3.12-slim
+  image: node:22-slim
   script:
     - echo "Running repository security checks..."
     - |
       if grep -RInE \
         --exclude-dir=.git \
-        --exclude='*.pyc' \
-        --exclude='*.db' \
-        --exclude='*.sqlite' \
-        --exclude='*.sqlite3' \
+        --exclude-dir=node_modules \
+        --exclude-dir=dist \
         --exclude='.env.example' \
         --exclude='*.log' \
         --exclude='*.pem' \
         --exclude='*.key' \
-        -E '(^|[^A-Za-z])(sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})' .; then
+        -E '(^|[^A-Za-z])(gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})' .; then
         echo "Potential credential detected."
         exit 1
       fi
@@ -49,31 +46,31 @@ security:
 
 package:
   stage: package
-  image: python:3.12-slim
+  image: node:22-slim
   needs:
     - security
     - verify
   script:
-    - python -m compileall -q jarvis_nexus
-    - mkdir -p dist
+    - npm ci
+    - npm run build
+    - mkdir -p dist-package
     - >
       tar
       --exclude=.git
+      --exclude=node_modules
       --exclude='*.db'
       --exclude='*.sqlite'
       --exclude='*.sqlite3'
-      --exclude=__pycache__
-      --exclude='*.pyc'
       --exclude='*.log'
       --exclude='*.pem'
       --exclude='*.key'
       --exclude=.env
       --exclude='.env.*'
       --exclude=.envrc
-      --exclude=dist
-      -czf dist/jarvis-nexus-transcend.tar.gz
+      --exclude=dist-package
+      -czf dist-package/vision-mindscape.tar.gz
       .
   artifacts:
     paths:
-      - dist/jarvis-nexus-transcend.tar.gz
+      - dist-package/vision-mindscape.tar.gz
     expire_in: 1 week
