@@ -3285,7 +3285,33 @@
                         inCode = true;
                         codeLines = [];
                     } else {
-                        htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(codeLines.join('\n'))}</pre>`);
+                        const fullCode = codeLines.join('\n');
+                        const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|MeshBasicMaterial|WebGLRenderer|PerspectiveCamera|Scene)\b/i.test(fullCode);
+                        if (is3dCode) {
+                            const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
+                            window.__hudCodeStore = window.__hudCodeStore || {};
+                            window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
+                            setTimeout(() => initThreePreview(uid, 'custom', fullCode, 2), 50);
+                            htmlLines.push(`<div class="hud-card" style="margin: 10px 0;">
+                                <div class="hud-card-header">
+                                    <div class="hud-card-title">
+                                        <span class="hud-badge hud-badge-info">3D CAD / Three.js</span>
+                                        <span>Live Interactive Preview</span>
+                                    </div>
+                                    <div class="hud-card-actions">
+                                        <button class="btn btn-secondary btn-sm" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
+                                        <button class="btn btn-secondary btn-sm" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
+                                        <button class="btn btn-secondary btn-sm" data-three-act="reset" title="Reset View">Reset</button>
+                                    </div>
+                                </div>
+                                <div class="hud-card-body">
+                                    <pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>
+                                    <canvas id="${uid}" class="three-preview-canvas" style="width: 100%; height: 220px; border-radius: 6px; display: block; margin-top: 8px;"></canvas>
+                                </div>
+                            </div>`);
+                        } else {
+                            htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`);
+                        }
                         inCode = false;
                         codeLines = [];
                     }
@@ -3319,7 +3345,33 @@
                 htmlLines.push(formatted === '' ? '<br>' : `<div${isBullet ? ' style="padding-left:10px;"' : ''}>${formatted}</div>`);
             }
             if (inCode && codeLines.length > 0) {
-                htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(codeLines.join('\n'))}</pre>`);
+                const fullCode = codeLines.join('\n');
+                const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|MeshBasicMaterial|WebGLRenderer|PerspectiveCamera|Scene)\b/i.test(fullCode);
+                if (is3dCode) {
+                    const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
+                    window.__hudCodeStore = window.__hudCodeStore || {};
+                    window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
+                    setTimeout(() => initThreePreview(uid, 'custom', fullCode, 2), 50);
+                    htmlLines.push(`<div class="hud-card" style="margin: 10px 0;">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">3D CAD / Three.js</span>
+                                <span>Live Interactive Preview</span>
+                            </div>
+                            <div class="hud-card-actions">
+                                <button class="btn btn-secondary btn-sm" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
+                                <button class="btn btn-secondary btn-sm" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
+                                <button class="btn btn-secondary btn-sm" data-three-act="reset" title="Reset View">Reset</button>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            <pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>
+                            <canvas id="${uid}" class="three-preview-canvas" style="width: 100%; height: 220px; border-radius: 6px; display: block; margin-top: 8px;"></canvas>
+                        </div>
+                    </div>`);
+                } else {
+                    htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`);
+                }
             }
             if (inTable) htmlLines.push(renderTable(tableRows));
             return htmlLines.join('\n');

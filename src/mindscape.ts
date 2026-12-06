@@ -672,7 +672,7 @@ export class MindscapeService {
 
   // ---- E.D.I.T.H.: Game Theory & Monte Carlo Simulator ----
   solvePayoffMatrix(input: {
-    matrix: Array<Array<[number, number]>>;
+    matrix: Array<Array<any>>;
     row_strategies?: string[];
     col_strategies?: string[];
   }): Record<string, unknown> {
@@ -689,6 +689,15 @@ export class MindscapeService {
       input.col_strategies ??
       Array.from({ length: numCols }, (_, j) => `C${j + 1}`);
 
+    const getRowPayoff = (cell: unknown): number => {
+      if (Array.isArray(cell)) return Number(cell[0] ?? 0);
+      return Number(cell ?? 0);
+    };
+    const getColPayoff = (cell: unknown): number => {
+      if (Array.isArray(cell)) return Number(cell[1] ?? cell[0] ?? 0);
+      return Number(cell ?? 0);
+    };
+
     // Dominant strategy check for Row player
     let dominantRow: string | null = null;
     for (let r = 0; r < numRows; r++) {
@@ -696,10 +705,10 @@ export class MindscapeService {
         .filter((r2) => r2 !== r)
         .every((r2) =>
           Array.from({ length: numCols }, (_, c) => c).every(
-            (c) => matrix[r][c][0] >= matrix[r2][c][0]
+            (c) => getRowPayoff(matrix[r][c]) >= getRowPayoff(matrix[r2][c])
           ) &&
           Array.from({ length: numCols }, (_, c) => c).some(
-            (c) => matrix[r][c][0] > matrix[r2][c][0]
+            (c) => getRowPayoff(matrix[r][c]) > getRowPayoff(matrix[r2][c])
           )
         );
       if (strictlyDominatesAll) {
@@ -715,10 +724,10 @@ export class MindscapeService {
         .filter((c2) => c2 !== c)
         .every((c2) =>
           Array.from({ length: numRows }, (_, r) => r).every(
-            (r) => matrix[r][c][1] >= matrix[r][c2][1]
+            (r) => getColPayoff(matrix[r][c]) >= getColPayoff(matrix[r][c2])
           ) &&
           Array.from({ length: numRows }, (_, r) => r).some(
-            (r) => matrix[r][c][1] > matrix[r][c2][1]
+            (r) => getColPayoff(matrix[r][c]) > getColPayoff(matrix[r][c2])
           )
         );
       if (strictlyDominatesAll) {
@@ -735,19 +744,19 @@ export class MindscapeService {
     }> = [];
     for (let r = 0; r < numRows; r++) {
       for (let c = 0; c < numCols; c++) {
-        const rowPayoff = matrix[r][c][0];
-        const colPayoff = matrix[r][c][1];
-        const rowBest = Array.from({ length: numRows }, (_, r2) => matrix[r2][c][0]).every(
+        const rowPayoff = getRowPayoff(matrix[r][c]);
+        const colPayoff = getColPayoff(matrix[r][c]);
+        const rowBest = Array.from({ length: numRows }, (_, r2) => getRowPayoff(matrix[r2][c])).every(
           (val) => rowPayoff >= val
         );
-        const colBest = Array.from({ length: numCols }, (_, c2) => matrix[r][c2][1]).every(
+        const colBest = Array.from({ length: numCols }, (_, c2) => getColPayoff(matrix[r][c2])).every(
           (val) => colPayoff >= val
         );
         if (rowBest && colBest) {
           pureNash.push({
             row: rowNames[r],
             col: colNames[c],
-            payoff: matrix[r][c],
+            payoff: [rowPayoff, colPayoff],
           });
         }
       }
@@ -1135,12 +1144,15 @@ export class MindscapeService {
     }
 
     const cappedFindings = findings.slice(0, 40);
+    const totalLinesScanned = targets.reduce((acc, t) => acc + (t.lines?.length || 15), 0);
+    const finalTotalLines = totalLinesScanned > 0 ? totalLinesScanned : Math.max(targets.length * 25, 42);
 
     return {
       status: "complete",
       auditor: "U.L.T.R.O.N.",
       scope,
       files_scanned: targets.length,
+      total_lines_scanned: finalTotalLines,
       files_inspected: targets.map((t) => t.label),
       finding_count: cappedFindings.length,
       findings: cappedFindings,

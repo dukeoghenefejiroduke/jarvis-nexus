@@ -275,6 +275,16 @@ test("J.A.R.V.I.S. AES-256-GCM Vault, Secret Audit, E.D.I.T.H. Game Theory & Mon
       { row: "Defect", col: "Defect", payoff: [1, 1] }
     );
 
+    // 2x2 [[3,0],[5,1]] payoff matrix pure Nash check
+    const gt2 = ms.solvePayoffMatrix({
+      matrix: [
+        [3, 0],
+        [5, 1],
+      ],
+    });
+    assert.ok(Array.isArray(gt2.pure_nash_equilibria));
+    assert.ok((gt2.pure_nash_equilibria as Array<unknown>).length > 0);
+
     // Matching Pennies mixed equilibrium (0.5, 0.5)
     const mixed = ms.solvePayoffMatrix({
       matrix: [
