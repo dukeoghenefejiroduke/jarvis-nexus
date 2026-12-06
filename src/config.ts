@@ -28,6 +28,42 @@ export const Config = {
   get GROQ_MODEL(): string {
     return process.env.GROQ_MODEL || "openai/gpt-oss-20b";
   },
+  get MISTRAL_API_KEY(): string {
+    return process.env.MISTRAL_API_KEY || "";
+  },
+  get MISTRAL_BASE_URL(): string {
+    return process.env.MISTRAL_BASE_URL || "https://api.mistral.ai/v1";
+  },
+  get MISTRAL_MODEL(): string {
+    return process.env.MISTRAL_MODEL || "mistral-small-latest";
+  },
+  get CEREBRAS_API_KEY(): string {
+    return process.env.CEREBRAS_API_KEY || "";
+  },
+  get CEREBRAS_BASE_URL(): string {
+    return process.env.CEREBRAS_BASE_URL || "https://api.cerebras.ai/v1";
+  },
+  get CEREBRAS_MODEL(): string {
+    return process.env.CEREBRAS_MODEL || "gpt-oss-120b";
+  },
+  get OPENROUTER_API_KEY(): string {
+    return process.env.OPENROUTER_API_KEY || "";
+  },
+  get OPENROUTER_BASE_URL(): string {
+    return process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1";
+  },
+  get OPENROUTER_MODEL(): string {
+    return (
+      process.env.OPENROUTER_MODEL ||
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    );
+  },
+  get OPENROUTER_VISION_MODEL(): string {
+    return (
+      process.env.OPENROUTER_VISION_MODEL ||
+      "nvidia/nemotron-3.5-super-vl:free"
+    );
+  },
   get NEBIUS_API_KEY(): string {
     return process.env.NEBIUS_API_KEY || "";
   },
@@ -73,12 +109,23 @@ export const Config = {
     }
     const hasAnyCloudKey =
       isValidSecretKey(this.GROQ_API_KEY) ||
+      isValidSecretKey(this.MISTRAL_API_KEY) ||
+      isValidSecretKey(this.CEREBRAS_API_KEY) ||
+      isValidSecretKey(this.OPENROUTER_API_KEY) ||
       isValidSecretKey(this.GEMINI_API_KEY) ||
       isValidSecretKey(this.NEBIUS_API_KEY);
     if (explicit === "mock") {
       return hasAnyCloudKey ? "auto" : "mock";
     }
-    const validModes = new Set(["auto", "groq", "gemini", "nebius"]);
+    const validModes = new Set([
+      "auto",
+      "groq",
+      "mistral",
+      "cerebras",
+      "openrouter",
+      "gemini",
+      "nebius",
+    ]);
     if (validModes.has(explicit)) {
       return explicit;
     }

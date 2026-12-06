@@ -379,19 +379,24 @@ export class ToolRegistry {
 
     this.register(
       "read_file",
-      "Read the contents of a text (.txt) or markdown (.md) file.",
+      "Read the contents of a workspace or project file (.txt, .md, .csv, .json, .js, .py, .ts). If the exact path does not exist, automatically searches workspace and project files by basename or keyword and returns matching paths and snippets.",
       {
         type: "object",
         properties: {
           filename: { type: "string" },
           max_lines: { type: "integer" },
+          keyword: {
+            type: "string",
+            description: "Optional fallback keyword to match in filenames or code snippets if the exact path is not found.",
+          },
         },
         required: ["filename"],
       },
       (args) =>
-        this.fileManager.readFile(
+        this.fileManager.readFileSmart(
           String(args.filename || ""),
-          args.max_lines ? Number(args.max_lines) : 100
+          args.max_lines ? Number(args.max_lines) : 100,
+          args.keyword ? String(args.keyword) : undefined
         )
     );
 

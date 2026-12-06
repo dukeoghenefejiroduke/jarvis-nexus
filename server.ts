@@ -99,10 +99,11 @@ function getDeploymentInfo(): Record<string, unknown> {
 }
 
 export function getProviderMode(): string {
-  const groq = new GroqProvider();
-  const gemini = new GeminiProvider();
-  const groqOk = groq.isConfigured();
-  const geminiOk = gemini.isConfigured();
+  const groqOk = isValidSecretKey(Config.GROQ_API_KEY);
+  const mistralOk = isValidSecretKey(Config.MISTRAL_API_KEY);
+  const cerebrasOk = isValidSecretKey(Config.CEREBRAS_API_KEY);
+  const openrouterOk = isValidSecretKey(Config.OPENROUTER_API_KEY);
+  const geminiOk = isValidSecretKey(Config.GEMINI_API_KEY);
   const nebiusConfigured = isValidSecretKey(Config.NEBIUS_API_KEY);
 
   if (Config.MODEL_PROVIDER === "mock") {
@@ -112,6 +113,21 @@ export function getProviderMode(): string {
     return groqOk
       ? `Groq: active (${Config.GROQ_MODEL})`
       : "Offline Fallback (Missing GROQ_API_KEY)";
+  }
+  if (Config.MODEL_PROVIDER === "mistral") {
+    return mistralOk
+      ? `Mistral: active (${Config.MISTRAL_MODEL})`
+      : "Offline Fallback (Missing MISTRAL_API_KEY)";
+  }
+  if (Config.MODEL_PROVIDER === "cerebras") {
+    return cerebrasOk
+      ? `Cerebras: active (${Config.CEREBRAS_MODEL})`
+      : "Offline Fallback (Missing CEREBRAS_API_KEY)";
+  }
+  if (Config.MODEL_PROVIDER === "openrouter") {
+    return openrouterOk
+      ? `OpenRouter: active (${Config.OPENROUTER_MODEL})`
+      : "Offline Fallback (Missing OPENROUTER_API_KEY)";
   }
   if (Config.MODEL_PROVIDER === "gemini") {
     return geminiOk
@@ -125,13 +141,16 @@ export function getProviderMode(): string {
   }
 
   // Auto-router summary
-  const statuses: string[] = [];
-  statuses.push(groqOk ? `Groq: active (${Config.GROQ_MODEL})` : "Groq: missing");
-  statuses.push(geminiOk ? `Gemini: active (${Config.GEMINI_MODEL})` : "Gemini: missing");
-  if (nebiusConfigured) statuses.push("Nebius: active");
+  const activeProviders: string[] = [];
+  if (groqOk) activeProviders.push(`Groq: active (${Config.GROQ_MODEL})`);
+  if (mistralOk) activeProviders.push(`Mistral: active (${Config.MISTRAL_MODEL})`);
+  if (cerebrasOk) activeProviders.push(`Cerebras: active (${Config.CEREBRAS_MODEL})`);
+  if (openrouterOk) activeProviders.push(`OpenRouter: active (${Config.OPENROUTER_MODEL})`);
+  if (geminiOk) activeProviders.push(`Gemini: active (${Config.GEMINI_MODEL})`);
+  if (nebiusConfigured) activeProviders.push("Nebius: active");
 
-  if (groqOk || geminiOk || nebiusConfigured) {
-    return statuses.join(" · ");
+  if (activeProviders.length > 0) {
+    return activeProviders.join(" · ");
   }
   return "Offline Mock Fallback";
 }
@@ -317,9 +336,20 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/api/status", (_req: Request, res: Response) => {
-    const groqConfigured = new GroqProvider().isConfigured();
-    const geminiConfigured = new GeminiProvider().isConfigured();
+    const groqConfigured = isValidSecretKey(Config.GROQ_API_KEY);
+    const mistralConfigured = isValidSecretKey(Config.MISTRAL_API_KEY);
+    const cerebrasConfigured = isValidSecretKey(Config.CEREBRAS_API_KEY);
+    const openrouterConfigured = isValidSecretKey(Config.OPENROUTER_API_KEY);
+    const geminiConfigured = isValidSecretKey(Config.GEMINI_API_KEY);
     const qlooConfigured = isValidSecretKey(Config.QLOO_API_KEY);
+
+    const activeList: string[] = [];
+    if (groqConfigured) activeList.push("Groq: active");
+    if (mistralConfigured) activeList.push("Mistral: active");
+    if (cerebrasConfigured) activeList.push("Cerebras: active");
+    if (openrouterConfigured) activeList.push("OpenRouter: active");
+    if (geminiConfigured) activeList.push("Gemini: active");
+
     res.json({
       status: "online",
       service: "vision-mindscape",
@@ -328,15 +358,22 @@ export function createMindscapeApp(options?: {
       groq_configured: groqConfigured,
       groq_status: groqConfigured ? "Groq: active" : "Groq: missing",
       groq_model: Config.GROQ_MODEL,
+      mistral_configured: mistralConfigured,
+      mistral_status: mistralConfigured ? "Mistral: active" : "Mistral: missing",
+      mistral_model: Config.MISTRAL_MODEL,
+      cerebras_configured: cerebrasConfigured,
+      cerebras_status: cerebrasConfigured ? "Cerebras: active" : "Cerebras: missing",
+      cerebras_model: Config.CEREBRAS_MODEL,
+      openrouter_configured: openrouterConfigured,
+      openrouter_status: openrouterConfigured ? "OpenRouter: active" : "OpenRouter: missing",
+      openrouter_model: Config.OPENROUTER_MODEL,
       gemini_configured: geminiConfigured,
       gemini_status: geminiConfigured ? "Gemini: active" : "Gemini: missing",
       gemini_model: Config.GEMINI_MODEL,
       live_providers_summary:
         Config.MODEL_PROVIDER === "mock"
           ? "Offline Mock Fallback"
-          : groqConfigured || geminiConfigured
-            ? `Groq: ${groqConfigured ? "active" : "missing"} · Gemini: ${geminiConfigured ? "active" : "missing"}`
-            : "Offline Mock Fallback",
+          : `Groq: ${groqConfigured ? "active" : "missing"} · Gemini: ${geminiConfigured ? "active" : "missing"}`,
       qloo_configured: qlooConfigured,
       qloo_mode: qlooConfigured
         ? "Live Qloo API Active"

@@ -340,10 +340,26 @@ export class MindscapeService {
     return next;
   }
 
+  private resolveVaultPassphrase(passphrase?: string): string {
+    return (
+      passphrase?.trim() ||
+      process.env.MINDSCAPE_VAULT_KEY?.trim() ||
+      process.env.VAULT_PASSPHRASE?.trim() ||
+      ""
+    );
+  }
+
   // ---- J.A.R.V.I.S.: AES-256-GCM Encryption & Secret Leak Auditing ----
-  encryptSecret(plaintext: string, passphrase: string): Record<string, unknown> {
+  encryptSecret(plaintext: string, passphrase?: string): Record<string, unknown> {
     if (!plaintext) return { status: "error", message: "Plaintext is required." };
-    const pass = passphrase || "jarvis-mindscape-default-vault";
+    const pass = this.resolveVaultPassphrase(passphrase);
+    if (!pass) {
+      return {
+        status: "error",
+        message:
+          "A vault passphrase or MINDSCAPE_VAULT_KEY environment variable is required.",
+      };
+    }
     const salt = crypto.randomBytes(16);
     const key = crypto.scryptSync(pass, salt, 32);
     const iv = crypto.randomBytes(12);
@@ -368,9 +384,16 @@ export class MindscapeService {
     };
   }
 
-  decryptSecret(token: string, passphrase: string): Record<string, unknown> {
+  decryptSecret(token: string, passphrase?: string): Record<string, unknown> {
+    const pass = this.resolveVaultPassphrase(passphrase);
+    if (!pass) {
+      return {
+        status: "error",
+        message:
+          "A vault passphrase or MINDSCAPE_VAULT_KEY environment variable is required.",
+      };
+    }
     try {
-      const pass = passphrase || "jarvis-mindscape-default-vault";
       const raw = Buffer.from(token, "base64").toString("utf8");
       const bundle = JSON.parse(raw) as {
         salt: string;
@@ -1033,7 +1056,7 @@ export class MindscapeService {
       },
       {
         severity: "medium",
-        regex: /\|\|\s*["']jarvis-mindscape-default-vault["']|createHash\s*\(\s*["'](?:md5|sha1)["']\s*\)/,
+        regex: /\|\|\s*["'](?:[a-z0-9_-]*default[-_]?vault|changeme)["']|createHash\s*\(\s*["'](?:md5|sha1)["']\s*\)/i,
         issue: "Fallback default encryption passphrase or legacy weak hash algorithm detected.",
         recommendation: "Require strong session/env secret and use SHA-256/scrypt + AES-256-GCM.",
       },
@@ -1164,7 +1187,7 @@ export class MindscapeService {
   createSnapshot(label = "manual_snapshot"): Record<string, unknown> {
     const id = `snap_${this.snapshotCounter++}_${Date.now()}`;
     const filesMap: Record<string, string> = {};
-    for (const f of this.fileManager.listFiles()) {
+    for (const f of this.fileManager.listFiles(false)) {
       const readRes = this.fileManager.readFile(f.name, 5000);
       if (readRes.status === "success" && typeof readRes.content === "string") {
         filesMap[f.name] = readRes.content;
@@ -1222,7 +1245,7 @@ export class MindscapeService {
     this.taskStore.restoreState(snap.tasks);
 
     // Restore workspace files to exact snapshot state
-    for (const existing of this.fileManager.listFiles()) {
+    for (const existing of this.fileManager.listFiles(false)) {
       if (!(existing.name in snap.files)) {
         this.fileManager.deleteFile(existing.name);
       }

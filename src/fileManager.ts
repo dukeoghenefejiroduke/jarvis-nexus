@@ -51,8 +51,11 @@ export class FileManager {
     return resolved;
   }
 
-  listFiles(): WorkspaceFileInfo[] {
+  listFiles(options?: { includeProject?: boolean } | boolean): WorkspaceFileInfo[] {
+    const includeProject =
+      typeof options === "boolean" ? options : options?.includeProject ?? true;
     const results: WorkspaceFileInfo[] = [];
+    const seenNames = new Set<string>();
     const IGNORED_DIRS = new Set([
       "node_modules",
       ".git",
@@ -92,7 +95,7 @@ export class FileManager {
       ".pyc",
     ]);
 
-    const walk = (dir: string) => {
+    const walk = (dir: string, baseDir: string) => {
       if (results.length >= 150) return;
       let entries: fs.Dirent[];
       try {
@@ -105,7 +108,7 @@ export class FileManager {
         if (entry.name.startsWith(".") && entry.name !== ".env") continue;
         if (entry.isDirectory()) {
           if (!IGNORED_DIRS.has(entry.name)) {
-            walk(path.join(dir, entry.name));
+            walk(path.join(dir, entry.name), baseDir);
           }
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).toLowerCase();
@@ -120,23 +123,58 @@ export class FileManager {
           const fullPath = path.join(dir, entry.name);
           try {
             const stat = fs.statSync(fullPath);
-            results.push({
-              name: path.relative(this.workspaceDir, fullPath),
-              size_bytes: stat.size,
-              modified_at: stat.mtimeMs / 1000,
-              extension: ext,
-            });
+            const relName = path.relative(baseDir, fullPath).replace(/\\/g, "/");
+            if (!seenNames.has(relName)) {
+              seenNames.add(relName);
+              results.push({
+                name: relName,
+                size_bytes: stat.size,
+                modified_at: stat.mtimeMs / 1000,
+                extension: ext,
+              });
+            }
           } catch {
             // ignore unreadable
           }
         }
       }
     };
+
     try {
-      walk(this.workspaceDir);
+      walk(this.workspaceDir, this.workspaceDir);
     } catch {
       // ignore
     }
+
+    if (includeProject) {
+      const cwd = process.cwd();
+      const projectDirs = ["src", "public"];
+      for (const pDir of projectDirs) {
+        const fullDir = path.join(cwd, pDir);
+        if (fs.existsSync(fullDir)) {
+          walk(fullDir, cwd);
+        }
+      }
+      const rootFiles = ["server.ts", "package.json", "tsconfig.json", "metadata.json"];
+      for (const rFile of rootFiles) {
+        const fullRoot = path.join(cwd, rFile);
+        if (fs.existsSync(fullRoot)) {
+          try {
+            const stat = fs.statSync(fullRoot);
+            if (!seenNames.has(rFile)) {
+              seenNames.add(rFile);
+              results.push({
+                name: rFile,
+                size_bytes: stat.size,
+                modified_at: stat.mtimeMs / 1000,
+                extension: path.extname(rFile).toLowerCase(),
+              });
+            }
+          } catch {}
+        }
+      }
+    }
+
     return results;
   }
 
@@ -163,6 +201,38 @@ export class FileManager {
     }
   }
 
+  private boundLinesOutput(
+    allLines: string[],
+    maxLines: number,
+    maxChars = 4500
+  ): { text: string; linesRead: number; truncated: boolean } {
+    const cappedMaxLines = Math.max(1, Math.min(maxLines || 100, 140));
+    const selected: string[] = [];
+    let chars = 0;
+    let truncated = allLines.length > cappedMaxLines;
+
+    for (let i = 0; i < Math.min(allLines.length, cappedMaxLines); i++) {
+      const line = allLines[i];
+      if (selected.length > 0 && chars + line.length + 1 > maxChars) {
+        truncated = true;
+        break;
+      }
+      if (line.length > maxChars) {
+        selected.push(line.slice(0, maxChars));
+        truncated = true;
+        break;
+      }
+      selected.push(line);
+      chars += line.length + 1;
+    }
+
+    let text = selected.join("\n");
+    if (truncated) {
+      text += `\n... [truncated for context budget; showing ${selected.length} of ${allLines.length} lines]`;
+    }
+    return { text, linesRead: selected.length, truncated };
+  }
+
   readFile(filename: string, maxLines = 100): Record<string, unknown> {
     try {
       const safePath = this.sanitizePath(filename);
@@ -184,13 +254,14 @@ export class FileManager {
         };
       }
       const allLines = fs.readFileSync(safePath, "utf-8").split(/\r?\n/);
-      const lines = allLines.slice(0, maxLines);
+      const bounded = this.boundLinesOutput(allLines, maxLines);
       return {
         status: "success",
         filename,
-        lines_read: lines.length,
-        truncated: allLines.length > maxLines,
-        content: lines.join("\n"),
+        lines_read: bounded.linesRead,
+        total_lines: allLines.length,
+        truncated: bounded.truncated,
+        content: bounded.text,
       };
     } catch (err) {
       return {
@@ -198,6 +269,330 @@ export class FileManager {
         message: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  private collectSafeSearchableFiles(): Array<{
+    displayPath: string;
+    fullPath: string;
+    ext: string;
+    source: "workspace" | "project";
+  }> {
+    const allowedExts = new Set([
+      ".txt",
+      ".md",
+      ".csv",
+      ".json",
+      ".js",
+      ".py",
+      ".ts",
+      ".html",
+      ".css",
+      ".yaml",
+      ".yml",
+    ]);
+    const ignoredDirs = new Set([
+      ".git",
+      "node_modules",
+      "dist",
+      "data",
+      ".next",
+      "coverage",
+      ".turbo",
+      ".cache",
+    ]);
+    const results: Array<{
+      displayPath: string;
+      fullPath: string;
+      ext: string;
+      source: "workspace" | "project";
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const f of this.listFiles()) {
+      if (!allowedExts.has(f.extension)) continue;
+      const base = path.basename(f.name);
+      if (base === ".env" || (base.startsWith(".env.") && base !== ".env.example")) {
+        continue;
+      }
+      try {
+        const full = this.sanitizePath(f.name);
+        seen.add(path.resolve(full));
+        results.push({
+          displayPath: f.name.replace(/\\/g, "/"),
+          fullPath: full,
+          ext: f.extension,
+          source: "workspace",
+        });
+      } catch {
+        // ignore invalid
+      }
+    }
+
+    const cwd = process.cwd();
+    const walkProject = (dir: string, depth: number) => {
+      if (depth > 3 || results.length >= 120) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (results.length >= 120) break;
+        if (
+          ignoredDirs.has(entry.name) ||
+          entry.name === ".env" ||
+          (entry.name.startsWith(".env.") && entry.name !== ".env.example")
+        ) {
+          continue;
+        }
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walkProject(full, depth + 1);
+        } else if (entry.isFile()) {
+          const resolved = path.resolve(full);
+          if (seen.has(resolved)) continue;
+          const ext = path.extname(entry.name).toLowerCase();
+          if (!allowedExts.has(ext)) continue;
+          if (
+            entry.name === "package-lock.json" ||
+            entry.name.endsWith(".lock")
+          ) {
+            continue;
+          }
+          seen.add(resolved);
+          results.push({
+            displayPath: path.relative(cwd, resolved).replace(/\\/g, "/"),
+            fullPath: resolved,
+            ext,
+            source: "project",
+          });
+        }
+      }
+    };
+    walkProject(cwd, 0);
+    return results;
+  }
+
+  readFileSmart(
+    filename: string,
+    maxLines = 100,
+    keyword?: string
+  ): Record<string, unknown> {
+    const normalized = (filename || "").replace(/\\/g, "/").trim();
+    if (!normalized) {
+      return { status: "error", message: "Filename or search query is required." };
+    }
+    if (
+      path.isAbsolute(normalized) ||
+      normalized.split("/").includes("..")
+    ) {
+      return this.readFile(filename, maxLines);
+    }
+
+    const directWs = this.readFile(filename, maxLines);
+    if (directWs.status === "success") {
+      return directWs;
+    }
+
+    // Check safe relative path directly in project root (e.g. "src/mindscape.ts")
+    const cwd = process.cwd();
+    const cleanRel = normalized.replace(/^\.\//, "");
+    const relParts = cleanRel.split("/");
+    const baseName = relParts[relParts.length - 1] || "";
+    const blockedSegs = new Set([".git", "node_modules", "dist", "data"]);
+    const isSecretFile =
+      baseName === ".env" ||
+      (baseName.startsWith(".env.") && baseName !== ".env.example");
+
+    if (
+      !relParts.some((p) => blockedSegs.has(p)) &&
+      !isSecretFile
+    ) {
+      const candidatePath = path.resolve(cwd, cleanRel);
+      const cwdRel = path.relative(cwd, candidatePath);
+      if (
+        !cwdRel.startsWith("..") &&
+        !path.isAbsolute(cwdRel) &&
+        fs.existsSync(candidatePath)
+      ) {
+        try {
+          const stat = fs.lstatSync(candidatePath);
+          const real = stat.isSymbolicLink()
+            ? fs.realpathSync(candidatePath)
+            : candidatePath;
+          const realRel = path.relative(cwd, real);
+          const ext = path.extname(real).toLowerCase();
+          if (
+            !realRel.startsWith("..") &&
+            !path.isAbsolute(realRel) &&
+            stat.isFile() &&
+            stat.size <= this.maxFileSizeBytes &&
+            [
+              ".txt",
+              ".md",
+              ".csv",
+              ".json",
+              ".js",
+              ".py",
+              ".ts",
+              ".html",
+              ".css",
+              ".yaml",
+              ".yml",
+            ].includes(ext)
+          ) {
+            const allLines = fs.readFileSync(real, "utf-8").split(/\r?\n/);
+            const bounded = this.boundLinesOutput(allLines, maxLines, 4200);
+            const kwLower = (keyword || "").trim().toLowerCase();
+            const keywordMatches = kwLower
+              ? allLines
+                  .map((line, i) => ({ line_number: i + 1, snippet: line.trim().slice(0, 200) }))
+                  .filter((entry) => entry.snippet.toLowerCase().includes(kwLower))
+                  .slice(0, 12)
+              : [];
+            return {
+              status: "success",
+              filename: cleanRel,
+              resolved_from: "project_root",
+              lines_read: bounded.linesRead,
+              total_lines: allLines.length,
+              truncated: bounded.truncated,
+              content: bounded.text,
+              ...(keywordMatches.length > 0 ? { keyword_matches: keywordMatches } : {}),
+            };
+          }
+        } catch {
+          // fall through to fallback search
+        }
+      }
+    }
+
+    // Search workspace and project files by basename or keywords
+    const searchable = this.collectSafeSearchableFiles();
+    const reqBaseLower = path.basename(cleanRel).toLowerCase();
+    const reqStem = reqBaseLower.replace(/\.[a-z0-9]+$/, "");
+    const stopWords = new Set([
+      "src",
+      "lib",
+      "app",
+      "public",
+      "dist",
+      "file",
+      "index",
+      "ts",
+      "js",
+      "py",
+      "md",
+      "txt",
+      "json",
+      "csv",
+    ]);
+    const rawTokens = `${cleanRel} ${keyword || ""}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3 && !stopWords.has(t));
+    const searchTerms = Array.from(new Set(rawTokens));
+    if (searchTerms.length === 0 && reqStem.length >= 2) {
+      searchTerms.push(reqStem);
+    }
+
+    const fileHits: Array<{
+      filename: string;
+      source: "workspace" | "project";
+      score: number;
+      fullPath: string;
+    }> = [];
+    const snippetMatches: Array<{
+      filename: string;
+      line_number: number;
+      snippet: string;
+    }> = [];
+
+    for (const item of searchable) {
+      const fLower = item.displayPath.toLowerCase();
+      const fBaseLower = path.basename(fLower);
+      let score = 0;
+
+      if (reqBaseLower && fBaseLower === reqBaseLower) {
+        score += 100;
+      } else if (reqStem.length >= 3 && fBaseLower.includes(reqStem)) {
+        score += 50;
+      }
+
+      for (const term of searchTerms) {
+        if (fLower.includes(term)) score += 20;
+      }
+
+      try {
+        const stat = fs.statSync(item.fullPath);
+        if (stat.size <= 512 * 1024) {
+          const lines = fs.readFileSync(item.fullPath, "utf-8").split(/\r?\n/);
+          let matchedInFile = 0;
+          for (let i = 0; i < lines.length; i++) {
+            const lineLower = lines[i].toLowerCase();
+            if (searchTerms.some((term) => lineLower.includes(term))) {
+              score += 2;
+              matchedInFile++;
+              if (snippetMatches.length < 15 && matchedInFile <= 4) {
+                snippetMatches.push({
+                  filename: item.displayPath,
+                  line_number: i + 1,
+                  snippet: lines[i].trim().slice(0, 220),
+                });
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore unreadable file
+      }
+
+      if (score > 0) {
+        fileHits.push({
+          filename: item.displayPath,
+          source: item.source,
+          score,
+          fullPath: item.fullPath,
+        });
+      }
+    }
+
+    fileHits.sort((a, b) => b.score - a.score);
+
+    if (fileHits.length === 0 && snippetMatches.length === 0) {
+      return directWs;
+    }
+
+    const topHit = fileHits[0];
+    let topContentPreview = "";
+    let topLinesRead = 0;
+    if (topHit) {
+      try {
+        const allLines = fs.readFileSync(topHit.fullPath, "utf-8").split(/\r?\n/);
+        const bounded = this.boundLinesOutput(allLines, Math.min(maxLines, 60), 2200);
+        topLinesRead = bounded.linesRead;
+        topContentPreview = bounded.text;
+      } catch {
+        // ignore
+      }
+    }
+
+    return {
+      status: "fallback_matches",
+      requested_filename: filename,
+      search_terms: searchTerms,
+      message: `Exact path '${filename}' not found; located ${fileHits.length} matching file(s) and ${snippetMatches.length} matching snippet(s).`,
+      matching_files: fileHits.slice(0, 8).map((h) => ({
+        filename: h.filename,
+        source: h.source,
+        score: h.score,
+      })),
+      snippet_matches: snippetMatches.slice(0, 10),
+      top_match_file: topHit?.filename ?? null,
+      lines_read: topLinesRead,
+      content: topContentPreview,
+    };
   }
 
   inspectCsv(filename: string, sampleRows = 5): Record<string, unknown> {
@@ -348,25 +743,18 @@ export class FileManager {
       line_number: number;
       snippet: string;
     }> = [];
-    const files = this.listFiles();
-    const qLower = query.toLowerCase();
+    const items = this.collectSafeSearchableFiles();
+    const qLower = (query || "").toLowerCase();
+    if (!qLower) return results;
 
-    for (const fileInfo of files) {
-      if (extension && fileInfo.extension !== extension.toLowerCase()) continue;
-      if (
-        ![".txt", ".md", ".csv", ".json", ".js", ".py", ".ts"].includes(
-          fileInfo.extension
-        )
-      ) {
-        continue;
-      }
+    for (const item of items) {
+      if (extension && item.ext !== extension.toLowerCase()) continue;
       try {
-        const safePath = this.sanitizePath(fileInfo.name);
-        const lines = fs.readFileSync(safePath, "utf-8").split(/\r?\n/);
+        const lines = fs.readFileSync(item.fullPath, "utf-8").split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
           if (lines[i].toLowerCase().includes(qLower)) {
             results.push({
-              filename: fileInfo.name,
+              filename: item.displayPath,
               line_number: i + 1,
               snippet: lines[i].trim(),
             });

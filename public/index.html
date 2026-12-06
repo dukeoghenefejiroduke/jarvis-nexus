@@ -133,12 +133,22 @@
             align-items: center;
             flex-shrink: 0;
             white-space: nowrap;
+            padding: 4px 10px;
+            max-width: 48%;
+            overflow: hidden;
         }
 
         .provider-readout {
             font-family: var(--font-mono);
             font-size: 0.72rem;
             color: var(--text-secondary);
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 4px 8px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         /* Tab Panels */
@@ -189,11 +199,12 @@
             background: var(--bg-surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            padding: 16px 14px;
+            padding: 14px 12px;
             display: flex;
             flex-direction: column;
-            justify-content: space-between;
-            gap: 14px;
+            justify-content: flex-start;
+            gap: 12px;
+            overflow-y: auto;
         }
 
         .holo-core-panel {
@@ -201,7 +212,7 @@
             flex-direction: column;
             align-items: center;
             text-align: center;
-            padding: 10px 6px;
+            padding: 6px 4px;
         }
 
         .auto-kicker {
@@ -210,16 +221,72 @@
             letter-spacing: 0.1em;
             text-transform: uppercase;
             color: var(--text-muted);
-            margin-bottom: 10px;
+            margin-bottom: 8px;
         }
 
         .holo-svg-wrap {
-            width: 144px;
-            height: 144px;
+            width: 110px;
+            height: 110px;
             display: flex;
             align-items: center;
             justify-content: center;
-            margin-bottom: 14px;
+            margin-bottom: 10px;
+        }
+
+        /* Interactive Three.js Preview Wrappers */
+        .three-canvas-wrap {
+            position: relative;
+            width: 100%;
+            height: 240px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-top: 8px;
+            overflow: hidden;
+        }
+
+        .three-preview-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            cursor: grab;
+        }
+
+        .three-preview-canvas:active {
+            cursor: grabbing;
+        }
+
+        .three-controls-bar {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            display: flex;
+            gap: 6px;
+            z-index: 10;
+        }
+
+        .three-btn {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(4px);
+            border: 1px solid var(--border-strong);
+            color: var(--text-secondary);
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            padding: 3px 8px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .three-btn:hover {
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+
+        .three-btn.active {
+            color: var(--accent);
+            background: rgba(56, 189, 248, 0.15);
+            border-color: var(--accent);
         }
 
         #holoCoreSvg {
@@ -2026,7 +2093,56 @@
 
                 const hint = `${objectKind || ''} ${shapeType || ''}`.toLowerCase();
 
-                if (objectKind === 'table_set' || (/\b(table|desk)\b/.test(hint) && /\b(chair|chairs|set)\b/.test(hint))) {
+                if (objectKind === 'vehicle' || /\b(car|vehicle|automobile|truck|rover|hot rod|racer|sedan|coupe|suv|buggy|beast)\b/.test(hint)) {
+                    // 1. Wide-body aerodynamic chassis
+                    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.45, 1.4, 4, 1, 3), accentMat);
+                    chassis.position.y = 0.38;
+                    group.add(chassis);
+
+                    // 2. Cockpit cabin greenhouse
+                    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 1.1, 2, 2, 2), wireMat);
+                    cabin.position.set(0, 0.88, -0.05);
+                    group.add(cabin);
+
+                    // 3. Hood scoop
+                    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.4), frameMat);
+                    scoop.position.set(0, 0.68, 0.45);
+                    group.add(scoop);
+
+                    // 4. Wheels and rims (4 corners)
+                    const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.32, 16);
+                    wheelGeo.rotateZ(Math.PI / 2);
+                    const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.34, 12);
+                    rimGeo.rotateZ(Math.PI / 2);
+                    [[-0.85, 0.65], [0.85, 0.65], [-0.85, -0.65], [0.85, -0.65]].forEach(([x, z]) => {
+                        const wheel = new THREE.Mesh(wheelGeo, wireMat);
+                        wheel.position.set(x, 0.38, z);
+                        group.add(wheel);
+                        const rim = new THREE.Mesh(rimGeo, accentMat);
+                        rim.position.set(x, 0.38, z);
+                        group.add(rim);
+                    });
+
+                    // 5. Rear spoiler with dual upright struts
+                    [-0.45, 0.45].forEach((sx) => {
+                        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.15), frameMat);
+                        strut.position.set(sx, 0.8, -0.65);
+                        group.add(strut);
+                    });
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.35), accentMat);
+                    wing.position.set(0, 1.02, -0.68);
+                    group.add(wing);
+
+                    // 6. Front headlights & grille
+                    [-0.45, 0.45].forEach((hx) => {
+                        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.1), frameMat);
+                        hl.position.set(hx, 0.45, 0.72);
+                        group.add(hl);
+                    });
+                    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.2, 0.08), wireMat);
+                    grille.position.set(0, 0.38, 0.72);
+                    group.add(grille);
+                } else if (objectKind === 'table_set' || (/\b(table|desk)\b/.test(hint) && /\b(chair|chairs|set)\b/.test(hint))) {
                     const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
                     top.position.y = 0.72;
                     group.add(top);
@@ -2186,6 +2302,67 @@
                 grid.position.y = -(size.y / 2) - 0.15;
                 scene.add(grid);
 
+                // State and interactive controls
+                let isAutoRotating = true;
+                let isWireframe = true;
+                let isDragging = false;
+                let prevPointerX = 0;
+                let prevPointerY = 0;
+
+                canvas.addEventListener('pointerdown', (e) => {
+                    isDragging = true;
+                    prevPointerX = e.clientX;
+                    prevPointerY = e.clientY;
+                    try { canvas.setPointerCapture(e.pointerId); } catch {}
+                });
+
+                window.addEventListener('pointerup', () => {
+                    isDragging = false;
+                });
+
+                canvas.addEventListener('pointermove', (e) => {
+                    if (!isDragging) return;
+                    const dx = e.clientX - prevPointerX;
+                    const dy = e.clientY - prevPointerY;
+                    prevPointerX = e.clientX;
+                    prevPointerY = e.clientY;
+                    group.rotation.y += dx * 0.01;
+                    group.rotation.x += dy * 0.01;
+                });
+
+                const wrap = canvas.closest('.three-canvas-wrap');
+                if (wrap) {
+                    const rotBtn = wrap.querySelector('[data-three-act="rotate"]');
+                    const wireBtn = wrap.querySelector('[data-three-act="wireframe"]');
+                    const resetBtn = wrap.querySelector('[data-three-act="reset"]');
+
+                    if (rotBtn) {
+                        rotBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            isAutoRotating = !isAutoRotating;
+                            rotBtn.classList.toggle('active', isAutoRotating);
+                        });
+                    }
+                    if (wireBtn) {
+                        wireBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            isWireframe = !isWireframe;
+                            wireBtn.classList.toggle('active', isWireframe);
+                            wireMat.wireframe = isWireframe;
+                            accentMat.wireframe = isWireframe;
+                            frameMat.wireframe = isWireframe;
+                        });
+                    }
+                    if (resetBtn) {
+                        resetBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            group.rotation.set(0, 0, 0);
+                            camera.position.set(0, maxDim * 0.72, maxDim * 1.85);
+                            camera.lookAt(0, 0, 0);
+                        });
+                    }
+                }
+
                 let frameId = null;
                 const animate = () => {
                     if (!document.body.contains(canvas)) {
@@ -2199,8 +2376,10 @@
                         renderer.dispose();
                         return;
                     }
-                    group.rotation.y += 0.012;
-                    group.rotation.x += 0.002;
+                    if (isAutoRotating) {
+                        group.rotation.y += 0.012;
+                        group.rotation.x += 0.002;
+                    }
                     renderer.render(scene, camera);
                     frameId = requestAnimationFrame(animate);
                 };

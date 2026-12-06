@@ -1,6 +1,6 @@
 import { Config, isValidSecretKey } from "./config.js";
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
-import { GroqProvider } from "./groqProvider.js";
+import { GroqProvider, OpenAICompatibleProvider } from "./groqProvider.js";
 
 export interface ToolCall {
   id: string;
@@ -274,6 +274,34 @@ export class MockModelProvider implements BaseModelProvider {
             provider_mode: "Active (Mock Simulation)",
           };
         }
+        if (outputData.status === "fallback_matches") {
+          const files = (outputData.matching_files || []) as Array<{
+            filename: string;
+            source?: string;
+            score?: number;
+          }>;
+          const snippets = (outputData.snippet_matches || []) as Array<{
+            filename: string;
+            line_number: number;
+            snippet: string;
+          }>;
+          const fileLines = files
+            .slice(0, 6)
+            .map((f) => `- \`${f.filename}\` (${f.source || "repo"})`)
+            .join("\n");
+          const snippetLines = snippets
+            .slice(0, 6)
+            .map((s) => `- \`${s.filename}:${s.line_number}\` — \`${s.snippet}\``)
+            .join("\n");
+          return {
+            content:
+              `${outputData.message}\n\n` +
+              (fileLines ? `**Matching Files:**\n${fileLines}\n\n` : "") +
+              (snippetLines ? `**Code/Text Snippets:**\n${snippetLines}` : ""),
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
         return {
           content: `Contents of ${outputData.filename || "file"}:\n\n${outputData.content || ""}`,
           tool_calls: [],
@@ -537,6 +565,13 @@ export class MockModelProvider implements BaseModelProvider {
         toolName === "scan_secrets"
       ) {
         if (toolName === "encrypt_secret") {
+          if (outputData.status === "error") {
+            return {
+              content: `J.A.R.V.I.S. Vault error: ${outputData.message}`,
+              tool_calls: [],
+              provider_mode: "Active (Mock Simulation)",
+            };
+          }
           return {
             content: `J.A.R.V.I.S. Vault sealed your payload using **AES-256-GCM**.\n\nToken:\n\`${outputData.token}\``,
             tool_calls: [],
@@ -741,6 +776,7 @@ export class MockModelProvider implements BaseModelProvider {
         hasTool("encrypt_secret")
       ) {
         const match = userContent.match(/encrypt\s+(.+)/i);
+        const passMatch = userContent.match(/(?:with\s+)?(?:passphrase|key|password)\s*[:=]?\s*['"]?([^\s'"]+)['"]?/i);
         return {
           content: null,
           tool_calls: [
@@ -749,7 +785,7 @@ export class MockModelProvider implements BaseModelProvider {
               name: "encrypt_secret",
               arguments: {
                 plaintext: match ? match[1].trim() : userContent,
-                passphrase: "mindscape-session-key",
+                passphrase: passMatch ? passMatch[1].trim() : "",
               },
             },
           ],
@@ -830,6 +866,38 @@ export class MockModelProvider implements BaseModelProvider {
                 volatility: 0.22,
                 trials: 1000,
               },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (lower.includes("3d") ||
+          lower.includes("three.js") ||
+          lower.includes("build123d") ||
+          lower.includes("cad") ||
+          lower.includes("mesh") ||
+          lower.includes("geometry") ||
+          lower.includes("model") ||
+          lower.includes("table") ||
+          lower.includes("chair") ||
+          lower.includes("bookshelf") ||
+          lower.includes("shelf") ||
+          lower.includes("drone") ||
+          lower.includes("enclosure")) &&
+        hasTool("generate_3d_script")
+      ) {
+        const shapeMatch = userContent.match(/\b(table|dining table|chair|bookshelf|shelf|enclosure|drone)\b/i);
+        const shape = shapeMatch ? shapeMatch[1].toLowerCase().replace(/\s+/g, "_") : "table";
+        const framework = /build123d|cad|python/.test(lower) ? "build123d" : "threejs";
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_vision_3d_1",
+              name: "generate_3d_script",
+              arguments: { framework, shape, prompt: userContent },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -1318,6 +1386,47 @@ export class MockModelProvider implements BaseModelProvider {
             provider_mode: "Active (Mock Simulation)",
           };
         }
+        if (hasTool("read_file")) {
+          const fileMatch = userContent.match(/([\w\-./]+\.(?:ts|js|py|md|txt))/i);
+          if (fileMatch) {
+            return {
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_read_file_1",
+                  name: "read_file",
+                  arguments: { filename: fileMatch[1], max_lines: 120 },
+                },
+              ],
+              provider_mode: "Active (Mock Simulation)",
+            };
+          }
+        }
+      }
+
+      if (
+        hasTool("read_file") &&
+        /\b(read|open|inspect|check|locate|find)\b/.test(lower) &&
+        (/([\w\-./]+\.(?:ts|js|py|md|txt))/i.test(userContent) ||
+          lower.includes("passphrase") ||
+          lower.includes("mindscape"))
+      ) {
+        const fileMatch = userContent.match(/([\w\-./]+\.(?:ts|js|py|md|txt))/i);
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_read_file_2",
+              name: "read_file",
+              arguments: {
+                filename: fileMatch ? fileMatch[1] : "mindscape",
+                max_lines: 120,
+                ...(lower.includes("passphrase") ? { keyword: "passphrase" } : {}),
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
       }
 
       if (
@@ -1572,17 +1681,65 @@ export class NebiusProvider implements BaseModelProvider {
 
 export class RouterModelProvider implements BaseModelProvider {
   private readonly groq: GroqProvider;
+  private readonly mistral: OpenAICompatibleProvider;
+  private readonly cerebras: OpenAICompatibleProvider;
+  private readonly openrouter: OpenAICompatibleProvider;
+  private readonly openrouterVision: OpenAICompatibleProvider;
   private readonly gemini: GeminiProvider;
   private readonly nebius: NebiusProvider;
   private readonly mock: MockModelProvider;
 
   constructor(deps?: {
     groq?: GroqProvider;
+    mistral?: OpenAICompatibleProvider;
+    cerebras?: OpenAICompatibleProvider;
+    openrouter?: OpenAICompatibleProvider;
+    openrouterVision?: OpenAICompatibleProvider;
     gemini?: GeminiProvider;
     nebius?: NebiusProvider;
     mock?: MockModelProvider;
   }) {
     this.groq = deps?.groq ?? new GroqProvider();
+    this.mistral =
+      deps?.mistral ??
+      new OpenAICompatibleProvider({
+        providerName: "Mistral",
+        apiKey: Config.MISTRAL_API_KEY,
+        baseUrl: Config.MISTRAL_BASE_URL,
+        model: Config.MISTRAL_MODEL,
+      });
+    this.cerebras =
+      deps?.cerebras ??
+      new OpenAICompatibleProvider({
+        providerName: "Cerebras",
+        apiKey: Config.CEREBRAS_API_KEY,
+        baseUrl: Config.CEREBRAS_BASE_URL,
+        model: Config.CEREBRAS_MODEL,
+      });
+    this.openrouter =
+      deps?.openrouter ??
+      new OpenAICompatibleProvider({
+        providerName: "OpenRouter",
+        apiKey: Config.OPENROUTER_API_KEY,
+        baseUrl: Config.OPENROUTER_BASE_URL,
+        model: Config.OPENROUTER_MODEL,
+        headers: {
+          "HTTP-Referer": "https://ai.google.dev",
+          "X-Title": "VISION Mindscape",
+        },
+      });
+    this.openrouterVision =
+      deps?.openrouterVision ??
+      new OpenAICompatibleProvider({
+        providerName: "OpenRouter Vision",
+        apiKey: Config.OPENROUTER_API_KEY,
+        baseUrl: Config.OPENROUTER_BASE_URL,
+        model: Config.OPENROUTER_VISION_MODEL,
+        headers: {
+          "HTTP-Referer": "https://ai.google.dev",
+          "X-Title": "VISION Mindscape",
+        },
+      });
     this.gemini = deps?.gemini ?? new GeminiProvider();
     this.nebius = deps?.nebius ?? new NebiusProvider();
     this.mock = deps?.mock ?? new MockModelProvider();
@@ -1606,7 +1763,7 @@ export class RouterModelProvider implements BaseModelProvider {
     const isVisionTurn = this.hasVisualTurn(messages);
     let lastProviderError: string | null = null;
 
-    // Route multimodal vision turns to Gemini first
+    // Route multimodal vision turns to Gemini -> OpenRouter Vision
     if (isVisionTurn || mode === "gemini") {
       if (this.gemini.isConfigured()) {
         try {
@@ -1615,41 +1772,64 @@ export class RouterModelProvider implements BaseModelProvider {
           lastProviderError = err instanceof Error ? err.message : String(err);
         }
       }
+      if (this.openrouterVision.isConfigured()) {
+        try {
+          return await this.openrouterVision.generate(messages, systemPrompt, tools);
+        } catch (err) {
+          lastProviderError = err instanceof Error ? err.message : String(err);
+        }
+      }
       if (isVisionTurn) {
         const mockRes = await this.mock.generate(messages, systemPrompt, tools);
         mockRes.provider_mode = lastProviderError
-          ? `Offline Fallback (Gemini error: ${lastProviderError.slice(0, 80)})`
-          : "Offline Fallback (Mock Vision - Missing/Unavailable Gemini Key)";
+          ? `Offline Fallback (Vision error: ${lastProviderError.slice(0, 80)})`
+          : "Offline Fallback (Mock Vision - Missing/Unavailable Vision Key)";
         return mockRes;
       }
     }
 
-    // Route text & tool-heavy turns to Groq (openai/gpt-oss-20b) first
-    if (mode === "auto" || mode === "groq") {
-      if (this.groq.isConfigured()) {
-        try {
-          return await this.groq.generate(messages, systemPrompt, tools);
-        } catch (err) {
-          lastProviderError = err instanceof Error ? err.message : String(err);
-        }
-      }
+    // Explicit single provider mode selection
+    if (mode === "groq" && this.groq.isConfigured()) {
+      return this.groq.generate(messages, systemPrompt, tools);
+    }
+    if (mode === "mistral" && this.mistral.isConfigured()) {
+      return this.mistral.generate(messages, systemPrompt, tools);
+    }
+    if (mode === "cerebras" && this.cerebras.isConfigured()) {
+      return this.cerebras.generate(messages, systemPrompt, tools);
+    }
+    if (mode === "openrouter" && this.openrouter.isConfigured()) {
+      return this.openrouter.generate(messages, systemPrompt, tools);
+    }
+    if (mode === "nebius" && this.nebius.isConfigured()) {
+      return this.nebius.generate(messages, systemPrompt, tools);
     }
 
-    if (mode === "nebius" || mode === "auto") {
-      if (this.nebius.isConfigured()) {
-        try {
-          return await this.nebius.generate(messages, systemPrompt, tools);
-        } catch (err) {
-          lastProviderError = err instanceof Error ? err.message : String(err);
+    // Auto-cascade order across all configured providers on 429/413/network error:
+    // Groq -> Mistral -> Cerebras -> OpenRouter -> Gemini -> Nebius
+    const candidateChain: Array<{ name: string; provider: BaseModelProvider }> = [
+      { name: "Groq", provider: this.groq },
+      { name: "Mistral", provider: this.mistral },
+      { name: "Cerebras", provider: this.cerebras },
+      { name: "OpenRouter", provider: this.openrouter },
+      { name: "Gemini", provider: this.gemini },
+      { name: "Nebius", provider: this.nebius },
+    ];
+
+    for (const cand of candidateChain) {
+      if (
+        "isConfigured" in cand.provider &&
+        typeof (cand.provider as { isConfigured?: () => boolean }).isConfigured ===
+          "function"
+      ) {
+        if (!(cand.provider as { isConfigured: () => boolean }).isConfigured()) {
+          continue;
         }
       }
-    }
-
-    if (this.gemini.isConfigured()) {
       try {
-        return await this.gemini.generate(messages, systemPrompt, tools);
+        return await cand.provider.generate(messages, systemPrompt, tools);
       } catch (err) {
-        lastProviderError = err instanceof Error ? err.message : String(err);
+        lastProviderError = `${cand.name}: ${err instanceof Error ? err.message : String(err)}`;
       }
     }
 
@@ -1657,7 +1837,7 @@ export class RouterModelProvider implements BaseModelProvider {
     if (mode !== "mock") {
       fallback.provider_mode = lastProviderError
         ? `Offline Fallback (${lastProviderError.slice(0, 90)})`
-        : "Offline Mock Fallback (Configure GROQ_API_KEY / GEMINI_API_KEY for Cloud)";
+        : "Offline Mock Fallback (Configure GROQ, MISTRAL, CEREBRAS, or GEMINI Key)";
     }
     return fallback;
   }

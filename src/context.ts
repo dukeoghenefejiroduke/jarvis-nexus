@@ -148,14 +148,52 @@ export class ContextManager {
     };
   }
 
-  trimHistory<T extends { role: string }>(messages: T[]): T[] {
-    if (messages.length <= this.maxHistoryMessages) return messages;
+  trimHistory<T extends { role: string; content?: string }>(
+    messages: T[],
+    maxChars = 14000
+  ): T[] {
     const systemMsgs = messages.filter((m) => m.role === "system");
     const otherMsgs = messages.filter((m) => m.role !== "system");
-    let sliced = otherMsgs.slice(-this.maxHistoryMessages);
+    let sliced =
+      otherMsgs.length > this.maxHistoryMessages
+        ? otherMsgs.slice(-this.maxHistoryMessages)
+        : [...otherMsgs];
+
     while (sliced.length > 0 && sliced[0].role === "tool") {
       sliced = sliced.slice(1);
     }
+
+    const totalLen = (arr: T[]) =>
+      arr.reduce((acc, m) => acc + (typeof m.content === "string" ? m.content.length : 0), 0);
+
+    // Compact older tool/assistant payloads first before dropping messages
+    if (totalLen(sliced) > maxChars && sliced.length > 2) {
+      sliced = sliced.map((msg, idx) => {
+        const isRecent = idx >= sliced.length - 2;
+        if (
+          !isRecent &&
+          (msg.role === "tool" || msg.role === "assistant") &&
+          typeof msg.content === "string" &&
+          msg.content.length > 1000
+        ) {
+          return {
+            ...msg,
+            content:
+              msg.content.slice(0, 900) +
+              `\n... [older ${msg.role} output compacted for context budget]`,
+          };
+        }
+        return msg;
+      });
+    }
+
+    while (sliced.length > 2 && totalLen(sliced) > maxChars) {
+      sliced = sliced.slice(1);
+      while (sliced.length > 0 && sliced[0].role === "tool") {
+        sliced = sliced.slice(1);
+      }
+    }
+
     return [...systemMsgs, ...sliced];
   }
 }
