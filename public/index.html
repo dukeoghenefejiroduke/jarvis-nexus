@@ -4,9 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>V.I.S.I.O.N. Mindscape</title>
+    <meta name="description" content="Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta property="og:title" content="V.I.S.I.O.N. Mindscape">
+    <meta property="og:description" content="Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <style>
         :root {
             --bg-canvas: #070b14;
@@ -458,6 +462,186 @@
             color: var(--text-primary);
         }
 
+        .handoff-stepper {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--msg-accent, var(--accent));
+            border-radius: 8px;
+            padding: 8px 12px;
+            margin: 6px 0 10px 0;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .stepper-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.68rem;
+            font-family: var(--font-mono);
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+
+        .stepper-track {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .stepper-node {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-primary);
+        }
+
+        .stepper-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--node-accent, var(--accent));
+            box-shadow: 0 0 6px var(--node-accent, var(--accent));
+        }
+
+        .stepper-name {
+            font-weight: 600;
+        }
+
+        .stepper-time {
+            color: var(--text-muted);
+            font-size: 0.68rem;
+        }
+
+        .stepper-arrow {
+            color: var(--text-muted);
+            font-size: 0.76rem;
+        }
+
+        /* Rich HUD Tool Cards */
+        .hud-card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin: 8px 0;
+            overflow: hidden;
+        }
+
+        .hud-card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 12px;
+            background: var(--bg-inset);
+            border-bottom: 1px solid var(--border);
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+        }
+
+        .hud-card-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        .hud-card-actions {
+            display: flex;
+            gap: 6px;
+        }
+
+        .hud-card-body {
+            padding: 10px 12px;
+            font-size: 0.8rem;
+        }
+
+        .hud-badge {
+            display: inline-block;
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            font-weight: 600;
+            padding: 2px 6px;
+            border-radius: 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .hud-badge-critical {
+            background: rgba(239, 68, 68, 0.16);
+            color: #ef4444;
+            border: 1px solid rgba(239, 68, 68, 0.35);
+        }
+
+        .hud-badge-warn {
+            background: rgba(245, 158, 11, 0.16);
+            color: #f59e0b;
+            border: 1px solid rgba(245, 158, 11, 0.35);
+        }
+
+        .hud-badge-info {
+            background: rgba(59, 130, 246, 0.16);
+            color: #60a5fa;
+            border: 1px solid rgba(59, 130, 246, 0.35);
+        }
+
+        .hud-code-pre {
+            background: #050811;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px;
+            max-height: 240px;
+            overflow: auto;
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+            color: #e2e8f0;
+            line-height: 1.45;
+        }
+
+        .three-preview-canvas {
+            width: 100%;
+            height: 180px;
+            background: #040711;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            display: block;
+            margin-top: 8px;
+        }
+
+        .nash-matrix-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+            margin: 6px 0;
+        }
+
+        .nash-matrix-table th, .nash-matrix-table td {
+            border: 1px solid var(--border);
+            padding: 6px 10px;
+            text-align: center;
+        }
+
+        .nash-matrix-table th {
+            background: var(--bg-inset);
+            color: var(--text-secondary);
+        }
+
+        .nash-highlight {
+            background: rgba(34, 197, 94, 0.14) !important;
+            color: #4ade80 !important;
+            font-weight: 600;
+        }
+
         .health-strip {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -679,6 +863,43 @@
             align-items: center;
             flex-wrap: wrap;
         }
+
+        @media (max-width: 860px) {
+            body {
+                padding: 8px 10px 76px 10px;
+            }
+            .topbar {
+                flex-wrap: wrap;
+                gap: 8px;
+                padding: 8px 10px;
+            }
+            .nav-zone {
+                order: 3;
+                width: 100%;
+                justify-content: flex-start;
+                padding-top: 4px;
+                border-top: 1px solid var(--border);
+            }
+            .nav-zone button, .btn, .chat-input-area input {
+                min-height: 44px;
+            }
+            .btn-sm {
+                min-height: 36px;
+                padding: 6px 10px;
+            }
+            .chat-input-area {
+                position: sticky;
+                bottom: 0;
+                background: var(--bg-surface);
+                padding: 10px 0 6px 0;
+                z-index: 20;
+                flex-wrap: wrap;
+            }
+            .hud-card-header {
+                flex-wrap: wrap;
+                gap: 6px;
+            }
+        }
     </style>
 </head>
 <body>
@@ -802,7 +1023,7 @@
             <h2>Live Pipeline Traces & System Health</h2>
             <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
                 <button class="btn" onclick="loadOpsTraces()">Refresh Traces & Health</button>
-                <button class="btn btn-secondary" onclick="runUDerag()">U. Defrag Store</button>
+                <button class="btn btn-secondary" onclick="runUDefrag()">U. Defrag Store</button>
                 <button class="btn btn-secondary" onclick="runRedteamLab()">U.L.T.R.O.N. Red-Team</button>
                 <button class="btn btn-secondary" onclick="runKarenBriefLab()">K.A.R.E.N. Brief</button>
             </div>
@@ -1475,12 +1696,11 @@
             const panel = document.getElementById('holoCorePanel');
             if (panel) panel.setAttribute('data-thinking', 'true');
             try {
-                const res = await fetch('/api/vision/analyze', {
+                const data = await apiJson('/api/vision/analyze', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture' })
                 });
-                const data = await res.json();
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
                 messagesDiv.innerHTML += `<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`;
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
@@ -1546,85 +1766,656 @@
             if (attachedImageData) {
                 attachedImageData = '';
                 const img = document.getElementById('capturedImagePreview');
-                if (img) img.style.display = 'none';
+                if (img) {
+                    img.src = '';
+                    img.style.display = 'none';
+                }
                 const inspectBtn = document.getElementById('analyzeFrameBtn');
                 if (inspectBtn) inspectBtn.style.display = 'none';
+                if (!activeMediaStream) {
+                    const strip = document.getElementById('mediaStrip');
+                    if (strip) strip.classList.remove('visible');
+                }
             }
 
-            try {
-                const res = await fetch('/api/chat', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify(payload),
-                    signal: activeChatAbortController.signal
-                });
-                const data = await res.json();
-                activeChatAbortController = null;
-                if (corePanel) corePanel.setAttribute('data-thinking', 'false');
+            let data = null;
+            let lastError = null;
 
-                const loadingEl = document.getElementById(loadingId);
-                if (loadingEl) loadingEl.remove();
-
-                const activeAgentId = data.active_agent || 'vision';
-                const codename = data.agent_codename || 'V.I.S.I.O.N.';
-                const designation = data.agent_designation || mindscapeAgents[activeAgentId]?.designation || '';
-                const msgAccent = data.accent_color || mindscapeAgents[activeAgentId]?.accentColor || '#eab308';
-                const latencyLabel = typeof data.inference_latency_ms === 'number' ? `${data.inference_latency_ms} ms` : '';
-                const pipelineArr = Array.isArray(data.agent_pipeline) ? data.agent_pipeline : [];
-
-                applyMcuTheme(activeAgentId, {
-                    codename,
-                    designation,
-                    accentColor: msgAccent,
-                    signatureShape: data.signature_shape
-                });
-
-                const engineEl = document.getElementById('telemetryEngine');
-                const latEl = document.getElementById('telemetryLatency');
-                const pipeEl = document.getElementById('telemetryPipeline');
-                if (engineEl) engineEl.textContent = data.turn_provider_mode || data.provider_mode || 'Auto Router';
-                if (latEl) latEl.textContent = latencyLabel || '-- ms';
-                if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
-
-                const metaParts = [
-                    `<span class="meta-codename">${escapeHtml(codename)}</span>`,
-                    designation ? `<span>${escapeHtml(designation)}</span>` : '',
-                    pipelineArr.length > 1 ? `<span>${escapeHtml(pipelineArr.join(' -> '))}</span>` : '',
-                    latencyLabel ? `<span>${escapeHtml(latencyLabel)}</span>` : ''
-                ].filter(Boolean).join('<span class="meta-sep">&middot;</span>');
-
-                let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}</div>`;
-                const handoffs = Array.isArray(data.handoffs) ? data.handoffs : [];
-                if (handoffs.length > 1) {
-                    const chainHtml = handoffs.map((h, idx) => {
-                        const tools = Array.isArray(h.toolsUsed) && h.toolsUsed.length
-                            ? ` (${h.toolsUsed.join(', ')})`
-                            : '';
-                        return `<span class="handoff-stage">${idx + 1}. ${escapeHtml(h.codename || h.agentId)}${escapeHtml(tools)}</span>`;
-                    }).join('<span>&rarr;</span>');
-                    html += `<div class="handoff-chain"><span>Chain:</span>${chainHtml}</div>`;
-                } else if (data.tool_activity && data.tool_activity.length > 0) {
-                    const toolNames = data.tool_activity.map(act => act.tool).join(', ');
-                    html += `<div class="tool-activity">Tools: ${escapeHtml(toolNames)}</div>`;
+            // Robust fetch with 60s timeout and single retry backoff on transient drops
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const timeoutController = new AbortController();
+                const timeoutTimer = setTimeout(() => timeoutController.abort(), 60000);
+                const onBargeIn = () => timeoutController.abort();
+                if (activeChatAbortController) {
+                    activeChatAbortController.signal.addEventListener('abort', onBargeIn);
                 }
-                html += `${renderMarkdown(data.response || 'No response')}</div>`;
-                messagesDiv.innerHTML += html;
-                messagesDiv.scrollTop = messagesDiv.scrollHeight;
-                speakText(data.response || 'No response', {
-                    voicePitch: data.voice_pitch,
-                    voiceRate: data.voice_rate
-                });
-            } catch (err) {
-                if (corePanel) corePanel.setAttribute('data-thinking', 'false');
-                const loadingEl = document.getElementById(loadingId);
-                if (loadingEl) loadingEl.remove();
-                if (err && err.name === 'AbortError') {
+
+                try {
+                    const res = await fetch('/api/chat', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify(payload),
+                        signal: timeoutController.signal
+                    });
+                    clearTimeout(timeoutTimer);
+                    if (activeChatAbortController) {
+                        activeChatAbortController.signal.removeEventListener('abort', onBargeIn);
+                    }
+                    if (!res.ok) {
+                        let errMsg = `HTTP ${res.status}: ${res.statusText}`;
+                        try {
+                            const errBody = await res.json();
+                            if (errBody && errBody.error) errMsg = errBody.error;
+                        } catch {}
+                        throw new Error(errMsg);
+                    }
+                    data = await res.json();
+                    break;
+                } catch (err) {
+                    clearTimeout(timeoutTimer);
+                    if (activeChatAbortController) {
+                        activeChatAbortController.signal.removeEventListener('abort', onBargeIn);
+                    }
+                    lastError = err;
+                    if (activeChatAbortController && activeChatAbortController.signal.aborted) {
+                        break; // voice barge-in or explicit abort
+                    }
+                    if (attempt === 0) {
+                        await new Promise(r => setTimeout(r, 600)); // single retry backoff
+                    }
+                }
+            }
+
+            activeChatAbortController = null;
+            if (corePanel) corePanel.setAttribute('data-thinking', 'false');
+
+            const loadingEl = document.getElementById(loadingId);
+            if (loadingEl) loadingEl.remove();
+
+            if (!data) {
+                if (lastError && (lastError.name === 'AbortError' || String(lastError).includes('abort'))) {
                     messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`;
                 } else {
-                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(err.message)}</div>`;
+                    const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit). Check network connectivity.';
+                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(errDetail)}</div>`;
                 }
                 messagesDiv.scrollTop = messagesDiv.scrollHeight;
+                return;
             }
+
+            const activeAgentId = data.active_agent || 'vision';
+            const codename = data.agent_codename || 'V.I.S.I.O.N.';
+            const designation = data.agent_designation || mindscapeAgents[activeAgentId]?.designation || '';
+            const msgAccent = data.accent_color || mindscapeAgents[activeAgentId]?.accentColor || '#eab308';
+            const latencyLabel = typeof data.inference_latency_ms === 'number' ? `${data.inference_latency_ms} ms` : '';
+            const pipelineArr = Array.isArray(data.agent_pipeline) ? data.agent_pipeline : [];
+            const handoffs = Array.isArray(data.handoffs) ? data.handoffs : [];
+
+            // Dynamically morph holographic SVG core + accent theme through active agents
+            animatePipelineMorph(handoffs, activeAgentId, {
+                codename,
+                designation,
+                accentColor: msgAccent,
+                signatureShape: data.signature_shape
+            });
+
+            const engineEl = document.getElementById('telemetryEngine');
+            const latEl = document.getElementById('telemetryLatency');
+            const pipeEl = document.getElementById('telemetryPipeline');
+            if (engineEl) engineEl.textContent = data.turn_provider_mode || data.provider_mode || 'Auto Router';
+            if (latEl) latEl.textContent = latencyLabel || '-- ms';
+            if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
+
+            const metaParts = [
+                `<span class="meta-codename">${escapeHtml(codename)}</span>`,
+                designation ? `<span>${escapeHtml(designation)}</span>` : '',
+                pipelineArr.length > 1 ? `<span>${escapeHtml(pipelineArr.join(' -> '))}</span>` : '',
+                latencyLabel ? `<span>${escapeHtml(latencyLabel)}</span>` : ''
+            ].filter(Boolean).join('<span class="meta-sep">&middot;</span>');
+
+            let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}</div>`;
+            
+            // Multi-Agent Pipeline Stepper
+            html += renderPipelineStepper(data);
+
+            // Rich Structured Tool Cards
+            if (Array.isArray(data.tool_activity) && data.tool_activity.length > 0) {
+                html += renderStructuredToolCards(data.tool_activity);
+            }
+
+            html += `${renderMarkdown(data.response || 'No response')}</div>`;
+            messagesDiv.innerHTML += html;
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+            speakText(data.response || 'No response', {
+                voicePitch: data.voice_pitch,
+                voiceRate: data.voice_rate
+            });
+        }
+
+        window.__hudCodeStore = window.__hudCodeStore || {};
+        let __pipelineMorphTimers = [];
+
+        function animatePipelineMorph(handoffs, finalAgentId, finalOverrides) {
+            __pipelineMorphTimers.forEach(t => clearTimeout(t));
+            __pipelineMorphTimers = [];
+
+            if (!Array.isArray(handoffs) || handoffs.length <= 1) {
+                applyMcuTheme(finalAgentId, finalOverrides);
+                return;
+            }
+
+            handoffs.forEach((h, idx) => {
+                const isLast = idx === handoffs.length - 1;
+                const timer = setTimeout(() => {
+                    if (isLast) {
+                        applyMcuTheme(finalAgentId, finalOverrides);
+                    } else {
+                        applyMcuTheme(h.agentId, { codename: h.codename });
+                    }
+                }, idx * 420);
+                __pipelineMorphTimers.push(timer);
+            });
+        }
+
+        function renderPipelineStepper(data) {
+            const handoffs = Array.isArray(data.handoffs) ? data.handoffs : [];
+            if (handoffs.length === 0) return '';
+
+            const nodesHtml = handoffs.map((h, idx) => {
+                const meta = mindscapeAgents[h.agentId] || {};
+                const accent = meta.accentColor || '#eab308';
+                const latText = typeof h.latency_ms === 'number' ? `[${h.latency_ms}ms]` : '';
+                const toolsText = Array.isArray(h.toolsUsed) && h.toolsUsed.length > 0
+                    ? ` &middot; ${h.toolsUsed.join(', ')}`
+                    : '';
+                const node = `<div class="stepper-node" style="--node-accent: ${escapeHtml(accent)};">
+                    <span class="stepper-dot"></span>
+                    <span class="stepper-name">${escapeHtml(h.codename || h.agentId)}</span>
+                    ${latText ? `<span class="stepper-time">${escapeHtml(latText)}</span>` : ''}
+                    ${toolsText ? `<span class="stepper-time">${escapeHtml(toolsText)}</span>` : ''}
+                </div>`;
+                return idx < handoffs.length - 1
+                    ? node + '<span class="stepper-arrow">&rarr;</span>'
+                    : node;
+            }).join('');
+
+            const totalLabel = typeof data.inference_latency_ms === 'number' ? `Total: ${data.inference_latency_ms}ms` : '';
+            return `<div class="handoff-stepper">
+                <div class="stepper-header">
+                    <span>Mindscape Execution Pipeline</span>
+                    <span>${escapeHtml(totalLabel)}</span>
+                </div>
+                <div class="stepper-track">${nodesHtml}</div>
+            </div>`;
+        }
+
+        function copyHudCode(uid) {
+            const entry = window.__hudCodeStore[uid];
+            if (!entry) return;
+            navigator.clipboard.writeText(entry.code).then(() => {
+                showToast('Copied script to clipboard.');
+            }).catch(() => showToast('Clipboard unavailable.'));
+        }
+
+        function downloadHudCode(uid) {
+            const entry = window.__hudCodeStore[uid];
+            if (!entry) return;
+            const blob = new Blob([entry.code], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = entry.filename || 'procedural_mesh.js';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        }
+
+        function draw2dWireframeFallback(canvas, label) {
+            try {
+                const w = canvas.clientWidth || 340;
+                const h = canvas.clientHeight || 180;
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                ctx.fillStyle = '#040711';
+                ctx.fillRect(0, 0, w, h);
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+                ctx.lineWidth = 1;
+                for (let x = 20; x < w; x += 24) {
+                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+                }
+                for (let y = 20; y < h; y += 24) {
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+                }
+                const cx = w / 2, cy = h / 2;
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 1.6;
+                ctx.strokeRect(cx - 42, cy - 28, 84, 56);
+                ctx.strokeStyle = '#f59e0b';
+                ctx.strokeRect(cx - 26, cy - 42, 84, 56);
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '11px monospace';
+                ctx.fillText(`CAD Wireframe Blueprint (${label || 'mesh'})`, 12, 20);
+            } catch {}
+        }
+
+        function initThreePreview(canvasId, shapeType, objectKind, chairCount) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            if (typeof THREE === 'undefined') {
+                draw2dWireframeFallback(canvas, objectKind || shapeType);
+                return;
+            }
+            try {
+                const width = canvas.clientWidth || 340;
+                const height = canvas.clientHeight || 180;
+                const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+                renderer.setSize(width, height, false);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+                const scene = new THREE.Scene();
+                const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+
+                const group = new THREE.Group();
+                const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
+                const accentMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
+                const frameMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, wireframe: true });
+
+                const hint = `${objectKind || ''} ${shapeType || ''}`.toLowerCase();
+
+                if (objectKind === 'table_set' || (/\b(table|desk)\b/.test(hint) && /\b(chair|chairs|set)\b/.test(hint))) {
+                    const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
+                    top.position.y = 0.72;
+                    group.add(top);
+                    const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 1.4, 10);
+                    [[-1.1, -0.62], [1.1, -0.62], [-1.1, 0.62], [1.1, 0.62]].forEach(([x, z]) => {
+                        const leg = new THREE.Mesh(legGeo, wireMat);
+                        leg.position.set(x, 0, z);
+                        group.add(leg);
+                    });
+                    const numChairs = Math.min(6, Math.max(1, Number(chairCount) || 2));
+                    const placements = [[0, -1.35, 0], [0, 1.35, Math.PI], [-0.85, -1.35, 0], [0.85, 1.35, Math.PI], [-0.85, 1.35, Math.PI], [0.85, -1.35, 0]];
+                    const cSeatGeo = new THREE.BoxGeometry(0.76, 0.1, 0.72, 2, 1, 2);
+                    const cBackGeo = new THREE.BoxGeometry(0.76, 0.72, 0.1, 2, 2, 1);
+                    const cLegGeo = new THREE.CylinderGeometry(0.045, 0.035, 0.72, 8);
+                    placements.slice(0, numChairs).forEach(([cx, cz, ry]) => {
+                        const cg = new THREE.Group();
+                        const cs = new THREE.Mesh(cSeatGeo, wireMat);
+                        cs.position.y = 0.04;
+                        cg.add(cs);
+                        const cb = new THREE.Mesh(cBackGeo, accentMat);
+                        cb.position.set(0, 0.42, -0.32);
+                        cg.add(cb);
+                        [[-0.3, -0.28], [0.3, -0.28], [-0.3, 0.28], [0.3, 0.28]].forEach(([lx, lz]) => {
+                            const cl = new THREE.Mesh(cLegGeo, frameMat);
+                            cl.position.set(lx, -0.32, lz);
+                            cg.add(cl);
+                        });
+                        cg.position.set(cx, 0, cz);
+                        cg.rotation.y = ry;
+                        group.add(cg);
+                    });
+                } else if (/\b(table|desk)\b/.test(hint)) {
+                    const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
+                    top.position.y = 0.72;
+                    group.add(top);
+                    const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 1.4, 10);
+                    [[-1.1, -0.62], [1.1, -0.62], [-1.1, 0.62], [1.1, 0.62]].forEach(([x, z]) => {
+                        const leg = new THREE.Mesh(legGeo, wireMat);
+                        leg.position.set(x, 0, z);
+                        group.add(leg);
+                    });
+                } else if (/\b(chair|armchair|stool|seat)\b/.test(hint)) {
+                    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 1.2, 3, 1, 3), wireMat);
+                    seat.position.y = 0.05;
+                    group.add(seat);
+                    const back = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.1, 0.14, 3, 3, 1), accentMat);
+                    back.position.set(0, 0.62, -0.54);
+                    group.add(back);
+                    const legGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.95, 10);
+                    [[-0.48, -0.48], [0.48, -0.48], [-0.48, 0.48], [0.48, 0.48]].forEach(([x, z]) => {
+                        const leg = new THREE.Mesh(legGeo, frameMat);
+                        leg.position.set(x, -0.44, z);
+                        group.add(leg);
+                    });
+                } else if (/\b(enclosure|case|housing|chassis)\b/.test(hint)) {
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.5, 4, 2, 3), wireMat);
+                    group.add(body);
+                    const lid = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 1.56, 4, 1, 3), accentMat);
+                    lid.position.y = 0.6;
+                    group.add(lid);
+                    const postGeo = new THREE.CylinderGeometry(0.07, 0.07, 1.15, 8);
+                    [[-0.9, -0.58], [0.9, -0.58], [-0.9, 0.58], [0.9, 0.58]].forEach(([x, z]) => {
+                        const post = new THREE.Mesh(postGeo, frameMat);
+                        post.position.set(x, 0.05, z);
+                        group.add(post);
+                    });
+                } else if (/\b(drone|quadcopter|uav|multirotor)\b/.test(hint)) {
+                    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 0.65, 2, 1, 2), accentMat));
+                    [Math.PI / 4, -Math.PI / 4].forEach((a) => {
+                        const arm = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.1, 0.16, 4, 1, 1), wireMat);
+                        arm.rotation.y = a;
+                        group.add(arm);
+                    });
+                    const podGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.24, 10);
+                    const shroudGeo = new THREE.TorusGeometry(0.48, 0.04, 8, 20);
+                    [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]].forEach(([x, z]) => {
+                        const pod = new THREE.Mesh(podGeo, frameMat);
+                        pod.position.set(x, 0.12, z);
+                        group.add(pod);
+                        const shroud = new THREE.Mesh(shroudGeo, wireMat);
+                        shroud.rotation.x = Math.PI / 2;
+                        shroud.position.set(x, 0.24, z);
+                        group.add(shroud);
+                    });
+                } else if (/\b(bookshelf|shelf|rack)\b/.test(hint)) {
+                    const sideGeo = new THREE.BoxGeometry(0.14, 2.2, 0.75, 1, 4, 2);
+                    [-0.9, 0.9].forEach((x) => {
+                        const side = new THREE.Mesh(sideGeo, wireMat);
+                        side.position.set(x, 0, 0);
+                        group.add(side);
+                    });
+                    const shelfGeo = new THREE.BoxGeometry(1.8, 0.1, 0.75, 3, 1, 2);
+                    [-0.95, -0.3, 0.35, 1.0].forEach((y) => {
+                        const shelf = new THREE.Mesh(shelfGeo, accentMat);
+                        shelf.position.set(0, y, 0);
+                        group.add(shelf);
+                    });
+                } else if (/\b(lamp)\b/.test(hint)) {
+                    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.18, 16), frameMat);
+                    base.position.y = -0.9;
+                    group.add(base);
+                    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.6, 10), wireMat);
+                    stem.position.y = -0.1;
+                    group.add(stem);
+                    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.6, 18, 1, true), accentMat);
+                    shade.position.y = 0.85;
+                    group.add(shade);
+                } else if (/\b(bracket|mount)\b/.test(hint)) {
+                    const baseP = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.18, 1.1, 3, 1, 2), wireMat);
+                    baseP.position.set(0.2, -0.5, 0);
+                    group.add(baseP);
+                    const vertP = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.4, 1.1, 1, 3, 2), accentMat);
+                    vertP.position.set(-0.5, 0.15, 0);
+                    group.add(vertP);
+                } else if (/\b(gear|cog|sprocket)\b/.test(hint)) {
+                    const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.3, 24), wireMat);
+                    disc.rotation.x = Math.PI / 2;
+                    group.add(disc);
+                    const tGeo = new THREE.BoxGeometry(0.2, 0.36, 0.28);
+                    for (let i = 0; i < 12; i++) {
+                        const th = (i / 12) * Math.PI * 2;
+                        const t = new THREE.Mesh(tGeo, accentMat);
+                        t.position.set(Math.cos(th) * 1.05, Math.sin(th) * 1.05, 0);
+                        t.rotation.z = th - Math.PI / 2;
+                        group.add(t);
+                    }
+                } else if (/\b(reactor|arc_core|torus)\b/.test(hint)) {
+                    group.add(new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.32, 16, 40), wireMat));
+                    group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.5, 18), accentMat));
+                } else {
+                    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.25, 18), accentMat);
+                    base.position.y = -0.75;
+                    group.add(base);
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.2, 3, 3, 3), wireMat);
+                    body.position.y = -0.05;
+                    group.add(body);
+                    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.4, 14), frameMat);
+                    crown.position.y = 0.72;
+                    group.add(crown);
+                }
+
+                // Auto-frame camera based on mesh bounding box
+                const box = new THREE.Box3().setFromObject(group);
+                const size = new THREE.Vector3();
+                const center = new THREE.Vector3();
+                box.getSize(size);
+                box.getCenter(center);
+                group.position.sub(center);
+
+                const maxDim = Math.max(size.x, size.y, size.z, 1.5);
+                camera.position.set(0, maxDim * 0.72, maxDim * 1.85);
+                camera.lookAt(0, 0, 0);
+
+                scene.add(group);
+
+                const grid = new THREE.GridHelper(6, 12, 0x1e293b, 0x0f172a);
+                grid.position.y = -(size.y / 2) - 0.15;
+                scene.add(grid);
+
+                let frameId = null;
+                const animate = () => {
+                    if (!document.body.contains(canvas)) {
+                        if (frameId) cancelAnimationFrame(frameId);
+                        group.traverse((obj) => {
+                            if (obj.geometry) obj.geometry.dispose();
+                        });
+                        wireMat.dispose();
+                        accentMat.dispose();
+                        frameMat.dispose();
+                        renderer.dispose();
+                        return;
+                    }
+                    group.rotation.y += 0.012;
+                    group.rotation.x += 0.002;
+                    renderer.render(scene, camera);
+                    frameId = requestAnimationFrame(animate);
+                };
+                animate();
+            } catch {
+                draw2dWireframeFallback(canvas, objectKind || shapeType);
+            }
+        }
+
+        function renderStructuredToolCards(toolActivity) {
+            if (!Array.isArray(toolActivity) || toolActivity.length === 0) return '';
+            const cards = [];
+            const fallbackNames = [];
+            const seen3dFiles = new Set();
+
+            for (const act of toolActivity) {
+                const name = act.tool;
+                const args = act.arguments || {};
+                const res = act.result || {};
+
+                if (name === 'generate_3d_script' && res && res.code) {
+                    const filename = res.filename || 'procedural_mesh.js';
+                    if (seen3dFiles.has(filename)) continue;
+                    seen3dFiles.add(filename);
+
+                    const uid = 'code_' + Math.random().toString(36).slice(2, 9);
+                    const framework = String(res.framework || 'threejs').toLowerCase();
+                    window.__hudCodeStore[uid] = { code: String(res.code), filename };
+
+                    const isThree = framework.includes('three');
+                    const canvasId = 'three_' + uid;
+                    if (isThree) {
+                        setTimeout(() => initThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count), 40);
+                    }
+
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">3D CAD</span>
+                                <span>${escapeHtml(filename)} (${escapeHtml(framework)})</span>
+                            </div>
+                            <div class="hud-card-actions">
+                                <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>
+                                <button class="btn btn-secondary btn-sm" onclick="downloadHudCode('${uid}')">Download</button>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            <pre class="hud-code-pre">${escapeHtml(res.code)}</pre>
+                            ${isThree ? `<canvas id="${canvasId}" class="three-preview-canvas"></canvas>` : ''}
+                        </div>
+                    </div>`);
+                } else if ((name === 'scan_secrets' || name === 'audit_workspace_secrets') && res && typeof res.files_scanned === 'number') {
+                    const findings = Array.isArray(res.findings) ? res.findings : [];
+                    const ignored = Array.isArray(res.ignored_patterns) ? res.ignored_patterns.join(', ') : '.git, node_modules, dist, .env';
+                    const bodyHtml = findings.length === 0
+                        ? `<div style="color:var(--success);">Zero exposed API keys, bearer tokens, or private keys detected.</div><div class="mono" style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Skipped: ${escapeHtml(ignored)}</div>`
+                        : findings.map(f => `<div style="padding:5px 8px; border-left:2px solid var(--danger); margin-bottom:4px; background:var(--bg-inset); border-radius:4px;">
+                            <div class="mono" style="font-size:0.72rem; color:var(--text-primary);">${escapeHtml(f.file || 'workspace')}:${escapeHtml(f.line ?? 1)}</div>
+                            <div style="font-size:0.78rem; color:var(--danger);">${escapeHtml(f.type || 'Secret')} ${f.redacted_preview ? `<span class="mono" style="color:var(--text-muted);">(${escapeHtml(f.redacted_preview)})</span>` : ''}</div>
+                        </div>`).join('');
+
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${findings.length ? 'hud-badge-critical' : 'hud-badge-info'}">SECRET SCAN</span>
+                                <span>J.A.R.V.I.S. &middot; ${res.files_scanned} file(s) scanned &middot; ${findings.length} finding(s)</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">${bodyHtml}</div>
+                    </div>`);
+                } else if (name === 'sandbox_execute' && res && res.status) {
+                    const isOk = res.status === 'success';
+                    const stdoutLines = Array.isArray(res.stdout) ? res.stdout : [];
+                    const timing = res.execution_time_ms !== undefined ? `${res.execution_time_ms} ms` : '-- ms';
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${isOk ? 'hud-badge-info' : 'hud-badge-critical'}">SANDBOX ${isOk ? 'PASS' : 'ERROR'}</span>
+                                <span>V.E.R.O.N.I.C.A. VM &middot; ${escapeHtml(timing)}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            ${args.code ? `<pre class="hud-code-pre" style="margin-bottom:8px;">${escapeHtml(String(args.code))}</pre>` : ''}
+                            <div class="mono" style="font-size:0.74rem; color:var(--text-secondary);">
+                                <div>Status: <strong style="color:${isOk ? 'var(--success)' : 'var(--danger)'};">${escapeHtml(res.status)}</strong> &middot; Timing: <strong>${escapeHtml(timing)}</strong></div>
+                                ${isOk ? `<div>Result: <strong>${escapeHtml(JSON.stringify(res.result))}</strong></div>` : `<div style="color:var(--danger);">${escapeHtml(res.stderr || res.error || res.message || '')}</div>`}
+                            </div>
+                            ${stdoutLines.length ? `<pre class="hud-code-pre" style="margin-top:6px;">${escapeHtml(stdoutLines.join('\n'))}</pre>` : ''}
+                        </div>
+                    </div>`);
+                } else if ((name === 'redteam_audit' || name === 'red_team_audit') && res && Array.isArray(res.findings)) {
+                    const grouped = { CRITICAL: [], WARN: [], INFO: [] };
+                    for (const f of res.findings) {
+                        const sev = String(f.severity || 'low').toLowerCase();
+                        if (sev === 'critical' || sev === 'high') grouped.CRITICAL.push(f);
+                        else if (sev === 'medium') grouped.WARN.push(f);
+                        else grouped.INFO.push(f);
+                    }
+                    const renderGroup = (label, badgeClass, items) => {
+                        if (!items.length) return '';
+                        return `<div style="margin-bottom:8px;">
+                            <div style="margin-bottom:4px;"><span class="hud-badge ${badgeClass}">${label} (${items.length})</span></div>
+                            ${items.map(it => `<div style="padding:5px 8px; border-left:2px solid var(--border-strong); margin-bottom:4px; background:var(--bg-inset); border-radius:4px;">
+                                <div class="mono" style="font-size:0.72rem; color:var(--text-primary);">${escapeHtml(it.target || 'workspace')}</div>
+                                <div style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(it.issue || '')}</div>
+                                ${it.snippet ? `<div class="mono" style="font-size:0.68rem; color:#94a3b8; margin-top:2px; white-space:pre-wrap; word-break:break-all;">${escapeHtml(it.snippet)}</div>` : ''}
+                                ${it.recommendation ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">Fix: ${escapeHtml(it.recommendation)}</div>` : ''}
+                            </div>`).join('')}
+                        </div>`;
+                    };
+
+                    const bodyHtml = res.findings.length === 0
+                        ? '<div style="color:var(--success);">No vulnerabilities or race conditions detected.</div>'
+                        : renderGroup('CRITICAL', 'hud-badge-critical', grouped.CRITICAL) +
+                          renderGroup('WARN', 'hud-badge-warn', grouped.WARN) +
+                          renderGroup('INFO', 'hud-badge-info', grouped.INFO);
+
+                    const scannedInfo = typeof res.files_scanned === 'number' ? `${res.files_scanned} file(s) &middot; ` : '';
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${grouped.CRITICAL.length ? 'hud-badge-critical' : 'hud-badge-info'}">RED-TEAM AUDIT</span>
+                                <span>Scope: ${escapeHtml(res.scope || 'workspace')} &middot; ${scannedInfo}${res.findings.length} finding(s)</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">${bodyHtml}</div>
+                    </div>`);
+                } else if (name === 'solve_payoff_matrix' && res && res.status === 'success') {
+                    const matrix = Array.isArray(args.matrix) ? args.matrix : null;
+                    const rowNames = Array.isArray(args.row_strategies) ? args.row_strategies : (matrix ? matrix.map((_, i) => `R${i + 1}`) : []);
+                    const colNames = Array.isArray(args.col_strategies) ? args.col_strategies : (matrix && matrix[0] ? matrix[0].map((_, j) => `C${j + 1}`) : []);
+                    const nashSet = new Set((res.pure_nash_equilibria || []).map(n => `${n.row}|${n.col}`));
+
+                    let matrixHtml = '';
+                    if (matrix) {
+                        matrixHtml = `<table class="nash-matrix-table"><thead><tr><th>Row \\ Col</th>${colNames.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead><tbody>`;
+                        matrix.forEach((row, r) => {
+                            if (!Array.isArray(row)) return;
+                            matrixHtml += `<tr><th>${escapeHtml(rowNames[r] || `R${r+1}`)}</th>`;
+                            row.forEach((cell, c) => {
+                                const key = `${rowNames[r] || `R${r+1}`}|${colNames[c] || `C${c+1}`}`;
+                                const isNash = nashSet.has(key);
+                                const cellText = Array.isArray(cell) ? `(${cell[0] ?? 0}, ${cell[1] ?? 0})` : String(cell ?? '--');
+                                matrixHtml += `<td class="${isNash ? 'nash-highlight' : ''}">${escapeHtml(cellText)}${isNash ? ' ★' : ''}</td>`;
+                            });
+                            matrixHtml += '</tr>';
+                        });
+                        matrixHtml += '</tbody></table>';
+                    }
+
+                    const nashText = (res.pure_nash_equilibria || []).map(n => `${n.row} vs ${n.col} (${Array.isArray(n.payoff) ? n.payoff.join(', ') : ''})`).join('; ') || 'None (check mixed equilibrium)';
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">GAME THEORY</span>
+                                <span>E.D.I.T.H. Payoff & Nash Equilibrium</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            ${matrixHtml}
+                            <div class="mono" style="font-size:0.74rem; color:var(--text-secondary); margin-top:6px;">
+                                <div>Pure Nash: <strong style="color:var(--text-primary);">${escapeHtml(nashText)}</strong></div>
+                                <div>Dominant Row: <strong>${escapeHtml(res.dominant_row_strategy || 'None')}</strong> &middot; Dominant Col: <strong>${escapeHtml(res.dominant_col_strategy || 'None')}</strong></div>
+                                ${res.row_maximin ? `<div>Row Maximin: <strong>${escapeHtml(res.row_maximin.strategy)}</strong> (worst-case ${res.row_maximin.worstCase})</div>` : ''}
+                            </div>
+                        </div>
+                    </div>`);
+                } else if (name === 'simulate_what_if' && res && res.status === 'success') {
+                    const meanVal = res.expected_value ?? res.mean_outcome ?? '--';
+                    const lossPct = res.loss_probability_pct ?? (typeof res.probability_of_loss === 'number' ? Math.round(res.probability_of_loss * 1000) / 10 : '--');
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">MONTE CARLO</span>
+                                <span>${res.trials || 1000} Trials &middot; ${res.horizon_steps || 12} Steps</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            <div class="health-strip" style="margin-bottom:0;">
+                                <div class="health-cell"><div class="health-cell-label">Mean</div><div class="health-cell-val">${escapeHtml(meanVal)}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">P10 Bear</div><div class="health-cell-val">${escapeHtml(res.p10_downside ?? '--')}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">P50 Median</div><div class="health-cell-val">${escapeHtml(res.p50_median ?? '--')}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">P90 Bull</div><div class="health-cell-val">${escapeHtml(res.p90_upside ?? '--')}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">Loss Risk</div><div class="health-cell-val">${escapeHtml(lossPct)}%</div></div>
+                            </div>
+                        </div>
+                    </div>`);
+                } else if (name === 'create_snapshot' && res && res.snapshot_id) {
+                    const snapId = String(res.snapshot_id);
+                    const counts = res.captured || res.counts || {};
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">V.E.R.O.N.I.C.A. SNAPSHOT</span>
+                                <span>${escapeHtml(res.label || 'checkpoint')} (${escapeHtml(snapId)})</span>
+                            </div>
+                            <div class="hud-card-actions">
+                                <button class="btn btn-danger btn-sm" onclick="rollbackMindscapeSnapshot('${encodeURIComponent(snapId)}')">Rollback</button>
+                            </div>
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.74rem; color:var(--text-secondary);">
+                            Captured ${counts.memories ?? 0} memories &middot; ${counts.tasks ?? 0} tasks &middot; ${counts.files ?? 0} workspace files.
+                        </div>
+                    </div>`);
+                } else if (name) {
+                    fallbackNames.push(name);
+                }
+            }
+
+            let out = '';
+            if (fallbackNames.length > 0) {
+                out += `<div class="tool-activity">Tools: ${escapeHtml(fallbackNames.join(', '))}</div>`;
+            }
+            out += cards.join('');
+            return out;
         }
 
         function clearChat() {
@@ -1635,74 +2426,112 @@
             }
         }
 
+        async function apiJson(url, options) {
+            const res = await fetch(url, options);
+            let data = null;
+            try {
+                data = await res.json();
+            } catch {
+                data = null;
+            }
+            if (!res.ok) {
+                const errMsg = (data && (data.error || data.message)) || `HTTP ${res.status}: ${res.statusText}`;
+                throw new Error(errMsg);
+            }
+            return data || {};
+        }
+
         // ---- Ops Functions ----
         async function createMindscapeSnapshot() {
             const label = document.getElementById('snapLabelInput').value.trim() || 'manual_checkpoint';
-            const res = await fetch('/api/mindscape/snapshots', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({label})
-            });
-            const data = await res.json();
-            showToast(data.status === 'success' ? `Snapshot ${data.snapshot_id} captured.` : (data.error || 'Snapshot failed'));
-            loadSnapshots();
+            try {
+                const data = await apiJson('/api/mindscape/snapshots', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({label})
+                });
+                showToast(data.status === 'success' ? `Snapshot ${data.snapshot_id} captured.` : (data.error || 'Snapshot failed'));
+                loadSnapshots();
+            } catch (err) {
+                showToast('Snapshot failed: ' + err.message);
+            }
         }
 
         async function loadSnapshots() {
-            const res = await fetch('/api/mindscape/snapshots');
-            const data = await res.json();
             const container = document.getElementById('snapshotsList');
             if (!container) return;
-            const snaps = data.snapshots || [];
-            if (!snaps.length) {
-                container.textContent = 'No snapshots captured yet.';
-                return;
+            try {
+                const data = await apiJson('/api/mindscape/snapshots');
+                const snaps = data.snapshots || [];
+                if (!snaps.length) {
+                    container.textContent = 'No snapshots captured yet.';
+                    return;
+                }
+                container.innerHTML = snaps.map(s => `
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-bottom:1px solid var(--border); gap:8px;">
+                        <div><b>${escapeHtml(s.label)}</b> <small class="mono">(${escapeHtml(s.id)})</small><br><small class="mono">${s.counts.memories} mem &middot; ${s.counts.tasks} tasks &middot; ${s.counts.files} files</small></div>
+                        <button class="btn btn-danger btn-sm" onclick="rollbackMindscapeSnapshot('${encodeURIComponent(s.id)}')">Rollback</button>
+                    </div>
+                `).join('');
+            } catch (err) {
+                container.textContent = 'Error loading snapshots: ' + err.message;
             }
-            container.innerHTML = snaps.map(s => `
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-bottom:1px solid var(--border); gap:8px;">
-                    <div><b>${escapeHtml(s.label)}</b> <small class="mono">(${escapeHtml(s.id)})</small><br><small class="mono">${s.counts.memories} mem &middot; ${s.counts.tasks} tasks &middot; ${s.counts.files} files</small></div>
-                    <button class="btn btn-danger btn-sm" onclick="rollbackMindscapeSnapshot('${escapeJsString(s.id)}')">Rollback</button>
-                </div>
-            `).join('');
         }
 
-        async function rollbackMindscapeSnapshot(snapshotId) {
-            const res = await fetch('/api/mindscape/rollback', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({snapshot_id: snapshotId})
-            });
-            const data = await res.json();
-            showToast(data.status === 'success' ? `Rolled back to ${snapshotId}` : (data.message || data.error));
-            loadMemories(); loadTasks(); loadFiles();
+        async function rollbackMindscapeSnapshot(encodedId) {
+            const snapshotId = decodeURIComponent(encodedId);
+            try {
+                const data = await apiJson('/api/mindscape/rollback', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({snapshot_id: snapshotId})
+                });
+                showToast(data.status === 'success' ? `Rolled back to ${snapshotId}` : (data.message || data.error));
+                loadMemories(); loadTasks(); loadFiles();
+            } catch (err) {
+                showToast('Rollback failed: ' + err.message);
+            }
         }
 
         async function loadWatchdog() {
-            const res = await fetch('/api/mindscape/watchdog');
-            const data = await res.json();
-            document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
+            const pre = document.getElementById('watchdogPre');
+            try {
+                const data = await apiJson('/api/mindscape/watchdog');
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Error loading watchdog: ' + err.message;
+            }
         }
 
         async function recoverWatchdog() {
-            const res = await fetch('/api/mindscape/watchdog/recover', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({})
-            });
-            const data = await res.json();
-            document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
-            showToast('Workers recovered.');
+            const pre = document.getElementById('watchdogPre');
+            try {
+                const data = await apiJson('/api/mindscape/watchdog/recover', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({})
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                showToast('Workers recovered.');
+            } catch (err) {
+                if (pre) pre.textContent = 'Watchdog recovery error: ' + err.message;
+                showToast('Recovery failed: ' + err.message);
+            }
         }
 
         async function runKinematicsLab() {
-            const res = await fetch('/api/mindscape/kinematics', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ target_x: 1.2, target_y: 0.8, l1: 1.0, l2: 1.0, steps: 6 })
-            });
-            const data = await res.json();
-            document.getElementById('watchdogPre').textContent = JSON.stringify(data, null, 2);
-            renderKinematicsPlot(data);
+            const pre = document.getElementById('watchdogPre');
+            try {
+                const data = await apiJson('/api/mindscape/kinematics', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ target_x: 1.2, target_y: 0.8, l1: 1.0, l2: 1.0, steps: 6 })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                renderKinematicsPlot(data);
+            } catch (err) {
+                if (pre) pre.textContent = 'Kinematics error: ' + err.message;
+            }
         }
 
         function renderKinematicsPlot(data) {
@@ -1745,66 +2574,87 @@
         async function vaultEncrypt() {
             const plaintext = document.getElementById('vaultPlaintext').value;
             const passphrase = document.getElementById('vaultPassphrase').value;
-            const res = await fetch('/api/mindscape/encrypt', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ plaintext, passphrase })
-            });
-            const data = await res.json();
-            if (data.token) document.getElementById('vaultPlaintext').value = data.token;
-            document.getElementById('vaultOutputPre').textContent = JSON.stringify(data, null, 2);
+            const pre = document.getElementById('vaultOutputPre');
+            try {
+                const data = await apiJson('/api/mindscape/encrypt', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ plaintext, passphrase })
+                });
+                if (data.token) document.getElementById('vaultPlaintext').value = data.token;
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Encryption error: ' + err.message;
+            }
         }
 
         async function vaultDecrypt() {
             const token = document.getElementById('vaultPlaintext').value;
             const passphrase = document.getElementById('vaultPassphrase').value;
-            const res = await fetch('/api/mindscape/decrypt', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ token, passphrase })
-            });
-            const data = await res.json();
-            document.getElementById('vaultOutputPre').textContent = JSON.stringify(data, null, 2);
+            const pre = document.getElementById('vaultOutputPre');
+            try {
+                const data = await apiJson('/api/mindscape/decrypt', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ token, passphrase })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Decryption error: ' + err.message;
+            }
         }
 
         async function runSecretAudit() {
-            const res = await fetch('/api/mindscape/secrets/audit');
-            const data = await res.json();
-            document.getElementById('vaultOutputPre').textContent = JSON.stringify(data, null, 2);
+            const pre = document.getElementById('vaultOutputPre');
+            try {
+                const data = await apiJson('/api/mindscape/secrets/audit');
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Secret audit error: ' + err.message;
+            }
         }
 
         async function runGameTheoryLab() {
-            const res = await fetch('/api/mindscape/gametheory', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    matrix: [[[3, 3], [0, 5]], [[5, 0], [1, 1]]],
-                    row_strategies: ['Cooperate', 'Defect'],
-                    col_strategies: ['Cooperate', 'Defect']
-                })
-            });
-            document.getElementById('edithLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+            const pre = document.getElementById('edithLabPre');
+            try {
+                const data = await apiJson('/api/mindscape/gametheory', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        matrix: [[[3, 3], [0, 5]], [[5, 0], [1, 1]]],
+                        row_strategies: ['Cooperate', 'Defect'],
+                        col_strategies: ['Cooperate', 'Defect']
+                    })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Game theory error: ' + err.message;
+            }
         }
 
         async function runMonteCarloLab() {
-            const res = await fetch('/api/mindscape/montecarlo', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ base_value: 50000, mean_return: 0.1, volatility: 0.25, trials: 1000, horizon_steps: 12 })
-            });
-            document.getElementById('edithLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+            const pre = document.getElementById('edithLabPre');
+            try {
+                const data = await apiJson('/api/mindscape/montecarlo', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ base_value: 50000, mean_return: 0.1, volatility: 0.25, trials: 1000, horizon_steps: 12 })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Monte Carlo error: ' + err.message;
+            }
         }
 
         async function executeProtocol(proto) {
             const pre = document.getElementById('edithLabPre');
             if (pre) pre.textContent = 'Executing protocol ' + proto + '...';
             try {
-                const res = await fetch('/api/protocols', {
+                const data = await apiJson('/api/protocols', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({protocol: proto})
                 });
-                const data = await res.json();
                 if (pre) pre.textContent = JSON.stringify(data, null, 2);
                 loadTasks(); loadMemories(); loadFiles();
             } catch (err) {
@@ -1814,8 +2664,7 @@
 
         async function loadOpsTraces() {
             try {
-                const res = await fetch('/api/mindscape/traces?limit=15');
-                const data = await res.json();
+                const data = await apiJson('/api/mindscape/traces?limit=15');
                 const sys = data.system_status || {};
                 const pEl = document.getElementById('opsHealthProvider');
                 const mEl = document.getElementById('opsHealthMemories');
@@ -1835,100 +2684,141 @@
             }
         }
 
-        async function runUDerag() {
-            const res = await fetch('/api/mindscape/defrag', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) });
-            const data = await res.json();
-            document.getElementById('tracesHealthPre').textContent = JSON.stringify(data, null, 2);
-            showToast('Store defragmentation complete.');
+        async function runUDefrag() {
+            const pre = document.getElementById('tracesHealthPre');
+            try {
+                const data = await apiJson('/api/mindscape/defrag', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                showToast('Store defragmentation complete.');
+            } catch (err) {
+                if (pre) pre.textContent = 'Defrag error: ' + err.message;
+            }
         }
 
         async function runRedteamLab() {
-            const res = await fetch('/api/mindscape/redteam', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ scope: 'workspace' })
-            });
-            document.getElementById('tracesHealthPre').textContent = JSON.stringify(await res.json(), null, 2);
+            const pre = document.getElementById('tracesHealthPre');
+            try {
+                const data = await apiJson('/api/mindscape/redteam', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ scope: 'workspace' })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Red-team audit error: ' + err.message;
+            }
         }
 
         async function runKarenBriefLab() {
-            const res = await fetch('/api/mindscape/karen');
-            document.getElementById('tracesHealthPre').textContent = JSON.stringify(await res.json(), null, 2);
+            const pre = document.getElementById('tracesHealthPre');
+            try {
+                const data = await apiJson('/api/mindscape/karen');
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'HUD brief error: ' + err.message;
+            }
         }
 
         async function runSelfHealLab() {
             const code = document.getElementById('labHealCode')?.value || '';
-            const res = await fetch('/api/mindscape/selfheal', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ code, filename: 'ops_healed.js' })
-            });
-            document.getElementById('engineeringLabPre').textContent = JSON.stringify(await res.json(), null, 2);
-            loadSnapshots();
-            loadFiles();
+            const pre = document.getElementById('engineeringLabPre');
+            try {
+                const data = await apiJson('/api/mindscape/selfheal', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ code, filename: 'ops_healed.js' })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                loadSnapshots();
+                loadFiles();
+            } catch (err) {
+                if (pre) pre.textContent = 'Self-heal error: ' + err.message;
+            }
         }
 
         async function run3dGenLab() {
             const framework = document.getElementById('lab3dFramework')?.value || 'build123d';
-            const res = await fetch('/api/mindscape/3d', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ framework, shape: 'arc_core', radius: 10 })
-            });
-            document.getElementById('engineeringLabPre').textContent = JSON.stringify(await res.json(), null, 2);
-            loadFiles();
+            const pre = document.getElementById('engineeringLabPre');
+            try {
+                const data = await apiJson('/api/mindscape/3d', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ framework, shape: 'arc_core', radius: 10 })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                loadFiles();
+            } catch (err) {
+                if (pre) pre.textContent = '3D script generation error: ' + err.message;
+            }
         }
 
         async function runWebExtractLab() {
             const url = document.getElementById('labWebUrl')?.value.trim() || 'https://example.org';
-            const res = await fetch('/api/mindscape/web', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ url })
-            });
-            document.getElementById('engineeringLabPre').textContent = JSON.stringify(await res.json(), null, 2);
+            const pre = document.getElementById('engineeringLabPre');
+            try {
+                const data = await apiJson('/api/mindscape/web', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ url })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Web extract error: ' + err.message;
+            }
         }
 
         async function loadJocastaProfile() {
-            const res = await fetch('/api/mindscape/profile');
-            const data = await res.json();
-            const p = data.profile || {};
-            if (p.response_depth && document.getElementById('jocastaDepth')) document.getElementById('jocastaDepth').value = p.response_depth;
-            if (p.pacing && document.getElementById('jocastaPacing')) document.getElementById('jocastaPacing').value = p.pacing;
-            if (p.cognitive_load && document.getElementById('jocastaLoad')) document.getElementById('jocastaLoad').value = p.cognitive_load;
             const pre = document.getElementById('jocastaProfilePre');
-            if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            try {
+                const data = await apiJson('/api/mindscape/profile');
+                const p = data.profile || {};
+                if (p.response_depth && document.getElementById('jocastaDepth')) document.getElementById('jocastaDepth').value = p.response_depth;
+                if (p.pacing && document.getElementById('jocastaPacing')) document.getElementById('jocastaPacing').value = p.pacing;
+                if (p.cognitive_load && document.getElementById('jocastaLoad')) document.getElementById('jocastaLoad').value = p.cognitive_load;
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Profile load error: ' + err.message;
+            }
         }
 
         async function saveJocastaProfile() {
             const response_depth = document.getElementById('jocastaDepth')?.value || 'balanced';
             const pacing = document.getElementById('jocastaPacing')?.value || 'steady';
             const cognitive_load = document.getElementById('jocastaLoad')?.value || 'normal';
-            const res = await fetch('/api/mindscape/profile', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ response_depth, pacing, cognitive_load })
-            });
-            document.getElementById('jocastaProfilePre').textContent = JSON.stringify(await res.json(), null, 2);
-            showToast('J.O.C.A.S.T.A. calibration saved across sessions.');
+            const pre = document.getElementById('jocastaProfilePre');
+            try {
+                const data = await apiJson('/api/mindscape/profile', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ response_depth, pacing, cognitive_load })
+                });
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+                showToast('J.O.C.A.S.T.A. calibration saved across sessions.');
+            } catch (err) {
+                if (pre) pre.textContent = 'Profile save error: ' + err.message;
+                showToast('Profile save failed: ' + err.message);
+            }
         }
 
         async function loadMemories() {
             const searchInput = document.getElementById('memSearchQuery');
             const q = searchInput ? searchInput.value : '';
-            const res = await fetch('/api/memories?query=' + encodeURIComponent(q));
-            const data = await res.json();
-            const tbody = document.getElementById('memoryTableBody');
-            if (tbody) {
-                tbody.innerHTML = '';
-                (data.memories || []).forEach(m => {
-                    tbody.innerHTML += `<tr>
-                        <td><b>${escapeHtml(m.key)}</b></td>
-                        <td><span class="badge">${escapeHtml(m.category)}</span></td>
-                        <td>${escapeHtml(m.value)}</td>
-                        <td><button class="btn btn-danger btn-sm" onclick="deleteMemory('${escapeJsString(m.key)}')">Delete</button></td>
-                    </tr>`;
-                });
+            try {
+                const data = await apiJson('/api/memories?query=' + encodeURIComponent(q));
+                const tbody = document.getElementById('memoryTableBody');
+                if (tbody) {
+                    tbody.innerHTML = '';
+                    (data.memories || []).forEach(m => {
+                        tbody.innerHTML += `<tr>
+                            <td><b>${escapeHtml(m.key)}</b></td>
+                            <td><span class="badge">${escapeHtml(m.category)}</span></td>
+                            <td>${escapeHtml(m.value)}</td>
+                            <td><button class="btn btn-danger btn-sm" onclick="deleteMemory('${encodeURIComponent(m.key)}')">Delete</button></td>
+                        </tr>`;
+                    });
+                }
+            } catch (err) {
+                showToast('Failed to load memories: ' + err.message);
             }
         }
 
@@ -1937,41 +2827,53 @@
             const value = document.getElementById('memValue').value;
             const category = document.getElementById('memCategory').value;
             if (!key || !value) return showToast('Key and value required');
-            await fetch('/api/memories', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({key, value, category})
-            });
-            document.getElementById('memKey').value = '';
-            document.getElementById('memValue').value = '';
-            loadMemories();
-            showToast('Memory saved');
+            try {
+                await apiJson('/api/memories', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({key, value, category})
+                });
+                document.getElementById('memKey').value = '';
+                document.getElementById('memValue').value = '';
+                loadMemories();
+                showToast('Memory saved');
+            } catch (err) {
+                showToast('Save memory failed: ' + err.message);
+            }
         }
 
-        async function deleteMemory(key) {
-            await fetch('/api/memories?key=' + encodeURIComponent(key), {method: 'DELETE'});
-            loadMemories();
-            showToast('Memory deleted');
+        async function deleteMemory(encodedKey) {
+            const key = decodeURIComponent(encodedKey);
+            try {
+                await apiJson('/api/memories?key=' + encodeURIComponent(key), {method: 'DELETE'});
+                loadMemories();
+                showToast('Memory deleted');
+            } catch (err) {
+                showToast('Delete memory failed: ' + err.message);
+            }
         }
 
         async function loadTasks() {
-            const res = await fetch('/api/tasks');
-            const data = await res.json();
-            const tbody = document.getElementById('taskTableBody');
-            if (tbody) {
-                tbody.innerHTML = '';
-                (data.tasks || []).forEach(t => {
-                    tbody.innerHTML += `<tr>
-                        <td class="tabular">#${t.id}</td>
-                        <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
-                        <td><span class="badge">${escapeHtml(t.priority)}</span></td>
-                        <td class="mono">${escapeHtml(t.status)}</td>
-                        <td>
-                            ${t.status !== 'completed' ? `<button class="btn btn-sm" onclick="completeTask(${t.id})">Complete</button>` : ''}
-                            <button class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
-                        </td>
-                    </tr>`;
-                });
+            try {
+                const data = await apiJson('/api/tasks');
+                const tbody = document.getElementById('taskTableBody');
+                if (tbody) {
+                    tbody.innerHTML = '';
+                    (data.tasks || []).forEach(t => {
+                        tbody.innerHTML += `<tr>
+                            <td class="tabular">#${t.id}</td>
+                            <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
+                            <td><span class="badge">${escapeHtml(t.priority)}</span></td>
+                            <td class="mono">${escapeHtml(t.status)}</td>
+                            <td>
+                                ${t.status !== 'completed' ? `<button class="btn btn-sm" onclick="completeTask(${t.id})">Complete</button>` : ''}
+                                <button class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
+                            </td>
+                        </tr>`;
+                    });
+                }
+            } catch (err) {
+                showToast('Failed to load tasks: ' + err.message);
             }
         }
 
@@ -1980,84 +2882,113 @@
             const description = document.getElementById('taskDesc').value;
             const priority = document.getElementById('taskPriority').value;
             if (!title) return showToast('Task title required');
-            await fetch('/api/tasks', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({title, description, priority, status: 'pending'})
-            });
-            document.getElementById('taskTitle').value = '';
-            document.getElementById('taskDesc').value = '';
-            loadTasks();
-            showToast('Task created');
+            try {
+                await apiJson('/api/tasks', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({title, description, priority, status: 'pending'})
+                });
+                document.getElementById('taskTitle').value = '';
+                document.getElementById('taskDesc').value = '';
+                loadTasks();
+                showToast('Task created');
+            } catch (err) {
+                showToast('Create task failed: ' + err.message);
+            }
         }
 
         async function completeTask(id) {
-            await fetch('/api/tasks/complete', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({id})
-            });
-            loadTasks();
+            try {
+                await apiJson('/api/tasks/complete', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({id})
+                });
+                loadTasks();
+            } catch (err) {
+                showToast('Complete task failed: ' + err.message);
+            }
         }
 
         async function deleteTask(id) {
-            await fetch('/api/tasks?id=' + id, {method: 'DELETE'});
-            loadTasks();
+            try {
+                await apiJson('/api/tasks?id=' + id, {method: 'DELETE'});
+                loadTasks();
+            } catch (err) {
+                showToast('Delete task failed: ' + err.message);
+            }
         }
 
         async function loadFiles() {
-            const res = await fetch('/api/files');
-            const data = await res.json();
-            const tbody = document.getElementById('fileTableBody');
-            if (tbody) {
-                tbody.innerHTML = '';
-                (data.files || []).forEach(f => {
-                    tbody.innerHTML += `<tr>
-                        <td class="mono"><b>${escapeHtml(f.name)}</b></td>
-                        <td class="tabular">${f.size_bytes}</td>
-                        <td>
-                            <button class="btn btn-sm" onclick="viewFile('${escapeJsString(f.name)}')">View</button>
-                            ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${escapeJsString(f.name)}')">CSV</button>` : ''}
-                            ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${escapeJsString(f.name)}')">JSON</button>` : ''}
-                        </td>
-                    </tr>`;
-                });
+            try {
+                const data = await apiJson('/api/files');
+                const tbody = document.getElementById('fileTableBody');
+                if (tbody) {
+                    tbody.innerHTML = '';
+                    (data.files || []).forEach(f => {
+                        tbody.innerHTML += `<tr>
+                            <td class="mono"><b>${escapeHtml(f.name)}</b></td>
+                            <td class="tabular">${f.size_bytes}</td>
+                            <td>
+                                <button class="btn btn-sm" onclick="viewFile('${encodeURIComponent(f.name)}')">View</button>
+                                ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${encodeURIComponent(f.name)}')">CSV</button>` : ''}
+                                ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${encodeURIComponent(f.name)}')">JSON</button>` : ''}
+                            </td>
+                        </tr>`;
+                    });
+                }
+            } catch (err) {
+                showToast('Failed to load workspace files: ' + err.message);
             }
         }
 
-        async function viewFile(filename) {
-            const res = await fetch('/api/files/read', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({filename})
-            });
-            const data = await res.json();
+        async function viewFile(encodedFilename) {
+            const filename = decodeURIComponent(encodedFilename);
             const viewer = document.getElementById('fileViewerContent');
-            if (data.status === 'success') {
-                viewer.innerHTML = `<h3>${escapeHtml(filename)}</h3><pre>${escapeHtml(data.content)}</pre>`;
-            } else {
-                viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(data.message)}</span>`;
+            try {
+                const data = await apiJson('/api/files/read', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({filename})
+                });
+                if (data.status === 'success') {
+                    viewer.innerHTML = `<h3>${escapeHtml(filename)}</h3><pre>${escapeHtml(data.content)}</pre>`;
+                } else {
+                    viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(data.message)}</span>`;
+                }
+            } catch (err) {
+                if (viewer) viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`;
             }
         }
 
-        async function inspectCsv(filename) {
-            const res = await fetch('/api/files/inspect_csv', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({filename})
-            });
-            const data = await res.json();
-            document.getElementById('fileViewerContent').innerHTML = `<h3>${escapeHtml(filename)} (CSV)</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        async function inspectCsv(encodedFilename) {
+            const filename = decodeURIComponent(encodedFilename);
+            const viewer = document.getElementById('fileViewerContent');
+            try {
+                const data = await apiJson('/api/files/inspect_csv', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({filename})
+                });
+                if (viewer) viewer.innerHTML = `<h3>${escapeHtml(filename)} (CSV)</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+            } catch (err) {
+                if (viewer) viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`;
+            }
         }
 
-        async function inspectJson(filename) {
-            const res = await fetch('/api/files/inspect_json', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({filename})
-            });
-            const data = await res.json();
-            document.getElementById('fileViewerContent').innerHTML = `<h3>${escapeHtml(filename)} (JSON)</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        async function inspectJson(encodedFilename) {
+            const filename = decodeURIComponent(encodedFilename);
+            const viewer = document.getElementById('fileViewerContent');
+            try {
+                const data = await apiJson('/api/files/inspect_json', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({filename})
+                });
+                if (viewer) viewer.innerHTML = `<h3>${escapeHtml(filename)} (JSON)</h3><pre>${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+            } catch (err) {
+                if (viewer) viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`;
+            }
         }
 
         async function uploadDocument() {
@@ -2067,19 +2998,22 @@
             const filename = filenameInput.value.trim();
             const content = contentInput.value;
             if (!filename) return showToast('Enter a document filename.');
-            const res = await fetch('/api/files/create', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({filename, content})
-            });
-            const data = await res.json();
-            if (data.status === 'success') {
-                showToast('Document saved.');
-                filenameInput.value = '';
-                contentInput.value = '';
-                loadFiles();
-            } else {
-                showToast('Error: ' + (data.message || data.error));
+            try {
+                const data = await apiJson('/api/files/create', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({filename, content})
+                });
+                if (data.status === 'success') {
+                    showToast('Document saved.');
+                    filenameInput.value = '';
+                    contentInput.value = '';
+                    loadFiles();
+                } else {
+                    showToast('Error: ' + (data.message || data.error));
+                }
+            } catch (err) {
+                showToast('Upload error: ' + err.message);
             }
         }
 
@@ -2091,14 +3025,19 @@
                 const file = fileInput.files[i];
                 await new Promise((resolve) => {
                     const reader = new FileReader();
+                    reader.onerror = () => resolve();
                     reader.onload = async function(e) {
-                        const res = await fetch('/api/files/create', {
-                            method: 'POST',
-                            headers: {'Content-Type': 'application/json'},
-                            body: JSON.stringify({filename: file.name, content: e.target.result})
-                        });
-                        const data = await res.json();
-                        if (data.status === 'success') uploadedCount++;
+                        try {
+                            const res = await fetch('/api/files/create', {
+                                method: 'POST',
+                                headers: {'Content-Type': 'application/json'},
+                                body: JSON.stringify({filename: file.name, content: String(e.target.result || '')})
+                            });
+                            if (res.ok) {
+                                const data = await res.json();
+                                if (data.status === 'success') uploadedCount++;
+                            }
+                        } catch {}
                         resolve();
                     };
                     reader.readAsText(file);
@@ -2112,10 +3051,12 @@
         async function loadStatus() {
             try {
                 const res = await fetch('/api/status');
+                if (!res.ok) return;
                 const data = await res.json();
                 const badge = document.getElementById('providerBadge');
-                if (badge && data.provider_mode) {
-                    badge.textContent = data.provider_mode;
+                if (badge) {
+                    badge.textContent = data.live_providers_summary || data.provider_mode || 'Auto Router';
+                    badge.title = data.provider_mode || '';
                 }
             } catch {}
         }
@@ -2126,7 +3067,14 @@
             if (!ttsToggle || !ttsToggle.checked) return;
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
-                const utterance = new SpeechSynthesisUtterance(String(text).replace(/[#*`|]/g, ' '));
+                const cleanSpeech = String(text)
+                    .replace(/```[\s\S]*?```/g, ' ')
+                    .replace(/[#*`|]/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 450);
+                if (!cleanSpeech) return;
+                const utterance = new SpeechSynthesisUtterance(cleanSpeech);
                 utterance.rate = Number(voiceProfile?.voiceRate) || 1.0;
                 utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
                 window.speechSynthesis.speak(utterance);
@@ -2141,9 +3089,34 @@
             const htmlLines = [];
             let inTable = false;
             let tableRows = [];
+            let inCode = false;
+            let codeLines = [];
 
             for (let i = 0; i < lines.length; i++) {
-                const line = lines[i].trim();
+                const rawLine = lines[i];
+                const line = rawLine.trim();
+
+                if (line.startsWith('```')) {
+                    if (inTable) {
+                        htmlLines.push(renderTable(tableRows));
+                        inTable = false;
+                        tableRows = [];
+                    }
+                    if (!inCode) {
+                        inCode = true;
+                        codeLines = [];
+                    } else {
+                        htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(codeLines.join('\n'))}</pre>`);
+                        inCode = false;
+                        codeLines = [];
+                    }
+                    continue;
+                }
+                if (inCode) {
+                    codeLines.push(rawLine);
+                    continue;
+                }
+
                 if (line.startsWith('|') && line.endsWith('|')) {
                     if (!inTable) { inTable = true; tableRows = []; }
                     tableRows.push(line);
@@ -2153,12 +3126,21 @@
                     inTable = false;
                     tableRows = [];
                 }
-                if (line.startsWith('### ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(4))}</h3>`); continue; }
+
                 if (line.startsWith('#### ')) { htmlLines.push(`<h4>${escapeHtml(line.substring(5))}</h4>`); continue; }
-                const formatted = escapeHtml(line)
+                if (line.startsWith('### ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(4))}</h3>`); continue; }
+                if (line.startsWith('## ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(3))}</h3>`); continue; }
+                if (line.startsWith('# ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(2))}</h3>`); continue; }
+
+                const isBullet = /^[-*]\s+/.test(line);
+                const cleanLine = isBullet ? line.replace(/^[-*]\s+/, '• ') : line;
+                const formatted = escapeHtml(cleanLine)
                     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                     .replace(/`([^`]+)`/g, '<code>$1</code>');
-                htmlLines.push(formatted === '' ? '<br>' : `<div>${formatted}</div>`);
+                htmlLines.push(formatted === '' ? '<br>' : `<div${isBullet ? ' style="padding-left:10px;"' : ''}>${formatted}</div>`);
+            }
+            if (inCode && codeLines.length > 0) {
+                htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(codeLines.join('\n'))}</pre>`);
             }
             if (inTable) htmlLines.push(renderTable(tableRows));
             return htmlLines.join('\n');

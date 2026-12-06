@@ -1,5 +1,5 @@
 import { GoogleGenAI, type FunctionDeclaration, type Part } from "@google/genai";
-import { Config } from "./config.js";
+import { Config, isValidSecretKey } from "./config.js";
 import type {
   BaseModelProvider,
   ChatMessage,
@@ -64,12 +64,7 @@ export class GeminiProvider implements BaseModelProvider {
   }
 
   isConfigured(): boolean {
-    return Boolean(
-      this.apiKey &&
-        !["your_gemini_api_key_here", "your_api_key_here"].includes(
-          this.apiKey.trim()
-        )
-    );
+    return isValidSecretKey(this.apiKey);
   }
 
   async generate(

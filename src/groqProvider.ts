@@ -1,4 +1,4 @@
-import { Config } from "./config.js";
+import { Config, isValidSecretKey } from "./config.js";
 import type {
   BaseModelProvider,
   ChatMessage,
@@ -6,6 +6,7 @@ import type {
   ToolCall,
   ToolDefinition,
 } from "./models.js";
+import { redactSecrets } from "./security.js";
 
 export type GroqFetchFn = typeof fetch;
 
@@ -28,12 +29,7 @@ export class GroqProvider implements BaseModelProvider {
   }
 
   isConfigured(): boolean {
-    return Boolean(
-      this.apiKey &&
-        !["your_api_key_here", "your_groq_api_key_here"].includes(
-          this.apiKey.trim()
-        )
-    );
+    return isValidSecretKey(this.apiKey);
   }
 
   async generate(
@@ -45,12 +41,18 @@ export class GroqProvider implements BaseModelProvider {
       throw new Error("GROQ_API_KEY is missing or unconfigured.");
     }
 
-    const url = `${this.baseUrl}/chat/completions`;
+    const url = this.baseUrl.endsWith("/chat/completions")
+      ? this.baseUrl
+      : `${this.baseUrl}/chat/completions`;
     const apiMessages: Array<Record<string, unknown>> = [
       { role: "system", content: systemPrompt },
     ];
 
+    let hasActiveToolCalls = false;
     for (const msg of messages) {
+      if (msg.role === "tool" && !hasActiveToolCalls) {
+        continue;
+      }
       const m: Record<string, unknown> = {
         role: msg.role,
         content: msg.content || "",
@@ -66,6 +68,9 @@ export class GroqProvider implements BaseModelProvider {
             arguments: JSON.stringify(tc.arguments),
           },
         }));
+        hasActiveToolCalls = true;
+      } else if (msg.role !== "tool") {
+        hasActiveToolCalls = false;
       }
       apiMessages.push(m);
     }
@@ -74,7 +79,7 @@ export class GroqProvider implements BaseModelProvider {
       model: this.model,
       messages: apiMessages,
       temperature: 0.4,
-      max_tokens: 1536,
+      max_tokens: 4096,
     };
 
     if (tools && tools.length > 0) {
@@ -96,14 +101,23 @@ export class GroqProvider implements BaseModelProvider {
         Authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!res.ok) {
-      if (res.status === 429) {
-        throw new Error("Groq API rate limit exceeded (429).");
+      let detail = "";
+      try {
+        const rawErr = await res.text();
+        const parsed = JSON.parse(rawErr) as { error?: { message?: string } };
+        detail = parsed?.error?.message || rawErr;
+      } catch {
+        // ignore parse failure
       }
-      throw new Error(`Groq API returned HTTP ${res.status}.`);
+      const cleanDetail = detail ? `: ${redactSecrets(detail).slice(0, 160)}` : "";
+      if (res.status === 429) {
+        throw new Error(`Groq API rate limit exceeded (429)${cleanDetail}`);
+      }
+      throw new Error(`Groq API returned HTTP ${res.status}${cleanDetail}`);
     }
 
     const data = (await res.json()) as {

@@ -9,18 +9,150 @@ import { BaseModelProvider, ChatMessage, getModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  " You have access to executable tools for calculations, persistent memory, file inspection, " +
-  "CSV and JSON analysis, task management, skill discovery, project context, Qloo cultural intelligence, " +
-  "AES-256-GCM encryption & secret audits, game-theory & Monte Carlo simulation, store defragmentation, " +
-  "virtual kinematics & crash watchdog recovery, adversarial red-team audits, HUD briefs, snapshots/rollback, " +
-  "SSRF-safe web extraction, procedural 3D scripts, and self-healing sandbox loops. " +
-  "IMPORTANT TOOL RULES: When a request requires a calculation, call calculator. " +
-  "When asked to inspect a CSV file, call inspect_csv. When asked to inspect a JSON file, call inspect_json. " +
-  "When asked to create or list tasks, call create_task or list_tasks. When asked what skills are available, call list_skills. " +
-  "When asked for cultural recommendations/trends, call qloo_trending, qloo_recommend, qloo_geographic, or qloo_compare. " +
-  "Use the exact tool names provided in the available tool definitions; never invent tool names. " +
-  "Use tool results as the source of truth. Format structured tabular listings (tasks, files, skills, memories, context) " +
-  "as clean Markdown tables. Never claim an action succeeded unless the tool result confirms success.";
+  " Use the exact tool names provided when an action, calculation, file inspection, audit, snapshot, or simulation is requested, and treat tool results as the source of truth.";
+
+const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
+  veronica: [
+    "create_snapshot",
+    "list_snapshots",
+    "rollback_snapshot",
+    "quarantine_module",
+    "sandbox_execute",
+    "self_heal_script",
+  ],
+  ultron: [
+    "redteam_audit",
+    "scan_secrets",
+    "audit_workspace_secrets",
+    "sandbox_execute",
+    "list_files",
+    "read_file",
+  ],
+  edith: [
+    "solve_payoff_matrix",
+    "simulate_what_if",
+    "redteam_audit",
+    "calculator",
+  ],
+  jarvis: [
+    "encrypt_secret",
+    "decrypt_secret",
+    "scan_secrets",
+    "audit_workspace_secrets",
+    "workspace_housekeeping",
+    "list_files",
+    "read_file",
+  ],
+  friday: [
+    "create_task",
+    "get_task",
+    "update_task",
+    "complete_task",
+    "delete_task",
+    "list_tasks",
+    "search_tasks",
+    "save_memory",
+    "list_memories",
+  ],
+  u: [
+    "defrag_optimize_store",
+    "inspect_audit_traces",
+    "check_workspace_integrity",
+    "analyze_visual_media",
+    "self_heal_script",
+    "inspect_csv",
+    "inspect_json",
+    "list_files",
+    "read_file",
+  ],
+  dume: [
+    "watchdog_status",
+    "watchdog_recover",
+    "simulate_kinematics",
+    "calculator",
+  ],
+  jocasta: [
+    "get_user_profile",
+    "update_user_profile",
+    "save_memory",
+    "get_memory",
+    "search_memory",
+    "list_memories",
+  ],
+  karen: [
+    "karen_hud_brief",
+    "list_files",
+    "read_file",
+    "list_tasks",
+    "analyze_visual_media",
+  ],
+  vision: [
+    "calculator",
+    "get_current_time",
+    "save_memory",
+    "get_memory",
+    "search_memory",
+    "list_memories",
+    "create_task",
+    "list_tasks",
+    "list_files",
+    "read_file",
+    "search_files",
+    "list_skills",
+    "get_project_context",
+    "generate_3d_script",
+    "web_fetch_extract",
+  ],
+};
+
+function selectToolsForStage(
+  allDefs: ReturnType<ToolRegistry["getDefinitions"]>,
+  stageAgentId: MindscapeAgentId,
+  userMessage: string
+) {
+  const allowed = new Set<string>(STAGE_TOOL_ALLOWLIST[stageAgentId] || []);
+  const lower = userMessage.toLowerCase();
+
+  if (/\b(csv)\b/.test(lower)) allowed.add("inspect_csv");
+  if (/\b(json)\b/.test(lower)) allowed.add("inspect_json");
+  if (/\b(3d|three\.?js|build123d|cad|mesh|geometry|model|table|chair|enclosure|drone|bookshelf|shelf|rack|lamp|bracket|mount|gear|cog|sprocket)\b/.test(lower)) {
+    allowed.add("generate_3d_script");
+  }
+  if (/\b(qloo|cultural|trending|movie|artist|music|book|recommend)\b/.test(lower)) {
+    allowed.add("qloo_recommend");
+    allowed.add("qloo_trending");
+    allowed.add("qloo_geographic");
+    allowed.add("qloo_compare");
+  }
+  if (/https?:\/\/|\b(web|fetch|scrape|url)\b/.test(lower)) {
+    allowed.add("web_fetch_extract");
+    allowed.add("web_workflow");
+  }
+  if (/\b(self-heal|self heal|heal|sandbox|concurrency|race condition|race-condition|edge case|edge cases|test code|run code|execute code)\b/.test(lower)) {
+    allowed.add("self_heal_script");
+    allowed.add("sandbox_execute");
+  }
+  if (/\b(secret|secrets|api key|api keys|exposed key|exposed keys|private key|leak|leaks|credential)\b/.test(lower)) {
+    allowed.add("scan_secrets");
+    allowed.add("audit_workspace_secrets");
+  }
+  if (/\b(skill|skills)\b/.test(lower)) {
+    allowed.add("list_skills");
+    allowed.add("get_skill_info");
+  }
+  if (/\b(update|delete).*memory\b/.test(lower)) {
+    allowed.add("update_memory");
+    allowed.add("delete_memory");
+  }
+  if (/\b(write|save|create|delete|edit)\b.*\bfile\b/.test(lower)) {
+    allowed.add("write_file");
+    allowed.add("delete_file");
+    allowed.add("search_files");
+  }
+
+  const filtered = allDefs.filter((t) => allowed.has(t.name));
+  return filtered.length > 0 ? filtered : allDefs.slice(0, 12);
+}
 
 const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
   vision: "vision",
@@ -92,87 +224,198 @@ export function resolveMindscapeRoute(
     return { primary: "vision", pipeline: ["veronica", "ultron", "jarvis"] };
   }
 
-  if (
-    lower.includes("red team") ||
-    lower.includes("red-team") ||
-    lower.includes("critique") ||
-    lower.includes("vulnerability")
-  ) {
-    return { primary: "ultron", pipeline: ["ultron"] };
+  // Multi-intent specialist detector: scans for all matched specialist intents in appearance order
+  interface SpecialistPattern {
+    id: MindscapeAgentId;
+    keywords: string[];
   }
 
-  if (
-    lower.includes("encrypt") ||
-    lower.includes("decrypt") ||
-    lower.includes("vault") ||
-    lower.includes("leak") ||
-    lower.includes("secret audit") ||
-    lower.includes("housekeeping")
-  ) {
-    return { primary: "jarvis", pipeline: ["jarvis"] };
+  const patterns: SpecialistPattern[] = [
+    {
+      id: "veronica",
+      keywords: [
+        "snapshot",
+        "checkpoint",
+        "rollback",
+        "vm sandbox",
+        "sandbox",
+        "quarantine",
+        "point-in-time",
+      ],
+    },
+    {
+      id: "ultron",
+      keywords: [
+        "red team",
+        "red-team",
+        "redteam",
+        "race condition",
+        "race-condition",
+        "vulnerability",
+        "vulnerabilities",
+        "flaw",
+        "flaws",
+        "critique",
+        "exploit",
+        "adversarial",
+        "security audit",
+        "code audit",
+        "audit server",
+        "audit",
+      ],
+    },
+    {
+      id: "edith",
+      keywords: [
+        "payoff",
+        "nash",
+        "game theory",
+        "monte carlo",
+        "what-if",
+        "what if",
+        "simulate risk",
+        "trade-off",
+        "trade-offs",
+        "trade off",
+        "trade offs",
+        "tradeoff",
+        "tradeoffs",
+        "risk-reward",
+        "defense hardening",
+        "compare trade",
+        "compare our deployment",
+      ],
+    },
+    {
+      id: "jarvis",
+      keywords: [
+        "encrypt",
+        "decrypt",
+        "vault",
+        "leak",
+        "scan secrets",
+        "scan_secrets",
+        "secret audit",
+        "exposed key",
+        "exposed keys",
+        "exposed secret",
+        "leaked key",
+        "api key",
+        "api keys",
+        "private key",
+        "housekeeping",
+        "morning briefing",
+      ],
+    },
+    {
+      id: "u",
+      keywords: [
+        "store defrag",
+        "defrag",
+        "vacuum",
+        "stack trace",
+        "integrity",
+        "inspect trace",
+      ],
+    },
+    {
+      id: "dume",
+      keywords: [
+        "watchdog",
+        "fire suppression",
+        "circuit breaker",
+        "hang",
+        "crash supervisor",
+        "kinematics",
+        "2-link",
+        "servo",
+        "trajectory",
+      ],
+    },
+    {
+      id: "jocasta",
+      keywords: [
+        "cognitive load",
+        "user profile",
+        "pacing",
+        "calibration",
+        "preference",
+      ],
+    },
+    {
+      id: "karen",
+      keywords: [
+        "hud brief",
+        "tldr",
+        "tl;dr",
+        "micro-action",
+        "one-step",
+        "contextual copilot",
+      ],
+    },
+    {
+      id: "friday",
+      keywords: [
+        "tactical",
+        "humor",
+        "witty",
+        "socialization",
+        "flight hud",
+        "plan task",
+        "execution plan",
+        "joke",
+      ],
+    },
+  ];
+
+  const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const findKeywordIndex = (text: string, kw: string): number => {
+    const strictEnd = kw.length <= 5 || /^[a-z0-9-]+$/i.test(kw);
+    const rx = new RegExp(
+      `(?<![a-z0-9])${escapeRx(kw)}${strictEnd ? "(?![a-z0-9])" : ""}`,
+      "i"
+    );
+    const m = rx.exec(text);
+    return m ? m.index : -1;
+  };
+
+  const matchedPositions: Array<{ id: MindscapeAgentId; index: number }> = [];
+
+  for (const p of patterns) {
+    let earliest = -1;
+    for (const kw of p.keywords) {
+      const idx = findKeywordIndex(lower, kw);
+      if (idx !== -1 && (earliest === -1 || idx < earliest)) {
+        earliest = idx;
+      }
+    }
+    if (earliest !== -1) {
+      matchedPositions.push({ id: p.id, index: earliest });
+    }
   }
 
-  if (
-    lower.includes("payoff") ||
-    lower.includes("nash") ||
-    lower.includes("game theory") ||
-    lower.includes("monte carlo") ||
-    lower.includes("what-if") ||
-    lower.includes("simulate risk")
-  ) {
-    return { primary: "edith", pipeline: ["edith"] };
+  // Sort matched specialists by their appearance order in the user's message
+  matchedPositions.sort((a, b) => a.index - b.index);
+
+  const matchedIds: MindscapeAgentId[] = [];
+  for (const m of matchedPositions) {
+    if (!matchedIds.includes(m.id)) {
+      matchedIds.push(m.id);
+    }
   }
 
-  if (
-    lower.includes("defrag") ||
-    lower.includes("vacuum") ||
-    lower.includes("stack trace") ||
-    lower.includes("integrity")
-  ) {
-    return { primary: "u", pipeline: ["u"] };
+  if (matchedIds.length >= 2) {
+    return { primary: matchedIds[0], pipeline: matchedIds };
   }
 
-  if (
-    lower.includes("watchdog") ||
-    lower.includes("fire suppression") ||
-    lower.includes("kinematics") ||
-    lower.includes("trajectory")
-  ) {
-    return { primary: "dume", pipeline: ["dume"] };
+  if (matchedIds.length === 1) {
+    if (matchedIds[0] === "friday") {
+      return { primary: "friday", pipeline: ["vision", "friday"] };
+    }
+    return { primary: matchedIds[0], pipeline: [matchedIds[0]] };
   }
 
-  if (
-    lower.includes("cognitive load") ||
-    lower.includes("user profile") ||
-    lower.includes("pacing") ||
-    lower.includes("preference")
-  ) {
-    return { primary: "jocasta", pipeline: ["jocasta"] };
-  }
-
-  if (
-    lower.includes("hud brief") ||
-    lower.includes("tldr") ||
-    lower.includes("one-step")
-  ) {
-    return { primary: "karen", pipeline: ["karen"] };
-  }
-
-  if (
-    lower.includes("snapshot") ||
-    lower.includes("rollback") ||
-    lower.includes("quarantine") ||
-    lower.includes("sandbox")
-  ) {
-    return { primary: "veronica", pipeline: ["veronica"] };
-  }
-
-  if (
-    lower.includes("task") ||
-    lower.includes("plan") ||
-    lower.includes("joke") ||
-    lower.includes("brief")
-  ) {
+  if (/\b(task|tasks|plan|plans|brief|briefs|briefing)\b/i.test(lower)) {
     return { primary: "friday", pipeline: ["vision", "friday"] };
   }
 
@@ -202,11 +445,18 @@ export function getPersonaPrompt(persona: string): string {
   return base + DEFAULT_TOOL_INSTRUCTIONS;
 }
 
+export interface ToolExecutionRecord {
+  tool: string;
+  arguments: Record<string, unknown>;
+  result: unknown;
+}
+
 export interface AgentHandoffRecord {
   agentId: MindscapeAgentId;
   codename: string;
   designation: string;
   toolsUsed: string[];
+  latency_ms: number;
   summary: string;
 }
 
@@ -214,6 +464,7 @@ export class Agent {
   private systemPrompt: string;
   private messages: ChatMessage[] = [];
   private lastToolsUsed: string[] = [];
+  private lastToolExecutions: ToolExecutionRecord[] = [];
   private activeAgent: MindscapeAgentId = "vision";
   private lastPipeline: MindscapeAgentId[] = ["vision"];
   private lastHandoffs: AgentHandoffRecord[] = [];
@@ -238,6 +489,10 @@ export class Agent {
 
   getLastToolsUsed(): string[] {
     return this.lastToolsUsed;
+  }
+
+  getLastToolExecutions(): ToolExecutionRecord[] {
+    return this.lastToolExecutions;
   }
 
   getActiveAgent(): MindscapeAgentId {
@@ -298,7 +553,11 @@ export class Agent {
     this.messages.push(msgObj);
 
     const stageTools: string[] = [];
-    const toolDefs = this.toolRegistry.getDefinitions();
+    const toolDefs = selectToolsForStage(
+      this.toolRegistry.getDefinitions(),
+      stageAgentId,
+      stageMessage
+    );
     const limit = maxStageIters ?? this.maxIterations;
     let iteration = 0;
 
@@ -325,14 +584,45 @@ export class Agent {
         });
 
         for (const tc of response.tool_calls) {
+          // Deduplicate generate_3d_script within the same turn so cohesive assemblies render once
+          if (tc.name === "generate_3d_script") {
+            const existing3d = this.lastToolExecutions.find(
+              (e) => e.tool === "generate_3d_script"
+            );
+            if (existing3d) {
+              this.messages.push({
+                role: "tool",
+                name: tc.name,
+                content: JSON.stringify({
+                  ...(typeof existing3d.result === "object" && existing3d.result !== null
+                    ? (existing3d.result as Record<string, unknown>)
+                    : { result: existing3d.result }),
+                  deduplicated: true,
+                  note: "3D script already generated for this request; do not call generate_3d_script again and summarize the existing file.",
+                }),
+                tool_call_id: tc.id,
+              });
+              continue;
+            }
+          }
+
+          const execArgs: Record<string, unknown> = { ...(tc.arguments || {}) };
+          if (tc.name === "generate_3d_script") {
+            const origMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
+            const origReq = origMatch ? origMatch[1] : stageMessage;
+            const existingPrompt = execArgs.prompt ? String(execArgs.prompt) : "";
+            if (!existingPrompt) {
+              execArgs.prompt = origReq;
+            } else if (!existingPrompt.toLowerCase().includes(origReq.toLowerCase())) {
+              execArgs.prompt = `${existingPrompt} | ${origReq}`;
+            }
+          }
+
           stageTools.push(tc.name);
           this.lastToolsUsed.push(tc.name);
           let toolResult: unknown;
           try {
-            toolResult = await this.toolRegistry.execute(
-              tc.name,
-              tc.arguments || {}
-            );
+            toolResult = await this.toolRegistry.execute(tc.name, execArgs);
           } catch (err) {
             toolResult = {
               error: err instanceof Error ? err.message : String(err),
@@ -340,6 +630,12 @@ export class Agent {
                 "Please adjust arguments and retry with valid parameters.",
             };
           }
+
+          this.lastToolExecutions.push({
+            tool: tc.name,
+            arguments: execArgs,
+            result: toolResult,
+          });
 
           this.messages.push({
             role: "tool",
@@ -380,6 +676,7 @@ export class Agent {
     this.activeAgent = route.primary;
     this.lastPipeline = route.pipeline;
     this.lastToolsUsed = [];
+    this.lastToolExecutions = [];
     this.lastHandoffs = [];
 
     const startedAt = Date.now();
@@ -389,6 +686,7 @@ export class Agent {
 
     try {
       if (route.pipeline.length === 1) {
+        const stageStart = Date.now();
         const res = await this.runStage(
           route.pipeline[0],
           userMessage,
@@ -398,6 +696,7 @@ export class Agent {
           options?.images,
           this.maxIterations
         );
+        const stageLatency = Date.now() - stageStart;
         const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
         this.lastHandoffs = [
           {
@@ -405,6 +704,7 @@ export class Agent {
             codename: meta.codename,
             designation: meta.designation,
             toolsUsed: res.toolsUsed,
+            latency_ms: stageLatency,
             summary: res.content,
           },
         ];
@@ -423,6 +723,7 @@ export class Agent {
             ? userMessage
             : `Handoff stage ${idx + 1}/${route.pipeline.length} for ${stageMeta.codename} (${stageMeta.title}). Original operator request: "${userMessage}". Prior ${MINDSCAPE_AGENTS[route.pipeline[idx - 1]].codename} output:\n${priorSummary}\n\nProvide ${stageMeta.codename}'s concise specialized follow-up.`;
 
+        const stageStart = Date.now();
         const stageRes = await this.runStage(
           stageId,
           stagePrompt,
@@ -432,12 +733,14 @@ export class Agent {
           idx === 0 ? options?.images : undefined,
           Math.min(this.maxIterations, 5)
         );
+        const stageLatency = Date.now() - stageStart;
         priorSummary = stageRes.content;
         this.lastHandoffs.push({
           agentId: stageMeta.id,
           codename: stageMeta.codename,
           designation: stageMeta.designation,
           toolsUsed: stageRes.toolsUsed,
+          latency_ms: stageLatency,
           summary: stageRes.content,
         });
         sections.push(`### ${stageMeta.codename} — ${stageMeta.title}\n${stageRes.content}`);

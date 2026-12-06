@@ -53,20 +53,82 @@ export class FileManager {
 
   listFiles(): WorkspaceFileInfo[] {
     const results: WorkspaceFileInfo[] = [];
+    const IGNORED_DIRS = new Set([
+      "node_modules",
+      ".git",
+      "dist",
+      "data",
+      ".next",
+      ".cache",
+      ".turbo",
+      "build",
+      "out",
+      "coverage",
+      ".vscode",
+      ".idea",
+    ]);
+    const IGNORED_EXTS = new Set([
+      ".lock",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".gif",
+      ".ico",
+      ".webp",
+      ".pdf",
+      ".zip",
+      ".tar",
+      ".gz",
+      ".step",
+      ".bin",
+      ".woff",
+      ".woff2",
+      ".ttf",
+      ".mp4",
+      ".webm",
+      ".mp3",
+      ".wav",
+      ".map",
+      ".pyc",
+    ]);
+
     const walk = (dir: string) => {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      if (results.length >= 150) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
       for (const entry of entries) {
-        const fullPath = path.join(dir, entry.name);
+        if (results.length >= 150) break;
+        if (entry.name.startsWith(".") && entry.name !== ".env") continue;
         if (entry.isDirectory()) {
-          walk(fullPath);
+          if (!IGNORED_DIRS.has(entry.name)) {
+            walk(path.join(dir, entry.name));
+          }
         } else if (entry.isFile()) {
-          const stat = fs.statSync(fullPath);
-          results.push({
-            name: path.relative(this.workspaceDir, fullPath),
-            size_bytes: stat.size,
-            modified_at: stat.mtimeMs / 1000,
-            extension: path.extname(entry.name).toLowerCase(),
-          });
+          const ext = path.extname(entry.name).toLowerCase();
+          if (IGNORED_EXTS.has(ext)) continue;
+          if (
+            entry.name === "package-lock.json" ||
+            entry.name === "bun.lock" ||
+            entry.name === "yarn.lock"
+          ) {
+            continue;
+          }
+          const fullPath = path.join(dir, entry.name);
+          try {
+            const stat = fs.statSync(fullPath);
+            results.push({
+              name: path.relative(this.workspaceDir, fullPath),
+              size_bytes: stat.size,
+              modified_at: stat.mtimeMs / 1000,
+              extension: ext,
+            });
+          } catch {
+            // ignore unreadable
+          }
         }
       }
     };

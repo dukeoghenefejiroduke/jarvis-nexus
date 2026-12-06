@@ -1,0 +1,8 @@
+{
+  "name": "V.I.S.I.O.N. Mindscape",
+  "description": "Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

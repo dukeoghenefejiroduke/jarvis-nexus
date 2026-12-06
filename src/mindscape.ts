@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import vm from "node:vm";
 import { FileManager } from "./fileManager.js";
 import { parseDataUrlImage } from "./geminiProvider.js";
@@ -400,38 +402,236 @@ export class MindscapeService {
     }
   }
 
-  auditWorkspaceSecrets(): Record<string, unknown> {
+  private collectAuditableTargets(
+    scope = "workspace",
+    options?: { includeEnv?: boolean }
+  ): Array<{
+    label: string;
+    ext: string;
+    lines: string[];
+  }> {
+    const includeEnv = options?.includeEnv === true;
+    const isIgnoredPath = (relPath: string): boolean => {
+      const normalized = relPath.replace(/\\/g, "/");
+      const parts = normalized.split("/");
+      const base = parts[parts.length - 1] || "";
+      if (
+        parts.some(
+          (p) =>
+            p === ".git" ||
+            p === "node_modules" ||
+            p === "dist" ||
+            p === ".next" ||
+            p === "coverage"
+        )
+      ) {
+        return true;
+      }
+      if (
+        !includeEnv &&
+        (base === ".env" || (base.startsWith(".env.") && base !== ".env.example"))
+      ) {
+        return true;
+      }
+      if (base === "package-lock.json" || base.endsWith(".lock")) {
+        return true;
+      }
+      return false;
+    };
+
+    const readableExts = new Set([
+      ".ts",
+      ".js",
+      ".mjs",
+      ".cjs",
+      ".json",
+      ".md",
+      ".txt",
+      ".yaml",
+      ".yml",
+      ".py",
+      ".sh",
+      ".html",
+      ".css",
+      ".toml",
+      ".sql",
+      ".pem",
+      ".key",
+      "",
+    ]);
+    if (includeEnv) readableExts.add(".env");
+
+    const targets: Array<{ label: string; ext: string; lines: string[] }> = [];
+    const seen = new Set<string>();
+
+    // 1. Collect files from the configured FileManager workspace
+    const wsFiles = this.fileManager
+      .listFiles()
+      .filter((f) => readableExts.has(f.extension) && !isIgnoredPath(f.name));
+
+    for (const f of wsFiles) {
+      if (targets.length >= 40) break;
+      const res = this.fileManager.readFile(f.name, 400);
+      if (res.status !== "success" || typeof res.content !== "string") continue;
+      seen.add(f.name);
+      targets.push({
+        label: f.name,
+        ext: f.extension,
+        lines: res.content.split(/\r?\n/).map((l) => l.slice(0, 500)),
+      });
+    }
+
+    // 2. When operating on the default repository workspace (data/workspace),
+    //    also inspect real codebase files inside project root (skipping .git, node_modules, dist, .env, data, tests)
+    const cwd = process.cwd();
+    const isDefaultRepoWorkspace =
+      path.resolve(this.fileManager.workspaceDir) ===
+      path.resolve(cwd, "data/workspace");
+
+    if (isDefaultRepoWorkspace && targets.length < 40) {
+      const candidatePaths: string[] = [];
+      const walkRepo = (dir: string, depth: number) => {
+        if (depth > 3 || candidatePaths.length >= 60) return;
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (candidatePaths.length >= 60) break;
+          const full = path.join(dir, entry.name);
+          const rel = path.relative(cwd, full).replace(/\\/g, "/");
+          if (
+            entry.name === ".git" ||
+            entry.name === "node_modules" ||
+            entry.name === "dist" ||
+            entry.name === "data" ||
+            entry.name === "tests" ||
+            isIgnoredPath(rel)
+          ) {
+            continue;
+          }
+          if (entry.isDirectory()) {
+            walkRepo(full, depth + 1);
+          } else if (entry.isFile()) {
+            const ext = path.extname(entry.name).toLowerCase();
+            if (readableExts.has(ext)) {
+              candidatePaths.push(rel);
+            }
+          }
+        }
+      };
+      walkRepo(cwd, 0);
+
+      // Prioritize any target specifically named in scope (e.g. "server.ts")
+      const lowerScope = scope.toLowerCase();
+      candidatePaths.sort((a, b) => {
+        const aMatch = lowerScope !== "workspace" && a.toLowerCase().includes(lowerScope) ? 0 : 1;
+        const bMatch = lowerScope !== "workspace" && b.toLowerCase().includes(lowerScope) ? 0 : 1;
+        return aMatch - bMatch;
+      });
+
+      for (const rel of candidatePaths) {
+        if (targets.length >= 40) break;
+        if (seen.has(rel)) continue;
+        const resolved = path.resolve(cwd, rel);
+        const relCheck = path.relative(cwd, resolved);
+        if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) continue;
+        try {
+          const stat = fs.statSync(resolved);
+          if (stat.size > 512 * 1024) continue;
+          const raw = fs.readFileSync(resolved, "utf-8");
+          seen.add(rel);
+          targets.push({
+            label: rel,
+            ext: path.extname(rel).toLowerCase(),
+            lines: raw.split(/\r?\n/).slice(0, 400).map((l) => l.slice(0, 500)),
+          });
+        } catch {
+          // ignore unreadable files
+        }
+      }
+    }
+
+    return targets;
+  }
+
+  scanSecrets(scope = "workspace", includeEnv = false): Record<string, unknown> {
     const patterns: Array<{ label: string; regex: RegExp }> = [
-      { label: "Groq Key", regex: /gsk_[A-Za-z0-9]{20,}/g },
-      { label: "Google/Gemini Key", regex: /AIza[0-9A-Za-z\-_]{30,}/g },
-      { label: "OpenAI-style Key", regex: /sk-[A-Za-z0-9]{20,}/g },
+      { label: "Groq API Key", regex: /gsk_[A-Za-z0-9]{20,}/g },
+      { label: "Google/Gemini API Key", regex: /AIza[0-9A-Za-z\-_]{30,}/g },
+      { label: "Anthropic API Key", regex: /sk-ant-[A-Za-z0-9\-_]{20,}/g },
+      { label: "OpenAI-style Key", regex: /sk-(?:proj-)?[A-Za-z0-9]{20,}/g },
+      { label: "GitHub Token", regex: /gh[pousr]_[A-Za-z0-9]{20,}/g },
+      { label: "AWS Access Key", regex: /AKIA[0-9A-Z]{16}/g },
+      { label: "Slack Token", regex: /xox[baprs]-[A-Za-z0-9-]{10,}/g },
+      {
+        label: "Private Key Block",
+        regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g,
+      },
       { label: "Bearer Token", regex: /Bearer\s+[A-Za-z0-9_\-.]{16,}/gi },
       {
         label: "Hardcoded Credential",
-        regex: /(password|secret|api_key)\s*[:=]\s*['"][^'"]{8,}['"]/gi,
+        regex: /(?:password|secret|api_key|apikey|private_key|auth_token|access_token)\s*[:=]\s*['"][^'"]{8,}['"]/gi,
       },
     ];
 
-    const findings: Array<{ file: string; line: number; type: string }> = [];
-    for (const f of this.fileManager.listFiles()) {
-      const res = this.fileManager.readFile(f.name, 500);
-      if (res.status !== "success" || typeof res.content !== "string") continue;
-      const lines = res.content.split(/\r?\n/);
-      lines.forEach((line, idx) => {
+    const findings: Array<{
+      file: string;
+      line: number;
+      type: string;
+      redacted_preview: string;
+    }> = [];
+    const targets = this.collectAuditableTargets(scope, { includeEnv });
+
+    for (const t of targets) {
+      t.lines.forEach((line, idx) => {
+        if (
+          /regex:\s*\//.test(line) ||
+          /your_api_key_here|MY_GEMINI_API_KEY|example_key|placeholder/i.test(line)
+        ) {
+          return;
+        }
         for (const p of patterns) {
-          if (p.regex.test(line)) {
-            findings.push({ file: f.name, line: idx + 1, type: p.label });
+          const match = p.regex.exec(line);
+          if (match) {
+            const rawVal = match[0];
+            const redacted =
+              rawVal.length <= 8
+                ? "***"
+                : `${rawVal.slice(0, 5)}***${rawVal.slice(-2)}`;
+            findings.push({
+              file: t.label,
+              line: idx + 1,
+              type: p.label,
+              redacted_preview: redacted,
+            });
           }
           p.regex.lastIndex = 0;
         }
       });
     }
+
     return {
       status: findings.length === 0 ? "clean" : "warnings_found",
-      files_scanned: this.fileManager.listFiles().length,
+      scanner: "J.A.R.V.I.S.",
+      scope,
+      ignored_patterns: [
+        ".git",
+        "node_modules",
+        "dist",
+        ...(includeEnv ? [] : [".env"]),
+      ],
+      files_scanned: targets.length,
+      files_inspected: targets.map((t) => t.label),
       findings_count: findings.length,
       findings,
     };
+  }
+
+  auditWorkspaceSecrets(scope = "workspace"): Record<string, unknown> {
+    return this.scanSecrets(scope, false);
   }
 
   workspaceHousekeeping(): Record<string, unknown> {
@@ -770,10 +970,13 @@ export class MindscapeService {
       severity: "critical" | "high" | "medium" | "low";
       target: string;
       issue: string;
+      snippet?: string;
       recommendation: string;
     }> = [];
 
-    const secretScan = this.auditWorkspaceSecrets();
+    const targets = this.collectAuditableTargets(scope);
+
+    const secretScan = this.auditWorkspaceSecrets(scope);
     const secretFindings =
       (secretScan.findings as Array<{
         file: string;
@@ -790,25 +993,111 @@ export class MindscapeService {
       });
     }
 
-    for (const f of this.fileManager.listFiles()) {
-      const res = this.fileManager.readFile(f.name, 400);
-      if (res.status !== "success" || typeof res.content !== "string") continue;
-      const content = res.content;
-      if (/\beval\s*\(|new\s+Function\s*\(/i.test(content)) {
-        findings.push({
-          severity: "high",
-          target: f.name,
-          issue: "Dynamic code execution (`eval` / `Function`) detected.",
-          recommendation:
-            "Replace with safe parser or execute inside V.E.R.O.N.I.C.A. isolated VM.",
+    const codeRules: Array<{
+      severity: "critical" | "high" | "medium" | "low";
+      regex: RegExp;
+      issue: string;
+      recommendation: string;
+    }> = [
+      {
+        severity: "high",
+        regex: /\beval\s*\(|new\s+Function\s*\(/,
+        issue: "Dynamic code execution (`eval` / `new Function`) detected.",
+        recommendation:
+          "Replace with safe parser or execute inside V.E.R.O.N.I.C.A. isolated node:vm sandbox.",
+      },
+      {
+        severity: "high",
+        regex: /\b(execSync|execFileSync|spawnSync)\s*\(|from\s+["'](?:node:)?child_process["']/,
+        issue: "Synchronous OS child_process execution blocks event loop and risks command injection.",
+        recommendation:
+          "Avoid shell execution outside V.E.R.O.N.I.C.A. sandbox or validate strictly without shell interpolation.",
+      },
+      {
+        severity: "medium",
+        regex: /(?:innerHTML|outerHTML)\s*=|dangerouslySetInnerHTML|document\.write\s*\(/,
+        issue: "Unsanitized DOM HTML sink pattern found (XSS vector if untrusted data enters).",
+        recommendation: "Escape interpolated values with escapeHtml() or use textContent / replaceChildren().",
+      },
+      {
+        severity: "medium",
+        regex: /Access-Control-Allow-Origin["']\s*,\s*["']\*["']/,
+        issue: "Wildcard CORS header (`Access-Control-Allow-Origin: *`) permits any origin.",
+        recommendation: "Restrict CORS allowed origins in production deployments to trusted domains.",
+      },
+      {
+        severity: "medium",
+        regex: /fs\.writeFileSync\s*\(/,
+        issue: "Synchronous blocking `fs.writeFileSync` inside workspace/runtime code risks concurrency races.",
+        recommendation: "Use atomic write-temp-and-rename or serialized async queuing to prevent torn writes.",
+      },
+      {
+        severity: "medium",
+        regex: /\|\|\s*["']jarvis-mindscape-default-vault["']|createHash\s*\(\s*["'](?:md5|sha1)["']\s*\)/,
+        issue: "Fallback default encryption passphrase or legacy weak hash algorithm detected.",
+        recommendation: "Require strong session/env secret and use SHA-256/scrypt + AES-256-GCM.",
+      },
+      {
+        severity: "low",
+        regex: /Math\.random\s*\(\)\s*\.toString\s*\(\s*36\s*\)/,
+        issue: "Non-cryptographic `Math.random()` used for identifier/token generation.",
+        recommendation: "Use `crypto.randomUUID()` or `crypto.randomBytes()` for collision/prediction safety.",
+      },
+    ];
+
+    for (const t of targets) {
+      const isCode = [".ts", ".js", ".html", ".py", ""].includes(t.ext);
+      const isJson = t.ext === ".json";
+
+      if (isCode) {
+        t.lines.forEach((rawLine, idx) => {
+          const line = rawLine.trim();
+          // Skip comments and regex rule definitions inside the auditor itself
+          if (
+            !line ||
+            line.startsWith("//") ||
+            line.startsWith("*") ||
+            /regex:\s*\//.test(line)
+          ) {
+            return;
+          }
+          for (const rule of codeRules) {
+            if (rule.regex.test(line)) {
+              findings.push({
+                severity: rule.severity,
+                target: `${t.label}:${idx + 1}`,
+                issue: rule.issue,
+                snippet: line.slice(0, 110),
+                recommendation: rule.recommendation,
+              });
+            }
+          }
         });
       }
-      if (/innerHTML\s*=|dangerouslySetInnerHTML/i.test(content)) {
-        findings.push({
-          severity: "medium",
-          target: f.name,
-          issue: "Unsanitized DOM HTML sink pattern found.",
-          recommendation: "Escape HTML or use textContent / replaceChildren.",
+
+      if (isJson) {
+        const joined = t.lines.join("\n");
+        try {
+          JSON.parse(joined);
+        } catch (err) {
+          findings.push({
+            severity: "high",
+            target: `${t.label}:1`,
+            issue: `Malformed JSON configuration: ${err instanceof Error ? err.message : String(err)}`,
+            recommendation: "Fix JSON syntax before deployment.",
+          });
+        }
+        t.lines.forEach((rawLine, idx) => {
+          const line = rawLine.trim();
+          if (/"allowJs"\s*:\s*true|"strict"\s*:\s*false|"rejectUnauthorized"\s*:\s*false/.test(line)) {
+            findings.push({
+              severity: "medium",
+              target: `${t.label}:${idx + 1}`,
+              issue: "Permissive compiler or TLS verification setting in JSON config.",
+              snippet: line.slice(0, 110),
+              recommendation: "Enforce strict type checking and TLS certificate validation.",
+            });
+          }
         });
       }
     }
@@ -822,12 +1111,16 @@ export class MindscapeService {
       });
     }
 
+    const cappedFindings = findings.slice(0, 40);
+
     return {
       status: "complete",
       auditor: "U.L.T.R.O.N.",
       scope,
-      finding_count: findings.length,
-      findings,
+      files_scanned: targets.length,
+      files_inspected: targets.map((t) => t.label),
+      finding_count: cappedFindings.length,
+      findings: cappedFindings,
     };
   }
 
@@ -984,10 +1277,13 @@ export class MindscapeService {
     if (!code || !code.trim()) {
       return { status: "error", message: "Code is required for sandbox." };
     }
+    const started = performance.now();
     const logs: string[] = [];
     const context = vm.createContext({
       console: {
         log: (...args: unknown[]) => logs.push(args.map(String).join(" ")),
+        warn: (...args: unknown[]) =>
+          logs.push("[WARN] " + args.map(String).join(" ")),
         error: (...args: unknown[]) =>
           logs.push("[ERR] " + args.map(String).join(" ")),
       },
@@ -999,6 +1295,14 @@ export class MindscapeService {
       Number,
       String,
       Boolean,
+      Promise,
+      Map,
+      Set,
+      Error,
+      TypeError,
+      RangeError,
+      RegExp,
+      performance: { now: () => performance.now() },
     });
 
     try {
@@ -1007,20 +1311,114 @@ export class MindscapeService {
       const result = script.runInContext(context, {
         timeout: Math.min(3000, Math.max(100, timeoutMs)),
       });
+      const elapsed = Number((performance.now() - started).toFixed(2));
       this.watchdog.recordSuccess("sandbox_runner");
       return {
         status: "success",
         result: result === undefined ? null : result,
         stdout: logs,
+        execution_time_ms: elapsed,
       };
     } catch (err) {
+      const elapsed = Number((performance.now() - started).toFixed(2));
       const errMsg = err instanceof Error ? err.stack || err.message : String(err);
       this.watchdog.recordFailure("sandbox_runner", errMsg);
       return {
         status: "error",
         stderr: errMsg,
         stdout: logs,
+        execution_time_ms: elapsed,
       };
+    }
+  }
+
+  async sandboxExecuteAsync(
+    code: string,
+    timeoutMs = 2000
+  ): Promise<Record<string, unknown>> {
+    if (!code || !code.trim()) {
+      return { status: "error", message: "Code is required for sandbox." };
+    }
+    const started = performance.now();
+    const boundedTimeout = Math.min(3000, Math.max(100, timeoutMs));
+    const logs: string[] = [];
+    const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const context = vm.createContext({
+      console: {
+        log: (...args: unknown[]) => logs.push(args.map(String).join(" ")),
+        warn: (...args: unknown[]) =>
+          logs.push("[WARN] " + args.map(String).join(" ")),
+        error: (...args: unknown[]) =>
+          logs.push("[ERR] " + args.map(String).join(" ")),
+      },
+      Math,
+      JSON,
+      Date,
+      Array,
+      Object,
+      Number,
+      String,
+      Boolean,
+      Promise,
+      Map,
+      Set,
+      Error,
+      TypeError,
+      RangeError,
+      RegExp,
+      performance: { now: () => performance.now() },
+      delay: (ms = 0) =>
+        new Promise<void>((resolve) => {
+          const t = setTimeout(() => {
+            activeTimers.delete(t);
+            resolve();
+          }, Math.min(150, Math.max(0, Number(ms) || 0)));
+          activeTimers.add(t);
+        }),
+    });
+
+    let overallTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const wrapped = `(async function() {\n${code}\n})()`;
+      const script = new vm.Script(wrapped);
+      const promiseResult = script.runInContext(context, {
+        timeout: boundedTimeout,
+      }) as Promise<unknown>;
+
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        overallTimer = setTimeout(() => {
+          reject(new Error(`Sandbox async execution timed out after ${boundedTimeout}ms`));
+        }, boundedTimeout);
+      });
+
+      const result = await Promise.race([
+        Promise.resolve(promiseResult),
+        timeoutPromise,
+      ]);
+
+      const elapsed = Number((performance.now() - started).toFixed(2));
+      this.watchdog.recordSuccess("sandbox_runner");
+      return {
+        status: "success",
+        result: result === undefined ? null : result,
+        stdout: logs,
+        execution_time_ms: elapsed,
+      };
+    } catch (err) {
+      const elapsed = Number((performance.now() - started).toFixed(2));
+      const errMsg = err instanceof Error ? err.stack || err.message : String(err);
+      this.watchdog.recordFailure("sandbox_runner", errMsg);
+      return {
+        status: "error",
+        stderr: errMsg,
+        stdout: logs,
+        execution_time_ms: elapsed,
+      };
+    } finally {
+      if (overallTimer) clearTimeout(overallTimer);
+      for (const t of activeTimers) clearTimeout(t);
+      activeTimers.clear();
     }
   }
 }

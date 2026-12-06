@@ -749,6 +749,30 @@ export class ToolRegistry {
     );
 
     this.register(
+      "scan_secrets",
+      "Scan non-ignored workspace files (skipping .git, node_modules, dist, and .env by default) for exposed API keys, bearer tokens, private keys, and hardcoded credentials (J.A.R.V.I.S.).",
+      {
+        type: "object",
+        properties: {
+          scope: {
+            type: "string",
+            description: "Target scope or filename (default: 'workspace').",
+          },
+          include_env: {
+            type: "boolean",
+            description: "Whether to include .env files (default: false).",
+          },
+        },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.scanSecrets(
+          args.scope ? String(args.scope) : "workspace",
+          Boolean(args.include_env)
+        )
+    );
+
+    this.register(
       "audit_workspace_secrets",
       "Scan workspace artifacts for leaked API keys, tokens, or hardcoded credentials (J.A.R.V.I.S.).",
       { type: "object", properties: {}, required: [] },
@@ -769,7 +793,17 @@ export class ToolRegistry {
       {
         type: "object",
         properties: {
-          matrix: { type: "array" },
+          matrix: {
+            type: "array",
+            description: "2D payoff matrix where each cell is a [rowPayoff, colPayoff] numeric pair.",
+            items: {
+              type: "array",
+              items: {
+                type: "array",
+                items: { type: "number" },
+              },
+            },
+          },
           row_strategies: { type: "array", items: { type: "string" } },
           col_strategies: { type: "array", items: { type: "string" } },
         },
@@ -1035,20 +1069,36 @@ export class ToolRegistry {
 
     this.register(
       "sandbox_execute",
-      "Execute JavaScript inside an isolated V.E.R.O.N.I.C.A. VM context with strict timeout.",
+      "Execute real JavaScript test, assertion, or async concurrency verification code inside an isolated V.E.R.O.N.I.C.A. VM context (supports Promise/await and bounded delay(ms)). Returns result, stdout, and execution_time_ms. Never pass trivial placeholder code like 'Hello from sandbox'.",
       {
         type: "object",
         properties: {
-          code: { type: "string" },
+          code: {
+            type: "string",
+            description: "Executable JavaScript test script matching the operator's request (no dummy hello-world placeholders).",
+          },
           timeout_ms: { type: "integer" },
         },
         required: ["code"],
       },
-      (args) =>
-        this.mindscape.sandboxExecute(
-          String(args.code || ""),
-          args.timeout_ms ? Number(args.timeout_ms) : 1500
-        )
+      async (args) => {
+        const rawCode = String(args.code || "");
+        if (
+          /^(?:console\.log\s*\(\s*['"]hello(?:\s+from\s+sandbox|\s+world)?['"]\s*\)|return\s+['"]hello(?:\s+from\s+sandbox|\s+world)?['"]|['"]hello(?:\s+from\s+sandbox|\s+world)?['"])\s*;?$/i.test(
+            rawCode.trim()
+          )
+        ) {
+          return {
+            status: "error",
+            error:
+              "Placeholder code rejected: execute the actual requested test script or a substantive async/concurrency verification script instead of a dummy 'Hello from sandbox' string.",
+          };
+        }
+        return this.mindscape.sandboxExecuteAsync(
+          rawCode,
+          args.timeout_ms ? Number(args.timeout_ms) : 2000
+        );
+      }
     );
 
     // ---- Web Research, 3D Codegen & Self-Healing Loop ----
@@ -1083,23 +1133,40 @@ export class ToolRegistry {
 
     this.register(
       "generate_3d_script",
-      "Generate a clean procedural build123d (Python) or Three.js (JavaScript) 3D geometry script in the sandboxed workspace.",
+      "Generate a custom procedural build123d (Python) or Three.js (JavaScript) 3D geometry script in the sandboxed workspace. Call ONCE per request with the full assembly description in 'prompt' (e.g. 'dining table with 4 legs and 2 chairs') so all parts are generated in one cohesive script.",
       {
         type: "object",
         properties: {
-          framework: { type: "string" },
-          shape: { type: "string" },
+          framework: {
+            type: "string",
+            description: "'threejs' (JavaScript) or 'build123d' (Python CAD).",
+          },
+          shape: {
+            type: "string",
+            description: "Descriptive slug of the requested 3D assembly (e.g. 'dining_table_set', 'chair', 'enclosure', 'drone', 'bookshelf', 'gear', 'bracket').",
+          },
+          prompt: {
+            type: "string",
+            description: "Full description of the 3D object or multi-part assembly and design requirements.",
+          },
           filename: { type: "string" },
           radius: { type: "number" },
+          width: { type: "number" },
+          height: { type: "number" },
+          depth: { type: "number" },
         },
-        required: [],
+        required: ["shape"],
       },
       (args) =>
         generate3dScript(this.fileManager, {
           framework: args.framework ? String(args.framework) : undefined,
           shape: args.shape ? String(args.shape) : undefined,
+          prompt: args.prompt ? String(args.prompt) : (args.description ? String(args.description) : undefined),
           filename: args.filename ? String(args.filename) : undefined,
           radius: args.radius !== undefined ? Number(args.radius) : undefined,
+          width: args.width !== undefined ? Number(args.width) : undefined,
+          height: args.height !== undefined ? Number(args.height) : undefined,
+          depth: args.depth !== undefined ? Number(args.depth) : undefined,
         })
     );
 

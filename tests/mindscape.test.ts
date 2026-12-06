@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { createMindscapeApp } from "../server.js";
 import { Agent, resolveMindscapeRoute } from "../src/agent.js";
+import { Config, isValidSecretKey } from "../src/config.js";
 import { ContextManager } from "../src/context.js";
 import { FileManager } from "../src/fileManager.js";
 import { GeminiProvider, parseDataUrlImage } from "../src/geminiProvider.js";
@@ -666,3 +667,643 @@ test("Sequential Multi-Agent Chained Handoffs, Cross-Session Persistence & Pipel
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test("Multi-intent compound prompts auto-chain all matched specialists in order and return pipeline trace", async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "vision-chain-ws-"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-chain-state-"));
+
+  // Seed node_modules with heavy dummy file to verify scanner skips ignored dirs
+  fs.mkdirSync(path.join(ws, "node_modules", "huge-pkg"), { recursive: true });
+  fs.writeFileSync(
+    path.join(ws, "node_modules", "huge-pkg", "index.js"),
+    "eval('should_never_be_scanned');\n"
+  );
+  fs.writeFileSync(path.join(ws, "server.ts"), "export const ok = true;\n");
+
+  const route = resolveMindscapeRoute(
+    "Snapshot our current state, audit server.ts for security or race-condition flaws, and compare our deployment trade-offs",
+    false
+  );
+  assert.deepEqual(route.pipeline, ["veronica", "ultron", "edith"]);
+
+  const ctx = createMindscapeApp({
+    workspaceDir: ws,
+    stateDir,
+    seedWorkspace: true,
+  });
+  const server = await new Promise<import("node:http").Server>((resolve) => {
+    const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+
+  try {
+    const addr = server.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    // Verify /api/status clearly reports live providers / mock fallback
+    const statusRes = await fetch(`${base}/api/status`);
+    const statusJson = (await statusRes.json()) as {
+      groq_status: string;
+      gemini_status: string;
+      live_providers_summary: string;
+      files: number;
+    };
+    assert.match(statusJson.groq_status, /^Groq: (active|missing)$/);
+    assert.match(statusJson.gemini_status, /^Gemini: (active|missing)$/);
+    assert.ok(statusJson.live_providers_summary.length > 0);
+    // Ensure node_modules dummy file was excluded from listFiles
+    const listedFiles = ctx.fileManager.listFiles().map((f) => f.name);
+    assert.ok(!listedFiles.some((name) => name.includes("node_modules")));
+
+    // Execute compound multi-intent prompt via /api/chat
+    const chatRes = await fetch(`${base}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message:
+          "Snapshot our current state, audit server.ts for security or race-condition flaws, and compare our deployment trade-offs",
+      }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatJson = (await chatRes.json()) as {
+      agent_pipeline: string[];
+      pipeline: Array<{ id: string; codename: string }>;
+      handoffs: Array<{
+        agentId: string;
+        codename: string;
+        toolsUsed: string[];
+        latency_ms: number;
+        summary: string;
+      }>;
+      tool_activity: Array<{
+        tool: string;
+        arguments?: Record<string, unknown>;
+        result?: Record<string, unknown>;
+      }>;
+    };
+
+    assert.deepEqual(chatJson.agent_pipeline, [
+      "V.E.R.O.N.I.C.A.",
+      "U.L.T.R.O.N.",
+      "E.D.I.T.H.",
+    ]);
+    assert.equal(chatJson.handoffs.length, 3);
+    assert.equal(chatJson.handoffs[0].agentId, "veronica");
+    assert.equal(chatJson.handoffs[1].agentId, "ultron");
+    assert.equal(chatJson.handoffs[2].agentId, "edith");
+    assert.ok(typeof chatJson.handoffs[0].latency_ms === "number");
+    assert.ok(typeof chatJson.handoffs[1].latency_ms === "number");
+    assert.ok(typeof chatJson.handoffs[2].latency_ms === "number");
+
+    const toolsRun = chatJson.tool_activity.map((t) => t.tool);
+    assert.ok(toolsRun.includes("create_snapshot"));
+    assert.ok(toolsRun.includes("redteam_audit"));
+    assert.ok(toolsRun.includes("solve_payoff_matrix"));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("Dynamic generate_3d_script builds custom geometry and filenames for table, chair, enclosure, and drone", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+
+  try {
+    const tableRes = generate3dScript(ctx.fileManager, { framework: "threejs", shape: "table" });
+    assert.equal(tableRes.filename, "table_three.js");
+    assert.equal(tableRes.object_type, "table");
+    assert.match(String(tableRes.code), /Tabletop slab/i);
+    assert.match(String(tableRes.code), /Four corner legs/i);
+
+    const chairRes = generate3dScript(ctx.fileManager, { framework: "threejs", shape: "chair" });
+    assert.equal(chairRes.filename, "chair_three.js");
+    assert.equal(chairRes.object_type, "chair");
+    assert.match(String(chairRes.code), /Seat cushion/i);
+    assert.match(String(chairRes.code), /backrest/i);
+
+    const encRes = generate3dScript(ctx.fileManager, { framework: "threejs", shape: "enclosure" });
+    assert.equal(encRes.filename, "enclosure_three.js");
+    assert.equal(encRes.object_type, "enclosure");
+    assert.match(String(encRes.code), /standoff/i);
+
+    const droneCad = generate3dScript(ctx.fileManager, { framework: "build123d", shape: "drone" });
+    assert.equal(droneCad.filename, "drone_cad.py");
+    assert.equal(droneCad.object_type, "drone");
+    assert.match(String(droneCad.code), /X-frame arms/i);
+
+    // Verify end-to-end chat routing picks dynamic object rather than reactor_core_three.js
+    const server = await new Promise<import("node:http").Server>((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const addr = server.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      const chatRes = await fetch(`${base}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Generate a 3D dining table in Three.js" }),
+      });
+      assert.equal(chatRes.status, 200);
+      const json = (await chatRes.json()) as {
+        tool_activity: Array<{ tool: string; result?: { filename?: string; object_type?: string; code?: string } }>;
+      };
+      const genAct = json.tool_activity.find((t) => t.tool === "generate_3d_script");
+      assert.ok(genAct);
+      assert.equal(genAct?.result?.filename, "dining_table_three.js");
+      assert.equal(genAct?.result?.object_type, "table");
+      assert.ok(!String(genAct?.result?.filename).includes("reactor_core"));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("redteam_audit inspects .ts, .js, and .json workspace files and reports exact line numbers", () => {
+  const ws = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const fm = new FileManager(ws);
+    const audit = new AuditManager();
+    const ms = new MindscapeService(mem, tasks, fm, audit);
+
+    fm.writeFile(
+      "api_handler.ts",
+      [
+        "import fs from 'node:fs';",
+        "export function saveState(res: any) {",
+        "  res.setHeader('Access-Control-Allow-Origin', '*');",
+        "  fs.writeFileSync('state.json', '{}');",
+        "}",
+      ].join("\n")
+    );
+    fm.writeFile(
+      "legacy_eval.js",
+      [
+        "const a = 1;",
+        "const out = eval('a + 1');",
+      ].join("\n")
+    );
+    fm.writeFile(
+      "tsconfig_test.json",
+      JSON.stringify({ compilerOptions: { allowJs: true, strict: false } }, null, 2)
+    );
+
+    const report = ms.redteamAudit("workspace") as {
+      files_scanned: number;
+      files_inspected: string[];
+      findings: Array<{ severity: string; target: string; issue: string; snippet?: string }>;
+    };
+
+    assert.equal(report.files_scanned, 3);
+    assert.ok(report.files_inspected.includes("api_handler.ts"));
+    assert.ok(report.files_inspected.includes("legacy_eval.js"));
+    assert.ok(report.files_inspected.includes("tsconfig_test.json"));
+
+    assert.ok(report.findings.some((f) => f.target === "api_handler.ts:3" && /CORS/i.test(f.issue)));
+    assert.ok(report.findings.some((f) => f.target === "api_handler.ts:4" && /writeFileSync/i.test(f.issue)));
+    assert.ok(report.findings.some((f) => f.target === "legacy_eval.js:2" && f.severity === "high"));
+    assert.ok(report.findings.some((f) => f.target.startsWith("tsconfig_test.json:") && /Permissive/i.test(f.issue)));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("isValidSecretKey rejects placeholders and Config.MODEL_PROVIDER promotes mock when valid keys exist", () => {
+  assert.equal(isValidSecretKey("MY_GEMINI_API_KEY"), false);
+  assert.equal(isValidSecretKey("your_api_key_here"), false);
+  assert.equal(isValidSecretKey("placeholder"), false);
+  assert.equal(isValidSecretKey("short"), false);
+  assert.equal(isValidSecretKey("gsk_realTestKey1234567890"), true);
+
+  const prevProvider = process.env.MODEL_PROVIDER;
+  const prevForceMock = process.env.FORCE_MOCK;
+  const prevGroq = process.env.GROQ_API_KEY;
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevNebius = process.env.NEBIUS_API_KEY;
+
+  try {
+    process.env.MODEL_PROVIDER = "mock";
+    delete process.env.FORCE_MOCK;
+    process.env.GROQ_API_KEY = "gsk_realTestKey1234567890";
+    process.env.GEMINI_API_KEY = "MY_GEMINI_API_KEY";
+    process.env.NEBIUS_API_KEY = "your_api_key_here";
+
+    assert.equal(Config.MODEL_PROVIDER, "auto");
+
+    process.env.FORCE_MOCK = "true";
+    assert.equal(Config.MODEL_PROVIDER, "mock");
+
+    delete process.env.FORCE_MOCK;
+    process.env.MODEL_PROVIDER = "force_mock";
+    assert.equal(Config.MODEL_PROVIDER, "mock");
+
+    process.env.MODEL_PROVIDER = "false";
+    assert.equal(Config.MODEL_PROVIDER, "auto");
+  } finally {
+    if (prevProvider === undefined) delete process.env.MODEL_PROVIDER;
+    else process.env.MODEL_PROVIDER = prevProvider;
+    if (prevForceMock === undefined) delete process.env.FORCE_MOCK;
+    else process.env.FORCE_MOCK = prevForceMock;
+    if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = prevGroq;
+    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGemini;
+    if (prevNebius === undefined) delete process.env.NEBIUS_API_KEY;
+    else process.env.NEBIUS_API_KEY = prevNebius;
+  }
+});
+
+test("GroqProvider avoids duplicating /chat/completions when GROQ_BASE_URL already includes it", async () => {
+  let calledUrl = "";
+  const mockFetch = (async (url: string | URL | Request) => {
+    calledUrl = String(url);
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: "ok", tool_calls: [] } }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const provider = new GroqProvider({
+    apiKey: "gsk_test_mock_key_1234567890",
+    baseUrl: "https://api.groq.com/openai/v1/chat/completions",
+    model: "openai/gpt-oss-20b",
+    fetchFn: mockFetch,
+  });
+  const res = await provider.generate([{ role: "user", content: "hi" }], "sys");
+  assert.equal(calledUrl, "https://api.groq.com/openai/v1/chat/completions");
+  assert.equal(res.content, "ok");
+});
+
+test("Word-boundary routing avoids false positives and ContextManager/GroqProvider strip orphaned tool messages", async () => {
+  assert.deepEqual(
+    resolveMindscapeRoute("Introduce yourself briefly and change your greeting", false).pipeline,
+    ["vision"]
+  );
+
+  const ws = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const ctx = new ContextManager(mem, tasks, fm, skills, 3);
+
+    const trimmed = ctx.trimHistory([
+      { role: "user", content: "m1" },
+      { role: "assistant", content: "" },
+      { role: "tool", content: "orphaned tool output" },
+      { role: "user", content: "m2" },
+      { role: "assistant", content: "r2" },
+    ]);
+    assert.equal(trimmed[0].role, "user");
+    assert.equal(trimmed[0].content, "m2");
+
+    let sentMessages: Array<{ role: string }> = [];
+    const mockFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || "{}")) as {
+        messages: Array<{ role: string }>;
+      };
+      sentMessages = body.messages;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "clean", tool_calls: [] } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const groq = new GroqProvider({
+      apiKey: "gsk_test_mock_key_1234567890",
+      baseUrl: "https://api.groq.com/openai/v1",
+      fetchFn: mockFetch,
+    });
+    await groq.generate(
+      [
+        { role: "tool", name: "calculator", content: "42", tool_call_id: "orphan_1" },
+        { role: "user", content: "hello" },
+      ],
+      "sys"
+    );
+    assert.equal(
+      sentMessages.some((m) => m.role === "tool"),
+      false
+    );
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Agent stage-scoped tool filtering reduces tool payload while preserving specialist tools", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const ctx = new ContextManager(mem, tasks, fm, skills);
+    const tools = new ToolRegistry(mem, tasks, fm, skills, ctx);
+    const totalToolCount = tools.getDefinitions().length;
+    assert.ok(totalToolCount >= 40);
+
+    const capturedToolLists: string[][] = [];
+    const spyProvider = {
+      async generate(
+        _messages: unknown,
+        _systemPrompt: string,
+        toolDefs?: Array<{ name: string }>
+      ) {
+        capturedToolLists.push((toolDefs || []).map((t) => t.name));
+        return {
+          content: "Stage checked.",
+          tool_calls: [],
+          provider_mode: "SpyProvider",
+        };
+      },
+    } as unknown as BaseModelProvider;
+
+    const agent = new Agent(spyProvider, tools, ctx);
+    await agent.chat("@edith Solve a game theory payoff matrix");
+    await agent.chat("Generate a 3D bookshelf in Three.js");
+
+    assert.equal(capturedToolLists.length, 2);
+    assert.ok(capturedToolLists[0].length < totalToolCount / 2);
+    assert.ok(capturedToolLists[0].includes("solve_payoff_matrix"));
+    assert.ok(capturedToolLists[1].length < totalToolCount / 2);
+    assert.ok(capturedToolLists[1].includes("generate_3d_script"));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Dining table + chairs 3D CAD aligns geometry/filename and Agent deduplicates duplicate generate_3d_script calls", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const ctx = new ContextManager(mem, tasks, fm, skills);
+    const tools = new ToolRegistry(mem, tasks, fm, skills, ctx);
+
+    const directCad = generate3dScript(fm, {
+      framework: "threejs",
+      shape: "dining_table",
+      prompt: "Generate a 3D dining table with 4 legs and 2 chairs in Three.js",
+    });
+    assert.equal(directCad.status, "success");
+    assert.equal(directCad.object_type, "table_set");
+    assert.equal(directCad.filename, "dining_table_set_three.js");
+    assert.equal(directCad.leg_count, 4);
+    assert.equal(directCad.chair_count, 2);
+    assert.match(String(directCad.code), /Four corner legs/i);
+    assert.match(String(directCad.code), /2 chairs/i);
+
+    let step = 0;
+    const duplicateSpy = {
+      async generate() {
+        step++;
+        if (step === 1) {
+          return {
+            content: "",
+            tool_calls: [
+              {
+                id: "call_3d_1",
+                name: "generate_3d_script",
+                arguments: {
+                  framework: "threejs",
+                  shape: "dining_table",
+                  prompt: "Generate a 3D dining table with 4 legs and 2 chairs in Three.js",
+                },
+              },
+              {
+                id: "call_3d_2",
+                name: "generate_3d_script",
+                arguments: {
+                  framework: "threejs",
+                  shape: "chair",
+                  prompt: "2 chairs",
+                },
+              },
+            ],
+            provider_mode: "DuplicateSpy",
+          };
+        }
+        return {
+          content: "Generated cohesive dining table + 2 chairs assembly.",
+          tool_calls: [],
+          provider_mode: "DuplicateSpy",
+        };
+      },
+    } as unknown as BaseModelProvider;
+
+    const agent = new Agent(duplicateSpy, tools, ctx);
+    await agent.chat("Generate a 3D dining table with 4 legs and 2 chairs in Three.js");
+    const genCalls = agent
+      .getLastToolExecutions()
+      .filter((e) => e.tool === "generate_3d_script");
+    assert.equal(genCalls.length, 1);
+    assert.equal(
+      (genCalls[0].result as { filename?: string }).filename,
+      "dining_table_set_three.js"
+    );
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("J.A.R.V.I.S. scan_secrets scans workspace files, skips ignored folders/.env, and redacts matches", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  fs.mkdirSync(path.join(ws, "node_modules", "secretpkg"), { recursive: true });
+  fs.writeFileSync(
+    path.join(ws, "node_modules", "secretpkg", "index.js"),
+    "const k = 'gsk_999999999999999999999999';\n"
+  );
+  fs.writeFileSync(
+    path.join(ws, ".env"),
+    "GROQ_API_KEY=gsk_111111111111111111111111\n"
+  );
+  fs.writeFileSync(
+    path.join(ws, "leaked_config.ts"),
+    [
+      "export const GROQ = 'gsk_abc123def456ghi789jkl012';",
+      "export const PEM = '-----BEGIN PRIVATE KEY-----';",
+    ].join("\n")
+  );
+
+  const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+  const server = await new Promise<import("node:http").Server>((resolve) => {
+    const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+
+  try {
+    const scanRes = ctx.mindscape.scanSecrets("workspace", false) as {
+      status: string;
+      ignored_patterns: string[];
+      files_inspected: string[];
+      findings_count: number;
+      findings: Array<{ file: string; line: number; type: string; redacted_preview: string }>;
+    };
+    assert.equal(scanRes.status, "warnings_found");
+    assert.ok(scanRes.ignored_patterns.includes(".env"));
+    assert.ok(!scanRes.files_inspected.includes(".env"));
+    assert.ok(!scanRes.files_inspected.some((f) => f.includes("node_modules")));
+    assert.equal(scanRes.findings_count, 2);
+    assert.ok(scanRes.findings.some((f) => f.file === "leaked_config.ts" && f.line === 1 && /Groq/i.test(f.type)));
+    assert.ok(scanRes.findings.some((f) => f.file === "leaked_config.ts" && f.line === 2 && /Private Key/i.test(f.type)));
+    assert.ok(scanRes.findings.every((f) => !f.redacted_preview.includes("abc123def456ghi789")));
+
+    const addr = server.address() as { port: number };
+    const chatRes = await fetch(`http://127.0.0.1:${addr.port}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Scan workspace for exposed API keys or secrets" }),
+    });
+    assert.equal(chatRes.status, 200);
+    const json = (await chatRes.json()) as {
+      active_agent: string;
+      tool_activity: Array<{ tool: string; result?: { findings_count?: number } }>;
+    };
+    assert.equal(json.active_agent, "jarvis");
+    const scanAct = json.tool_activity.find((t) => t.tool === "scan_secrets");
+    assert.ok(scanAct);
+    assert.equal(scanAct?.result?.findings_count, 2);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("V.E.R.O.N.I.C.A. sandbox_execute rejects dummy placeholder code and runs async concurrency scripts", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+
+  try {
+    const dummyRes = (await ctx.toolRegistry.execute("sandbox_execute", {
+      code: "console.log('Hello from sandbox');",
+    })) as { status: string; error?: string };
+    assert.equal(dummyRes.status, "error");
+    assert.match(String(dummyRes.error), /placeholder/i);
+
+    const asyncRes = (await ctx.toolRegistry.execute("sandbox_execute", {
+      code: [
+        "let balance = 100;",
+        "await Promise.all([",
+        "  (async () => { await delay(5); balance += 10; })(),",
+        "  (async () => { await delay(10); balance += 20; })()",
+        "]);",
+        "console.log('final balance=' + balance);",
+        "return { balance, ok: balance === 130 };",
+      ].join("\n"),
+    })) as {
+      status: string;
+      result?: { balance: number; ok: boolean };
+      stdout?: string[];
+      execution_time_ms?: number;
+    };
+    assert.equal(asyncRes.status, "success");
+    assert.equal(asyncRes.result?.balance, 130);
+    assert.equal(asyncRes.result?.ok, true);
+    assert.ok(asyncRes.stdout?.includes("final balance=130"));
+    assert.equal(typeof asyncRes.execution_time_ms, "number");
+
+    const server = await new Promise<import("node:http").Server>((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const addr = server.address() as { port: number };
+      const chatRes = await fetch(`http://127.0.0.1:${addr.port}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "@veronica Test concurrency edge cases in the sandbox",
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const json = (await chatRes.json()) as {
+        tool_activity: Array<{
+          tool: string;
+          arguments?: { code?: string };
+          result?: { status?: string; execution_time_ms?: number };
+        }>;
+      };
+      const sbAct = json.tool_activity.find((t) => t.tool === "sandbox_execute");
+      assert.ok(sbAct);
+      assert.equal(sbAct?.result?.status, "success");
+      assert.equal(typeof sbAct?.result?.execution_time_ms, "number");
+      assert.ok(!/Hello from sandbox/i.test(String(sbAct?.arguments?.code || "")));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("/api/status clearly distinguishes Groq: active and Gemini: missing/active", async () => {
+  const prevProvider = process.env.MODEL_PROVIDER;
+  const prevForceMock = process.env.FORCE_MOCK;
+  const prevGroq = process.env.GROQ_API_KEY;
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+
+  try {
+    process.env.MODEL_PROVIDER = "auto";
+    delete process.env.FORCE_MOCK;
+    process.env.GROQ_API_KEY = "gsk_realStatusKey1234567890";
+    delete process.env.GEMINI_API_KEY;
+
+    const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+    const server = await new Promise<import("node:http").Server>((resolve) => {
+      const s = ctx.app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const addr = server.address() as { port: number };
+      const r1 = await fetch(`http://127.0.0.1:${addr.port}/api/status`);
+      const s1 = (await r1.json()) as {
+        groq_status: string;
+        gemini_status: string;
+        live_providers_summary: string;
+      };
+      assert.equal(s1.groq_status, "Groq: active");
+      assert.equal(s1.gemini_status, "Gemini: missing");
+      assert.equal(s1.live_providers_summary, "Groq: active · Gemini: missing");
+
+      process.env.GEMINI_API_KEY = "AIzaRealStatusGeminiKey123456789012345";
+      const r2 = await fetch(`http://127.0.0.1:${addr.port}/api/status`);
+      const s2 = (await r2.json()) as {
+        groq_status: string;
+        gemini_status: string;
+        live_providers_summary: string;
+      };
+      assert.equal(s2.groq_status, "Groq: active");
+      assert.equal(s2.gemini_status, "Gemini: active");
+      assert.equal(s2.live_providers_summary, "Groq: active · Gemini: active");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    if (prevProvider === undefined) delete process.env.MODEL_PROVIDER;
+    else process.env.MODEL_PROVIDER = prevProvider;
+    if (prevForceMock === undefined) delete process.env.FORCE_MOCK;
+    else process.env.FORCE_MOCK = prevForceMock;
+    if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = prevGroq;
+    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGemini;
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+

@@ -1,0 +1,4 @@
+# V.I.S.I.O.N. Mindscape Python compatibility stub for Render deployments
+# Render Web Service deployment note:
+# If deploying as a Python web service, this file satisfies the default `pip install -r requirements.txt` build step.
+# For native Node.js deployment, use `render.yaml` or set Runtime/Environment to Node in Render Dashboard.

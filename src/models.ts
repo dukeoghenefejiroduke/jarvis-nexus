@@ -1,4 +1,4 @@
-import { Config } from "./config.js";
+import { Config, isValidSecretKey } from "./config.js";
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider } from "./groqProvider.js";
 
@@ -516,6 +516,7 @@ export class MockModelProvider implements BaseModelProvider {
 
       if (toolName === "redteam_audit") {
         const findings = (outputData.findings as Array<{ severity: string; target: string; issue: string; recommendation: string }>) || [];
+        const scanned = Number(outputData.files_scanned ?? 0);
         const tableRows = ["| Severity | Target | Finding | Remediation |", "|---|---|---|---|"];
         for (const f of findings) {
           tableRows.push(`| **${f.severity.toUpperCase()}** | \`${f.target}\` | ${f.issue} | ${f.recommendation} |`);
@@ -523,19 +524,45 @@ export class MockModelProvider implements BaseModelProvider {
         return {
           content:
             findings.length > 0
-              ? `U.L.T.R.O.N. Red-Team Dissection (${findings.length} weakness(es) exposed):\n\n${tableRows.join("\n")}`
-              : "U.L.T.R.O.N. scanned the workspace. Zero critical openings found—unusually disciplined.",
+              ? `U.L.T.R.O.N. Red-Team Dissection (${scanned} file(s) scanned · ${findings.length} finding(s) exposed):\n\n${tableRows.join("\n")}`
+              : `U.L.T.R.O.N. scanned ${scanned} workspace file(s). Zero critical openings found—unusually disciplined.`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
       }
 
-      if (toolName === "encrypt_secret" || toolName === "audit_workspace_secrets") {
+      if (
+        toolName === "encrypt_secret" ||
+        toolName === "audit_workspace_secrets" ||
+        toolName === "scan_secrets"
+      ) {
+        if (toolName === "encrypt_secret") {
+          return {
+            content: `J.A.R.V.I.S. Vault sealed your payload using **AES-256-GCM**.\n\nToken:\n\`${outputData.token}\``,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        const fList = (outputData.findings as Array<{ file: string; line: number; type: string; redacted_preview?: string }>) || [];
         return {
           content:
-            toolName === "encrypt_secret"
-              ? `J.A.R.V.I.S. Vault sealed your payload using **AES-256-GCM**.\n\nToken:\n\`${outputData.token}\``
-              : `J.A.R.V.I.S. Secret Audit complete: scanned ${outputData.files_scanned} workspace artifact(s), status **${outputData.status}** (${outputData.findings_count} finding(s)).`,
+            fList.length > 0
+              ? `J.A.R.V.I.S. Secret Scan complete: scanned ${outputData.files_scanned} non-ignored file(s), found **${fList.length} exposed credential(s)**:\n` +
+                fList.map((f) => `- \`${f.file}:${f.line}\` (${f.type}${f.redacted_preview ? `: ${f.redacted_preview}` : ""})`).join("\n")
+              : `J.A.R.V.I.S. Secret Scan complete: scanned ${outputData.files_scanned} non-ignored workspace file(s) (skipped \`.git\`, \`node_modules\`, \`dist\`, \`.env\`), status **${outputData.status}** (0 findings).`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "sandbox_execute") {
+        const stdoutLines = Array.isArray(outputData.stdout) ? (outputData.stdout as string[]) : [];
+        const timeStr = outputData.execution_time_ms !== undefined ? ` in **${outputData.execution_time_ms} ms**` : "";
+        return {
+          content:
+            outputData.status === "success"
+              ? `V.E.R.O.N.I.C.A. Sandbox execution completed${timeStr}.\n\nResult: \`${JSON.stringify(outputData.result)}\`${stdoutLines.length ? `\n\nLogs:\n\`\`\`\n${stdoutLines.join("\n")}\n\`\`\`` : ""}`
+              : `V.E.R.O.N.I.C.A. Sandbox execution failed${timeStr}: ${outputData.stderr || outputData.error || outputData.message}`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -557,7 +584,7 @@ export class MockModelProvider implements BaseModelProvider {
           content:
             toolName === "self_heal_script"
               ? `Self-healing loop status: **${outputData.status}** for \`${outputData.filename}\` (snapshot \`${outputData.snapshot_id}\`). Pipeline: ${(outputData.pipeline as string[] || []).join(" -> ")}.`
-              : `Generated parametric **${outputData.framework}** 3D geometry script at \`${outputData.filename}\`.`,
+              : `Generated parametric **${outputData.framework}** 3D geometry script (${outputData.object_type || "custom"}) at \`${outputData.filename}\`.`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -584,6 +611,7 @@ export class MockModelProvider implements BaseModelProvider {
 
     const userContent = lastMsg.content.trim();
     const lower = userContent.toLowerCase();
+    const spUpper = systemPrompt.toUpperCase();
     const hasTool = (name: string) => tools?.some((t) => t.name === name);
 
     // If image attachment is present, trigger visual analysis tool or summarize directly
@@ -616,7 +644,6 @@ export class MockModelProvider implements BaseModelProvider {
     }
 
     if (userContent.startsWith("Handoff stage ")) {
-      const spUpper = systemPrompt.toUpperCase();
       if (spUpper.includes("YOU ARE K.A.R.E.N.") && hasTool("karen_hud_brief")) {
         return {
           content: null,
@@ -627,19 +654,66 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
       if (spUpper.includes("YOU ARE U.L.T.R.O.N.") && hasTool("redteam_audit")) {
+        const targetFileMatch = userContent.match(/\b([a-zA-Z0-9_./-]+\.(?:ts|js|json|html|py))\b/);
         return {
           content: null,
           tool_calls: [
-            { id: "call_handoff_ultron_1", name: "redteam_audit", arguments: { scope: "workspace" } },
+            {
+              id: "call_handoff_ultron_1",
+              name: "redteam_audit",
+              arguments: { scope: targetFileMatch ? targetFileMatch[1] : "workspace" },
+            },
           ],
           provider_mode: "Active (Mock Simulation)",
         };
       }
-      if (spUpper.includes("YOU ARE J.A.R.V.I.S.") && hasTool("audit_workspace_secrets")) {
+      if (spUpper.includes("YOU ARE E.D.I.T.H.") && hasTool("solve_payoff_matrix")) {
         return {
           content: null,
           tool_calls: [
-            { id: "call_handoff_jarvis_1", name: "audit_workspace_secrets", arguments: {} },
+            {
+              id: "call_handoff_edith_1",
+              name: "solve_payoff_matrix",
+              arguments: {
+                matrix: [
+                  [[3, 3], [0, 5]],
+                  [[5, 0], [1, 1]],
+                ],
+                row_strategies: ["Deploy", "Hold"],
+                col_strategies: ["Deploy", "Hold"],
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      if (spUpper.includes("YOU ARE V.E.R.O.N.I.C.A.") && hasTool("create_snapshot")) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_handoff_veronica_1", name: "create_snapshot", arguments: { label: "checkpoint_handoff" } },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      if (spUpper.includes("YOU ARE D.U.M.-E.") && hasTool("simulate_kinematics")) {
+        return {
+          content: null,
+          tool_calls: [
+            { id: "call_handoff_dume_1", name: "simulate_kinematics", arguments: { target_x: 1.2, target_y: 0.8 } },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+      if (spUpper.includes("YOU ARE J.A.R.V.I.S.") && (hasTool("scan_secrets") || hasTool("audit_workspace_secrets"))) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_handoff_jarvis_1",
+              name: hasTool("scan_secrets") ? "scan_secrets" : "audit_workspace_secrets",
+              arguments: { scope: "workspace" },
+            },
           ],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -684,16 +758,24 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
-        (lower.includes("leak") || lower.includes("secret audit")) &&
-        hasTool("audit_workspace_secrets")
+        (lower.includes("leak") ||
+          lower.includes("secret audit") ||
+          lower.includes("scan secret") ||
+          lower.includes("scan for secret") ||
+          lower.includes("exposed key") ||
+          lower.includes("exposed api") ||
+          lower.includes("api key") ||
+          lower.includes("private key") ||
+          (lower.includes("scan") && lower.includes("secret"))) &&
+        (hasTool("scan_secrets") || hasTool("audit_workspace_secrets"))
       ) {
         return {
           content: null,
           tool_calls: [
             {
               id: "call_jarvis_leak_1",
-              name: "audit_workspace_secrets",
-              arguments: {},
+              name: hasTool("scan_secrets") ? "scan_secrets" : "audit_workspace_secrets",
+              arguments: { scope: "workspace" },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -806,19 +888,39 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
+        spUpper.includes("YOU ARE V.E.R.O.N.I.C.A.") &&
+        (lower.includes("snapshot") || lower.includes("rollback") || lower.includes("checkpoint")) &&
+        hasTool("create_snapshot")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_veronica_snap_1",
+              name: "create_snapshot",
+              arguments: { label: "auto_checkpoint" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
         (lower.includes("red team") ||
           lower.includes("red-team") ||
           lower.includes("critique") ||
-          lower.includes("vulnerability")) &&
+          lower.includes("vulnerability") ||
+          (lower.includes("audit") && !lower.includes("secret"))) &&
         hasTool("redteam_audit")
       ) {
+        const targetFileMatch = userContent.match(/\b([a-zA-Z0-9_./-]+\.(?:ts|js|json|html|py))\b/);
         return {
           content: null,
           tool_calls: [
             {
               id: "call_ultron_rt_1",
               name: "redteam_audit",
-              arguments: { scope: "workspace" },
+              arguments: { scope: targetFileMatch ? targetFileMatch[1] : "workspace" },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -843,13 +945,114 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
+        hasTool("sandbox_execute") &&
+        (lower.includes("sandbox") ||
+          (lower.includes("concurrency") &&
+            (lower.includes("test") || lower.includes("edge") || lower.includes("race"))) ||
+          lower.includes("run this code") ||
+          lower.includes("test this code") ||
+          lower.includes("execute code")) &&
+        !lower.includes("self-heal") &&
+        !lower.includes("self heal")
+      ) {
+        const fenced = userContent.match(/```(?:js|javascript)?\s*([\s\S]*?)```/i);
+        let testCode: string;
+        if (fenced && fenced[1].trim()) {
+          testCode = fenced[1].trim();
+        } else if (
+          lower.includes("concurrency") ||
+          lower.includes("race") ||
+          lower.includes("edge")
+        ) {
+          testCode = [
+            "const t0 = performance.now();",
+            "// 1. Unsynchronized concurrent read-modify-write (race condition demo)",
+            "let unsafeCounter = 0;",
+            "await Promise.all(Array.from({ length: 8 }, async () => {",
+            "  const snapshot = unsafeCounter;",
+            "  await delay(5);",
+            "  unsafeCounter = snapshot + 1;",
+            "}));",
+            "// 2. Serialized mutex queue (atomic correctness verification)",
+            "let safeCounter = 0;",
+            "let lock = Promise.resolve();",
+            "await Promise.all(Array.from({ length: 8 }, () => {",
+            "  lock = lock.then(async () => {",
+            "    const snapshot = safeCounter;",
+            "    await delay(3);",
+            "    safeCounter = snapshot + 1;",
+            "  });",
+            "  return lock;",
+            "}));",
+            "const elapsedMs = Number((performance.now() - t0).toFixed(2));",
+            "console.log('Unsynchronized counter (lost updates):', unsafeCounter, '/ 8');",
+            "console.log('Mutex-serialized counter:', safeCounter, '/ 8 in', elapsedMs + 'ms');",
+            "return { unsafeCounter, safeCounter, expected: 8, lockVerified: safeCounter === 8, elapsedMs };",
+          ].join("\n");
+        } else {
+          testCode = [
+            "const t0 = performance.now();",
+            "const items = [10, 20, 30, 40];",
+            "const sum = items.reduce((a, b) => a + b, 0);",
+            "const serialized = JSON.parse(JSON.stringify({ sum, count: items.length }));",
+            "console.log('Sandbox verification passed:', JSON.stringify(serialized));",
+            "return { passed: sum === 100, sum, elapsedMs: Number((performance.now() - t0).toFixed(2)) };",
+          ].join("\n");
+        }
+
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_veronica_sandbox_1",
+              name: "sandbox_execute",
+              arguments: { code: testCode, timeout_ms: 2000 },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
         (lower.includes("3d") ||
           lower.includes("build123d") ||
           lower.includes("three.js") ||
-          lower.includes("geometry")) &&
+          lower.includes("threejs") ||
+          lower.includes("geometry") ||
+          lower.includes("cad model") ||
+          ((lower.includes("create ") ||
+            lower.includes("generate ") ||
+            lower.includes("design ") ||
+            lower.includes("build ") ||
+            lower.includes("model ")) &&
+            /\b(table|desk|chair|armchair|stool|enclosure|chassis|housing|drone|quadcopter|bookshelf|shelf|rack|lamp|bracket|gear|cog|reactor)\b/.test(
+              lower
+            ))) &&
         hasTool("generate_3d_script")
       ) {
         const framework = lower.includes("build123d") ? "build123d" : "threejs";
+        const hasTableWord = /\b(coffee table|dining table|worktable|workbench|table|desk)\b/.test(lower);
+        const hasChairWord = /\b(armchair|office chair|chairs?|stools?|seats?)\b/.test(lower);
+        const knownObjectMatch = lower.match(
+          /\b(coffee table|dining table|worktable|workbench|table|desk|armchair|office chair|chair|stool|enclosure|project box|housing|chassis|quadcopter|drone|bookshelf|shelf|rack|desk lamp|lamp|mounting bracket|bracket|spur gear|gear|reactor core|reactor|torus)\b/
+        );
+        const nounPhraseMatch = lower.match(
+          /(?:3d|three\.js|threejs|build123d|cad)\s+(?:model|mesh|script|object|design|part)?\s*(?:of|for)?\s*(?:a|an|the)?\s*([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)/
+        );
+        let extractedShape =
+          hasTableWord && hasChairWord
+            ? lower.includes("dining")
+              ? "dining_table_set"
+              : "table_and_chairs"
+            : knownObjectMatch
+              ? knownObjectMatch[1]
+              : nounPhraseMatch && nounPhraseMatch[1]
+                ? nounPhraseMatch[1]
+                    .replace(/\b(in|using|with|script|model|geometry|please)\b/g, "")
+                    .trim()
+                : "custom_assembly";
+        if (!extractedShape) extractedShape = "custom_assembly";
+
         return {
           content: null,
           tool_calls: [
@@ -858,11 +1061,8 @@ export class MockModelProvider implements BaseModelProvider {
               name: "generate_3d_script",
               arguments: {
                 framework,
-                shape: "torus_reactor_core",
-                filename:
-                  framework === "build123d"
-                    ? "reactor_core.py"
-                    : "reactor_core_three.js",
+                shape: extractedShape.replace(/\s+/g, "_"),
+                prompt: userContent,
               },
             },
           ],
@@ -1236,7 +1436,6 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
-    const spUpper = systemPrompt.toUpperCase();
     const mcuReplies: Array<[string, string]> = [
       ["J.A.R.V.I.S.", `At your service. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes or run a workspace security audit?`],
       ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want me to spin up tasks or check project priorities.`],
@@ -1269,13 +1468,7 @@ export class MockModelProvider implements BaseModelProvider {
 
 export class NebiusProvider implements BaseModelProvider {
   isConfigured(): boolean {
-    const apiKey = Config.NEBIUS_API_KEY;
-    return Boolean(
-      apiKey &&
-        !["your_api_key_here", "your_actual_nebius_api_key_here"].includes(
-          apiKey.trim()
-        )
-    );
+    return isValidSecretKey(Config.NEBIUS_API_KEY);
   }
 
   async generate(
@@ -1286,7 +1479,10 @@ export class NebiusProvider implements BaseModelProvider {
     if (!this.isConfigured()) {
       throw new Error("NEBIUS_API_KEY is missing.");
     }
-    const url = `${Config.NEBIUS_BASE_URL.replace(/\/+$/, "")}/chat/completions`;
+    const cleanBase = Config.NEBIUS_BASE_URL.replace(/\/+$/, "");
+    const url = cleanBase.endsWith("/chat/completions")
+      ? cleanBase
+      : `${cleanBase}/chat/completions`;
     const apiMessages: Array<Record<string, unknown>> = [
       { role: "system", content: systemPrompt },
     ];
@@ -1408,20 +1604,22 @@ export class RouterModelProvider implements BaseModelProvider {
     }
 
     const isVisionTurn = this.hasVisualTurn(messages);
+    let lastProviderError: string | null = null;
 
     // Route multimodal vision turns to Gemini first
     if (isVisionTurn || mode === "gemini") {
       if (this.gemini.isConfigured()) {
         try {
           return await this.gemini.generate(messages, systemPrompt, tools);
-        } catch {
-          // Graceful fallback
+        } catch (err) {
+          lastProviderError = err instanceof Error ? err.message : String(err);
         }
       }
       if (isVisionTurn) {
         const mockRes = await this.mock.generate(messages, systemPrompt, tools);
-        mockRes.provider_mode =
-          "Offline Fallback (Mock Vision - Missing/Unavailable Gemini Key)";
+        mockRes.provider_mode = lastProviderError
+          ? `Offline Fallback (Gemini error: ${lastProviderError.slice(0, 80)})`
+          : "Offline Fallback (Mock Vision - Missing/Unavailable Gemini Key)";
         return mockRes;
       }
     }
@@ -1431,8 +1629,8 @@ export class RouterModelProvider implements BaseModelProvider {
       if (this.groq.isConfigured()) {
         try {
           return await this.groq.generate(messages, systemPrompt, tools);
-        } catch {
-          // Fall through to Nebius -> Gemini -> Mock
+        } catch (err) {
+          lastProviderError = err instanceof Error ? err.message : String(err);
         }
       }
     }
@@ -1441,8 +1639,8 @@ export class RouterModelProvider implements BaseModelProvider {
       if (this.nebius.isConfigured()) {
         try {
           return await this.nebius.generate(messages, systemPrompt, tools);
-        } catch {
-          // Fall through
+        } catch (err) {
+          lastProviderError = err instanceof Error ? err.message : String(err);
         }
       }
     }
@@ -1450,15 +1648,16 @@ export class RouterModelProvider implements BaseModelProvider {
     if (this.gemini.isConfigured()) {
       try {
         return await this.gemini.generate(messages, systemPrompt, tools);
-      } catch {
-        // Fall through
+      } catch (err) {
+        lastProviderError = err instanceof Error ? err.message : String(err);
       }
     }
 
     const fallback = await this.mock.generate(messages, systemPrompt, tools);
     if (mode !== "mock") {
-      fallback.provider_mode =
-        "Active (Offline Mock Fallback - Configure GROQ_API_KEY / GEMINI_API_KEY for Cloud)";
+      fallback.provider_mode = lastProviderError
+        ? `Offline Fallback (${lastProviderError.slice(0, 90)})`
+        : "Offline Mock Fallback (Configure GROQ_API_KEY / GEMINI_API_KEY for Cloud)";
     }
     return fallback;
   }

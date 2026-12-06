@@ -148,55 +148,797 @@ export async function webWorkflow(
   };
 }
 
+export interface Generate3dInput {
+  framework?: string;
+  shape?: string;
+  prompt?: string;
+  description?: string;
+  filename?: string;
+  radius?: number;
+  width?: number;
+  height?: number;
+  depth?: number;
+}
+
+type ProceduralObjectKind =
+  | "table_set"
+  | "table"
+  | "chair"
+  | "enclosure"
+  | "drone"
+  | "bookshelf"
+  | "lamp"
+  | "bracket"
+  | "gear"
+  | "reactor_core"
+  | "custom";
+
+function toSlug(raw: string, fallback: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return cleaned || fallback;
+}
+
+function classify3dObject(text: string): {
+  kind: ProceduralObjectKind;
+  slug: string;
+  chairCount: number;
+  legCount: number;
+} {
+  const lower = text.toLowerCase();
+  const chairCountMatch = lower.match(/\b(\d+)\s+(?:dining\s+|arm)?chairs?\b/);
+  const chairCount = chairCountMatch
+    ? Math.min(8, Math.max(1, Number(chairCountMatch[1])))
+    : 2;
+  const legCountMatch = lower.match(/\b(\d+)\s+legs?\b/);
+  const legCount = legCountMatch
+    ? Math.min(8, Math.max(3, Number(legCountMatch[1])))
+    : 4;
+
+  const hasTable = /\b(coffee table|dining table|worktable|workbench|table|desk)\b/.test(lower);
+  const hasChair = /\b(armchair|office chair|chairs?|stools?|seats?)\b/.test(lower);
+
+  if (hasTable && hasChair) {
+    const slug = lower.includes("dining")
+      ? "dining_table_set"
+      : "table_and_chairs";
+    return { kind: "table_set", slug, chairCount, legCount };
+  }
+
+  if (hasTable) {
+    const slug = lower.includes("desk")
+      ? "desk"
+      : lower.includes("coffee")
+        ? "coffee_table"
+        : lower.includes("dining")
+          ? "dining_table"
+          : "table";
+    return { kind: "table", slug, chairCount: 0, legCount };
+  }
+  if (hasChair) {
+    const slug = lower.includes("armchair")
+      ? "armchair"
+      : lower.includes("stool")
+        ? "stool"
+        : "chair";
+    return { kind: "chair", slug, chairCount: 1, legCount };
+  }
+  if (/\b(enclosure|electronics case|project box|housing|chassis|case|casing)\b/.test(lower)) {
+    const slug = lower.includes("chassis")
+      ? "chassis"
+      : lower.includes("housing")
+        ? "housing"
+        : "enclosure";
+    return { kind: "enclosure", slug, chairCount: 0, legCount: 4 };
+  }
+  if (/\b(drone|quadcopter|uav|multirotor)\b/.test(lower)) {
+    return { kind: "drone", slug: lower.includes("quadcopter") ? "quadcopter" : "drone", chairCount: 0, legCount: 4 };
+  }
+  if (/\b(bookshelf|bookcase|shelving|shelf|rack)\b/.test(lower)) {
+    return { kind: "bookshelf", slug: lower.includes("rack") ? "rack" : "bookshelf", chairCount: 0, legCount: 4 };
+  }
+  if (/\b(desk lamp|lamp|lantern|sconce)\b/.test(lower)) {
+    return { kind: "lamp", slug: "lamp", chairCount: 0, legCount: 4 };
+  }
+  if (/\b(l-bracket|mounting bracket|bracket|flange|mount)\b/.test(lower)) {
+    return { kind: "bracket", slug: "mounting_bracket", chairCount: 0, legCount: 4 };
+  }
+  if (/\b(gear|cog|sprocket|pinion)\b/.test(lower)) {
+    return { kind: "gear", slug: "spur_gear", chairCount: 0, legCount: 4 };
+  }
+  if (/\b(reactor|arc_core|arc core|torus)\b/.test(lower)) {
+    return { kind: "reactor_core", slug: toSlug(text, "torus_reactor_core"), chairCount: 0, legCount: 4 };
+  }
+
+  return { kind: "custom", slug: toSlug(text, "custom_assembly"), chairCount: 0, legCount: 4 };
+}
+
 export function generate3dScript(
   fileManager: FileManager,
-  input: {
-    framework?: string;
-    shape?: string;
-    filename?: string;
-    radius?: number;
-  }
+  input: Generate3dInput
 ): Record<string, unknown> {
   const framework =
     (input.framework || "threejs").toLowerCase() === "build123d"
       ? "build123d"
       : "threejs";
-  const shape = String(input.shape || "torus_reactor_core");
-  const radius = Number(input.radius ?? 10);
+
+  const combinedText = [input.shape, input.prompt, input.description]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const rawShape = String(input.shape || input.prompt || "custom_assembly").trim();
+  const { kind, slug, chairCount, legCount } = classify3dObject(combinedText || rawShape);
+
+  const scale = Number.isFinite(Number(input.radius)) && Number(input.radius) > 0
+    ? Number(input.radius)
+    : 10;
+  const w = Number.isFinite(Number(input.width)) && Number(input.width) > 0
+    ? Number(input.width)
+    : Number((scale * 1.4).toFixed(2));
+  const h = Number.isFinite(Number(input.height)) && Number(input.height) > 0
+    ? Number(input.height)
+    : Number((scale * 0.85).toFixed(2));
+  const d = Number.isFinite(Number(input.depth)) && Number(input.depth) > 0
+    ? Number(input.depth)
+    : Number((scale * 0.9).toFixed(2));
+
+  const rawShapeSlug = input.shape ? toSlug(input.shape, slug) : slug;
+  const safeSlug =
+    kind === "table_set" && !/(chair|set)/.test(rawShapeSlug)
+      ? slug
+      : input.shape && !combinedText.includes("torus_reactor_core")
+        ? rawShapeSlug
+        : slug;
+
+  const defaultExt = framework === "build123d" ? "_cad.py" : "_three.js";
+  const providedFilename = input.filename ? String(input.filename).trim() : "";
   const filename =
-    input.filename ||
-    (framework === "build123d"
-      ? `${shape}_cad.py`
-      : `${shape}_three.js`);
+    providedFilename &&
+    (kind !== "table_set" || /(chair|set)/i.test(providedFilename))
+      ? providedFilename
+      : `${safeSlug}${defaultExt}`;
 
   let code = "";
+
   if (framework === "build123d") {
-    code = `"""Procedural build123d CAD model generated by V.I.S.I.O.N. Mindscape."""
+    if (kind === "table_set") {
+      const legH = Number((h * 0.92).toFixed(2));
+      const topT = Number(Math.max(0.4, h * 0.08).toFixed(2));
+      const legR = Number(Math.max(0.25, Math.min(w, d) * 0.045).toFixed(2));
+      const ox = Number((w / 2 - legR * 2.5).toFixed(2));
+      const oy = Number((d / 2 - legR * 2.5).toFixed(2));
+      const seatW = Number((scale * 0.48).toFixed(2));
+      const seatD = Number((scale * 0.46).toFixed(2));
+      const chairLegH = Number((legH * 0.56).toFixed(2));
+      const backH = Number((legH * 0.54).toFixed(2));
+      const chairOffsetY = Number((d * 0.72).toFixed(2));
+      code = `"""Procedural build123d CAD assembly (${safeSlug}: table with ${legCount} legs and ${chairCount} chairs) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+
+width, depth, top_thickness, leg_height = ${w}, ${d}, ${topT}, ${legH}
+chair_count = ${chairCount}
+
+with BuildPart() as part:
+    # Dining tabletop
+    with Locations((0, 0, leg_height + top_thickness / 2)):
+        Box(width, depth, top_thickness)
+    # Table legs (${legCount} corner legs)
+    with Locations((-${ox}, -${oy}, leg_height / 2), (${ox}, -${oy}, leg_height / 2), (-${ox}, ${oy}, leg_height / 2), (${ox}, ${oy}, leg_height / 2)):
+        Cylinder(radius=${legR}, height=leg_height, mode=Mode.ADD)
+    # Matching chairs (${chairCount})
+    chair_positions = [(0, -${chairOffsetY}, 1), (0, ${chairOffsetY}, -1), (-${Number((w * 0.35).toFixed(2))}, -${chairOffsetY}, 1), (${Number((w * 0.35).toFixed(2))}, ${chairOffsetY}, -1)]
+    for cx, cy, dir_y in chair_positions[:chair_count]:
+        with Locations((cx, cy, ${chairLegH})):
+            Box(${seatW}, ${seatD}, 0.4)
+        with Locations((cx, cy - dir_y * ${Number((seatD * 0.42).toFixed(2))}, ${Number((chairLegH + backH / 2).toFixed(2))})):
+            Box(${seatW}, 0.35, ${backH})
+        for lx in (-${Number((seatW * 0.38).toFixed(2))}, ${Number((seatW * 0.38).toFixed(2))}):
+            for ly in (-${Number((seatD * 0.38).toFixed(2))}, ${Number((seatD * 0.38).toFixed(2))}):
+                with Locations((cx + lx, cy + ly, ${chairLegH / 2})):
+                    Cylinder(radius=0.18, height=${chairLegH}, mode=Mode.ADD)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d dining set:", "${safeSlug}", "chairs:", chair_count)
+`;
+    } else if (kind === "table") {
+      const legH = Number((h * 0.92).toFixed(2));
+      const topT = Number(Math.max(0.4, h * 0.08).toFixed(2));
+      const legR = Number(Math.max(0.25, Math.min(w, d) * 0.045).toFixed(2));
+      const ox = Number((w / 2 - legR * 2.5).toFixed(2));
+      const oy = Number((d / 2 - legR * 2.5).toFixed(2));
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+
+width, depth, top_thickness, leg_height = ${w}, ${d}, ${topT}, ${legH}
+
+with BuildPart() as part:
+    with Locations((0, 0, leg_height + top_thickness / 2)):
+        Box(width, depth, top_thickness)
+    with Locations((-${ox}, -${oy}, leg_height / 2), (${ox}, -${oy}, leg_height / 2), (-${ox}, ${oy}, leg_height / 2), (${ox}, ${oy}, leg_height / 2)):
+        Cylinder(radius=${legR}, height=leg_height, mode=Mode.ADD)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d table geometry:", "${safeSlug}")
+`;
+    } else if (kind === "chair") {
+      const seatW = Number((scale * 0.55).toFixed(2));
+      const seatD = Number((scale * 0.55).toFixed(2));
+      const legH = Number((scale * 0.48).toFixed(2));
+      const backH = Number((scale * 0.52).toFixed(2));
+      const ox = Number((seatW * 0.4).toFixed(2));
+      const oy = Number((seatD * 0.4).toFixed(2));
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+
+with BuildPart() as part:
+    # Seat pan
+    with Locations((0, 0, ${legH})):
+        Box(${seatW}, ${seatD}, 0.45)
+    # Backrest
+    with Locations((0, -${Number((seatD * 0.45).toFixed(2))}, ${Number((legH + backH / 2).toFixed(2))})):
+        Box(${seatW}, 0.4, ${backH})
+    # Four legs
+    with Locations((-${ox}, -${oy}, ${legH / 2}), (${ox}, -${oy}, ${legH / 2}), (-${ox}, ${oy}, ${legH / 2}), (${ox}, ${oy}, ${legH / 2})):
+        Cylinder(radius=0.22, height=${legH}, mode=Mode.ADD)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d chair geometry:", "${safeSlug}")
+`;
+    } else if (kind === "enclosure") {
+      const boxH = Number((h * 0.65).toFixed(2));
+      const wall = Number(Math.max(0.2, scale * 0.03).toFixed(2));
+      const ox = Number((w / 2 - wall * 3).toFixed(2));
+      const oy = Number((d / 2 - wall * 3).toFixed(2));
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+
+with BuildPart() as part:
+    # Outer enclosure shell
+    Box(${w}, ${d}, ${boxH})
+    # Hollow interior pocket
+    with Locations((0, 0, ${wall})):
+        Box(${Number((w - wall * 2).toFixed(2))}, ${Number((d - wall * 2).toFixed(2))}, ${boxH}, mode=Mode.SUBTRACT)
+    # Internal PCB mounting standoffs
+    with Locations((-${ox}, -${oy}, -${Number((boxH * 0.25).toFixed(2))}), (${ox}, -${oy}, -${Number((boxH * 0.25).toFixed(2))}), (-${ox}, ${oy}, -${Number((boxH * 0.25).toFixed(2))}), (${ox}, ${oy}, -${Number((boxH * 0.25).toFixed(2))})):
+        Cylinder(radius=${Number((wall * 1.4).toFixed(2))}, height=${Number((boxH * 0.45).toFixed(2))}, mode=Mode.ADD)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d enclosure geometry:", "${safeSlug}")
+`;
+    } else if (kind === "drone") {
+      const armLen = Number((scale * 1.35).toFixed(2));
+      const motorOffset = Number((armLen * 0.72).toFixed(2));
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Torus, Locations, Rot, Mode, export_step
+
+with BuildPart() as part:
+    # Central avionics hull
+    Box(${Number((scale * 0.42).toFixed(2))}, ${Number((scale * 0.28).toFixed(2))}, ${Number((scale * 0.16).toFixed(2))})
+    # X-frame arms
+    with Rot(0, 0, 45):
+        Box(${armLen}, 0.22, 0.12)
+    with Rot(0, 0, -45):
+        Box(${armLen}, 0.22, 0.12)
+    # Motor pods and rotor shrouds
+    for sx, sy in [(1, 1), (-1, 1), (-1, -1), (1, -1)]:
+        with Locations((sx * ${motorOffset}, sy * ${motorOffset}, 0.1)):
+            Cylinder(radius=0.28, height=0.32, mode=Mode.ADD)
+            Torus(major_radius=${Number((scale * 0.24).toFixed(2))}, minor_radius=0.05, mode=Mode.ADD)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d drone geometry:", "${safeSlug}")
+`;
+    } else if (kind === "bookshelf") {
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Locations, export_step
+
+with BuildPart() as part:
+    with Locations((-${w / 2}, 0, ${h / 2}), (${w / 2}, 0, ${h / 2})):
+        Box(0.35, ${d * 0.45}, ${h})
+    for z in [0.25, ${Number((h * 0.34).toFixed(2))}, ${Number((h * 0.67).toFixed(2))}, ${Number((h - 0.2).toFixed(2))}]:
+        with Locations((0, 0, z)):
+            Box(${w}, ${d * 0.45}, 0.32)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d bookshelf geometry:", "${safeSlug}")
+`;
+    } else if (kind === "lamp") {
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Cylinder, Cone, Locations, export_step
+
+with BuildPart() as part:
+    Cylinder(radius=${Number((scale * 0.28).toFixed(2))}, height=0.4)
+    with Locations((0, 0, ${Number((scale * 0.5).toFixed(2))})):
+        Cylinder(radius=0.14, height=${scale})
+    with Locations((0, 0, ${Number((scale * 1.05).toFixed(2))})):
+        Cone(bottom_radius=${Number((scale * 0.36).toFixed(2))}, top_radius=${Number((scale * 0.12).toFixed(2))}, height=${Number((scale * 0.35).toFixed(2))})
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d lamp geometry:", "${safeSlug}")
+`;
+    } else if (kind === "bracket") {
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+
+with BuildPart() as part:
+    Box(${w * 0.6}, ${d * 0.45}, 0.4)
+    with Locations((-${w * 0.28}, 0, ${h * 0.45})):
+        Box(0.4, ${d * 0.45}, ${h * 0.9})
+    with Locations((0, 0, 0), (${w * 0.15}, 0, 0)):
+        Cylinder(radius=0.25, height=1.0, mode=Mode.SUBTRACT)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d bracket geometry:", "${safeSlug}")
+`;
+    } else if (kind === "gear") {
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Cylinder, Box, PolarLocations, Mode, export_step
+
+with BuildPart() as part:
+    Cylinder(radius=${scale * 0.5}, height=0.8)
+    with PolarLocations(radius=${scale * 0.52}, count=16):
+        Box(0.9, 0.42, 0.8, mode=Mode.ADD)
+    Cylinder(radius=${scale * 0.16}, height=1.2, mode=Mode.SUBTRACT)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d gear geometry:", "${safeSlug}")
+`;
+    } else if (kind === "reactor_core") {
+      code = `"""Procedural build123d CAD model generated by V.I.S.I.O.N. Mindscape."""
 from build123d import BuildPart, Torus, Cylinder, Mode, export_step
 
 with BuildPart() as part:
-    Torus(major_radius=${radius}, minor_radius=${Math.max(1, radius * 0.25)})
-    Cylinder(radius=${Math.max(1, radius * 0.45)}, height=${Math.max(2, radius * 0.4)}, mode=Mode.ADD)
+    Torus(major_radius=${scale}, minor_radius=${Math.max(1, scale * 0.25)})
+    Cylinder(radius=${Math.max(1, scale * 0.45)}, height=${Math.max(2, scale * 0.4)}, mode=Mode.ADD)
 
-export_step(part.part, "${shape}.step")
-print("Generated build123d geometry:", "${shape}")
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d geometry:", "${safeSlug}")
 `;
+    } else {
+      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+
+# Parametric custom CAD assembly for: ${safeSlug}
+with BuildPart() as part:
+    # Base plinth
+    Cylinder(radius=${Number((scale * 0.55).toFixed(2))}, height=0.6)
+    # Primary structural body
+    with Locations((0, 0, ${Number((h * 0.48).toFixed(2))})):
+        Box(${Number((w * 0.65).toFixed(2))}, ${Number((d * 0.65).toFixed(2))}, ${Number((h * 0.72).toFixed(2))}, mode=Mode.ADD)
+    # Upper crown collar
+    with Locations((0, 0, ${Number((h * 0.92).toFixed(2))})):
+        Cylinder(radius=${Number((scale * 0.28).toFixed(2))}, height=0.8, mode=Mode.ADD)
+
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d geometry:", "${safeSlug}")
+`;
+    }
   } else {
-    code = `// Procedural Three.js geometry module generated by V.I.S.I.O.N. Mindscape
+    // Three.js dynamic generator
+    if (kind === "table_set") {
+      const topT = Number(Math.max(0.25, h * 0.08).toFixed(2));
+      const legH = Number((h - topT).toFixed(2));
+      const legR = Number(Math.max(0.18, Math.min(w, d) * 0.04).toFixed(2));
+      const ox = Number((w / 2 - legR * 2.5).toFixed(2));
+      const oz = Number((d / 2 - legR * 2.5).toFixed(2));
+      const seatW = Number((scale * 0.48).toFixed(2));
+      const seatD = Number((scale * 0.46).toFixed(2));
+      const chairLegH = Number((legH * 0.56).toFixed(2));
+      const backH = Number((legH * 0.54).toFixed(2));
+      const chairOffsetZ = Number((d * 0.72).toFixed(2));
+      const chairSpacingX = Number((w * 0.28).toFixed(2));
+      code = `// Procedural Three.js dining assembly (${safeSlug}: table with ${legCount} legs & ${chairCount} chairs) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
-  const coreGeo = new THREE.TorusGeometry(${radius}, ${Math.max(1, radius * 0.25)}, 24, 64);
+  group.name = "${safeSlug}";
+
+  const topMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.1 });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.65 });
+  const chairMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.55, metalness: 0.15 });
+
+  // Tabletop slab
+  const tabletop = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${topT}, ${d}), topMat);
+  tabletop.position.y = ${legH} + ${topT / 2};
+  group.add(tabletop);
+
+  // Under-frame apron rails
+  const apronH = ${Number((topT * 1.1).toFixed(2))};
+  const frontBackGeo = new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, apronH, 0.25);
+  [-${Number((oz * 0.9).toFixed(2))}, ${Number((oz * 0.9).toFixed(2))}].forEach((z) => {
+    const rail = new THREE.Mesh(frontBackGeo, legMat);
+    rail.position.set(0, ${legH} - apronH / 2, z);
+    group.add(rail);
+  });
+
+  // Four corner legs
+  const legGeo = new THREE.CylinderGeometry(${legR}, ${Number((legR * 0.8).toFixed(2))}, ${legH}, 16);
+  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z]) => {
+    const leg = new THREE.Mesh(legGeo, legMat);
+    leg.position.set(x, ${legH / 2}, z);
+    group.add(leg);
+  });
+
+  // Matching chairs (${chairCount} chairs arranged around the table)
+  function createChair(cx, cz, facingRotY) {
+    const chair = new THREE.Group();
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, 0.35, ${seatD}), chairMat);
+    seat.position.y = ${chairLegH};
+    chair.add(seat);
+
+    const backrest = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${backH}, 0.3), chairMat);
+    backrest.position.set(0, ${Number((chairLegH + backH / 2).toFixed(2))}, -${Number((seatD * 0.42).toFixed(2))});
+    chair.add(backrest);
+
+    const cLegGeo = new THREE.CylinderGeometry(0.14, 0.11, ${chairLegH}, 12);
+    const cox = ${Number((seatW * 0.38).toFixed(2))};
+    const coz = ${Number((seatD * 0.38).toFixed(2))};
+    [[-cox, -coz], [cox, -coz], [-cox, coz], [cox, coz]].forEach(([lx, lz]) => {
+      const cLeg = new THREE.Mesh(cLegGeo, legMat);
+      cLeg.position.set(lx, ${chairLegH / 2}, lz);
+      chair.add(cLeg);
+    });
+    chair.position.set(cx, 0, cz);
+    chair.rotation.y = facingRotY;
+    return chair;
+  }
+
+  const chairPlacements = [
+    [0, -${chairOffsetZ}, 0],
+    [0, ${chairOffsetZ}, Math.PI],
+    [-${chairSpacingX}, -${chairOffsetZ}, 0],
+    [${chairSpacingX}, ${chairOffsetZ}, Math.PI],
+    [-${chairSpacingX}, ${chairOffsetZ}, Math.PI],
+    [${chairSpacingX}, -${chairOffsetZ}, 0]
+  ];
+  chairPlacements.slice(0, ${chairCount}).forEach(([cx, cz, ry]) => {
+    group.add(createChair(cx, cz, ry));
+  });
+
+  return group;
+}
+`;
+    } else if (kind === "table") {
+      const topT = Number(Math.max(0.25, h * 0.08).toFixed(2));
+      const legH = Number((h - topT).toFixed(2));
+      const legR = Number(Math.max(0.18, Math.min(w, d) * 0.04).toFixed(2));
+      const ox = Number((w / 2 - legR * 2.5).toFixed(2));
+      const oz = Number((d / 2 - legR * 2.5).toFixed(2));
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const topMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.1 });
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.65 });
+
+  // Tabletop slab
+  const tabletop = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${topT}, ${d}), topMat);
+  tabletop.position.y = ${legH} + ${topT / 2};
+  group.add(tabletop);
+
+  // Under-frame apron rails
+  const apronH = ${Number((topT * 1.1).toFixed(2))};
+  const frontBackGeo = new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, apronH, 0.25);
+  [-${Number((oz * 0.9).toFixed(2))}, ${Number((oz * 0.9).toFixed(2))}].forEach((z) => {
+    const rail = new THREE.Mesh(frontBackGeo, legMat);
+    rail.position.set(0, ${legH} - apronH / 2, z);
+    group.add(rail);
+  });
+
+  // Four corner legs
+  const legGeo = new THREE.CylinderGeometry(${legR}, ${Number((legR * 0.8).toFixed(2))}, ${legH}, 16);
+  const corners = [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]];
+  corners.forEach(([x, z]) => {
+    const leg = new THREE.Mesh(legGeo, legMat);
+    leg.position.set(x, ${legH / 2}, z);
+    group.add(leg);
+  });
+
+  return group;
+}
+`;
+    } else if (kind === "chair") {
+      const seatW = Number((scale * 0.56).toFixed(2));
+      const seatD = Number((scale * 0.54).toFixed(2));
+      const legH = Number((scale * 0.46).toFixed(2));
+      const backH = Number((scale * 0.54).toFixed(2));
+      const legR = Number(Math.max(0.14, scale * 0.025).toFixed(2));
+      const ox = Number((seatW * 0.4).toFixed(2));
+      const oz = Number((seatD * 0.4).toFixed(2));
+      const hasArms = slug === "armchair";
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const cushionMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.65, metalness: 0.1 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.3, metalness: 0.7 });
+
+  // Seat cushion
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, 0.42, ${seatD}), cushionMat);
+  seat.position.y = ${legH};
+  group.add(seat);
+
+  // Tilted backrest
+  const backrest = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${backH}, 0.36), cushionMat);
+  backrest.position.set(0, ${legH + backH / 2}, -${Number((seatD * 0.44).toFixed(2))});
+  backrest.rotation.x = -0.08;
+  group.add(backrest);
+
+  // Four legs
+  const legGeo = new THREE.CylinderGeometry(${legR}, ${Number((legR * 0.8).toFixed(2))}, ${legH}, 14);
+  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z]) => {
+    const leg = new THREE.Mesh(legGeo, frameMat);
+    leg.position.set(x, ${legH / 2}, z);
+    group.add(leg);
+  });
+${
+  hasArms
+    ? `
+  // Armrests
+  const armGeo = new THREE.BoxGeometry(0.28, 0.2, ${Number((seatD * 0.8).toFixed(2))});
+  [-${Number((seatW * 0.48).toFixed(2))}, ${Number((seatW * 0.48).toFixed(2))}].forEach((x) => {
+    const arm = new THREE.Mesh(armGeo, frameMat);
+    arm.position.set(x, ${Number((legH + backH * 0.35).toFixed(2))}, 0);
+    group.add(arm);
+  });`
+    : ""
+}
+  return group;
+}
+`;
+    } else if (kind === "enclosure") {
+      const boxH = Number((h * 0.62).toFixed(2));
+      const lidT = Number(Math.max(0.2, boxH * 0.1).toFixed(2));
+      const ox = Number((w * 0.42).toFixed(2));
+      const oz = Number((d * 0.42).toFixed(2));
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.3 });
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.55, roughness: 0.35, transparent: true, opacity: 0.85 });
+  const standoffMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85, roughness: 0.2 });
+
+  // Lower equipment chassis
+  const baseShell = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${boxH}, ${d}), shellMat);
+  baseShell.position.y = ${boxH / 2};
+  group.add(baseShell);
+
+  // Removable top lid
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 1.02).toFixed(2))}, ${lidT}, ${Number((d * 1.02).toFixed(2))}), lidMat);
+  lid.position.y = ${Number((boxH + lidT * 0.6).toFixed(2))};
+  group.add(lid);
+
+  // 4 corner fastening standoffs / screws
+  const postGeo = new THREE.CylinderGeometry(0.22, 0.22, ${Number((boxH + lidT * 1.2).toFixed(2))}, 14);
+  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z]) => {
+    const post = new THREE.Mesh(postGeo, standoffMat);
+    post.position.set(x, ${(boxH + lidT) / 2}, z);
+    group.add(post);
+  });
+
+  // Side cooling louvers
+  for (let i = -2; i <= 2; i++) {
+    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.16, ${Number((boxH * 0.45).toFixed(2))}, ${Number((d * 0.1).toFixed(2))}), standoffMat);
+    vent.position.set(${Number((w / 2 + 0.05).toFixed(2))}, ${boxH / 2}, i * ${Number((d * 0.14).toFixed(2))});
+    group.add(vent);
+  }
+
+  return group;
+}
+`;
+    } else if (kind === "drone") {
+      const armLen = Number((scale * 1.35).toFixed(2));
+      const motorOffset = Number((armLen * 0.36).toFixed(2));
+      const rotorR = Number((scale * 0.28).toFixed(2));
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const carbonMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.35 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, metalness: 0.5, roughness: 0.3 });
+  const rotorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.25, transparent: true, opacity: 0.75 });
+
+  // Central avionics fuselage
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(${Number((scale * 0.42).toFixed(2))}, ${Number((scale * 0.16).toFixed(2))}, ${Number((scale * 0.32).toFixed(2))}), accentMat);
+  group.add(hull);
+
+  // Dual X-frame arms
+  const armGeo = new THREE.BoxGeometry(${armLen}, 0.14, 0.22);
+  [Math.PI / 4, -Math.PI / 4].forEach((angle) => {
+    const arm = new THREE.Mesh(armGeo, carbonMat);
+    arm.rotation.y = angle;
+    group.add(arm);
+  });
+
+  // 4 brushless motor pods + propeller shrouds + blades
+  const podGeo = new THREE.CylinderGeometry(0.28, 0.32, 0.42, 16);
+  const shroudGeo = new THREE.TorusGeometry(${rotorR}, 0.05, 10, 32);
+  const bladeGeo = new THREE.BoxGeometry(${Number((rotorR * 1.85).toFixed(2))}, 0.03, 0.14);
+
+  [[-${motorOffset}, -${motorOffset}], [${motorOffset}, -${motorOffset}], [-${motorOffset}, ${motorOffset}], [${motorOffset}, ${motorOffset}]].forEach(([x, z]) => {
+    const pod = new THREE.Mesh(podGeo, carbonMat);
+    pod.position.set(x, 0.16, z);
+    group.add(pod);
+
+    const shroud = new THREE.Mesh(shroudGeo, accentMat);
+    shroud.rotation.x = Math.PI / 2;
+    shroud.position.set(x, 0.36, z);
+    group.add(shroud);
+
+    const blade = new THREE.Mesh(bladeGeo, rotorMat);
+    blade.position.set(x, 0.38, z);
+    group.add(blade);
+  });
+
+  // Landing skids
+  [-${Number((scale * 0.18).toFixed(2))}, ${Number((scale * 0.18).toFixed(2))}].forEach((z) => {
+    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, ${Number((scale * 0.55).toFixed(2))}, 10), carbonMat);
+    skid.rotation.z = Math.PI / 2;
+    skid.position.set(0, -${Number((scale * 0.2).toFixed(2))}, z);
+    group.add(skid);
+  });
+
+  return group;
+}
+`;
+    } else if (kind === "bookshelf") {
+      const shelfD = Number((d * 0.42).toFixed(2));
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.6, metalness: 0.1 });
+  const sideGeo = new THREE.BoxGeometry(0.32, ${h}, ${shelfD});
+
+  [-${w / 2}, ${w / 2}].forEach((x) => {
+    const side = new THREE.Mesh(sideGeo, woodMat);
+    side.position.set(x, ${h / 2}, 0);
+    group.add(side);
+  });
+
+  const shelfGeo = new THREE.BoxGeometry(${w}, 0.28, ${shelfD});
+  [0.25, ${Number((h * 0.34).toFixed(2))}, ${Number((h * 0.67).toFixed(2))}, ${Number((h - 0.15).toFixed(2))}].forEach((y) => {
+    const shelf = new THREE.Mesh(shelfGeo, woodMat);
+    shelf.position.set(0, y, 0);
+    group.add(shelf);
+  });
+
+  const back = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${h}, 0.14), woodMat);
+  back.position.set(0, ${h / 2}, -${Number((shelfD / 2).toFixed(2))});
+  group.add(back);
+
+  return group;
+}
+`;
+    } else if (kind === "lamp") {
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.25 });
+  const shadeMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0x854d0e, roughness: 0.4 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(${Number((scale * 0.26).toFixed(2))}, ${Number((scale * 0.3).toFixed(2))}, 0.36, 24), metalMat);
+  base.position.y = 0.18;
+  group.add(base);
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, ${h}, 14), metalMat);
+  stem.position.y = ${h / 2};
+  group.add(stem);
+
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(${Number((scale * 0.36).toFixed(2))}, ${Number((scale * 0.32).toFixed(2))}, 24, 1, true), shadeMat);
+  shade.position.set(0, ${h}, 0);
+  group.add(shade);
+
+  return group;
+}
+`;
+    } else if (kind === "bracket") {
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.25 });
+  const basePlate = new THREE.Mesh(new THREE.BoxGeometry(${w * 0.55}, 0.35, ${d * 0.45}), steelMat);
+  basePlate.position.set(0, 0.17, 0);
+  group.add(basePlate);
+
+  const vertPlate = new THREE.Mesh(new THREE.BoxGeometry(0.35, ${h * 0.85}, ${d * 0.45}), steelMat);
+  vertPlate.position.set(-${w * 0.26}, ${h * 0.42}, 0);
+  group.add(vertPlate);
+
+  const rib = new THREE.Mesh(new THREE.BoxGeometry(${w * 0.35}, ${h * 0.45}, 0.2), steelMat);
+  rib.position.set(-${w * 0.1}, ${h * 0.25}, 0);
+  rib.rotation.z = 0.65;
+  group.add(rib);
+
+  return group;
+}
+`;
+    } else if (kind === "gear") {
+      const gearR = Number((scale * 0.5).toFixed(2));
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const alloyMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.22 });
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(${gearR}, ${gearR}, 0.8, 32), alloyMat);
+  disc.rotation.x = Math.PI / 2;
+  group.add(disc);
+
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(${Number((gearR * 0.35).toFixed(2))}, ${Number((gearR * 0.35).toFixed(2))}, 1.2, 20), alloyMat);
+  hub.rotation.x = Math.PI / 2;
+  group.add(hub);
+
+  const teethCount = 16;
+  const toothGeo = new THREE.BoxGeometry(0.45, 0.9, 0.78);
+  for (let i = 0; i < teethCount; i++) {
+    const theta = (i / teethCount) * Math.PI * 2;
+    const tooth = new THREE.Mesh(toothGeo, alloyMat);
+    tooth.position.set(Math.cos(theta) * ${gearR}, Math.sin(theta) * ${gearR}, 0);
+    tooth.rotation.z = theta - Math.PI / 2;
+    group.add(tooth);
+  }
+
+  return group;
+}
+`;
+    } else if (kind === "reactor_core") {
+      code = `// Procedural Three.js geometry module generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+  const coreGeo = new THREE.TorusGeometry(${scale}, ${Math.max(1, scale * 0.25)}, 24, 64);
   const coreMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.7, roughness: 0.25 });
   const core = new THREE.Mesh(coreGeo, coreMat);
   group.add(core);
 
-  const ringGeo = new THREE.CylinderGeometry(${Math.max(1, radius * 0.45)}, ${Math.max(1, radius * 0.45)}, ${Math.max(2, radius * 0.4)}, 32);
+  const ringGeo = new THREE.CylinderGeometry(${Math.max(1, scale * 0.45)}, ${Math.max(1, scale * 0.45)}, ${Math.max(2, scale * 0.4)}, 32);
   const ringMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x075985 });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   group.add(ring);
   return group;
 }
 `;
+    } else {
+      // Dynamic custom assembly matching user's requested object name
+      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.65, roughness: 0.3 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.75, roughness: 0.25 });
+
+  // Base platform
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(${Number((scale * 0.55).toFixed(2))}, ${Number((scale * 0.62).toFixed(2))}, 0.5, 24), trimMat);
+  base.position.y = 0.25;
+  group.add(base);
+
+  // Main structural volume for ${safeSlug}
+  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 0.6).toFixed(2))}, ${Number((h * 0.68).toFixed(2))}, ${Number((d * 0.6).toFixed(2))}), bodyMat);
+  mainBody.position.y = ${Number((0.5 + h * 0.34).toFixed(2))};
+  group.add(mainBody);
+
+  // Upper crown assembly
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(${Number((scale * 0.22).toFixed(2))}, ${Number((scale * 0.32).toFixed(2))}, 0.8, 16), trimMat);
+  crown.position.y = ${Number((0.9 + h * 0.68).toFixed(2))};
+  group.add(crown);
+
+  return group;
+}
+`;
+    }
   }
 
   fileManager.writeFile(filename, code);
@@ -204,7 +946,10 @@ export function buildProceduralMesh(THREE) {
   return {
     status: "success",
     framework,
-    shape,
+    shape: safeSlug,
+    object_type: kind,
+    ...(kind === "table_set" || kind === "table" ? { leg_count: legCount } : {}),
+    ...(kind === "table_set" || kind === "chair" ? { chair_count: chairCount } : {}),
     filename,
     code,
   };

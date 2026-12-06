@@ -1,5 +1,23 @@
 import "dotenv/config";
 
+export function isValidSecretKey(val: string | undefined): boolean {
+  const trimmed = (val || "").trim();
+  if (!trimmed || trimmed.length < 10) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes("your_") ||
+    lower.includes("_here") ||
+    lower.includes("placeholder") ||
+    lower.startsWith("my_") ||
+    lower === "changeme" ||
+    lower === "none" ||
+    lower === "undefined"
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export const Config = {
   get GROQ_API_KEY(): string {
     return process.env.GROQ_API_KEY || "";
@@ -46,6 +64,24 @@ export const Config = {
     return process.env.QLOO_BASE_URL || "https://hackathon.api.qloo.com";
   },
   get MODEL_PROVIDER(): string {
-    return (process.env.MODEL_PROVIDER || "auto").toLowerCase();
+    const explicit = (process.env.MODEL_PROVIDER || "").trim().toLowerCase();
+    if (
+      process.env.FORCE_MOCK === "true" ||
+      explicit === "force_mock"
+    ) {
+      return "mock";
+    }
+    const hasAnyCloudKey =
+      isValidSecretKey(this.GROQ_API_KEY) ||
+      isValidSecretKey(this.GEMINI_API_KEY) ||
+      isValidSecretKey(this.NEBIUS_API_KEY);
+    if (explicit === "mock") {
+      return hasAnyCloudKey ? "auto" : "mock";
+    }
+    const validModes = new Set(["auto", "groq", "gemini", "nebius"]);
+    if (validModes.has(explicit)) {
+      return explicit;
+    }
+    return "auto";
   },
 };

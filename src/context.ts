@@ -152,6 +152,10 @@ export class ContextManager {
     if (messages.length <= this.maxHistoryMessages) return messages;
     const systemMsgs = messages.filter((m) => m.role === "system");
     const otherMsgs = messages.filter((m) => m.role !== "system");
-    return [...systemMsgs, ...otherMsgs.slice(-this.maxHistoryMessages)];
+    let sliced = otherMsgs.slice(-this.maxHistoryMessages);
+    while (sliced.length > 0 && sliced[0].role === "tool") {
+      sliced = sliced.slice(1);
+    }
+    return [...systemMsgs, ...sliced];
   }
 }

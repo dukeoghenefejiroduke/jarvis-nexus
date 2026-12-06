@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Agent } from "./src/agent.js";
-import { Config } from "./src/config.js";
+import { Config, isValidSecretKey } from "./src/config.js";
 import { ContextManager } from "./src/context.js";
 import { FileManager } from "./src/fileManager.js";
 import {
@@ -101,41 +101,39 @@ function getDeploymentInfo(): Record<string, unknown> {
 export function getProviderMode(): string {
   const groq = new GroqProvider();
   const gemini = new GeminiProvider();
-  const nebiusConfigured = Boolean(
-    Config.NEBIUS_API_KEY &&
-      !["your_api_key_here", "your_actual_nebius_api_key_here"].includes(
-        Config.NEBIUS_API_KEY
-      )
-  );
+  const groqOk = groq.isConfigured();
+  const geminiOk = gemini.isConfigured();
+  const nebiusConfigured = isValidSecretKey(Config.NEBIUS_API_KEY);
 
   if (Config.MODEL_PROVIDER === "mock") {
-    return "Active (Offline Mock Simulation)";
+    return "Offline Mock Fallback";
   }
   if (Config.MODEL_PROVIDER === "groq") {
-    return groq.isConfigured()
-      ? `Active (Groq: ${Config.GROQ_MODEL})`
-      : "Offline Fallback (Mock Simulation - Missing GROQ_API_KEY)";
+    return groqOk
+      ? `Groq: active (${Config.GROQ_MODEL})`
+      : "Offline Fallback (Missing GROQ_API_KEY)";
   }
   if (Config.MODEL_PROVIDER === "gemini") {
-    return gemini.isConfigured()
-      ? `Active (Google Gemini: ${Config.GEMINI_MODEL})`
-      : "Offline Fallback (Mock Simulation - Missing GEMINI_API_KEY)";
+    return geminiOk
+      ? `Gemini: active (${Config.GEMINI_MODEL})`
+      : "Offline Fallback (Missing GEMINI_API_KEY)";
   }
   if (Config.MODEL_PROVIDER === "nebius") {
     return nebiusConfigured
       ? "Active (Nebius Token Factory / NVIDIA Nemotron)"
-      : "Offline Fallback (Mock Simulation - Missing NEBIUS_API_KEY)";
+      : "Offline Fallback (Missing NEBIUS_API_KEY)";
   }
 
-  // auto router summary
-  const activeEngines: string[] = [];
-  if (groq.isConfigured()) activeEngines.push(`Groq ${Config.GROQ_MODEL}`);
-  if (gemini.isConfigured()) activeEngines.push(`Gemini ${Config.GEMINI_MODEL}`);
-  if (nebiusConfigured) activeEngines.push("Nebius");
-  if (activeEngines.length > 0) {
-    return `Active Router (${activeEngines.join(" + ")})`;
+  // Auto-router summary
+  const statuses: string[] = [];
+  statuses.push(groqOk ? `Groq: active (${Config.GROQ_MODEL})` : "Groq: missing");
+  statuses.push(geminiOk ? `Gemini: active (${Config.GEMINI_MODEL})` : "Gemini: missing");
+  if (nebiusConfigured) statuses.push("Nebius: active");
+
+  if (groqOk || geminiOk || nebiusConfigured) {
+    return statuses.join(" · ");
   }
-  return "Active (Mindscape Offline Mode)";
+  return "Offline Mock Fallback";
 }
 
 export interface ServerContext {
@@ -321,21 +319,24 @@ export function createMindscapeApp(options?: {
   app.get("/api/status", (_req: Request, res: Response) => {
     const groqConfigured = new GroqProvider().isConfigured();
     const geminiConfigured = new GeminiProvider().isConfigured();
-    const qlooConfigured = Boolean(
-      Config.QLOO_API_KEY &&
-        !["your_api_key_here", "your_qloo_api_key_here"].includes(
-          Config.QLOO_API_KEY
-        )
-    );
+    const qlooConfigured = isValidSecretKey(Config.QLOO_API_KEY);
     res.json({
       status: "online",
       service: "vision-mindscape",
       provider: Config.MODEL_PROVIDER,
       provider_mode: getProviderMode(),
       groq_configured: groqConfigured,
+      groq_status: groqConfigured ? "Groq: active" : "Groq: missing",
       groq_model: Config.GROQ_MODEL,
       gemini_configured: geminiConfigured,
+      gemini_status: geminiConfigured ? "Gemini: active" : "Gemini: missing",
       gemini_model: Config.GEMINI_MODEL,
+      live_providers_summary:
+        Config.MODEL_PROVIDER === "mock"
+          ? "Offline Mock Fallback"
+          : groqConfigured || geminiConfigured
+            ? `Groq: ${groqConfigured ? "active" : "missing"} · Gemini: ${geminiConfigured ? "active" : "missing"}`
+            : "Offline Mock Fallback",
       qloo_configured: qlooConfigured,
       qloo_mode: qlooConfigured
         ? "Live Qloo API Active"
@@ -579,7 +580,15 @@ export function createMindscapeApp(options?: {
         images,
       }
     );
-    const toolActivity = agent.getLastToolsUsed().map((t) => ({ tool: t }));
+    const toolExecutions = agent.getLastToolExecutions();
+    const toolActivity =
+      toolExecutions.length > 0
+        ? toolExecutions.map((t) => ({
+            tool: t.tool,
+            arguments: t.arguments,
+            result: t.result,
+          }))
+        : agent.getLastToolsUsed().map((t) => ({ tool: t }));
     const activeAgent = agent.getActiveAgent();
     const agentMeta = MINDSCAPE_AGENTS[activeAgent];
     const pipeline = agent.getLastPipeline();
@@ -614,6 +623,12 @@ export function createMindscapeApp(options?: {
       voice_pitch: agentMeta.voicePitch,
       voice_rate: agentMeta.voiceRate,
       agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
+      pipeline: pipeline.map((id) => ({
+        id,
+        codename: MINDSCAPE_AGENTS[id].codename,
+        designation: MINDSCAPE_AGENTS[id].designation,
+        accentColor: MINDSCAPE_AGENTS[id].accentColor,
+      })),
       handoffs,
       inference_latency_ms: latencyMs,
       turn_provider_mode: turnProviderMode,
