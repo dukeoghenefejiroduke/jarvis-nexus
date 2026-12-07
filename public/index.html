@@ -63,7 +63,8 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 16px;
+            flex-wrap: wrap;
+            gap: 10px 16px;
             padding: 10px 16px;
             background: var(--bg-surface);
             border: 1px solid var(--border);
@@ -184,13 +185,19 @@
             display: grid;
             grid-template-columns: 1fr;
             gap: 12px;
-            min-height: calc(100vh - 96px);
+            min-height: calc(100vh - 104px);
         }
 
         @media (min-width: 920px) {
             .hud-layout {
-                grid-template-columns: 260px 1fr;
-                height: calc(100vh - 92px);
+                grid-template-columns: 272px 1fr;
+                height: calc(100vh - 104px);
+                min-height: 520px;
+            }
+            .chat-stage,
+            .holo-console {
+                min-height: 0;
+                height: 100%;
             }
         }
 
@@ -389,6 +396,80 @@
             text-overflow: ellipsis;
         }
 
+        .sidebar-section {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+        }
+
+        .sidebar-section-title {
+            font-family: var(--font-mono);
+            font-size: 0.64rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+        }
+
+        .feature-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+        }
+
+        .feature-btn {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            border-radius: 6px;
+            padding: 6px 8px;
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            text-align: left;
+            cursor: pointer;
+            transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .feature-btn:hover {
+            color: var(--text-primary);
+            border-color: var(--accent-border);
+            background: var(--accent-soft);
+        }
+
+        .agent-roster-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5px;
+        }
+
+        .agent-core-btn {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-left: 2px solid var(--agent-accent, var(--accent));
+            color: var(--text-secondary);
+            border-radius: 5px;
+            padding: 5px 7px;
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            text-align: left;
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+        }
+
+        .agent-core-btn:hover,
+        .agent-core-btn.active {
+            color: var(--text-primary);
+            border-color: var(--agent-accent, var(--accent));
+            background: rgba(255, 255, 255, 0.04);
+        }
+
         /* Conversation & Multimodal Stage */
         .chat-stage {
             background: var(--bg-surface);
@@ -397,7 +478,7 @@
             padding: 14px;
             display: flex;
             flex-direction: column;
-            min-height: 500px;
+            min-height: 440px;
             overflow: hidden;
         }
 
@@ -674,14 +755,12 @@
             line-height: 1.45;
         }
 
-        .three-preview-canvas {
+        .three-evicted-img {
             width: 100%;
-            height: 180px;
-            background: #040711;
-            border-radius: 6px;
-            border: 1px solid var(--border);
+            height: 100%;
+            object-fit: contain;
             display: block;
-            margin-top: 8px;
+            background: #040711;
         }
 
         .nash-matrix-table {
@@ -1021,6 +1100,23 @@
                         <span class="telemetry-val" id="telemetryPipeline">Auto</span>
                     </div>
                 </div>
+
+                <div class="sidebar-section" aria-label="Core Capabilities">
+                    <div class="sidebar-section-title">Quick Capabilities</div>
+                    <div class="feature-grid">
+                        <button type="button" class="feature-btn" onclick="setPrompt('Generate a 3D autonomous rover in Three.js')">3D CAD Gen</button>
+                        <button type="button" class="feature-btn" onclick="setPrompt('Scan workspace for exposed API keys or secrets')">Secret Scan</button>
+                        <button type="button" class="feature-btn" onclick="setPrompt('Simulate 2-link arm kinematics to target (1.2, 0.8)')">Kinematics</button>
+                        <button type="button" class="feature-btn" onclick="setPrompt('Run a Monte Carlo what-if risk simulation on 50000')">Monte Carlo</button>
+                        <button type="button" class="feature-btn" onclick="setPrompt('Defragment and optimize Mindscape stores')">U. Defrag</button>
+                        <button type="button" class="feature-btn" onclick="switchTab('mindscape')">Open Ops Lab</button>
+                    </div>
+                </div>
+
+                <div class="sidebar-section" aria-label="Mindscape Intelligences">
+                    <div class="sidebar-section-title">10-AI Roster</div>
+                    <div id="agentRosterGrid" class="agent-roster-grid"></div>
+                </div>
             </aside>
 
             <!-- Right Conversation & Multimodal Stage -->
@@ -1073,6 +1169,7 @@
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
+                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
                 </div>
 
                 <div class="chat-input-area">
@@ -1461,6 +1558,27 @@
             svg.innerHTML = commonOuter + inner;
         }
 
+        function renderAgentRoster(activeId) {
+            const grid = document.getElementById('agentRosterGrid');
+            if (!grid) return;
+            const list = DEFAULT_AGENTS.map(a => mindscapeAgents[a.id] || a);
+            grid.innerHTML = list.map(a => {
+                const isActive = a.id === activeId;
+                return `<button type="button" class="agent-core-btn ${isActive ? 'active' : ''}" style="--agent-accent:${escapeHtml(a.accentColor || '#eab308')};" title="${escapeHtml(a.role || a.designation || '')}" onclick="summonMindscapeAgent('${escapeHtml(a.id)}')">${escapeHtml(a.codename)}</button>`;
+            }).join('');
+        }
+
+        function summonMindscapeAgent(agentId) {
+            const input = document.getElementById('chatInput');
+            if (!input) return;
+            const handle = '@' + agentId + ' ';
+            const cur = input.value.trim();
+            const stripped = cur.replace(/^@[a-z0-9_-]+\s*/i, '');
+            input.value = handle + stripped;
+            applyMcuTheme(agentId);
+            input.focus();
+        }
+
         function applyMcuTheme(agentId, overrides) {
             const meta = mindscapeAgents[agentId] || mindscapeAgents.vision;
             if (!meta) return;
@@ -1483,9 +1601,11 @@
             if (roleEl) roleEl.textContent = meta.role;
 
             renderHoloCoreSvg(shape);
+            renderAgentRoster(agentId);
         }
 
         async function loadMindscapeAgents() {
+            renderAgentRoster('vision');
             try {
                 const res = await fetch('/api/mindscape/agents');
                 const data = await res.json();
@@ -1752,13 +1872,38 @@
             if (strip) strip.classList.remove('visible');
         }
 
+        window.__pendingThreeInits = window.__pendingThreeInits || [];
+
+        function queueThreePreview(canvasId, shapeType, objectKind, chairCount, codeText) {
+            window.__pendingThreeInits = window.__pendingThreeInits || [];
+            window.__pendingThreeInits.push({ canvasId, shapeType, objectKind, chairCount, codeText });
+        }
+
+        function flushPendingThreePreviews() {
+            if (!window.__pendingThreeInits || !window.__pendingThreeInits.length) return;
+            const pending = window.__pendingThreeInits.splice(0, window.__pendingThreeInits.length);
+            pending.forEach(cfg => {
+                initThreePreview(cfg.canvasId, cfg.shapeType, cfg.objectKind, cfg.chairCount, cfg.codeText);
+            });
+        }
+
+        function appendChatHtml(html) {
+            const messagesDiv = document.getElementById('messages');
+            if (!messagesDiv) return;
+            messagesDiv.insertAdjacentHTML('beforeend', html);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            requestAnimationFrame(() => {
+                flushPendingThreePreviews();
+                const mDiv = document.getElementById('messages');
+                if (mDiv) mDiv.scrollTop = mDiv.scrollHeight;
+            });
+        }
+
         async function analyzeAttachedVisual() {
             if (!attachedImageData) return showToast('Capture or upload an image first.');
             const promptInput = document.getElementById('chatInput');
             const prompt = (promptInput && promptInput.value.trim()) || 'Identify parts, UI layout bugs, or readable code in this frame.';
-            const messagesDiv = document.getElementById('messages');
-            messagesDiv.innerHTML += `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Visual Capture</div>${escapeHtml(prompt)}</div>`;
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            appendChatHtml(`<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Visual Capture</div>${escapeHtml(prompt)}</div>`);
             applyMcuTheme('u');
             const panel = document.getElementById('holoCorePanel');
             if (panel) panel.setAttribute('data-thinking', 'true');
@@ -1769,8 +1914,7 @@
                     body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture' })
                 });
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
-                messagesDiv.innerHTML += `<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`;
-                messagesDiv.scrollTop = messagesDiv.scrollHeight;
+                appendChatHtml(`<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`);
                 speakText(text, mindscapeAgents.u);
             } catch (err) {
                 showToast('Vision inspection failed: ' + err.message);
@@ -1792,6 +1936,16 @@
                     }
                 });
             }
+            if (tabName === 'chat') {
+                requestAnimationFrame(() => {
+                    flushPendingThreePreviews();
+                    if (window.__threeActivePreviews) {
+                        for (const entry of window.__threeActivePreviews.values()) {
+                            if (typeof entry.resize === 'function') entry.resize();
+                        }
+                    }
+                });
+            }
             if (tabName === 'memory') loadMemories();
             if (tabName === 'tasks') loadTasks();
             if (tabName === 'files') loadFiles();
@@ -1809,9 +1963,8 @@
             if (!messagesDiv) return;
 
             const imgTag = attachedImageData ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>' : '';
-            messagesDiv.innerHTML += `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`;
+            appendChatHtml(`<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`);
             input.value = '';
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
             if (activeChatAbortController) {
                 try { activeChatAbortController.abort(); } catch {}
@@ -1822,8 +1975,7 @@
             if (corePanel) corePanel.setAttribute('data-thinking', 'true');
 
             const loadingId = 'loading_' + Math.random().toString(36).substring(2);
-            messagesDiv.innerHTML += `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Selecting</span></div>Routing intent across Mindscape...</div>`;
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            appendChatHtml(`<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Selecting</span></div>Routing intent across Mindscape...</div>`);
 
             const payload = {
                 message: msg,
@@ -1902,12 +2054,11 @@
 
             if (!data) {
                 if (lastError && (lastError.name === 'AbortError' || String(lastError).includes('abort'))) {
-                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`;
+                    appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`);
                 } else {
                     const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit). Check network connectivity.';
-                    messagesDiv.innerHTML += `<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(errDetail)}</div>`;
+                    appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(errDetail)}</div>`);
                 }
-                messagesDiv.scrollTop = messagesDiv.scrollHeight;
                 return;
             }
 
@@ -1966,8 +2117,7 @@
                 generated3dEntries,
                 userPrompt: window.__lastSubmittedPrompt || ''
             })}</div>`;
-            messagesDiv.innerHTML += html;
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+            appendChatHtml(html);
 
             speakText(data.response || 'No response', {
                 voicePitch: data.voice_pitch,
@@ -2054,33 +2204,138 @@
             URL.revokeObjectURL(url);
         }
 
-        function draw2dWireframeFallback(canvas, label) {
+        function draw2dWireframeFallback(canvas, label, codeText, shapeType, objectKind) {
             try {
-                const w = canvas.clientWidth || 340;
-                const h = canvas.clientHeight || 180;
-                canvas.width = w;
-                canvas.height = h;
+                const kinds = detectAll3dKindsFromCode(codeText || '', objectKind || '', shapeType || '');
+                const kindLabel = kinds.join(' + ') || label || 'mesh';
                 const ctx = canvas.getContext('2d');
                 if (!ctx) return;
-                ctx.fillStyle = '#040711';
-                ctx.fillRect(0, 0, w, h);
-                ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
-                ctx.lineWidth = 1;
-                for (let x = 20; x < w; x += 24) {
-                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+
+                let yaw = 0.55;
+                let pitch = 0.35;
+                let autoRot = true;
+                let wireMode = true;
+                let dragging = false;
+                let lx = 0, ly = 0;
+                let rafId = null;
+
+                const getBoxesForKind = (k, offsetX) => {
+                    if (k === 'vehicle') return [
+                        [offsetX, 0.3, 0, 2.4, 0.42, 1.3, '#f59e0b'],
+                        [offsetX, 0.72, -0.05, 1.1, 0.44, 1.0, '#38bdf8'],
+                        [offsetX - 0.75, 0.15, 0.68, 0.44, 0.44, 0.25, '#0ea5e9'],
+                        [offsetX + 0.75, 0.15, 0.68, 0.44, 0.44, 0.25, '#0ea5e9'],
+                        [offsetX - 0.75, 0.15, -0.68, 0.44, 0.44, 0.25, '#0ea5e9'],
+                        [offsetX + 0.75, 0.15, -0.68, 0.44, 0.44, 0.25, '#0ea5e9']
+                    ];
+                    if (k === 'humanoid' || k === 'robot') return [
+                        [offsetX, 0.9, 0, 0.95, 1.0, 0.52, '#38bdf8'],
+                        [offsetX, 1.75, 0, 0.48, 0.52, 0.48, '#f59e0b'],
+                        [offsetX - 0.68, 0.95, 0, 0.24, 0.85, 0.24, '#0ea5e9'],
+                        [offsetX + 0.68, 0.95, 0, 0.24, 0.85, 0.24, '#0ea5e9']
+                    ];
+                    if (k === 'quadruped_rover') return [
+                        [offsetX, 0.85, 0, 1.6, 0.36, 0.95, '#f59e0b'],
+                        [offsetX + 0.72, 1.12, 0, 0.35, 0.24, 0.4, '#38bdf8'],
+                        [offsetX - 0.62, 0.38, 0.52, 0.18, 0.8, 0.18, '#0ea5e9'],
+                        [offsetX + 0.62, 0.38, 0.52, 0.18, 0.8, 0.18, '#0ea5e9'],
+                        [offsetX - 0.62, 0.38, -0.52, 0.18, 0.8, 0.18, '#0ea5e9'],
+                        [offsetX + 0.62, 0.38, -0.52, 0.18, 0.8, 0.18, '#0ea5e9']
+                    ];
+                    if (k === 'table_set' || k === 'table') return [
+                        [offsetX, 0.75, 0, 2.2, 0.16, 1.4, '#f59e0b'],
+                        [offsetX - 0.95, 0.32, -0.55, 0.14, 0.82, 0.14, '#38bdf8'],
+                        [offsetX + 0.95, 0.32, -0.55, 0.14, 0.82, 0.14, '#38bdf8'],
+                        [offsetX - 0.95, 0.32, 0.55, 0.14, 0.82, 0.14, '#38bdf8'],
+                        [offsetX + 0.95, 0.32, 0.55, 0.14, 0.82, 0.14, '#38bdf8']
+                    ];
+                    if (k === 'drone') return [
+                        [offsetX, 0.45, 0, 0.85, 0.26, 0.6, '#f59e0b'],
+                        [offsetX, 0.45, 0, 2.4, 0.08, 0.16, '#38bdf8'],
+                        [offsetX, 0.45, 0, 0.16, 0.08, 2.4, '#38bdf8']
+                    ];
+                    return [
+                        [offsetX, 0.2, 0, 1.4, 0.25, 1.4, '#f59e0b'],
+                        [offsetX, 0.85, 0, 1.0, 0.95, 0.9, '#38bdf8'],
+                        [offsetX, 1.5, 0, 0.55, 0.35, 0.55, '#0ea5e9']
+                    ];
+                };
+
+                const boxes = [];
+                const gap = kinds.length > 1 ? 2.6 : 0;
+                const startX = -((kinds.length - 1) * gap) / 2;
+                kinds.forEach((k, idx) => boxes.push(...getBoxesForKind(k, startX + idx * gap)));
+
+                const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+                const renderFrame = () => {
+                    if (!document.body.contains(canvas)) {
+                        if (rafId) cancelAnimationFrame(rafId);
+                        return;
+                    }
+                    const w = Math.max(240, canvas.clientWidth || 340);
+                    const h = Math.max(160, canvas.clientHeight || 240);
+                    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+                    ctx.fillStyle = '#040711';
+                    ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+                    ctx.lineWidth = 1;
+                    for (let gx = 24; gx < w; gx += 28) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+                    for (let gy = 24; gy < h; gy += 28) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+
+                    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+                    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+                    const scale = Math.min(w, h) * (kinds.length > 1 ? 0.16 : 0.23);
+                    const project = (vx, vy, vz) => {
+                        const rx = vx * cy - vz * sy;
+                        const rz = vx * sy + vz * cy;
+                        const ry2 = vy * cp - rz * sp;
+                        const rz2 = vy * sp + rz * cp + 5.2;
+                        const fov = scale * (4.2 / Math.max(1.5, rz2));
+                        return [w / 2 + rx * fov, h * 0.64 - ry2 * fov];
+                    };
+
+                    boxes.forEach(([bx, by, bz, bw, bh, bd, col]) => {
+                        const hx = bw / 2, hy = bh / 2, hz = bd / 2;
+                        const pts = [
+                            [bx-hx, by-hy, bz-hz], [bx+hx, by-hy, bz-hz], [bx+hx, by+hy, bz-hz], [bx-hx, by+hy, bz-hz],
+                            [bx-hx, by-hy, bz+hz], [bx+hx, by-hy, bz+hz], [bx+hx, by+hy, bz+hz], [bx-hx, by+hy, bz+hz]
+                        ].map(([x, y, z]) => project(x, y, z));
+                        ctx.strokeStyle = col;
+                        ctx.lineWidth = wireMode ? 1.4 : 2.2;
+                        ctx.beginPath();
+                        edges.forEach(([a, b]) => {
+                            ctx.moveTo(pts[a][0], pts[a][1]);
+                            ctx.lineTo(pts[b][0], pts[b][1]);
+                        });
+                        ctx.stroke();
+                    });
+
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = '11px monospace';
+                    ctx.fillText(`CAD 3D Projection (${kindLabel})`, 10, 18);
+
+                    if (autoRot && !dragging) yaw += 0.015;
+                    rafId = requestAnimationFrame(renderFrame);
+                };
+
+                canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+                window.addEventListener('pointerup', () => { dragging = false; });
+                canvas.addEventListener('pointermove', (e) => {
+                    if (!dragging) return;
+                    yaw += (e.clientX - lx) * 0.012;
+                    pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - ly) * 0.012));
+                    lx = e.clientX; ly = e.clientY;
+                });
+                const wrap = canvas.closest('.three-canvas-wrap');
+                if (wrap) {
+                    const rb = wrap.querySelector('[data-three-act="rotate"]');
+                    const wb = wrap.querySelector('[data-three-act="wireframe"]');
+                    const rsb = wrap.querySelector('[data-three-act="reset"]');
+                    if (rb) rb.onclick = () => { autoRot = !autoRot; rb.classList.toggle('active', autoRot); };
+                    if (wb) wb.onclick = () => { wireMode = !wireMode; wb.classList.toggle('active', wireMode); };
+                    if (rsb) rsb.onclick = () => { yaw = 0.55; pitch = 0.35; };
                 }
-                for (let y = 20; y < h; y += 24) {
-                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-                }
-                const cx = w / 2, cy = h / 2;
-                ctx.strokeStyle = '#38bdf8';
-                ctx.lineWidth = 1.6;
-                ctx.strokeRect(cx - 42, cy - 28, 84, 56);
-                ctx.strokeStyle = '#f59e0b';
-                ctx.strokeRect(cx - 26, cy - 42, 84, 56);
-                ctx.fillStyle = '#94a3b8';
-                ctx.font = '11px monospace';
-                ctx.fillText(`CAD Wireframe Blueprint (${label || 'mesh'})`, 12, 20);
+                renderFrame();
             } catch {}
         }
 
@@ -2092,6 +2347,22 @@
                 try { entry.dispose(); } catch {}
             }
             window.__threeActivePreviews.clear();
+        }
+
+        function snapshotEvictedThreePreview(entry) {
+            if (!entry || !entry.canvas) return;
+            try {
+                const wrap = entry.canvas.closest('.three-canvas-wrap');
+                if (!wrap) return;
+                const dataUrl = entry.canvas.toDataURL('image/png');
+                if (dataUrl && dataUrl.startsWith('data:image/png')) {
+                    const img = document.createElement('img');
+                    img.src = dataUrl;
+                    img.alt = '3D Preview Snapshot';
+                    img.className = 'three-evicted-img';
+                    entry.canvas.replaceWith(img);
+                }
+            } catch {}
         }
 
         function pruneDetachedThreePreviews() {
@@ -2107,6 +2378,7 @@
                 if (!oldestKey) break;
                 const oldEntry = window.__threeActivePreviews.get(oldestKey);
                 window.__threeActivePreviews.delete(oldestKey);
+                snapshotEvictedThreePreview(oldEntry);
                 try { oldEntry && oldEntry.dispose(); } catch {}
             }
         }
@@ -2528,7 +2800,7 @@
             const canvas = document.getElementById(canvasId);
             if (!canvas) return;
             if (typeof THREE === 'undefined') {
-                draw2dWireframeFallback(canvas, objectKind || shapeType);
+                draw2dWireframeFallback(canvas, objectKind || shapeType, codeText, shapeType, objectKind);
                 return;
             }
             if (window.__threeActivePreviews && window.__threeActivePreviews.has(canvasId)) {
@@ -2538,9 +2810,14 @@
             pruneDetachedThreePreviews();
 
             try {
-                const width = canvas.clientWidth || 340;
-                const height = canvas.clientHeight || 220;
-                const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+                const width = Math.max(240, canvas.clientWidth || (canvas.parentElement && canvas.parentElement.clientWidth) || 340);
+                const height = Math.max(180, canvas.clientHeight || (canvas.parentElement && canvas.parentElement.clientHeight) || 240);
+                const renderer = new THREE.WebGLRenderer({
+                    canvas,
+                    antialias: true,
+                    alpha: true,
+                    preserveDrawingBuffer: true
+                });
                 renderer.setSize(width, height, false);
                 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
@@ -2665,10 +2942,27 @@
                     }
                 }
 
+                let resizeObserver = null;
+                const resizeRenderer = () => {
+                    if (disposed || !document.body.contains(canvas)) return;
+                    const cw = canvas.clientWidth || (wrap && wrap.clientWidth) || 0;
+                    const ch = canvas.clientHeight || (wrap && wrap.clientHeight) || 0;
+                    if (cw > 20 && ch > 20) {
+                        renderer.setSize(cw, ch, false);
+                        camera.aspect = cw / ch;
+                        camera.updateProjectionMatrix();
+                    }
+                };
+                if (typeof ResizeObserver !== 'undefined' && (wrap || canvas.parentElement)) {
+                    resizeObserver = new ResizeObserver(() => resizeRenderer());
+                    resizeObserver.observe(wrap || canvas.parentElement);
+                }
+
                 const dispose = () => {
                     if (disposed) return;
                     disposed = true;
                     if (frameId) cancelAnimationFrame(frameId);
+                    if (resizeObserver) { try { resizeObserver.disconnect(); } catch {} resizeObserver = null; }
                     canvas.removeEventListener('pointerdown', onPointerDown);
                     window.removeEventListener('pointerup', onPointerUp);
                     canvas.removeEventListener('pointermove', onPointerMove);
@@ -2693,7 +2987,7 @@
                     window.__threeActivePreviews.delete(canvasId);
                 };
 
-                window.__threeActivePreviews.set(canvasId, { canvas, dispose });
+                window.__threeActivePreviews.set(canvasId, { canvas, dispose, resize: resizeRenderer });
 
                 const animate = () => {
                     if (disposed || !document.body.contains(canvas)) {
@@ -2709,8 +3003,31 @@
                 };
                 animate();
             } catch {
-                draw2dWireframeFallback(canvas, objectKind || shapeType);
+                draw2dWireframeFallback(canvas, objectKind || shapeType, codeText, shapeType, objectKind);
             }
+        }
+
+        function renderKinematicsCardSvg(res) {
+            const l1 = res.link_lengths?.l1 || 1;
+            const t1 = ((res.joint_angles_deg?.theta1 || 0) * Math.PI) / 180;
+            const tx = Number(res.target?.x ?? 0);
+            const ty = Number(res.target?.y ?? 0);
+            const ex = l1 * Math.cos(t1);
+            const ey = l1 * Math.sin(t1);
+            const scale = 52;
+            const ox = 24;
+            const oy = 104;
+            const px = (x) => (ox + x * scale).toFixed(1);
+            const py = (y) => (oy - y * scale).toFixed(1);
+            return `<svg width="160" height="120" viewBox="0 0 160 120" style="background:var(--bg-inset); border:1px solid var(--border); border-radius:6px; flex-shrink:0;" aria-label="2-Link Arm Diagram">
+                <line x1="0" y1="${oy}" x2="160" y2="${oy}" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+                <line x1="${ox}" y1="6" x2="${ox}" y2="118" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+                <line x1="${px(0)}" y1="${py(0)}" x2="${px(ex)}" y2="${py(ey)}" stroke="#fb923c" stroke-width="3" stroke-linecap="round"/>
+                <line x1="${px(ex)}" y1="${py(ey)}" x2="${px(tx)}" y2="${py(ty)}" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="${px(0)}" cy="${py(0)}" r="4" fill="#f1f5f9"/>
+                <circle cx="${px(ex)}" cy="${py(ey)}" r="4" fill="#fb923c"/>
+                <circle cx="${px(tx)}" cy="${py(ty)}" r="4.5" fill="#22c55e"/>
+            </svg>`;
         }
 
         function renderStructuredToolCards(toolActivity) {
@@ -2736,8 +3053,7 @@
                     const isThree = framework.includes('three');
                     const canvasId = 'three_' + uid;
                     if (isThree) {
-                        const codeStr = String(res.code || '');
-                        setTimeout(() => initThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, codeStr), 40);
+                        queueThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, String(res.code || ''));
                     }
 
                     cards.push(`<div class="hud-card">
@@ -2829,7 +3145,9 @@
                           renderGroup('WARN', 'hud-badge-warn', grouped.WARN) +
                           renderGroup('INFO', 'hud-badge-info', grouped.INFO);
 
-                    const scannedInfo = typeof res.files_scanned === 'number' ? `${res.files_scanned} file(s) &middot; ` : '';
+                    const scannedInfo = typeof res.files_scanned === 'number'
+                        ? `${res.files_scanned} file(s)${typeof res.total_lines_scanned === 'number' ? ` (${res.total_lines_scanned} lines)` : ''} &middot; `
+                        : '';
                     cards.push(`<div class="hud-card">
                         <div class="hud-card-header">
                             <div class="hud-card-title">
@@ -2899,6 +3217,85 @@
                             </div>
                         </div>
                     </div>`);
+                } else if (name === 'simulate_kinematics' && res && res.status) {
+                    const reachable = res.status === 'success';
+                    const svgHtml = reachable ? renderKinematicsCardSvg(res) : '';
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${reachable ? 'hud-badge-info' : 'hud-badge-warn'}">D.U.M.-E. KINEMATICS</span>
+                                <span>${reachable ? `Target (${res.target?.x ?? '--'}, ${res.target?.y ?? '--'})` : 'Unreachable Target'}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body" style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+                            ${svgHtml}
+                            <div class="mono" style="font-size:0.74rem; color:var(--text-secondary);">
+                                ${reachable ? `
+                                    <div>Theta 1: <strong style="color:var(--text-primary);">${escapeHtml(res.joint_angles_deg?.theta1 ?? '--')}°</strong></div>
+                                    <div>Theta 2: <strong style="color:var(--text-primary);">${escapeHtml(res.joint_angles_deg?.theta2 ?? '--')}°</strong></div>
+                                    <div>FK Check: <strong>(${escapeHtml(res.forward_kinematics_check?.x ?? '--')}, ${escapeHtml(res.forward_kinematics_check?.y ?? '--')})</strong></div>
+                                    <div>Links: L1=${escapeHtml(res.link_lengths?.l1 ?? 1)}, L2=${escapeHtml(res.link_lengths?.l2 ?? 1)}</div>
+                                ` : `<div style="color:var(--warning);">${escapeHtml(res.message || 'Target outside max reach.')}</div>`}
+                            </div>
+                        </div>
+                    </div>`);
+                } else if ((name === 'encrypt_secret' || name === 'decrypt_secret') && res && res.status) {
+                    const ok = res.status === 'success';
+                    const isEnc = name === 'encrypt_secret';
+                    const payload = isEnc ? res.token : res.plaintext;
+                    let copyBtn = '';
+                    if (ok && payload) {
+                        const uid = 'vault_' + Math.random().toString(36).slice(2, 9);
+                        window.__hudCodeStore[uid] = { code: String(payload), filename: 'vault_output.txt' };
+                        copyBtn = `<button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>`;
+                    }
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${ok ? 'hud-badge-info' : 'hud-badge-critical'}">J.A.R.V.I.S. VAULT</span>
+                                <span>AES-256-GCM ${isEnc ? 'Encrypt' : 'Decrypt'}</span>
+                            </div>
+                            ${copyBtn ? `<div class="hud-card-actions">${copyBtn}</div>` : ''}
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.74rem;">
+                            ${ok ? `<div style="word-break:break-all; color:var(--text-primary);">${escapeHtml(String(payload || ''))}</div>`
+                                 : `<div style="color:var(--danger);">${escapeHtml(res.message || res.error || 'Vault operation failed.')}</div>`}
+                        </div>
+                    </div>`);
+                } else if (name === 'defrag_optimize_store' && res && res.status) {
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">U. DEFRAG</span>
+                                <span>Store Optimization</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            <div class="health-strip" style="margin-bottom:0;">
+                                <div class="health-cell"><div class="health-cell-label">Before Frag</div><div class="health-cell-val">${escapeHtml(res.fragmentation_before_percent ?? '--')}%</div></div>
+                                <div class="health-cell"><div class="health-cell-label">After Frag</div><div class="health-cell-val">${escapeHtml(res.fragmentation_after_percent ?? 0)}%</div></div>
+                                <div class="health-cell"><div class="health-cell-label">Memories</div><div class="health-cell-val">${escapeHtml(res.memories_compacted ?? res.total_memories ?? '--')}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">Tasks</div><div class="health-cell-val">${escapeHtml(res.tasks_indexed ?? res.total_tasks ?? '--')}</div></div>
+                            </div>
+                        </div>
+                    </div>`);
+                } else if (name === 'self_heal_script' && res && res.status) {
+                    const healedCode = String(res.healed_code || res.code || '');
+                    const uid = 'heal_' + Math.random().toString(36).slice(2, 9);
+                    if (healedCode) window.__hudCodeStore[uid] = { code: healedCode, filename: res.filename || 'healed_script.js' };
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${res.healed ? 'hud-badge-info' : 'hud-badge-warn'}">SELF-HEAL</span>
+                                <span>${escapeHtml(res.filename || 'auto_fix.js')} &middot; ${escapeHtml(res.status)}</span>
+                            </div>
+                            ${healedCode ? `<div class="hud-card-actions"><button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button></div>` : ''}
+                        </div>
+                        <div class="hud-card-body">
+                            ${healedCode ? `<pre class="hud-code-pre">${escapeHtml(healedCode)}</pre>` : ''}
+                            ${res.verification ? `<div class="mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:6px;">Verification: <strong>${escapeHtml(res.verification.status || 'ok')}</strong> (result: ${escapeHtml(JSON.stringify(res.verification.result ?? null))})</div>` : ''}
+                        </div>
+                    </div>`);
                 } else if (name === 'create_snapshot' && res && res.snapshot_id) {
                     const snapId = String(res.snapshot_id);
                     const counts = res.captured || res.counts || {};
@@ -2915,6 +3312,27 @@
                         <div class="hud-card-body mono" style="font-size:0.74rem; color:var(--text-secondary);">
                             Captured ${counts.memories ?? 0} memories &middot; ${counts.tasks ?? 0} tasks &middot; ${counts.files ?? 0} workspace files.
                         </div>
+                    </div>`);
+                } else if (name === 'read_file' && res && res.status === 'success') {
+                    const previewLines = String(res.content || '').split('\n').slice(0, 24).join('\n');
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">FILE READ</span>
+                                <span>${escapeHtml(res.filename || args.filename || 'file')} (${res.lines_read ?? '--'}/${res.total_lines ?? '--'} lines)</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body"><pre class="hud-code-pre">${escapeHtml(previewLines)}${res.truncated ? '\n... [truncated]' : ''}</pre></div>
+                    </div>`);
+                } else if (res && res.status === 'error' && (res.message || res.error)) {
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-critical">TOOL ERROR</span>
+                                <span>${escapeHtml(name)}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.74rem; color:var(--danger);">${escapeHtml(res.message || res.error)}</div>
                     </div>`);
                 } else if (name) {
                     fallbackNames.push(name);
@@ -3319,15 +3737,13 @@
                 const data = await apiJson('/api/memories?query=' + encodeURIComponent(q));
                 const tbody = document.getElementById('memoryTableBody');
                 if (tbody) {
-                    tbody.innerHTML = '';
-                    (data.memories || []).forEach(m => {
-                        tbody.innerHTML += `<tr>
-                            <td><b>${escapeHtml(m.key)}</b></td>
-                            <td><span class="badge">${escapeHtml(m.category)}</span></td>
-                            <td>${escapeHtml(m.value)}</td>
-                            <td><button class="btn btn-danger btn-sm" onclick="deleteMemory('${encodeURIComponent(m.key)}')">Delete</button></td>
-                        </tr>`;
-                    });
+                    const rows = (data.memories || []).map(m => `<tr>
+                        <td><b>${escapeHtml(m.key)}</b></td>
+                        <td><span class="badge">${escapeHtml(m.category)}</span></td>
+                        <td>${escapeHtml(m.value)}</td>
+                        <td><button class="btn btn-danger btn-sm" onclick="deleteMemory('${encodeURIComponent(m.key)}')">Delete</button></td>
+                    </tr>`);
+                    tbody.innerHTML = rows.join('');
                 }
             } catch (err) {
                 showToast('Failed to load memories: ' + err.message);
@@ -3370,19 +3786,17 @@
                 const data = await apiJson('/api/tasks');
                 const tbody = document.getElementById('taskTableBody');
                 if (tbody) {
-                    tbody.innerHTML = '';
-                    (data.tasks || []).forEach(t => {
-                        tbody.innerHTML += `<tr>
-                            <td class="tabular">#${t.id}</td>
-                            <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
-                            <td><span class="badge">${escapeHtml(t.priority)}</span></td>
-                            <td class="mono">${escapeHtml(t.status)}</td>
-                            <td>
-                                ${t.status !== 'completed' ? `<button class="btn btn-sm" onclick="completeTask(${t.id})">Complete</button>` : ''}
-                                <button class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
-                            </td>
-                        </tr>`;
-                    });
+                    const rows = (data.tasks || []).map(t => `<tr>
+                        <td class="tabular">#${t.id}</td>
+                        <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
+                        <td><span class="badge">${escapeHtml(t.priority)}</span></td>
+                        <td class="mono">${escapeHtml(t.status)}</td>
+                        <td>
+                            ${t.status !== 'completed' ? `<button class="btn btn-sm" onclick="completeTask(${t.id})">Complete</button>` : ''}
+                            <button class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
+                        </td>
+                    </tr>`);
+                    tbody.innerHTML = rows.join('');
                 }
             } catch (err) {
                 showToast('Failed to load tasks: ' + err.message);
@@ -3436,18 +3850,16 @@
                 const data = await apiJson('/api/files');
                 const tbody = document.getElementById('fileTableBody');
                 if (tbody) {
-                    tbody.innerHTML = '';
-                    (data.files || []).forEach(f => {
-                        tbody.innerHTML += `<tr>
-                            <td class="mono"><b>${escapeHtml(f.name)}</b></td>
-                            <td class="tabular">${f.size_bytes}</td>
-                            <td>
-                                <button class="btn btn-sm" onclick="viewFile('${encodeURIComponent(f.name)}')">View</button>
-                                ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${encodeURIComponent(f.name)}')">CSV</button>` : ''}
-                                ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${encodeURIComponent(f.name)}')">JSON</button>` : ''}
-                            </td>
-                        </tr>`;
-                    });
+                    const rows = (data.files || []).map(f => `<tr>
+                        <td class="mono"><b>${escapeHtml(f.name)}</b></td>
+                        <td class="tabular">${f.size_bytes}</td>
+                        <td>
+                            <button class="btn btn-sm" onclick="viewFile('${encodeURIComponent(f.name)}')">View</button>
+                            ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${encodeURIComponent(f.name)}')">CSV</button>` : ''}
+                            ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${encodeURIComponent(f.name)}')">JSON</button>` : ''}
+                        </td>
+                    </tr>`);
+                    tbody.innerHTML = rows.join('');
                 }
             } catch (err) {
                 showToast('Failed to load workspace files: ' + err.message);
@@ -3637,7 +4049,8 @@
                 return `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin:6px 0;">[3D CAD script already rendered in card above: <code>${escapeHtml(dupEntry.filename || 'procedural_mesh.js')}</code>]</div>`;
             }
 
-            const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|build[A-Z][A-Za-z0-9_]*|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|MeshBasicMaterial|WebGLRenderer|PerspectiveCamera|Scene)\b/i.test(fullCode);
+            const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|PlaneGeometry|BufferGeometry|IcosahedronGeometry|MeshBasicMaterial|MeshStandardMaterial|MeshPhongMaterial|MeshLambertMaterial|WebGLRenderer|PerspectiveCamera)\b/i.test(fullCode)
+                || /\bfrom\s+build123d\b/i.test(fullCode);
             if (!is3dCode) {
                 return `<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`;
             }
@@ -3645,7 +4058,7 @@
             const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
             window.__hudCodeStore = window.__hudCodeStore || {};
             window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
-            setTimeout(() => initThreePreview(uid, 'custom', '', 2, fullCode), 50);
+            queueThreePreview(uid, 'custom', '', 2, fullCode);
 
             return `<div class="hud-card" style="margin: 10px 0;">
                 <div class="hud-card-header">
