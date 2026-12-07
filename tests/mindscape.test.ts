@@ -1715,5 +1715,127 @@ test("GroqProvider bounds huge contexts and automatically trims/retries once on 
   assert.match(fb.provider_mode, /Offline Fallback/i);
 });
 
+test("solve_payoff_matrix finds (Row 2, Col 1) pure Nash on [[3,0],[5,1]] and redteam_audit reports real line counts", () => {
+  const ws = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const fm = new FileManager(ws);
+    const audit = new AuditManager();
+    const ms = new MindscapeService(mem, tasks, fm, audit);
+
+    // 2D scalar [[3,0],[5,1]] must find pure Nash at Row 2, Col 1 without NaN
+    const scalarRes = ms.solvePayoffMatrix({
+      matrix: [
+        [3, 0],
+        [5, 1],
+      ],
+    }) as {
+      status: string;
+      pure_nash_equilibria: Array<{ row: string; col: string; payoff: [number, number] }>;
+      pure_nash_coordinates: Array<{ row_index: number; col_index: number }>;
+      row_maximin: { strategy: string; worstCase: number };
+    };
+    assert.equal(scalarRes.status, "success");
+    assert.equal(scalarRes.pure_nash_equilibria.length, 1);
+    assert.equal(scalarRes.pure_nash_equilibria[0].row, "R2");
+    assert.equal(scalarRes.pure_nash_equilibria[0].col, "C1");
+    assert.equal(scalarRes.pure_nash_coordinates[0].row_index, 2);
+    assert.equal(scalarRes.pure_nash_coordinates[0].col_index, 1);
+    assert.ok(Number.isFinite(scalarRes.row_maximin.worstCase));
+
+    // Bimatrix where (Row 2, Col 1) = [5, 1]
+    const bimatrixRes = ms.solvePayoffMatrix({
+      matrix: [
+        [[3, 0], [0, 0]],
+        [[5, 1], [1, 0]],
+      ],
+    }) as {
+      pure_nash_equilibria: Array<{ row: string; col: string; payoff: [number, number] }>;
+      pure_nash_coordinates: Array<{ row_index: number; col_index: number }>;
+    };
+    assert.equal(bimatrixRes.pure_nash_coordinates[0].row_index, 2);
+    assert.equal(bimatrixRes.pure_nash_coordinates[0].col_index, 1);
+    assert.deepEqual(bimatrixRes.pure_nash_equilibria[0].payoff, [5, 1]);
+
+    // redteam_audit always reports > 0 total_lines_scanned when files exist
+    fm.writeFile("sample.ts", "const a = 1;\nconst b = 2;\nexport const c = a + b;");
+    const rt = ms.redteamAudit("workspace") as {
+      files_scanned: number;
+      total_lines_scanned: number;
+    };
+    assert.equal(rt.files_scanned, 1);
+    assert.ok(rt.total_lines_scanned >= 3);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Agent bounds JARVIS pipeline iterations/dedup, keeps read_file concise, and HUD index.html fixes hold", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const ctx = new ContextManager(mem, tasks, fm, skills);
+    const tools = new ToolRegistry(mem, tasks, fm, skills, ctx);
+
+    // 1. read_file on large server.ts returns bounded concise preview
+    const readRes = (await tools.execute("read_file", {
+      filename: "server.ts",
+      max_lines: 5000,
+    })) as { status: string; lines_read: number; total_lines: number; content: string };
+    assert.equal(readRes.status, "success");
+    assert.ok(readRes.total_lines > 200);
+    assert.ok(readRes.lines_read <= 80);
+    assert.ok(readRes.content.length <= 2600);
+
+    // 2. Looping spy provider calling scan_secrets/list_files repeatedly finishes under bound & synthesizes summary
+    let loopCalls = 0;
+    const loopingSpy = {
+      async generate(_msgs: unknown, _sys: string, toolDefs?: Array<{ name: string }>) {
+        loopCalls++;
+        if (toolDefs && toolDefs.length > 0 && loopCalls <= 6) {
+          return {
+            content: null,
+            tool_calls: [
+              { id: `call_s_${loopCalls}`, name: "scan_secrets", arguments: { scope: "workspace" } },
+              { id: `call_l_${loopCalls}`, name: "list_files", arguments: {} },
+            ],
+            provider_mode: "LoopSpy",
+          };
+        }
+        return {
+          content: "Pipeline stage completed cleanly.",
+          tool_calls: [],
+          provider_mode: "LoopSpy",
+        };
+      },
+    } as unknown as BaseModelProvider;
+
+    const ag = new Agent(loopingSpy, tools, ctx);
+    const reply = await ag.chat("@veronica @jarvis @ultron check secrets and audit");
+    assert.ok(!/Reached maximum reasoning iterations/i.test(reply));
+    assert.equal(
+      ag.getLastToolExecutions().filter((e) => e.tool === "scan_secrets").length,
+      1
+    );
+
+    // 3. Verify public/index.html has real \u00b7 in renderPipelineStepper, .three-canvas-wrap, multi-mesh detector, and dedup helper
+    const html = fs.readFileSync(path.resolve(process.cwd(), "public", "index.html"), "utf-8");
+    assert.ok(!html.includes("? ` &middot; ${h.toolsUsed.join(', ')}`"));
+    assert.ok(html.includes("\\u00b7 ${h.toolsUsed.join(', ')}"));
+    assert.ok(html.includes("detectAll3dKindsFromCode"));
+    assert.ok(html.includes("buildHumanoidTorsoHead"));
+    assert.ok(html.includes("buildFourLeggedRover"));
+    assert.ok(html.includes("findDuplicate3dEntry"));
+    assert.ok(html.includes("disposeAllThreePreviews"));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 
 

@@ -689,27 +689,59 @@ export class MindscapeService {
       input.col_strategies ??
       Array.from({ length: numCols }, (_, j) => `C${j + 1}`);
 
-    const getRowPayoff = (cell: unknown): number => {
-      if (Array.isArray(cell)) return Number(cell[0] ?? 0);
-      return Number(cell ?? 0);
+    const parsePair = (cell: unknown): [number, number] => {
+      if (Array.isArray(cell)) {
+        const rVal = Number(cell[0] ?? 0);
+        const cVal = Number(cell[1] ?? cell[0] ?? 0);
+        return [
+          Number.isFinite(rVal) ? rVal : 0,
+          Number.isFinite(cVal) ? cVal : 0,
+        ];
+      }
+      if (cell && typeof cell === "object") {
+        const obj = cell as Record<string, unknown>;
+        const rVal = Number(obj.row ?? obj.p1 ?? obj.a ?? 0);
+        const cVal = Number(obj.col ?? obj.p2 ?? obj.b ?? rVal);
+        return [
+          Number.isFinite(rVal) ? rVal : 0,
+          Number.isFinite(cVal) ? cVal : 0,
+        ];
+      }
+      if (typeof cell === "string") {
+        const nums = cell.match(/-?\d+(?:\.\d+)?/g);
+        if (nums && nums.length >= 2) {
+          return [Number(nums[0]), Number(nums[1])];
+        }
+        if (nums && nums.length === 1) {
+          const v = Number(nums[0]);
+          return [v, v];
+        }
+      }
+      const scalar = Number(cell ?? 0);
+      const safe = Number.isFinite(scalar) ? scalar : 0;
+      return [safe, safe];
     };
-    const getColPayoff = (cell: unknown): number => {
-      if (Array.isArray(cell)) return Number(cell[1] ?? cell[0] ?? 0);
-      return Number(cell ?? 0);
-    };
+
+    const normalizedMatrix: Array<Array<[number, number]>> = matrix.map((row) =>
+      Array.from({ length: numCols }, (_, c) => parsePair(row?.[c]))
+    );
+
+    const getRowPayoff = (r: number, c: number): number => normalizedMatrix[r][c][0];
+    const getColPayoff = (r: number, c: number): number => normalizedMatrix[r][c][1];
 
     // Dominant strategy check for Row player
     let dominantRow: string | null = null;
     for (let r = 0; r < numRows; r++) {
       const strictlyDominatesAll = Array.from({ length: numRows }, (_, r2) => r2)
         .filter((r2) => r2 !== r)
-        .every((r2) =>
-          Array.from({ length: numCols }, (_, c) => c).every(
-            (c) => getRowPayoff(matrix[r][c]) >= getRowPayoff(matrix[r2][c])
-          ) &&
-          Array.from({ length: numCols }, (_, c) => c).some(
-            (c) => getRowPayoff(matrix[r][c]) > getRowPayoff(matrix[r2][c])
-          )
+        .every(
+          (r2) =>
+            Array.from({ length: numCols }, (_, c) => c).every(
+              (c) => getRowPayoff(r, c) >= getRowPayoff(r2, c)
+            ) &&
+            Array.from({ length: numCols }, (_, c) => c).some(
+              (c) => getRowPayoff(r, c) > getRowPayoff(r2, c)
+            )
         );
       if (strictlyDominatesAll) {
         dominantRow = rowNames[r];
@@ -722,13 +754,14 @@ export class MindscapeService {
     for (let c = 0; c < numCols; c++) {
       const strictlyDominatesAll = Array.from({ length: numCols }, (_, c2) => c2)
         .filter((c2) => c2 !== c)
-        .every((c2) =>
-          Array.from({ length: numRows }, (_, r) => r).every(
-            (r) => getColPayoff(matrix[r][c]) >= getColPayoff(matrix[r][c2])
-          ) &&
-          Array.from({ length: numRows }, (_, r) => r).some(
-            (r) => getColPayoff(matrix[r][c]) > getColPayoff(matrix[r][c2])
-          )
+        .every(
+          (c2) =>
+            Array.from({ length: numRows }, (_, r) => r).every(
+              (r) => getColPayoff(r, c) >= getColPayoff(r, c2)
+            ) &&
+            Array.from({ length: numRows }, (_, r) => r).some(
+              (r) => getColPayoff(r, c) > getColPayoff(r, c2)
+            )
         );
       if (strictlyDominatesAll) {
         dominantCol = colNames[c];
@@ -736,34 +769,41 @@ export class MindscapeService {
       }
     }
 
-    // Pure-strategy Nash equilibria
+    // Pure-strategy Nash equilibria via mutual best responses:
+    // Row player maximizes row payoff in each column c; Col player maximizes col payoff in each row r.
+    const maxRowInCol = Array.from({ length: numCols }, (_, c) =>
+      Math.max(...Array.from({ length: numRows }, (_, r) => getRowPayoff(r, c)))
+    );
+    const maxColInRow = Array.from({ length: numRows }, (_, r) =>
+      Math.max(...Array.from({ length: numCols }, (_, c) => getColPayoff(r, c)))
+    );
+
     const pureNash: Array<{
       row: string;
       col: string;
       payoff: [number, number];
     }> = [];
+    const pureNashCoords: Array<{ row_index: number; col_index: number }> = [];
     for (let r = 0; r < numRows; r++) {
       for (let c = 0; c < numCols; c++) {
-        const rowPayoff = getRowPayoff(matrix[r][c]);
-        const colPayoff = getColPayoff(matrix[r][c]);
-        const rowBest = Array.from({ length: numRows }, (_, r2) => getRowPayoff(matrix[r2][c])).every(
-          (val) => rowPayoff >= val
-        );
-        const colBest = Array.from({ length: numCols }, (_, c2) => getColPayoff(matrix[r][c2])).every(
-          (val) => colPayoff >= val
-        );
-        if (rowBest && colBest) {
+        const rowPayoff = getRowPayoff(r, c);
+        const colPayoff = getColPayoff(r, c);
+        if (
+          rowPayoff >= maxRowInCol[c] - 1e-9 &&
+          colPayoff >= maxColInRow[r] - 1e-9
+        ) {
           pureNash.push({
             row: rowNames[r],
             col: colNames[c],
             payoff: [rowPayoff, colPayoff],
           });
+          pureNashCoords.push({ row_index: r + 1, col_index: c + 1 });
         }
       }
     }
 
     // Maximin for Row player
-    const rowMins = matrix.map((row, idx) => ({
+    const rowMins = normalizedMatrix.map((row, idx) => ({
       strategy: rowNames[idx],
       worstCase: Math.min(...row.map((cell) => cell[0])),
     }));
@@ -772,16 +812,16 @@ export class MindscapeService {
     // 2x2 mixed equilibrium if applicable
     let mixedEquilibrium: Record<string, unknown> | null = null;
     if (numRows === 2 && numCols === 2) {
-      const a = matrix[0][0][1];
-      const b = matrix[0][1][1];
-      const c = matrix[1][0][1];
-      const d = matrix[1][1][1];
+      const a = getColPayoff(0, 0);
+      const b = getColPayoff(0, 1);
+      const c = getColPayoff(1, 0);
+      const d = getColPayoff(1, 1);
       const denomP = a - b - c + d;
 
-      const x = matrix[0][0][0];
-      const y = matrix[0][1][0];
-      const z = matrix[1][0][0];
-      const w = matrix[1][1][0];
+      const x = getRowPayoff(0, 0);
+      const y = getRowPayoff(0, 1);
+      const z = getRowPayoff(1, 0);
+      const w = getRowPayoff(1, 1);
       const denomQ = x - y - z + w;
 
       if (denomP !== 0 && denomQ !== 0) {
@@ -798,9 +838,13 @@ export class MindscapeService {
 
     return {
       status: "success",
+      matrix: normalizedMatrix,
+      row_strategies: rowNames,
+      col_strategies: colNames,
       dominant_row_strategy: dominantRow,
       dominant_col_strategy: dominantCol,
       pure_nash_equilibria: pureNash,
+      pure_nash_coordinates: pureNashCoords,
       row_maximin: rowMins[0],
       mixed_nash_equilibrium: mixedEquilibrium,
     };

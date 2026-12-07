@@ -1803,6 +1803,7 @@
             if (!input) return;
             const msg = input.value.trim();
             if (!msg && !attachedImageData) return;
+            window.__lastSubmittedPrompt = msg;
 
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return;
@@ -1945,12 +1946,26 @@
             // Multi-Agent Pipeline Stepper
             html += renderPipelineStepper(data);
 
+            const generated3dEntries = Array.isArray(data.tool_activity)
+                ? data.tool_activity
+                    .filter(a => a && a.tool === 'generate_3d_script' && a.result && a.result.code)
+                    .map(a => ({
+                        filename: String(a.result.filename || ''),
+                        code: String(a.result.code || ''),
+                        shape: String(a.result.shape || (a.arguments && a.arguments.shape) || ''),
+                        object_type: String(a.result.object_type || '')
+                    }))
+                : [];
+
             // Rich Structured Tool Cards
             if (Array.isArray(data.tool_activity) && data.tool_activity.length > 0) {
                 html += renderStructuredToolCards(data.tool_activity);
             }
 
-            html += `${renderMarkdown(data.response || 'No response')}</div>`;
+            html += `${renderMarkdown(data.response || 'No response', {
+                generated3dEntries,
+                userPrompt: window.__lastSubmittedPrompt || ''
+            })}</div>`;
             messagesDiv.innerHTML += html;
             messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
@@ -1994,7 +2009,7 @@
                 const accent = meta.accentColor || '#eab308';
                 const latText = typeof h.latency_ms === 'number' ? `[${h.latency_ms}ms]` : '';
                 const toolsText = Array.isArray(h.toolsUsed) && h.toolsUsed.length > 0
-                    ? ` &middot; ${h.toolsUsed.join(', ')}`
+                    ? ` \u00b7 ${h.toolsUsed.join(', ')}`
                     : '';
                 const node = `<div class="stepper-node" style="--node-accent: ${escapeHtml(accent)};">
                     <span class="stepper-dot"></span>
@@ -2069,219 +2084,490 @@
             } catch {}
         }
 
-        function initThreePreview(canvasId, shapeType, objectKind, chairCount) {
+        window.__threeActivePreviews = window.__threeActivePreviews || new Map();
+
+        function disposeAllThreePreviews() {
+            if (!window.__threeActivePreviews) return;
+            for (const entry of Array.from(window.__threeActivePreviews.values())) {
+                try { entry.dispose(); } catch {}
+            }
+            window.__threeActivePreviews.clear();
+        }
+
+        function pruneDetachedThreePreviews() {
+            if (!window.__threeActivePreviews) return;
+            for (const [id, entry] of Array.from(window.__threeActivePreviews.entries())) {
+                if (!entry.canvas || !document.body.contains(entry.canvas)) {
+                    window.__threeActivePreviews.delete(id);
+                    try { entry.dispose(); } catch {}
+                }
+            }
+            while (window.__threeActivePreviews.size >= 12) {
+                const oldestKey = window.__threeActivePreviews.keys().next().value;
+                if (!oldestKey) break;
+                const oldEntry = window.__threeActivePreviews.get(oldestKey);
+                window.__threeActivePreviews.delete(oldestKey);
+                try { oldEntry && oldEntry.dispose(); } catch {}
+            }
+        }
+
+        function detectAll3dKindsFromCode(codeText, objectKind, shapeType) {
+            const rawCode = String(codeText || '');
+            const hint = `${objectKind || ''} ${shapeType || ''}`.toLowerCase();
+            const found = [];
+            const addKind = (k) => { if (k && !found.includes(k)) found.push(k); };
+
+            // Count distinct named 3D builder functions / imports (e.g. "How to Use" snippets combining multiple modules)
+            const builderCalls = rawCode.match(/\bbuild[A-Z][A-Za-z0-9_]*\b/g) || [];
+            const uniqueBuilders = Array.from(new Set(builderCalls));
+
+            const scanSource = rawCode.length > 0 ? rawCode : hint;
+            const scanLower = `${scanSource}\n${hint}`.toLowerCase();
+
+            // 1. Explicit multi-builder detection (or explicit object signatures)
+            if (/\b(buildHumanoidTorsoHead|humanoid|torso\w*head|torsoHead)\b/i.test(scanSource) || (/\btorso\b/i.test(scanLower) && /\bhead\b/i.test(scanLower))) {
+                addKind('humanoid');
+            }
+            if (/\b(buildFourLeggedRover|four[-_\s]?legged|4[-_\s]?legged|quadruped)\b/i.test(scanSource) || (/\brover\b/i.test(scanLower) && /\b(leg|legs|legged|hip|knee|foot|quadruped)\b/i.test(scanLower))) {
+                addKind('quadruped_rover');
+            }
+            if (/\b(buildRobot|robot|mech|android)\b/i.test(scanLower) && !found.includes('humanoid') && !found.includes('quadruped_rover')) {
+                addKind('robot');
+            }
+            if (/\b(buildDiningTableSet|table_set|dining_table_set)\b/i.test(scanLower) || (/\b(table|desk)\b/i.test(scanLower) && /\b(chair|chairs)\b/i.test(scanLower) && uniqueBuilders.length <= 1)) {
+                addKind('table_set');
+            } else {
+                if (/\b(buildTable|dining_table|coffee_table|tabletop|workbench|table|desk)\b/i.test(scanLower)) addKind('table');
+                if (/\b(buildChair|armchair|seat_cushion|chair|stool)\b/i.test(scanLower)) addKind('chair');
+            }
+            if (/\b(buildVehicle|buildCar|car|vehicle|automobile|truck|hot\s*rod|racer|sedan|coupe|suv|buggy)\b/i.test(scanLower) || (/\brover\b/i.test(scanLower) && !found.includes('quadruped_rover'))) {
+                addKind('vehicle');
+            }
+            if (/\b(buildDrone|drone|quadcopter|uav|multirotor|propeller)\b/i.test(scanLower)) {
+                addKind('drone');
+            }
+            if (/\b(buildHouse|house|cottage|cabin|gable)\b/i.test(scanLower)) {
+                addKind('house');
+            }
+            if (/\b(buildEnclosure|enclosure|standoff|project_box)\b/i.test(scanLower) || (/\b(chassis|housing)\b/i.test(scanLower) && !found.includes('vehicle') && !found.includes('quadruped_rover') && !found.includes('robot'))) {
+                addKind('enclosure');
+            }
+            if (/\b(buildBookshelf|bookshelf|bookcase|shelf|rack)\b/i.test(scanLower)) {
+                addKind('bookshelf');
+            }
+            if (/\b(buildLamp|desk_lamp|lampshade|lamp)\b/i.test(scanLower)) {
+                addKind('lamp');
+            }
+            if (/\b(buildBracket|mounting_bracket|l[-_]?bracket|bracket)\b/i.test(scanLower)) {
+                addKind('bracket');
+            }
+            if (/\b(buildGear|spur_gear|sprocket|gear|cog)\b/i.test(scanLower)) {
+                addKind('gear');
+            }
+            if (/\b(buildReactor|arc_core|reactor|torus)\b/i.test(scanLower)) {
+                addKind('reactor_core');
+            }
+
+            // If canonical single object_type came from generate_3d_script and we didn't hit multiple buildXxx() imports, prefer it
+            const canonical = String(objectKind || '').trim().toLowerCase();
+            if (canonical && canonical.length < 32 && !/\s/.test(canonical) && uniqueBuilders.length <= 1) {
+                if (['human', 'humanoid'].includes(canonical)) return ['humanoid'];
+                if (['quadruped', 'quadruped_rover'].includes(canonical)) return ['quadruped_rover'];
+                if (['vehicle', 'table_set', 'table', 'chair', 'enclosure', 'drone', 'bookshelf', 'lamp', 'bracket', 'gear', 'reactor_core', 'robot', 'house'].includes(canonical)) {
+                    return [canonical];
+                }
+            }
+
+            return found.length > 0 ? found : ['custom'];
+        }
+
+        function buildThreeSubgroupByKind(kind, materials, chairCount, rawCode) {
+            const { wireMat, accentMat, frameMat } = materials;
+            const sub = new THREE.Group();
+
+            if (kind === 'humanoid') {
+                // Humanoid torso, shoulders, chest core, neck & faceted head with visor
+                const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.45, 12), frameMat);
+                waist.position.y = 0.25;
+                sub.add(waist);
+
+                const torso = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 0.58, 3, 3, 2), wireMat);
+                torso.position.y = 0.98;
+                sub.add(torso);
+
+                const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 16), accentMat);
+                chestCore.rotation.x = Math.PI / 2;
+                chestCore.position.set(0, 1.08, 0.31);
+                sub.add(chestCore);
+
+                [-0.68, 0.68].forEach((sx) => {
+                    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), accentMat);
+                    shoulder.position.set(sx, 1.38, 0);
+                    sub.add(shoulder);
+                    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.65, 10), frameMat);
+                    upperArm.position.set(sx * 1.06, 0.92, 0);
+                    sub.add(upperArm);
+                });
+
+                const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.22, 12), frameMat);
+                neck.position.y = 1.6;
+                sub.add(neck);
+
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), wireMat);
+                head.scale.set(0.92, 1.1, 0.98);
+                head.position.y = 1.98;
+                sub.add(head);
+
+                const visor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.16), accentMat);
+                visor.position.set(0, 2.02, 0.3);
+                sub.add(visor);
+                return sub;
+            }
+
+            if (kind === 'quadruped_rover') {
+                // Four-legged quadruped rover: articulated chassis, sensor mast, 4 corner hip/thigh/shin legs + foot pads
+                const hull = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.38, 1.05, 3, 1, 2), accentMat);
+                hull.position.y = 0.92;
+                sub.add(hull);
+
+                const dorsalPack = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.22, 0.72, 2, 1, 2), wireMat);
+                dorsalPack.position.set(-0.08, 1.22, 0);
+                sub.add(dorsalPack);
+
+                const sensorHead = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.42), frameMat);
+                sensorHead.position.set(0.88, 1.24, 0);
+                sub.add(sensorHead);
+
+                const corners = [[-0.68, 0.56], [0.68, 0.56], [-0.68, -0.56], [0.68, -0.56]];
+                corners.forEach(([x, z]) => {
+                    const hip = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), accentMat);
+                    hip.position.set(x, 0.86, z);
+                    sub.add(hip);
+
+                    const upperLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.56, 8), wireMat);
+                    upperLeg.position.set(x + (x > 0 ? 0.08 : -0.08), 0.62, z + (z > 0 ? 0.08 : -0.08));
+                    upperLeg.rotation.z = x > 0 ? -0.28 : 0.28;
+                    upperLeg.rotation.x = z > 0 ? 0.22 : -0.22;
+                    sub.add(upperLeg);
+
+                    const lowerLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.52, 8), frameMat);
+                    lowerLeg.position.set(x + (x > 0 ? 0.12 : -0.12), 0.26, z + (z > 0 ? 0.14 : -0.14));
+                    sub.add(lowerLeg);
+
+                    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.08, 10), accentMat);
+                    foot.position.set(x + (x > 0 ? 0.12 : -0.12), 0.02, z + (z > 0 ? 0.14 : -0.14));
+                    sub.add(foot);
+                });
+                return sub;
+            }
+
+            if (kind === 'robot') {
+                const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.0, 0.55, 2, 2, 2), wireMat);
+                torso.position.y = 1.05;
+                sub.add(torso);
+                const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.44, 2, 2, 2), accentMat);
+                head.position.y = 1.82;
+                sub.add(head);
+                [-0.26, 0.26].forEach((lx) => {
+                    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.9, 10), frameMat);
+                    leg.position.set(lx, 0.1, 0);
+                    sub.add(leg);
+                });
+                [-0.65, 0.65].forEach((ax) => {
+                    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.85, 8), accentMat);
+                    arm.position.set(ax, 1.05, 0);
+                    sub.add(arm);
+                });
+                return sub;
+            }
+
+            if (kind === 'house') {
+                const base = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.25, 1.7, 3, 2, 3), wireMat);
+                base.position.y = 0.62;
+                sub.add(base);
+                const roof = new THREE.Mesh(new THREE.ConeGeometry(1.72, 0.95, 4), accentMat);
+                roof.rotation.y = Math.PI / 4;
+                roof.position.y = 1.72;
+                sub.add(roof);
+                const door = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.08), frameMat);
+                door.position.set(0, 0.36, 0.88);
+                sub.add(door);
+                return sub;
+            }
+
+            if (kind === 'vehicle') {
+                const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.45, 1.4, 4, 1, 3), accentMat);
+                chassis.position.y = 0.38;
+                sub.add(chassis);
+
+                const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 1.1, 2, 2, 2), wireMat);
+                cabin.position.set(0, 0.88, -0.05);
+                sub.add(cabin);
+
+                const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.4), frameMat);
+                scoop.position.set(0, 0.68, 0.45);
+                sub.add(scoop);
+
+                const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.32, 16);
+                wheelGeo.rotateZ(Math.PI / 2);
+                const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.34, 12);
+                rimGeo.rotateZ(Math.PI / 2);
+                [[-0.85, 0.65], [0.85, 0.65], [-0.85, -0.65], [0.85, -0.65]].forEach(([x, z]) => {
+                    const wheel = new THREE.Mesh(wheelGeo, wireMat);
+                    wheel.position.set(x, 0.38, z);
+                    sub.add(wheel);
+                    const rim = new THREE.Mesh(rimGeo, accentMat);
+                    rim.position.set(x, 0.38, z);
+                    sub.add(rim);
+                });
+
+                [-0.45, 0.45].forEach((sx) => {
+                    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.15), frameMat);
+                    strut.position.set(sx, 0.8, -0.65);
+                    sub.add(strut);
+                });
+                const wing = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.35), accentMat);
+                wing.position.set(0, 1.02, -0.68);
+                sub.add(wing);
+
+                [-0.45, 0.45].forEach((hx) => {
+                    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.1), frameMat);
+                    hl.position.set(hx, 0.45, 0.72);
+                    sub.add(hl);
+                });
+                const grille = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.2, 0.08), wireMat);
+                grille.position.set(0, 0.38, 0.72);
+                sub.add(grille);
+                return sub;
+            }
+
+            if (kind === 'table_set') {
+                const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
+                top.position.y = 0.72;
+                sub.add(top);
+                const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 1.4, 10);
+                [[-1.1, -0.62], [1.1, -0.62], [-1.1, 0.62], [1.1, 0.62]].forEach(([x, z]) => {
+                    const leg = new THREE.Mesh(legGeo, wireMat);
+                    leg.position.set(x, 0, z);
+                    sub.add(leg);
+                });
+                const numChairs = Math.min(6, Math.max(1, Number(chairCount) || 2));
+                const placements = [[0, -1.35, 0], [0, 1.35, Math.PI], [-0.85, -1.35, 0], [0.85, 1.35, Math.PI], [-0.85, 1.35, Math.PI], [0.85, -1.35, 0]];
+                const cSeatGeo = new THREE.BoxGeometry(0.76, 0.1, 0.72, 2, 1, 2);
+                const cBackGeo = new THREE.BoxGeometry(0.76, 0.72, 0.1, 2, 2, 1);
+                const cLegGeo = new THREE.CylinderGeometry(0.045, 0.035, 0.72, 8);
+                placements.slice(0, numChairs).forEach(([cx, cz, ry]) => {
+                    const cg = new THREE.Group();
+                    const cs = new THREE.Mesh(cSeatGeo, wireMat);
+                    cs.position.y = 0.04;
+                    cg.add(cs);
+                    const cb = new THREE.Mesh(cBackGeo, accentMat);
+                    cb.position.set(0, 0.42, -0.32);
+                    cg.add(cb);
+                    [[-0.3, -0.28], [0.3, -0.28], [-0.3, 0.28], [0.3, 0.28]].forEach(([lx, lz]) => {
+                        const cl = new THREE.Mesh(cLegGeo, frameMat);
+                        cl.position.set(lx, -0.32, lz);
+                        cg.add(cl);
+                    });
+                    cg.position.set(cx, 0, cz);
+                    cg.rotation.y = ry;
+                    sub.add(cg);
+                });
+                return sub;
+            }
+
+            if (kind === 'table') {
+                const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
+                top.position.y = 0.72;
+                sub.add(top);
+                const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 1.4, 10);
+                [[-1.1, -0.62], [1.1, -0.62], [-1.1, 0.62], [1.1, 0.62]].forEach(([x, z]) => {
+                    const leg = new THREE.Mesh(legGeo, wireMat);
+                    leg.position.set(x, 0, z);
+                    sub.add(leg);
+                });
+                return sub;
+            }
+
+            if (kind === 'chair') {
+                const seat = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 1.2, 3, 1, 3), wireMat);
+                seat.position.y = 0.05;
+                sub.add(seat);
+                const back = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.1, 0.14, 3, 3, 1), accentMat);
+                back.position.set(0, 0.62, -0.54);
+                sub.add(back);
+                const legGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.95, 10);
+                [[-0.48, -0.48], [0.48, -0.48], [-0.48, 0.48], [0.48, 0.48]].forEach(([x, z]) => {
+                    const leg = new THREE.Mesh(legGeo, frameMat);
+                    leg.position.set(x, -0.44, z);
+                    sub.add(leg);
+                });
+                return sub;
+            }
+
+            if (kind === 'enclosure') {
+                const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.5, 4, 2, 3), wireMat);
+                sub.add(body);
+                const lid = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 1.56, 4, 1, 3), accentMat);
+                lid.position.y = 0.6;
+                sub.add(lid);
+                const postGeo = new THREE.CylinderGeometry(0.07, 0.07, 1.15, 8);
+                [[-0.9, -0.58], [0.9, -0.58], [-0.9, 0.58], [0.9, 0.58]].forEach(([x, z]) => {
+                    const post = new THREE.Mesh(postGeo, frameMat);
+                    post.position.set(x, 0.05, z);
+                    sub.add(post);
+                });
+                return sub;
+            }
+
+            if (kind === 'drone') {
+                sub.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 0.65, 2, 1, 2), accentMat));
+                [Math.PI / 4, -Math.PI / 4].forEach((a) => {
+                    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.1, 0.16, 4, 1, 1), wireMat);
+                    arm.rotation.y = a;
+                    sub.add(arm);
+                });
+                const podGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.24, 10);
+                const shroudGeo = new THREE.TorusGeometry(0.48, 0.04, 8, 20);
+                [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]].forEach(([x, z]) => {
+                    const pod = new THREE.Mesh(podGeo, frameMat);
+                    pod.position.set(x, 0.12, z);
+                    sub.add(pod);
+                    const shroud = new THREE.Mesh(shroudGeo, wireMat);
+                    shroud.rotation.x = Math.PI / 2;
+                    shroud.position.set(x, 0.24, z);
+                    sub.add(shroud);
+                });
+                return sub;
+            }
+
+            if (kind === 'bookshelf') {
+                const sideGeo = new THREE.BoxGeometry(0.14, 2.2, 0.75, 1, 4, 2);
+                [-0.9, 0.9].forEach((x) => {
+                    const side = new THREE.Mesh(sideGeo, wireMat);
+                    side.position.set(x, 0, 0);
+                    sub.add(side);
+                });
+                const shelfGeo = new THREE.BoxGeometry(1.8, 0.1, 0.75, 3, 1, 2);
+                [-0.95, -0.3, 0.35, 1.0].forEach((y) => {
+                    const shelf = new THREE.Mesh(shelfGeo, accentMat);
+                    shelf.position.set(0, y, 0);
+                    sub.add(shelf);
+                });
+                return sub;
+            }
+
+            if (kind === 'lamp') {
+                const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.18, 16), frameMat);
+                base.position.y = -0.9;
+                sub.add(base);
+                const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.6, 10), wireMat);
+                stem.position.y = -0.1;
+                sub.add(stem);
+                const shade = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.6, 18, 1, true), accentMat);
+                shade.position.y = 0.85;
+                sub.add(shade);
+                return sub;
+            }
+
+            if (kind === 'bracket') {
+                const baseP = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.18, 1.1, 3, 1, 2), wireMat);
+                baseP.position.set(0.2, -0.5, 0);
+                sub.add(baseP);
+                const vertP = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.4, 1.1, 1, 3, 2), accentMat);
+                vertP.position.set(-0.5, 0.15, 0);
+                sub.add(vertP);
+                return sub;
+            }
+
+            if (kind === 'gear') {
+                const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.3, 24), wireMat);
+                disc.rotation.x = Math.PI / 2;
+                sub.add(disc);
+                const tGeo = new THREE.BoxGeometry(0.2, 0.36, 0.28);
+                for (let i = 0; i < 12; i++) {
+                    const th = (i / 12) * Math.PI * 2;
+                    const t = new THREE.Mesh(tGeo, accentMat);
+                    t.position.set(Math.cos(th) * 1.05, Math.sin(th) * 1.05, 0);
+                    t.rotation.z = th - Math.PI / 2;
+                    sub.add(t);
+                }
+                return sub;
+            }
+
+            if (kind === 'reactor_core') {
+                sub.add(new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.32, 16, 40), wireMat));
+                sub.add(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.5, 18), accentMat));
+                return sub;
+            }
+
+            // Custom fallback: reflect Three.js primitives mentioned in rawCode if any
+            if (/SphereGeometry/i.test(rawCode || '') && /CylinderGeometry/i.test(rawCode || '')) {
+                const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.9, 0.3, 16), frameMat);
+                ped.position.y = -0.65;
+                sub.add(ped);
+                const core = new THREE.Mesh(new THREE.SphereGeometry(0.65, 16, 14), wireMat);
+                core.position.y = 0.1;
+                sub.add(core);
+                return sub;
+            }
+
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.25, 18), accentMat);
+            base.position.y = -0.75;
+            sub.add(base);
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.2, 3, 3, 3), wireMat);
+            body.position.y = -0.05;
+            sub.add(body);
+            const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.4, 14), frameMat);
+            crown.position.y = 0.72;
+            sub.add(crown);
+            return sub;
+        }
+
+        function initThreePreview(canvasId, shapeType, objectKind, chairCount, codeText) {
             const canvas = document.getElementById(canvasId);
             if (!canvas) return;
             if (typeof THREE === 'undefined') {
                 draw2dWireframeFallback(canvas, objectKind || shapeType);
                 return;
             }
+            if (window.__threeActivePreviews && window.__threeActivePreviews.has(canvasId)) {
+                try { window.__threeActivePreviews.get(canvasId).dispose(); } catch {}
+                window.__threeActivePreviews.delete(canvasId);
+            }
+            pruneDetachedThreePreviews();
+
             try {
                 const width = canvas.clientWidth || 340;
-                const height = canvas.clientHeight || 180;
+                const height = canvas.clientHeight || 220;
                 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
                 renderer.setSize(width, height, false);
                 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
                 const scene = new THREE.Scene();
-                const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+                const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 120);
 
                 const group = new THREE.Group();
                 const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
                 const accentMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
                 const frameMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, wireframe: true });
 
-                const hint = `${objectKind || ''} ${shapeType || ''}`.toLowerCase();
+                const kinds = detectAll3dKindsFromCode(codeText || (typeof objectKind === 'string' && objectKind.length > 40 ? objectKind : ''), objectKind, shapeType);
+                const subGroups = kinds.map((k) =>
+                    buildThreeSubgroupByKind(k, { wireMat, accentMat, frameMat }, chairCount, codeText)
+                );
 
-                if (objectKind === 'vehicle' || /\b(car|vehicle|automobile|truck|rover|hot rod|racer|sedan|coupe|suv|buggy|beast)\b/.test(hint)) {
-                    // 1. Wide-body aerodynamic chassis
-                    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.45, 1.4, 4, 1, 3), accentMat);
-                    chassis.position.y = 0.38;
-                    group.add(chassis);
-
-                    // 2. Cockpit cabin greenhouse
-                    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 1.1, 2, 2, 2), wireMat);
-                    cabin.position.set(0, 0.88, -0.05);
-                    group.add(cabin);
-
-                    // 3. Hood scoop
-                    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.4), frameMat);
-                    scoop.position.set(0, 0.68, 0.45);
-                    group.add(scoop);
-
-                    // 4. Wheels and rims (4 corners)
-                    const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.32, 16);
-                    wheelGeo.rotateZ(Math.PI / 2);
-                    const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.34, 12);
-                    rimGeo.rotateZ(Math.PI / 2);
-                    [[-0.85, 0.65], [0.85, 0.65], [-0.85, -0.65], [0.85, -0.65]].forEach(([x, z]) => {
-                        const wheel = new THREE.Mesh(wheelGeo, wireMat);
-                        wheel.position.set(x, 0.38, z);
-                        group.add(wheel);
-                        const rim = new THREE.Mesh(rimGeo, accentMat);
-                        rim.position.set(x, 0.38, z);
-                        group.add(rim);
-                    });
-
-                    // 5. Rear spoiler with dual upright struts
-                    [-0.45, 0.45].forEach((sx) => {
-                        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.15), frameMat);
-                        strut.position.set(sx, 0.8, -0.65);
-                        group.add(strut);
-                    });
-                    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.35), accentMat);
-                    wing.position.set(0, 1.02, -0.68);
-                    group.add(wing);
-
-                    // 6. Front headlights & grille
-                    [-0.45, 0.45].forEach((hx) => {
-                        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.1), frameMat);
-                        hl.position.set(hx, 0.45, 0.72);
-                        group.add(hl);
-                    });
-                    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.2, 0.08), wireMat);
-                    grille.position.set(0, 0.38, 0.72);
-                    group.add(grille);
-                } else if (objectKind === 'table_set' || (/\b(table|desk)\b/.test(hint) && /\b(chair|chairs|set)\b/.test(hint))) {
-                    const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
-                    top.position.y = 0.72;
-                    group.add(top);
-                    const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 1.4, 10);
-                    [[-1.1, -0.62], [1.1, -0.62], [-1.1, 0.62], [1.1, 0.62]].forEach(([x, z]) => {
-                        const leg = new THREE.Mesh(legGeo, wireMat);
-                        leg.position.set(x, 0, z);
-                        group.add(leg);
-                    });
-                    const numChairs = Math.min(6, Math.max(1, Number(chairCount) || 2));
-                    const placements = [[0, -1.35, 0], [0, 1.35, Math.PI], [-0.85, -1.35, 0], [0.85, 1.35, Math.PI], [-0.85, 1.35, Math.PI], [0.85, -1.35, 0]];
-                    const cSeatGeo = new THREE.BoxGeometry(0.76, 0.1, 0.72, 2, 1, 2);
-                    const cBackGeo = new THREE.BoxGeometry(0.76, 0.72, 0.1, 2, 2, 1);
-                    const cLegGeo = new THREE.CylinderGeometry(0.045, 0.035, 0.72, 8);
-                    placements.slice(0, numChairs).forEach(([cx, cz, ry]) => {
-                        const cg = new THREE.Group();
-                        const cs = new THREE.Mesh(cSeatGeo, wireMat);
-                        cs.position.y = 0.04;
-                        cg.add(cs);
-                        const cb = new THREE.Mesh(cBackGeo, accentMat);
-                        cb.position.set(0, 0.42, -0.32);
-                        cg.add(cb);
-                        [[-0.3, -0.28], [0.3, -0.28], [-0.3, 0.28], [0.3, 0.28]].forEach(([lx, lz]) => {
-                            const cl = new THREE.Mesh(cLegGeo, frameMat);
-                            cl.position.set(lx, -0.32, lz);
-                            cg.add(cl);
-                        });
-                        cg.position.set(cx, 0, cz);
-                        cg.rotation.y = ry;
-                        group.add(cg);
-                    });
-                } else if (/\b(table|desk)\b/.test(hint)) {
-                    const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 1.6, 4, 1, 3), accentMat);
-                    top.position.y = 0.72;
-                    group.add(top);
-                    const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 1.4, 10);
-                    [[-1.1, -0.62], [1.1, -0.62], [-1.1, 0.62], [1.1, 0.62]].forEach(([x, z]) => {
-                        const leg = new THREE.Mesh(legGeo, wireMat);
-                        leg.position.set(x, 0, z);
-                        group.add(leg);
-                    });
-                } else if (/\b(chair|armchair|stool|seat)\b/.test(hint)) {
-                    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 1.2, 3, 1, 3), wireMat);
-                    seat.position.y = 0.05;
-                    group.add(seat);
-                    const back = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.1, 0.14, 3, 3, 1), accentMat);
-                    back.position.set(0, 0.62, -0.54);
-                    group.add(back);
-                    const legGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.95, 10);
-                    [[-0.48, -0.48], [0.48, -0.48], [-0.48, 0.48], [0.48, 0.48]].forEach(([x, z]) => {
-                        const leg = new THREE.Mesh(legGeo, frameMat);
-                        leg.position.set(x, -0.44, z);
-                        group.add(leg);
-                    });
-                } else if (/\b(enclosure|case|housing|chassis)\b/.test(hint)) {
-                    const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.5, 4, 2, 3), wireMat);
-                    group.add(body);
-                    const lid = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 1.56, 4, 1, 3), accentMat);
-                    lid.position.y = 0.6;
-                    group.add(lid);
-                    const postGeo = new THREE.CylinderGeometry(0.07, 0.07, 1.15, 8);
-                    [[-0.9, -0.58], [0.9, -0.58], [-0.9, 0.58], [0.9, 0.58]].forEach(([x, z]) => {
-                        const post = new THREE.Mesh(postGeo, frameMat);
-                        post.position.set(x, 0.05, z);
-                        group.add(post);
-                    });
-                } else if (/\b(drone|quadcopter|uav|multirotor)\b/.test(hint)) {
-                    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 0.65, 2, 1, 2), accentMat));
-                    [Math.PI / 4, -Math.PI / 4].forEach((a) => {
-                        const arm = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.1, 0.16, 4, 1, 1), wireMat);
-                        arm.rotation.y = a;
-                        group.add(arm);
-                    });
-                    const podGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.24, 10);
-                    const shroudGeo = new THREE.TorusGeometry(0.48, 0.04, 8, 20);
-                    [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]].forEach(([x, z]) => {
-                        const pod = new THREE.Mesh(podGeo, frameMat);
-                        pod.position.set(x, 0.12, z);
-                        group.add(pod);
-                        const shroud = new THREE.Mesh(shroudGeo, wireMat);
-                        shroud.rotation.x = Math.PI / 2;
-                        shroud.position.set(x, 0.24, z);
-                        group.add(shroud);
-                    });
-                } else if (/\b(bookshelf|shelf|rack)\b/.test(hint)) {
-                    const sideGeo = new THREE.BoxGeometry(0.14, 2.2, 0.75, 1, 4, 2);
-                    [-0.9, 0.9].forEach((x) => {
-                        const side = new THREE.Mesh(sideGeo, wireMat);
-                        side.position.set(x, 0, 0);
-                        group.add(side);
-                    });
-                    const shelfGeo = new THREE.BoxGeometry(1.8, 0.1, 0.75, 3, 1, 2);
-                    [-0.95, -0.3, 0.35, 1.0].forEach((y) => {
-                        const shelf = new THREE.Mesh(shelfGeo, accentMat);
-                        shelf.position.set(0, y, 0);
-                        group.add(shelf);
-                    });
-                } else if (/\b(lamp)\b/.test(hint)) {
-                    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.18, 16), frameMat);
-                    base.position.y = -0.9;
-                    group.add(base);
-                    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.6, 10), wireMat);
-                    stem.position.y = -0.1;
-                    group.add(stem);
-                    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.6, 18, 1, true), accentMat);
-                    shade.position.y = 0.85;
-                    group.add(shade);
-                } else if (/\b(bracket|mount)\b/.test(hint)) {
-                    const baseP = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.18, 1.1, 3, 1, 2), wireMat);
-                    baseP.position.set(0.2, -0.5, 0);
-                    group.add(baseP);
-                    const vertP = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.4, 1.1, 1, 3, 2), accentMat);
-                    vertP.position.set(-0.5, 0.15, 0);
-                    group.add(vertP);
-                } else if (/\b(gear|cog|sprocket)\b/.test(hint)) {
-                    const disc = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.3, 24), wireMat);
-                    disc.rotation.x = Math.PI / 2;
-                    group.add(disc);
-                    const tGeo = new THREE.BoxGeometry(0.2, 0.36, 0.28);
-                    for (let i = 0; i < 12; i++) {
-                        const th = (i / 12) * Math.PI * 2;
-                        const t = new THREE.Mesh(tGeo, accentMat);
-                        t.position.set(Math.cos(th) * 1.05, Math.sin(th) * 1.05, 0);
-                        t.rotation.z = th - Math.PI / 2;
-                        group.add(t);
-                    }
-                } else if (/\b(reactor|arc_core|torus)\b/.test(hint)) {
-                    group.add(new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.32, 16, 40), wireMat));
-                    group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.5, 18), accentMat));
+                if (subGroups.length === 1) {
+                    group.add(subGroups[0]);
                 } else {
-                    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.25, 18), accentMat);
-                    base.position.y = -0.75;
-                    group.add(base);
-                    const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.2, 3, 3, 3), wireMat);
-                    body.position.y = -0.05;
-                    group.add(body);
-                    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.4, 14), frameMat);
-                    crown.position.y = 0.72;
-                    group.add(crown);
+                    const spacing = 3.1;
+                    const startX = -((subGroups.length - 1) * spacing) / 2;
+                    subGroups.forEach((sg, idx) => {
+                        const sb = new THREE.Box3().setFromObject(sg);
+                        const sgMinY = Number.isFinite(sb.min.y) ? sb.min.y : 0;
+                        sg.position.set(startX + idx * spacing, -sgMinY, 0);
+                        group.add(sg);
+                    });
                 }
 
                 // Auto-frame camera based on mesh bounding box
@@ -2293,12 +2579,18 @@
                 group.position.sub(center);
 
                 const maxDim = Math.max(size.x, size.y, size.z, 1.5);
-                camera.position.set(0, maxDim * 0.72, maxDim * 1.85);
-                camera.lookAt(0, 0, 0);
+                let zoomFactor = 1.85;
+                const setDefaultCamera = () => {
+                    zoomFactor = 1.85;
+                    camera.position.set(0, maxDim * 0.62, maxDim * zoomFactor);
+                    camera.lookAt(0, 0, 0);
+                };
+                setDefaultCamera();
 
                 scene.add(group);
 
-                const grid = new THREE.GridHelper(6, 12, 0x1e293b, 0x0f172a);
+                const gridSize = Math.max(6, Math.ceil(maxDim * 2));
+                const grid = new THREE.GridHelper(gridSize, 12, 0x1e293b, 0x0f172a);
                 grid.position.y = -(size.y / 2) - 0.15;
                 scene.add(grid);
 
@@ -2308,19 +2600,17 @@
                 let isDragging = false;
                 let prevPointerX = 0;
                 let prevPointerY = 0;
+                let disposed = false;
+                let frameId = null;
 
-                canvas.addEventListener('pointerdown', (e) => {
+                const onPointerDown = (e) => {
                     isDragging = true;
                     prevPointerX = e.clientX;
                     prevPointerY = e.clientY;
                     try { canvas.setPointerCapture(e.pointerId); } catch {}
-                });
-
-                window.addEventListener('pointerup', () => {
-                    isDragging = false;
-                });
-
-                canvas.addEventListener('pointermove', (e) => {
+                };
+                const onPointerUp = () => { isDragging = false; };
+                const onPointerMove = (e) => {
                     if (!isDragging) return;
                     const dx = e.clientX - prevPointerX;
                     const dy = e.clientY - prevPointerY;
@@ -2328,15 +2618,27 @@
                     prevPointerY = e.clientY;
                     group.rotation.y += dx * 0.01;
                     group.rotation.x += dy * 0.01;
-                });
+                };
+                const onWheel = (e) => {
+                    e.preventDefault();
+                    zoomFactor = Math.min(4.0, Math.max(0.9, zoomFactor + e.deltaY * 0.0015));
+                    camera.position.set(0, maxDim * 0.62 * (zoomFactor / 1.85), maxDim * zoomFactor);
+                    camera.lookAt(0, 0, 0);
+                };
 
-                const wrap = canvas.closest('.three-canvas-wrap');
+                canvas.addEventListener('pointerdown', onPointerDown);
+                window.addEventListener('pointerup', onPointerUp);
+                canvas.addEventListener('pointermove', onPointerMove);
+                canvas.addEventListener('wheel', onWheel, { passive: false });
+
+                const wrap = canvas.closest('.three-canvas-wrap') || canvas.closest('.hud-card');
                 if (wrap) {
                     const rotBtn = wrap.querySelector('[data-three-act="rotate"]');
                     const wireBtn = wrap.querySelector('[data-three-act="wireframe"]');
                     const resetBtn = wrap.querySelector('[data-three-act="reset"]');
 
                     if (rotBtn) {
+                        rotBtn.classList.toggle('active', isAutoRotating);
                         rotBtn.addEventListener('click', (e) => {
                             e.stopPropagation();
                             isAutoRotating = !isAutoRotating;
@@ -2344,6 +2646,7 @@
                         });
                     }
                     if (wireBtn) {
+                        wireBtn.classList.toggle('active', isWireframe);
                         wireBtn.addEventListener('click', (e) => {
                             e.stopPropagation();
                             isWireframe = !isWireframe;
@@ -2357,23 +2660,44 @@
                         resetBtn.addEventListener('click', (e) => {
                             e.stopPropagation();
                             group.rotation.set(0, 0, 0);
-                            camera.position.set(0, maxDim * 0.72, maxDim * 1.85);
-                            camera.lookAt(0, 0, 0);
+                            setDefaultCamera();
                         });
                     }
                 }
 
-                let frameId = null;
+                const dispose = () => {
+                    if (disposed) return;
+                    disposed = true;
+                    if (frameId) cancelAnimationFrame(frameId);
+                    canvas.removeEventListener('pointerdown', onPointerDown);
+                    window.removeEventListener('pointerup', onPointerUp);
+                    canvas.removeEventListener('pointermove', onPointerMove);
+                    canvas.removeEventListener('wheel', onWheel);
+                    const disposedGeos = new Set();
+                    group.traverse((obj) => {
+                        if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+                            disposedGeos.add(obj.geometry);
+                            obj.geometry.dispose();
+                        }
+                    });
+                    if (grid.geometry) grid.geometry.dispose();
+                    if (grid.material) {
+                        if (Array.isArray(grid.material)) grid.material.forEach(m => m.dispose());
+                        else grid.material.dispose();
+                    }
+                    wireMat.dispose();
+                    accentMat.dispose();
+                    frameMat.dispose();
+                    renderer.dispose();
+                    try { renderer.forceContextLoss(); } catch {}
+                    window.__threeActivePreviews.delete(canvasId);
+                };
+
+                window.__threeActivePreviews.set(canvasId, { canvas, dispose });
+
                 const animate = () => {
-                    if (!document.body.contains(canvas)) {
-                        if (frameId) cancelAnimationFrame(frameId);
-                        group.traverse((obj) => {
-                            if (obj.geometry) obj.geometry.dispose();
-                        });
-                        wireMat.dispose();
-                        accentMat.dispose();
-                        frameMat.dispose();
-                        renderer.dispose();
+                    if (disposed || !document.body.contains(canvas)) {
+                        dispose();
                         return;
                     }
                     if (isAutoRotating) {
@@ -2412,7 +2736,8 @@
                     const isThree = framework.includes('three');
                     const canvasId = 'three_' + uid;
                     if (isThree) {
-                        setTimeout(() => initThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count), 40);
+                        const codeStr = String(res.code || '');
+                        setTimeout(() => initThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, codeStr), 40);
                     }
 
                     cards.push(`<div class="hud-card">
@@ -2428,7 +2753,14 @@
                         </div>
                         <div class="hud-card-body">
                             <pre class="hud-code-pre">${escapeHtml(res.code)}</pre>
-                            ${isThree ? `<canvas id="${canvasId}" class="three-preview-canvas"></canvas>` : ''}
+                            ${isThree ? `<div class="three-canvas-wrap">
+                                <canvas id="${canvasId}" class="three-preview-canvas"></canvas>
+                                <div class="three-controls-bar">
+                                    <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
+                                    <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
+                                    <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
+                                </div>
+                            </div>` : ''}
                         </div>
                     </div>`);
                 } else if ((name === 'scan_secrets' || name === 'audit_workspace_secrets') && res && typeof res.files_scanned === 'number') {
@@ -2508,9 +2840,9 @@
                         <div class="hud-card-body">${bodyHtml}</div>
                     </div>`);
                 } else if (name === 'solve_payoff_matrix' && res && res.status === 'success') {
-                    const matrix = Array.isArray(args.matrix) ? args.matrix : null;
-                    const rowNames = Array.isArray(args.row_strategies) ? args.row_strategies : (matrix ? matrix.map((_, i) => `R${i + 1}`) : []);
-                    const colNames = Array.isArray(args.col_strategies) ? args.col_strategies : (matrix && matrix[0] ? matrix[0].map((_, j) => `C${j + 1}`) : []);
+                    const matrix = Array.isArray(args.matrix) ? args.matrix : (Array.isArray(res.matrix) ? res.matrix : null);
+                    const rowNames = Array.isArray(args.row_strategies) ? args.row_strategies : (Array.isArray(res.row_strategies) ? res.row_strategies : (matrix ? matrix.map((_, i) => `R${i + 1}`) : []));
+                    const colNames = Array.isArray(args.col_strategies) ? args.col_strategies : (Array.isArray(res.col_strategies) ? res.col_strategies : (matrix && matrix[0] ? matrix[0].map((_, j) => `C${j + 1}`) : []));
                     const nashSet = new Set((res.pure_nash_equilibria || []).map(n => `${n.row}|${n.col}`));
 
                     let matrixHtml = '';
@@ -2598,6 +2930,7 @@
         }
 
         function clearChat() {
+            disposeAllThreePreviews();
             const messagesDiv = document.getElementById('messages');
             if (messagesDiv) {
                 applyMcuTheme('vision');
@@ -3260,7 +3593,86 @@
             }
         }
 
-        function renderMarkdown(text) {
+        function findDuplicate3dEntry(fullCode, mdOptions) {
+            const entries = (mdOptions && Array.isArray(mdOptions.generated3dEntries)) ? mdOptions.generated3dEntries : [];
+            if (!entries.length) return null;
+
+            const userPrompt = String((mdOptions && mdOptions.userPrompt) || '').toLowerCase();
+            const explicitRepeatAsk = /\b(repeat|echo|duplicate|show|print)\s+(?:the\s+)?(?:full\s+)?(?:3d\s+)?code\b/i.test(userPrompt);
+            if (explicitRepeatAsk) return null;
+
+            // Keep multi-import / "How to Use" composite snippets intact so they render BOTH/ALL meshes together
+            const importCount = (fullCode.match(/^\s*import\s+/gm) || []).length;
+            const buildCalls = Array.from(new Set(fullCode.match(/\bbuild[A-Z][A-Za-z0-9_]*\s*\(/g) || []));
+            if (importCount >= 1 || buildCalls.length >= 2) {
+                return null;
+            }
+
+            const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+            const normCode = norm(fullCode);
+            if (!normCode) return null;
+
+            for (const entry of entries) {
+                const normGen = norm(entry.code);
+                if (!normGen) continue;
+                if (normCode === normGen) return entry;
+                if (normCode.length > 100 && (normGen.includes(normCode) || normCode.includes(normGen))) {
+                    return entry;
+                }
+                // Check if block defines the exact same single design/file (buildProceduralMesh / THREE.Scene for same shape)
+                if (/\b(export\s+function\s+buildProceduralMesh|new\s+THREE\.Scene)\b/.test(fullCode)) {
+                    const blockKinds = detectAll3dKindsFromCode(fullCode, '', '');
+                    const entryKinds = detectAll3dKindsFromCode(entry.code, entry.object_type, entry.shape);
+                    if (blockKinds.length === 1 && entryKinds.length === 1 && blockKinds[0] === entryKinds[0]) {
+                        return entry;
+                    }
+                }
+            }
+            return null;
+        }
+
+        function renderMarkdownCodeBlock(fullCode, mdOptions) {
+            const dupEntry = findDuplicate3dEntry(fullCode, mdOptions);
+            if (dupEntry) {
+                return `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin:6px 0;">[3D CAD script already rendered in card above: <code>${escapeHtml(dupEntry.filename || 'procedural_mesh.js')}</code>]</div>`;
+            }
+
+            const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|build[A-Z][A-Za-z0-9_]*|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|MeshBasicMaterial|WebGLRenderer|PerspectiveCamera|Scene)\b/i.test(fullCode);
+            if (!is3dCode) {
+                return `<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`;
+            }
+
+            const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
+            window.__hudCodeStore = window.__hudCodeStore || {};
+            window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
+            setTimeout(() => initThreePreview(uid, 'custom', '', 2, fullCode), 50);
+
+            return `<div class="hud-card" style="margin: 10px 0;">
+                <div class="hud-card-header">
+                    <div class="hud-card-title">
+                        <span class="hud-badge hud-badge-info">3D CAD / Three.js</span>
+                        <span>Live Interactive Preview</span>
+                    </div>
+                    <div class="hud-card-actions">
+                        <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>
+                        <button class="btn btn-secondary btn-sm" onclick="downloadHudCode('${uid}')">Download</button>
+                    </div>
+                </div>
+                <div class="hud-card-body">
+                    <pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>
+                    <div class="three-canvas-wrap">
+                        <canvas id="${uid}" class="three-preview-canvas"></canvas>
+                        <div class="three-controls-bar">
+                            <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
+                            <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
+                            <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function renderMarkdown(text, mdOptions) {
             if (!text) return '';
             const strText = String(text).trim();
             if (strText.startsWith('<div')) return strText;
@@ -3285,33 +3697,7 @@
                         inCode = true;
                         codeLines = [];
                     } else {
-                        const fullCode = codeLines.join('\n');
-                        const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|MeshBasicMaterial|WebGLRenderer|PerspectiveCamera|Scene)\b/i.test(fullCode);
-                        if (is3dCode) {
-                            const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
-                            window.__hudCodeStore = window.__hudCodeStore || {};
-                            window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
-                            setTimeout(() => initThreePreview(uid, 'custom', fullCode, 2), 50);
-                            htmlLines.push(`<div class="hud-card" style="margin: 10px 0;">
-                                <div class="hud-card-header">
-                                    <div class="hud-card-title">
-                                        <span class="hud-badge hud-badge-info">3D CAD / Three.js</span>
-                                        <span>Live Interactive Preview</span>
-                                    </div>
-                                    <div class="hud-card-actions">
-                                        <button class="btn btn-secondary btn-sm" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
-                                        <button class="btn btn-secondary btn-sm" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
-                                        <button class="btn btn-secondary btn-sm" data-three-act="reset" title="Reset View">Reset</button>
-                                    </div>
-                                </div>
-                                <div class="hud-card-body">
-                                    <pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>
-                                    <canvas id="${uid}" class="three-preview-canvas" style="width: 100%; height: 220px; border-radius: 6px; display: block; margin-top: 8px;"></canvas>
-                                </div>
-                            </div>`);
-                        } else {
-                            htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`);
-                        }
+                        htmlLines.push(renderMarkdownCodeBlock(codeLines.join('\n'), mdOptions));
                         inCode = false;
                         codeLines = [];
                     }
@@ -3345,33 +3731,7 @@
                 htmlLines.push(formatted === '' ? '<br>' : `<div${isBullet ? ' style="padding-left:10px;"' : ''}>${formatted}</div>`);
             }
             if (inCode && codeLines.length > 0) {
-                const fullCode = codeLines.join('\n');
-                const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|MeshBasicMaterial|WebGLRenderer|PerspectiveCamera|Scene)\b/i.test(fullCode);
-                if (is3dCode) {
-                    const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
-                    window.__hudCodeStore = window.__hudCodeStore || {};
-                    window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
-                    setTimeout(() => initThreePreview(uid, 'custom', fullCode, 2), 50);
-                    htmlLines.push(`<div class="hud-card" style="margin: 10px 0;">
-                        <div class="hud-card-header">
-                            <div class="hud-card-title">
-                                <span class="hud-badge hud-badge-info">3D CAD / Three.js</span>
-                                <span>Live Interactive Preview</span>
-                            </div>
-                            <div class="hud-card-actions">
-                                <button class="btn btn-secondary btn-sm" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
-                                <button class="btn btn-secondary btn-sm" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
-                                <button class="btn btn-secondary btn-sm" data-three-act="reset" title="Reset View">Reset</button>
-                            </div>
-                        </div>
-                        <div class="hud-card-body">
-                            <pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>
-                            <canvas id="${uid}" class="three-preview-canvas" style="width: 100%; height: 220px; border-radius: 6px; display: block; margin-top: 8px;"></canvas>
-                        </div>
-                    </div>`);
-                } else {
-                    htmlLines.push(`<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`);
-                }
+                htmlLines.push(renderMarkdownCodeBlock(codeLines.join('\n'), mdOptions));
             }
             if (inTable) htmlLines.push(renderTable(tableRows));
             return htmlLines.join('\n');

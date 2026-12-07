@@ -204,9 +204,9 @@ export class FileManager {
   private boundLinesOutput(
     allLines: string[],
     maxLines: number,
-    maxChars = 4500
+    maxChars = 2200
   ): { text: string; linesRead: number; truncated: boolean } {
-    const cappedMaxLines = Math.max(1, Math.min(maxLines || 100, 140));
+    const cappedMaxLines = Math.max(1, Math.min(maxLines || 60, 80));
     const selected: string[] = [];
     let chars = 0;
     let truncated = allLines.length > cappedMaxLines;
@@ -228,7 +228,7 @@ export class FileManager {
 
     let text = selected.join("\n");
     if (truncated) {
-      text += `\n... [truncated for context budget; showing ${selected.length} of ${allLines.length} lines]`;
+      text += `\n... [truncated preview; showing ${selected.length} of ${allLines.length} lines]`;
     }
     return { text, linesRead: selected.length, truncated };
   }
@@ -443,7 +443,7 @@ export class FileManager {
             ].includes(ext)
           ) {
             const allLines = fs.readFileSync(real, "utf-8").split(/\r?\n/);
-            const bounded = this.boundLinesOutput(allLines, maxLines, 4200);
+            const bounded = this.boundLinesOutput(allLines, maxLines, 2200);
             const kwLower = (keyword || "").trim().toLowerCase();
             const keywordMatches = kwLower
               ? allLines

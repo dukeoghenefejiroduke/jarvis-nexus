@@ -379,7 +379,7 @@ export class ToolRegistry {
 
     this.register(
       "read_file",
-      "Read the contents of a workspace or project file (.txt, .md, .csv, .json, .js, .py, .ts). If the exact path does not exist, automatically searches workspace and project files by basename or keyword and returns matching paths and snippets.",
+      "Read a concise preview (default 60 lines) of a workspace or project file (.txt, .md, .csv, .json, .js, .py, .ts). Summarize findings instead of pasting entire large files. Automatically searches by basename or keyword if exact path is missing.",
       {
         type: "object",
         properties: {
@@ -395,7 +395,7 @@ export class ToolRegistry {
       (args) =>
         this.fileManager.readFileSmart(
           String(args.filename || ""),
-          args.max_lines ? Number(args.max_lines) : 100,
+          args.max_lines ? Math.min(80, Number(args.max_lines)) : 60,
           args.keyword ? String(args.keyword) : undefined
         )
     );
@@ -800,13 +800,10 @@ export class ToolRegistry {
         properties: {
           matrix: {
             type: "array",
-            description: "2D payoff matrix where each cell is a [rowPayoff, colPayoff] numeric pair.",
+            description: "2D payoff matrix where each cell is [rowPayoff, colPayoff] or a numeric scalar.",
             items: {
               type: "array",
-              items: {
-                type: "array",
-                items: { type: "number" },
-              },
+              items: {},
             },
           },
           row_strategies: { type: "array", items: { type: "string" } },
@@ -816,7 +813,7 @@ export class ToolRegistry {
       },
       (args) =>
         this.mindscape.solvePayoffMatrix({
-          matrix: (args.matrix as Array<Array<[number, number]>>) || [],
+          matrix: (args.matrix as Array<Array<unknown>>) || [],
           row_strategies: args.row_strategies as string[] | undefined,
           col_strategies: args.col_strategies as string[] | undefined,
         })

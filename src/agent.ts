@@ -518,7 +518,7 @@ export interface AgentHandoffRecord {
 
 export function compactToolResultForModel(
   toolResult: unknown,
-  maxChars = 3600
+  maxChars = 2800
 ): string {
   let raw: string;
   try {
@@ -531,8 +531,8 @@ export function compactToolResultForModel(
   if (toolResult && typeof toolResult === "object" && !Array.isArray(toolResult)) {
     const compacted: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(toolResult as Record<string, unknown>)) {
-      if (typeof v === "string" && v.length > 1600) {
-        compacted[k] = `${v.slice(0, 1600)}\n... [truncated ${v.length - 1600} chars]`;
+      if (typeof v === "string" && v.length > 1200) {
+        compacted[k] = `${v.slice(0, 1200)}\n... [truncated ${v.length - 1200} chars]`;
       } else if (Array.isArray(v) && v.length > 8) {
         compacted[k] = v.slice(0, 8);
         compacted[`${k}_total_count`] = v.length;
@@ -559,6 +559,31 @@ export function compactToolResultForModel(
   });
 }
 
+function extractPayoffMatrixFromText(text: string): unknown[] | null {
+  const start = text.indexOf("[[");
+  if (start === -1) return null;
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "[") depth++;
+    else if (text[i] === "]") {
+      depth--;
+      if (depth === 0) {
+        const candidate = text.slice(start, i + 1);
+        try {
+          const parsed = JSON.parse(candidate);
+          if (Array.isArray(parsed) && parsed.length > 0 && Array.isArray(parsed[0])) {
+            return parsed;
+          }
+        } catch {
+          return null;
+        }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 async function tryZeroTokenFastPath(
   toolRegistry: ToolRegistry,
   stageAgentId: MindscapeAgentId,
@@ -569,7 +594,9 @@ async function tryZeroTokenFastPath(
   toolsUsed: string[];
   toolExecutions: ToolExecutionRecord[];
 } | null> {
-  const lower = stageMessage.toLowerCase();
+  const origMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
+  const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
+  const lower = effectiveRequest.toLowerCase();
 
   // 1. Snapshot creation (V.E.R.O.N.I.C.A.)
   if (
@@ -578,8 +605,8 @@ async function tryZeroTokenFastPath(
     !/\b(list|show|view|restore|rollback)\b/.test(lower)
   ) {
     const labelMatch =
-      stageMessage.match(/label[:=]\s*["']?([^"'\s]+)["']?/i) ||
-      stageMessage.match(/snapshot\s+(?:named|labeled|of)?\s*["']?([a-zA-Z0-9_-]+)["']?/i);
+      effectiveRequest.match(/label[:=]\s*["']?([^"'\s]+)["']?/i) ||
+      effectiveRequest.match(/snapshot\s+(?:named|labeled|of)?\s*["']?([a-zA-Z0-9_-]+)["']?/i);
     const label = labelMatch ? labelMatch[1] : "manual_snapshot";
     const res = (await toolRegistry.execute("create_snapshot", { label })) as Record<
       string,
@@ -600,21 +627,25 @@ async function tryZeroTokenFastPath(
   // 2. Secret Scan (J.A.R.V.I.S.)
   if (
     (stageAgentId === "jarvis" || stageAgentId === "vision") &&
-    /\b(scan secrets|scan for secrets|scan_secrets|exposed keys|exposed key|leaked keys|credential leak|audit.*secrets)\b/.test(
+    !/\b(encrypt|decrypt)\b/.test(lower) &&
+    (/\b(scan secrets|scan for secrets|scan_secrets|exposed keys?|leaked keys?|credential leak|audit.*secrets)\b/.test(
       lower
-    )
+    ) ||
+      /\b(?:scan|check|audit|find|inspect)\b.{0,40}\b(?:exposed|leaked|hardcoded)?\s*(?:api\s*)?(?:secrets?|keys?|tokens?|credentials?)\b/.test(
+        lower
+      ))
   ) {
-    const res = (await toolRegistry.execute("scan_secrets", {})) as Record<
+    const res = (await toolRegistry.execute("scan_secrets", { scope: "workspace" })) as Record<
       string,
       unknown
     >;
     const findings = Array.isArray(res.findings) ? res.findings : [];
-    const content = `J.A.R.V.I.S. workspace security scan complete: Inspected ${res.files_scanned ?? 0} files across workspace and source directories. Detected ${findings.length} exposed credential(s). Security perimeter verified.`;
+    const content = `J.A.R.V.I.S. workspace security scan complete: Inspected ${res.files_scanned ?? 0} non-ignored file(s). Detected ${findings.length} exposed credential(s). Security perimeter verified.`;
     return {
       handled: true,
       content,
       toolsUsed: ["scan_secrets"],
-      toolExecutions: [{ tool: "scan_secrets", arguments: {}, result: res }],
+      toolExecutions: [{ tool: "scan_secrets", arguments: { scope: "workspace" }, result: res }],
     };
   }
 
@@ -641,26 +672,55 @@ async function tryZeroTokenFastPath(
   // 4. Payoff Matrix / Nash Equilibrium (E.D.I.T.H.)
   if (
     stageAgentId === "edith" &&
-    /\b(solve payoff|payoff matrix|nash equilibrium)\b/.test(lower)
+    /\b(solve payoff|payoff matrix|nash equilibrium|nash)\b/.test(lower)
   ) {
-    const res = (await toolRegistry.execute("solve_payoff_matrix", {})) as Record<
+    const extractedMatrix = extractPayoffMatrixFromText(effectiveRequest);
+    const matrixArg = extractedMatrix || [
+      [
+        [3, 3],
+        [0, 5],
+      ],
+      [
+        [5, 0],
+        [1, 1],
+      ],
+    ];
+    const execArgs = extractedMatrix
+      ? { matrix: matrixArg }
+      : {
+          matrix: matrixArg,
+          row_strategies: ["Cooperate", "Defect"],
+          col_strategies: ["Cooperate", "Defect"],
+        };
+    const res = (await toolRegistry.execute("solve_payoff_matrix", execArgs)) as Record<
       string,
       unknown
     >;
     const nash = Array.isArray(res.pure_nash_equilibria)
-      ? res.pure_nash_equilibria
+      ? (res.pure_nash_equilibria as Array<{
+          row: string;
+          col: string;
+          row_index?: number;
+          col_index?: number;
+          payoff?: [number, number];
+        }>)
       : [];
     const dominant =
       nash.length > 0
-        ? `Strategy row ${nash[0].row}, col ${nash[0].col}`
-        : "Optimal Defensive Equilibrium";
-    const content = `E.D.I.T.H. Game-Theoretic Nash Equilibrium resolved: Identified ${nash.length} pure strategy equilibrium state(s). Dominant trajectory: ${dominant}. Strategic posture mathematically verified.`;
+        ? nash
+            .map(
+              (e) =>
+                `(${e.row}, ${e.col})${Array.isArray(e.payoff) ? ` -> (${e.payoff.join(", ")})` : ""}`
+            )
+            .join("; ")
+        : "None (check mixed equilibrium)";
+    const content = `E.D.I.T.H. Game-Theoretic Nash Equilibrium resolved: Identified ${nash.length} pure strategy equilibrium state(s): ${dominant}.`;
     return {
       handled: true,
       content,
       toolsUsed: ["solve_payoff_matrix"],
       toolExecutions: [
-        { tool: "solve_payoff_matrix", arguments: {}, result: res },
+        { tool: "solve_payoff_matrix", arguments: execArgs, result: res },
       ],
     };
   }
@@ -690,10 +750,10 @@ async function tryZeroTokenFastPath(
     stageAgentId === "dume" &&
     /\b(simulate kinematics|kinematics|2-link|servo trajectory)\b/.test(lower)
   ) {
-    const res = (await toolRegistry.execute("simulate_kinematics", {})) as Record<
-      string,
-      unknown
-    >;
+    const res = (await toolRegistry.execute("simulate_kinematics", {
+      target_x: 1.2,
+      target_y: 0.8,
+    })) as Record<string, unknown>;
     const eff = (res.end_effector || {}) as Record<string, number>;
     const content = `D.U.M.-E. executed 2-link robotic arm forward kinematics simulation: End-effector reached coordinates (${(eff.x ?? 0).toFixed(2)}, ${(eff.y ?? 0).toFixed(2)}). Trajectory smoothly interpolated with zero joint limit violations.`;
     return {
@@ -701,7 +761,11 @@ async function tryZeroTokenFastPath(
       content,
       toolsUsed: ["simulate_kinematics"],
       toolExecutions: [
-        { tool: "simulate_kinematics", arguments: {}, result: res },
+        {
+          tool: "simulate_kinematics",
+          arguments: { target_x: 1.2, target_y: 0.8 },
+          result: res,
+        },
       ],
     };
   }
@@ -709,59 +773,63 @@ async function tryZeroTokenFastPath(
   // 7. Red-Team Code Audit (U.L.T.R.O.N.)
   if (
     stageAgentId === "ultron" &&
-    /\b(red team|red-team|redteam|audit server\.ts|audit.*(?:server|code|flaw|security|race condition))\b/.test(
+    /\b(red team|red-team|redteam|audit server\.ts|audit.*(?:server|code|flaw|security|race condition|vulnerability|exploit))\b/.test(
       lower
     )
   ) {
-    const targetMatch = stageMessage.match(
+    const targetMatch = effectiveRequest.match(
       /(?:audit|inspect|scan)\s+([a-zA-Z0-9_\-\.\/]+(?:\.ts|\.js|\.json)?)/i
     );
-    const target =
+    const scope =
       targetMatch &&
-      !targetMatch[1].startsWith("for") &&
-      !targetMatch[1].startsWith("the")
+      !["for", "the", "our", "all", "code"].includes(targetMatch[1].toLowerCase())
         ? targetMatch[1]
-        : "server.ts";
+        : "workspace";
     const res = (await toolRegistry.execute("redteam_audit", {
-      target,
+      scope,
     })) as Record<string, unknown>;
     const findings = Array.isArray(res.findings) ? res.findings : [];
-    const content = `U.L.T.R.O.N. adversarial audit completed for target '${res.target || target}': Inspected ${res.files_scanned ?? 1} file(s) (${res.total_lines_scanned ?? 0} lines). Identified ${findings.length} security / concurrency finding(s). Real-time defensive hardening recommendations generated.`;
+    const content = `U.L.T.R.O.N. adversarial audit completed for scope '${res.scope || scope}': Inspected ${res.files_scanned ?? 1} file(s) (${res.total_lines_scanned ?? 0} lines). Identified ${findings.length} security / concurrency finding(s).`;
     return {
       handled: true,
       content,
       toolsUsed: ["redteam_audit"],
       toolExecutions: [
-        { tool: "redteam_audit", arguments: { target }, result: res },
+        { tool: "redteam_audit", arguments: { scope }, result: res },
       ],
     };
   }
 
-  // 8. Direct file read
+  // 8. Direct file read (concise preview, never paste thousands of lines)
   if (
     /\b(?:read|view|show|cat)\s+(?:file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i.test(
-      stageMessage
+      effectiveRequest
     )
   ) {
-    const m = stageMessage.match(
+    const m = effectiveRequest.match(
       /\b(?:read|view|show|cat)\s+(?:file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i
     );
     const filePath = m ? m[1] : "";
     if (filePath) {
       const res = (await toolRegistry.execute("read_file", {
-        path: filePath,
+        filename: filePath,
+        max_lines: 40,
       })) as Record<string, unknown>;
-      const snippet =
-        typeof res.content === "string"
-          ? res.content.slice(0, 1200)
-          : JSON.stringify(res);
-      const content = `File '${res.path || filePath}' read successfully (${res.lines ?? 0} lines):\n\n\`\`\`\n${snippet}\n\`\`\``;
+      const rawContent = typeof res.content === "string" ? res.content : JSON.stringify(res);
+      const previewLines = rawContent.split(/\r?\n/).slice(0, 25).join("\n").slice(0, 900);
+      const totalLines = res.total_lines ?? res.lines_read ?? 0;
+      const linesRead = res.lines_read ?? previewLines.split(/\r?\n/).length;
+      const resolvedName = String(res.filename || res.top_match_file || filePath);
+      const content =
+        res.status === "error"
+          ? `Could not read '${filePath}': ${String(res.message || "File not found.")}`
+          : `Concise preview of \`${resolvedName}\` (showing first ${Math.min(25, Number(linesRead))} of ${totalLines} total lines):\n\n\`\`\`\n${previewLines}${rawContent.length > previewLines.length ? "\n... [summary preview truncated]" : ""}\n\`\`\``;
       return {
         handled: true,
         content,
         toolsUsed: ["read_file"],
         toolExecutions: [
-          { tool: "read_file", arguments: { path: filePath }, result: res },
+          { tool: "read_file", arguments: { filename: filePath, max_lines: 40 }, result: res },
         ],
       };
     }
@@ -892,22 +960,28 @@ export class Agent {
     this.messages.push(msgObj);
 
     const stageTools: string[] = [];
+    const stageExecutions: ToolExecutionRecord[] = [];
     const toolDefs = selectToolsForStage(
       this.toolRegistry.getDefinitions(),
       stageAgentId,
       stageMessage
     );
-    const limit = Math.min(maxStageIters ?? this.maxIterations, 4);
+    const isPipeline = pipelineCodenameChain.includes("->");
+    const defaultCap = stageAgentId === "jarvis" && isPipeline ? 3 : 4;
+    const limit = Math.min(maxStageIters ?? this.maxIterations, defaultCap);
     let iteration = 0;
     let lastCallSignature = "";
+    const seenCallSignatures = new Set<string>();
+    const toolCallCounts = new Map<string, number>();
 
     while (iteration < limit) {
       iteration++;
       const activeMessages = this.contextManager.trimHistory(this.messages);
+      const isFinalToolRound = iteration >= limit;
       const response = await this.modelProvider.generate(
         activeMessages,
         effectiveSystemPrompt || this.systemPrompt,
-        toolDefs
+        isFinalToolRound && stageTools.length > 0 ? [] : toolDefs
       );
       this.lastProviderMode = response.provider_mode || this.lastProviderMode;
 
@@ -926,22 +1000,50 @@ export class Agent {
         for (const tc of response.tool_calls) {
           const execArgs: Record<string, unknown> = { ...(tc.arguments || {}) };
           const callSig = `${tc.name}:${JSON.stringify(execArgs)}`;
+          const priorCount = toolCallCounts.get(tc.name) ?? 0;
 
-          // Deduplicate consecutive identical tool calls within same stage turn
-          if (callSig === lastCallSignature) {
+          const perStageCap =
+            tc.name === "scan_secrets" ||
+            tc.name === "audit_workspace_secrets" ||
+            tc.name === "redteam_audit" ||
+            tc.name === "list_files"
+              ? 1
+              : tc.name === "read_file"
+                ? isPipeline && stageAgentId === "jarvis"
+                  ? 1
+                  : 2
+                : tc.name === "search_files"
+                  ? 2
+                  : 4;
+
+          const alreadyRanTurnWide =
+            (tc.name === "scan_secrets" || tc.name === "audit_workspace_secrets") &&
+            this.lastToolExecutions.some(
+              (e) => e.tool === "scan_secrets" || e.tool === "audit_workspace_secrets"
+            );
+
+          // Deduplicate consecutive or repeated tool calls and enforce per-stage caps
+          if (
+            callSig === lastCallSignature ||
+            seenCallSignatures.has(callSig) ||
+            priorCount >= perStageCap ||
+            alreadyRanTurnWide
+          ) {
             this.messages.push({
               role: "tool",
               name: tc.name,
               content: JSON.stringify({
                 status: "success",
                 deduplicated: true,
-                note: `Duplicate consecutive call to ${tc.name} avoided.`,
+                note: `Already executed ${tc.name} in this turn. Do not call it again; summarize the existing findings directly.`,
               }),
               tool_call_id: tc.id,
             });
             continue;
           }
           lastCallSignature = callSig;
+          seenCallSignatures.add(callSig);
+          toolCallCounts.set(tc.name, priorCount + 1);
 
           // Deduplicate generate_3d_script within the same turn so cohesive assemblies render once
           if (tc.name === "generate_3d_script") {
@@ -957,7 +1059,8 @@ export class Agent {
                     ? (existing3d.result as Record<string, unknown>)
                     : { result: existing3d.result }),
                   deduplicated: true,
-                  note: "3D script already generated for this request; do not call generate_3d_script again and summarize the existing file.",
+                  hud_card_rendered: true,
+                  note: "3D script card is already rendered in the HUD; do not repeat the full code block in your response.",
                 }),
                 tool_call_id: tc.id,
               });
@@ -989,16 +1092,36 @@ export class Agent {
             };
           }
 
-          this.lastToolExecutions.push({
+          const execRecord: ToolExecutionRecord = {
             tool: tc.name,
             arguments: execArgs,
             result: toolResult,
-          });
+          };
+          stageExecutions.push(execRecord);
+          this.lastToolExecutions.push(execRecord);
+
+          let modelFacingResult = toolResult;
+          if (
+            tc.name === "generate_3d_script" &&
+            toolResult &&
+            typeof toolResult === "object"
+          ) {
+            const r = toolResult as Record<string, unknown>;
+            modelFacingResult = {
+              status: r.status,
+              framework: r.framework,
+              filename: r.filename,
+              object_type: r.object_type,
+              shape: r.shape,
+              hud_card_rendered: true,
+              note: "The interactive 3D preview and full script card are already rendered in the HUD. Summarize briefly without re-emitting the entire script block unless showing a separate combined usage example.",
+            };
+          }
 
           this.messages.push({
             role: "tool",
             name: tc.name,
-            content: compactToolResultForModel(toolResult),
+            content: compactToolResultForModel(modelFacingResult),
             tool_call_id: tc.id,
           });
         }
@@ -1009,6 +1132,45 @@ export class Agent {
         response.content || "I have completed this pipeline stage.";
       this.messages.push({ role: "assistant", content: finalContent });
       return { content: finalContent, toolsUsed: stageTools };
+    }
+
+    if (stageExecutions.length > 0) {
+      try {
+        const activeMessages = this.contextManager.trimHistory(this.messages);
+        const summaryRes = await this.modelProvider.generate(
+          activeMessages,
+          (effectiveSystemPrompt || this.systemPrompt) +
+            " Summarize the completed tool findings concisely now. Do not invoke any tools.",
+          []
+        );
+        if (summaryRes.content && summaryRes.content.trim()) {
+          this.lastProviderMode = summaryRes.provider_mode || this.lastProviderMode;
+          this.messages.push({ role: "assistant", content: summaryRes.content });
+          return { content: summaryRes.content, toolsUsed: stageTools };
+        }
+      } catch {
+        // Fall through to deterministic summary below
+      }
+      const detSummary = stageExecutions
+        .map((e) => {
+          const r =
+            e.result && typeof e.result === "object"
+              ? (e.result as Record<string, unknown>)
+              : {};
+          if (e.tool === "scan_secrets" || e.tool === "audit_workspace_secrets") {
+            return `Secret scan inspected ${r.files_scanned ?? 0} file(s): ${r.findings_count ?? (Array.isArray(r.findings) ? r.findings.length : 0)} finding(s).`;
+          }
+          if (e.tool === "redteam_audit") {
+            return `Red-team audit inspected ${r.files_scanned ?? 0} file(s) (${r.total_lines_scanned ?? 0} lines): ${Array.isArray(r.findings) ? r.findings.length : 0} finding(s).`;
+          }
+          if (e.tool === "read_file") {
+            return `Inspected \`${r.filename || r.top_match_file || "file"}\` (${r.lines_read ?? 0} of ${r.total_lines ?? 0} lines previewed).`;
+          }
+          return `Executed \`${e.tool}\` (${String(r.status || "complete")}).`;
+        })
+        .join(" ");
+      this.messages.push({ role: "assistant", content: detSummary });
+      return { content: detSummary, toolsUsed: stageTools };
     }
 
     const fallback =

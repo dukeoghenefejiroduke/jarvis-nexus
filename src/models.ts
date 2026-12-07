@@ -302,8 +302,13 @@ export class MockModelProvider implements BaseModelProvider {
             provider_mode: "Active (Mock Simulation)",
           };
         }
+        const rawFileText = String(outputData.content || "");
+        const previewText = rawFileText.split(/\r?\n/).slice(0, 25).join("\n").slice(0, 900);
+        const totalLines = Number(outputData.total_lines ?? outputData.lines_read ?? 0);
+        const linesShown = Math.min(25, Number(outputData.lines_read ?? previewText.split(/\r?\n/).length));
+        const wasTruncated = rawFileText.length > previewText.length || Boolean(outputData.truncated);
         return {
-          content: `Contents of ${outputData.filename || "file"}:\n\n${outputData.content || ""}`,
+          content: `Preview of \`${outputData.filename || "file"}\` (${linesShown} of ${totalLines || linesShown} lines):\n\n\`\`\`\n${previewText}${wasTruncated ? "\n... [concise preview truncated]" : ""}\n\`\`\``,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -545,6 +550,7 @@ export class MockModelProvider implements BaseModelProvider {
       if (toolName === "redteam_audit") {
         const findings = (outputData.findings as Array<{ severity: string; target: string; issue: string; recommendation: string }>) || [];
         const scanned = Number(outputData.files_scanned ?? 0);
+        const totalLines = Number(outputData.total_lines_scanned ?? 0);
         const tableRows = ["| Severity | Target | Finding | Remediation |", "|---|---|---|---|"];
         for (const f of findings) {
           tableRows.push(`| **${f.severity.toUpperCase()}** | \`${f.target}\` | ${f.issue} | ${f.recommendation} |`);
@@ -552,8 +558,8 @@ export class MockModelProvider implements BaseModelProvider {
         return {
           content:
             findings.length > 0
-              ? `U.L.T.R.O.N. Red-Team Dissection (${scanned} file(s) scanned · ${findings.length} finding(s) exposed):\n\n${tableRows.join("\n")}`
-              : `U.L.T.R.O.N. scanned ${scanned} workspace file(s). Zero critical openings found—unusually disciplined.`,
+              ? `U.L.T.R.O.N. Red-Team Dissection (${scanned} file(s), ${totalLines} lines scanned · ${findings.length} finding(s) exposed):\n\n${tableRows.join("\n")}`
+              : `U.L.T.R.O.N. scanned ${scanned} file(s) (${totalLines} lines). Zero critical openings found—unusually disciplined.`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -703,20 +709,44 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
       if (spUpper.includes("YOU ARE E.D.I.T.H.") && hasTool("solve_payoff_matrix")) {
+        let parsedInline: unknown[] | null = null;
+        const mIdx = userContent.indexOf("[[");
+        if (mIdx !== -1) {
+          let depth = 0;
+          for (let i = mIdx; i < userContent.length; i++) {
+            if (userContent[i] === "[") depth++;
+            else if (userContent[i] === "]") {
+              depth--;
+              if (depth === 0) {
+                try {
+                  const candidate = JSON.parse(userContent.slice(mIdx, i + 1));
+                  if (Array.isArray(candidate) && candidate.length > 0 && Array.isArray(candidate[0])) {
+                    parsedInline = candidate;
+                  }
+                } catch {
+                  // ignore
+                }
+                break;
+              }
+            }
+          }
+        }
         return {
           content: null,
           tool_calls: [
             {
               id: "call_handoff_edith_1",
               name: "solve_payoff_matrix",
-              arguments: {
-                matrix: [
-                  [[3, 3], [0, 5]],
-                  [[5, 0], [1, 1]],
-                ],
-                row_strategies: ["Deploy", "Hold"],
-                col_strategies: ["Deploy", "Hold"],
-              },
+              arguments: parsedInline
+                ? { matrix: parsedInline }
+                : {
+                    matrix: [
+                      [[3, 3], [0, 5]],
+                      [[5, 0], [1, 1]],
+                    ],
+                    row_strategies: ["Deploy", "Hold"],
+                    col_strategies: ["Deploy", "Hold"],
+                  },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -824,26 +854,50 @@ export class MockModelProvider implements BaseModelProvider {
           lower.includes("game theory")) &&
         hasTool("solve_payoff_matrix")
       ) {
+        let parsedInline: unknown[] | null = null;
+        const mIdx = userContent.indexOf("[[");
+        if (mIdx !== -1) {
+          let depth = 0;
+          for (let i = mIdx; i < userContent.length; i++) {
+            if (userContent[i] === "[") depth++;
+            else if (userContent[i] === "]") {
+              depth--;
+              if (depth === 0) {
+                try {
+                  const candidate = JSON.parse(userContent.slice(mIdx, i + 1));
+                  if (Array.isArray(candidate) && candidate.length > 0 && Array.isArray(candidate[0])) {
+                    parsedInline = candidate;
+                  }
+                } catch {
+                  // ignore
+                }
+                break;
+              }
+            }
+          }
+        }
         return {
           content: null,
           tool_calls: [
             {
               id: "call_edith_gt_1",
               name: "solve_payoff_matrix",
-              arguments: {
-                matrix: [
-                  [
-                    [3, 3],
-                    [0, 5],
-                  ],
-                  [
-                    [5, 0],
-                    [1, 1],
-                  ],
-                ],
-                row_strategies: ["Cooperate", "Defect"],
-                col_strategies: ["Cooperate", "Defect"],
-              },
+              arguments: parsedInline
+                ? { matrix: parsedInline }
+                : {
+                    matrix: [
+                      [
+                        [3, 3],
+                        [0, 5],
+                      ],
+                      [
+                        [5, 0],
+                        [1, 1],
+                      ],
+                    ],
+                    row_strategies: ["Cooperate", "Defect"],
+                    col_strategies: ["Cooperate", "Defect"],
+                  },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -1395,7 +1449,7 @@ export class MockModelProvider implements BaseModelProvider {
                 {
                   id: "call_read_file_1",
                   name: "read_file",
-                  arguments: { filename: fileMatch[1], max_lines: 120 },
+                  arguments: { filename: fileMatch[1], max_lines: 40 },
                 },
               ],
               provider_mode: "Active (Mock Simulation)",
@@ -1420,7 +1474,7 @@ export class MockModelProvider implements BaseModelProvider {
               name: "read_file",
               arguments: {
                 filename: fileMatch ? fileMatch[1] : "mindscape",
-                max_lines: 120,
+                max_lines: 40,
                 ...(lower.includes("passphrase") ? { keyword: "passphrase" } : {}),
               },
             },
