@@ -695,6 +695,7 @@ export function createMindscapeApp(options?: {
         agent: explicitAgent,
         persona,
         images,
+        voiceMode,
       }
     );
     const toolExecutions = agent.getLastToolExecutions();
@@ -712,22 +713,22 @@ export function createMindscapeApp(options?: {
     const handoffs = agent.getLastHandoffs();
     const latencyMs = agent.getLastInferenceLatencyMs();
     const turnProviderMode = agent.getLastProviderMode();
-    const autoLaunchActions = voiceMode
-      ? (toolActivity as Array<{ tool: string; arguments?: Record<string, unknown>; result?: Record<string, unknown> }>)
-          .filter(
-            (t) =>
-              t.tool === "open_app_or_url" &&
-              Boolean(t.result) &&
-              t.result?.status === "success" &&
-              typeof t.result?.url === "string"
-          )
-          .map((t) => ({
-            app: String(t.result?.app || "link"),
-            label: String(t.result?.label || t.result?.app || "Destination"),
-            url: String(t.result?.url || ""),
-            scheme: String(t.result?.scheme || "https"),
-          }))
-      : [];
+    const autoLaunchActions = (
+      toolActivity as Array<{ tool: string; arguments?: Record<string, unknown>; result?: Record<string, unknown> }>
+    )
+      .filter(
+        (t) =>
+          t.tool === "open_app_or_url" &&
+          Boolean(t.result) &&
+          t.result?.status === "success" &&
+          typeof t.result?.url === "string"
+      )
+      .map((t) => ({
+        app: String(t.result?.app || "link"),
+        label: String(t.result?.label || t.result?.app || "Destination"),
+        url: String(t.result?.url || ""),
+        scheme: String(t.result?.scheme || "https"),
+      }));
 
     telemetryManager.recordRequest(responseText.split(/\s+/).length * 2);
     auditManager.recordEvent(

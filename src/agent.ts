@@ -11,7 +11,7 @@ import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider }
 import { ToolRegistry } from "./tools.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'.`;
+  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -912,7 +912,17 @@ async function tryZeroTokenFastPath(
 
   // 8. Everyday "Hands" zero-token deterministic tools (supports both single and compound prompts!)
   if (stageAgentId === "vision") {
-    const clauseParts = effectiveRequest
+    const normalizedLaunchRequest = effectiveRequest
+      .replace(
+        /\b(?:please\s+)?(?:open|launch|go\s+to|visit|start)\s+(?:the\s+)?(youtube|google|github|maps|google\s+maps|wikipedia|gmail)(?:\s+and\s+|\s+to\s+|\s*,\s*)(?:then\s+)?(?:search(?:\s+(?:it|on\s+\1))?(?:\s+for)?|look\s+up|find)\s+([^;,\n]+?)(?=(?:\s+(?:and|then|also)\s+(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|look\s+up|who\s+am|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|$)/gi,
+        (_m, site: string, query: string) => `open ${site} ${query.trim()}`
+      )
+      .replace(
+        /\b(?:please\s+)?(?:search(?:\s+for)?|look\s+up|find)\s+([^;,\n]+?)\s+on\s+(youtube|google|github|maps|google\s+maps|wikipedia|gmail)\b/gi,
+        (_m, query: string, site: string) => `open ${site} ${query.trim()}`
+      );
+
+    const clauseParts = normalizedLaunchRequest
       .split(
         /(?:\s*[;\n]+\s*|,\s*(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b))/i
       )
@@ -1077,9 +1087,13 @@ async function tryZeroTokenFastPath(
         clause.match(
           /^(?:please\s+)?message\s+(\+?[\d().\-\s]{7,})\s+on\s+whatsapp(?:\s+(?:saying\s+)?(.+))?$/i
         );
-      const siteSearchMatch = clause.match(
-        /^(?:please\s+)?search\s+(?:on\s+)?(youtube|google|github|maps|google maps|wikipedia)\s+(?:for\s+)?(.+)/i
-      );
+      const siteSearchMatch =
+        clause.match(
+          /^(?:please\s+)?search\s+(?:on\s+)?(youtube|google|github|maps|google maps|wikipedia)\s+(?:for\s+)?(.+)/i
+        ) ||
+        clause.match(
+          /^(?:please\s+)?(youtube|google|github|maps|google maps|wikipedia)\s+search\s+(?:for\s+)?(.+)/i
+        );
 
       let resolvedLaunchTarget = "";
       if (telCmdMatch) {
@@ -1112,7 +1126,7 @@ async function tryZeroTokenFastPath(
         })) as Record<string, unknown>;
         compoundSegments.push(
           res.status === "success"
-            ? `Ready to launch **${res.label}** (${res.url}).`
+            ? `Opening **${res.label}** (${res.url}).`
             : String(res.message || "Unable to validate target URL.")
         );
         compoundToolsUsed.push("open_app_or_url");
@@ -1354,7 +1368,8 @@ export class Agent {
     personaOption: string | undefined,
     explicitAgent: string | undefined,
     images?: ImageAttachment[],
-    maxStageIters?: number
+    maxStageIters?: number,
+    voiceMode?: boolean
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
@@ -1401,9 +1416,14 @@ export class Agent {
       this.mindscape?.reminderStore
     );
 
+    const voiceModeGuidance = voiceMode
+      ? " Voice Mode Active: Input came via speech-to-text. Answer directly and concisely in 1-2 natural spoken sentences. If a short voice transcript is noisy or ambiguous, answer simply or ask one brief clarifying question without over-interpreting audio noise or pretending unexecuted actions."
+      : "";
+
     const effectiveSystemPrompt =
       basePrompt +
       calibrationNote +
+      voiceModeGuidance +
       continuitySnippet +
       ` Active Mindscape Pipeline: ${pipelineCodenameChain}.`;
 
@@ -1652,6 +1672,7 @@ export class Agent {
       agent?: string;
       persona?: string;
       images?: ImageAttachment[];
+      voiceMode?: boolean;
     }
   ): Promise<string> {
     const hasImages = Boolean(options?.images && options.images.length > 0);
@@ -1706,7 +1727,8 @@ export class Agent {
           options?.persona,
           options?.agent,
           options?.images,
-          this.maxIterations
+          this.maxIterations,
+          options?.voiceMode
         );
         const stageLatency = Date.now() - stageStart;
         const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
@@ -1747,7 +1769,8 @@ export class Agent {
           options?.persona,
           stageId,
           idx === 0 ? options?.images : undefined,
-          Math.min(this.maxIterations, 5)
+          Math.min(this.maxIterations, 5),
+          options?.voiceMode
         );
         const stageLatency = Date.now() - stageStart;
         priorSummary = stageRes.content;

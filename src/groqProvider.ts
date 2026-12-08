@@ -474,6 +474,10 @@ export class GroqProvider implements BaseModelProvider {
         p.tools = formattedTools;
         p.tool_choice = "auto";
       }
+      if (!useTools || !Array.isArray(p.tools) || p.tools.length === 0 || p.tool_choice === "none") {
+        delete p.tools;
+        delete p.tool_choice;
+      }
       return p;
     };
 
@@ -492,7 +496,7 @@ export class GroqProvider implements BaseModelProvider {
       }
       const textFallbackPrompt =
         systemPrompt +
-        "\n\nRespond directly in clear technical text using the conversation history and any existing tool outputs (do not emit raw function-call syntax).";
+        "\n\nRespond directly in clear plain text using the conversation history and any existing tool outputs (do not call any tools or output function-call syntax).";
       const cleanRes = await this.postChatCompletion(
         url,
         buildPayload(textFallbackPrompt, false, 0.2, {
@@ -521,6 +525,13 @@ export class GroqProvider implements BaseModelProvider {
             provider_mode: `Active (${this.providerName} / ${this.model})`,
           };
         }
+      }
+      if (isToolChoiceNoneError(cleanErr)) {
+        return {
+          content: "Ready to help—could you rephrase that briefly or confirm what you'd like me to do?",
+          tool_calls: [],
+          provider_mode: `Active (${this.providerName} / ${this.model})`,
+        };
       }
       if (cleanRes.status === 429) {
         throw new Error(
@@ -553,6 +564,20 @@ export class GroqProvider implements BaseModelProvider {
 
     if (res.status === 429) {
       const retryAfterHeader = res.headers.get("retry-after");
+      const first429Err = await this.readErrorInfo(res);
+      if (isToolChoiceNoneError(first429Err)) {
+        if (hasTools) {
+          const recovered = extractRecoverableToolCalls(first429Err.failedGeneration, tools);
+          if (recovered.length > 0) {
+            return {
+              content: null,
+              tool_calls: recovered,
+              provider_mode: `Active (${this.providerName} / ${this.model})`,
+            };
+          }
+        }
+        return runCleanNoToolFallback(first429Err);
+      }
       let waitMs = 1500;
       if (retryAfterHeader) {
         const parsedSec = parseFloat(retryAfterHeader);
@@ -588,7 +613,17 @@ export class GroqProvider implements BaseModelProvider {
         return parsed;
       }
       const retry429Err = await this.readErrorInfo(retry429Res);
-      if (retry429Res.status === 400 && isToolChoiceNoneError(retry429Err)) {
+      if (isToolChoiceNoneError(retry429Err)) {
+        if (hasTools) {
+          const recovered = extractRecoverableToolCalls(retry429Err.failedGeneration, tools);
+          if (recovered.length > 0) {
+            return {
+              content: null,
+              tool_calls: recovered,
+              provider_mode: `Active (${this.providerName} / ${this.model})`,
+            };
+          }
+        }
         return runCleanNoToolFallback(retry429Err);
       }
       throw new Error(
@@ -599,7 +634,7 @@ export class GroqProvider implements BaseModelProvider {
     const firstErr = await this.readErrorInfo(res);
 
     // Recover cleanly when Groq rejects a no-tool stage with "Tool choice is none, but model called a tool"
-    if (firstErr.status === 400 && isToolChoiceNoneError(firstErr)) {
+    if (isToolChoiceNoneError(firstErr)) {
       if (hasTools) {
         const recovered = extractRecoverableToolCalls(firstErr.failedGeneration, tools);
         if (recovered.length > 0) {
@@ -634,7 +669,7 @@ export class GroqProvider implements BaseModelProvider {
         return this.parseSuccessResponse(retry413Res);
       }
       const retry413Err = await this.readErrorInfo(retry413Res);
-      if (retry413Res.status === 400 && isToolChoiceNoneError(retry413Err)) {
+      if (isToolChoiceNoneError(retry413Err)) {
         return runCleanNoToolFallback(retry413Err);
       }
       if (retry413Res.status === 429) {
@@ -665,6 +700,9 @@ export class GroqProvider implements BaseModelProvider {
       }
 
       const retryErr = await this.readErrorInfo(retryRes);
+      if (isToolChoiceNoneError(retryErr)) {
+        return runCleanNoToolFallback(retryErr);
+      }
       if (retryRes.status === 429) {
         throw new Error(`Groq API rate limit exceeded (429)${retryErr.cleanDetail}`);
       }

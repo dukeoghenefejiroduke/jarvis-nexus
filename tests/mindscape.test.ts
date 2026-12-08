@@ -2058,8 +2058,8 @@ test("HUD cleanup: removes 10-AI Roster strip, adds tool card dedup + 5 Powers c
   assert.ok(html.includes("proactiveNudgeBanner"));
   assert.ok(html.includes("formatSpeechNaturally"));
 
-  // Safety checks
-  assert.ok(!html.includes("window.open("));
+  // Safety checks: window.open strictly gated inside triggerSafeLaunch with noopener,noreferrer; no window.alert
+  assert.ok(html.includes("window.open(trimmed, '_blank', 'noopener,noreferrer')"));
   assert.ok(!html.includes("window.alert("));
 });
 
@@ -2457,10 +2457,116 @@ test("Hands-free voice-to-voice upgrade: expanded deep links, voice_mode auto-la
     assert.ok(html.includes("end conversation"));
     assert.ok(html.includes("function handleHandsFreeVoiceCommand("));
     assert.ok(html.includes("function triggerSafeLaunch("));
+    assert.ok(html.includes("window.open(trimmed, '_blank', 'noopener,noreferrer')"));
     assert.ok(html.includes("speakIfDue"));
     assert.ok(html.includes("lastSpokenNudgeKey"));
-    assert.ok(!html.includes("window.open("));
     assert.ok(!html.includes("window.alert("));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("Edge cases: YouTube search launch routing, Groq 429 Tool choice is none recovery, build123d 3D preview & voice clarity", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    // 1. Compound launch+search ("open YouTube and search for Iron Man") works deterministically across interactive and voice_mode turns
+    const appCtx = createMindscapeApp({ workspaceDir: ws });
+    const server = appCtx.app.listen(0);
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      for (const voiceFlag of [false, true]) {
+        const ytRes = await fetch(`${baseUrl}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: "open YouTube and search for Iron Man",
+            voice_mode: voiceFlag,
+          }),
+        }).then(
+          (r) =>
+            r.json() as Promise<{
+              response: string;
+              auto_launch_actions: Array<{ app: string; url: string }>;
+              tool_activity: Array<{ tool: string; result?: Record<string, unknown> }>;
+            }>
+        );
+        assert.equal(ytRes.auto_launch_actions.length, 1);
+        assert.equal(ytRes.auto_launch_actions[0].app, "youtube");
+        assert.equal(
+          ytRes.auto_launch_actions[0].url,
+          "https://www.youtube.com/results?search_query=Iron%20Man"
+        );
+        assert.ok(ytRes.tool_activity.some((t) => t.tool === "open_app_or_url"));
+        assert.ok(!/already open|quality.*(?:1080p|changed)/i.test(ytRes.response));
+      }
+
+      // 2. Short ambiguous voice transcript responds concisely without hallucinating unexecuted actions
+      const shortVoiceRes = await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "what do you tell those during you now",
+          voice_mode: true,
+        }),
+      }).then((r) => r.json() as Promise<{ response: string; auto_launch_actions: unknown[] }>);
+      assert.ok(shortVoiceRes.response.length > 0 && shortVoiceRes.response.length < 400);
+      assert.equal(shortVoiceRes.auto_launch_actions.length, 0);
+    } finally {
+      server.close();
+    }
+
+    // 3. GroqProvider omits tools & tool_choice on no-tool calls and recovers cleanly from 429 "Tool choice is none, but model called a tool"
+    const sentPayloads: Array<Record<string, unknown>> = [];
+    let reqCount = 0;
+    const groqRecover429 = new GroqProvider({
+      apiKey: "gsk_test_mock_key_1234567890",
+      baseUrl: "https://api.groq.com/openai/v1",
+      fetchFn: (async (_url, init) => {
+        reqCount++;
+        const body = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+        sentPayloads.push(body);
+        if (reqCount === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: "Tool choice is none, but model called a tool",
+                code: "tool_use_failed",
+                failed_generation: "",
+              },
+            }),
+            { status: 429, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "Recovered cleanly with tools omitted." } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }) as typeof fetch,
+    });
+
+    const groqRes = await groqRecover429.generate(
+      [{ role: "user", content: "what do you tell those during you now" }],
+      "You are V.I.S.I.O.N.",
+      []
+    );
+    assert.equal(groqRes.content, "Recovered cleanly with tools omitted.");
+    assert.equal(sentPayloads.length, 2);
+    for (const payload of sentPayloads) {
+      assert.equal("tools" in payload, false);
+      assert.equal("tool_choice" in payload, false);
+    }
+
+    // 4. public/index.html renders interactive 3D previews for build123d (.py) scripts too
+    const html = fs.readFileSync(path.resolve(process.cwd(), "public", "index.html"), "utf-8");
+    assert.ok(html.includes("function isBuild123dScript("));
+    assert.ok(html.includes("function parseBuild123dPrimitives("));
+    assert.ok(html.includes("function buildThreeFromBuild123dCode("));
+    assert.ok(html.includes("const has3dPreview = isThree || isPyCad;"));
+    assert.ok(html.includes("activateSegment();"));
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }

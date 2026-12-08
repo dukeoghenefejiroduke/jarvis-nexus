@@ -1684,6 +1684,29 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
+      const openAndSearchMatch =
+        userContent.match(
+          /^(?:please\s+)?(?:open|launch|go to|visit|start)\s+(?:the\s+)?(youtube|google|github|maps|google maps|wikipedia|gmail)(?:\s+and\s+|\s+to\s+|\s*,\s*)(?:then\s+)?(?:search(?:\s+(?:it|on\s+\1))?(?:\s+for)?|look\s+up|find)\s+(.+)/i
+        ) ||
+        userContent.match(
+          /^(?:please\s+)?search\s+(?:on\s+)?(youtube|google|github|maps|google maps|wikipedia)\s+(?:for\s+)?(.+)/i
+        );
+      if (openAndSearchMatch && hasTool("open_app_or_url")) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_open_url_1",
+              name: "open_app_or_url",
+              arguments: {
+                target: `${openAndSearchMatch[1].trim()} ${openAndSearchMatch[2].replace(/[.!?]+$/, "").trim()}`,
+              },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
       const openTargetMatch = userContent.match(
         /^(?:please\s+)?(?:open|launch|go to|visit)\s+(?:the\s+)?(?:app\s+|website\s+|url\s+)?(.+)/i
       );

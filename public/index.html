@@ -2344,35 +2344,62 @@
             if (!messageEl || !messageEl.classList || !messageEl.classList.contains('assistant')) return [];
             let nextIndex = 0;
             const skipSelector = '.meta, .handoff-stepper, .tool-activity, .hud-card, pre, code, table, button, a.btn';
+            const inlineTags = new Set(['STRONG', 'EM', 'B', 'I', 'CODE', 'A', 'SPAN']);
+
+            const splitTextNode = (node) => {
+                const text = node.nodeValue || '';
+                if (!text.trim()) return;
+                const parts = text.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) || [text];
+                const nonEmpty = parts.filter(p => p.trim().length > 0);
+                if (!nonEmpty.length) return;
+                const frag = document.createDocumentFragment();
+                for (const part of parts) {
+                    if (!part.trim()) {
+                        frag.appendChild(document.createTextNode(part));
+                        continue;
+                    }
+                    const span = document.createElement('span');
+                    span.className = 'speech-segment';
+                    span.setAttribute('data-speech-index', String(nextIndex++));
+                    span.textContent = part;
+                    frag.appendChild(span);
+                }
+                if (node.parentNode) {
+                    node.parentNode.replaceChild(frag, node);
+                }
+            };
+
             const walk = (node) => {
                 if (!node) return;
                 if (node.nodeType === Node.ELEMENT_NODE) {
                     if (node.matches && node.matches(skipSelector)) return;
                     if (node.classList && node.classList.contains('speech-segment')) return;
-                    Array.from(node.childNodes).forEach(walk);
+
+                    const children = Array.from(node.childNodes);
+                    const hasBlockChildren = children.some(
+                        c => c.nodeType === Node.ELEMENT_NODE && !inlineTags.has(c.tagName)
+                    );
+                    const hasInlineFormatted = children.some(
+                        c => c.nodeType === Node.ELEMENT_NODE && inlineTags.has(c.tagName) && !(c.matches && c.matches(skipSelector))
+                    );
+
+                    // Keep single-line markdown paragraphs with inline <strong>/<code> together as one spoken segment
+                    if (
+                        node !== messageEl &&
+                        !hasBlockChildren &&
+                        hasInlineFormatted &&
+                        (node.textContent || '').trim().length > 0
+                    ) {
+                        node.classList.add('speech-segment');
+                        node.setAttribute('data-speech-index', String(nextIndex++));
+                        return;
+                    }
+
+                    children.forEach(walk);
                     return;
                 }
                 if (node.nodeType === Node.TEXT_NODE) {
-                    const text = node.nodeValue || '';
-                    if (!text.trim()) return;
-                    const parts = text.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) || [text];
-                    const nonEmpty = parts.filter(p => p.trim().length > 0);
-                    if (!nonEmpty.length) return;
-                    const frag = document.createDocumentFragment();
-                    for (const part of parts) {
-                        if (!part.trim()) {
-                            frag.appendChild(document.createTextNode(part));
-                            continue;
-                        }
-                        const span = document.createElement('span');
-                        span.className = 'speech-segment';
-                        span.setAttribute('data-speech-index', String(nextIndex++));
-                        span.textContent = part;
-                        frag.appendChild(span);
-                    }
-                    if (node.parentNode) {
-                        node.parentNode.replaceChild(frag, node);
-                    }
+                    splitTextNode(node);
                 }
             };
             walk(messageEl);
@@ -2653,19 +2680,17 @@
             })}</div>`;
             const renderedMsgEl = appendChatHtml(html, { resetManualScroll: true });
 
-            if (isVoiceTurn) {
-                const launchList = Array.isArray(data.auto_launch_actions) && data.auto_launch_actions.length > 0
-                    ? data.auto_launch_actions
-                    : (Array.isArray(data.tool_activity)
-                        ? data.tool_activity
-                            .filter(a => a && a.tool === 'open_app_or_url' && a.result && a.result.status === 'success' && a.result.url)
-                            .map(a => ({ label: a.result.label || a.result.app || 'Destination', url: a.result.url }))
-                        : []);
-                if (launchList.length > 0) {
-                    const firstLaunch = launchList[0];
-                    if (triggerSafeLaunch(firstLaunch.url)) {
-                        showToast(`Launching ${firstLaunch.label || 'destination'}...`);
-                    }
+            const launchList = Array.isArray(data.auto_launch_actions) && data.auto_launch_actions.length > 0
+                ? data.auto_launch_actions
+                : (Array.isArray(data.tool_activity)
+                    ? data.tool_activity
+                        .filter(a => a && a.tool === 'open_app_or_url' && a.result && a.result.status === 'success' && a.result.url)
+                        .map(a => ({ label: a.result.label || a.result.app || 'Destination', url: a.result.url }))
+                    : []);
+            if (launchList.length > 0) {
+                const firstLaunch = launchList[0];
+                if (triggerSafeLaunch(firstLaunch.url)) {
+                    showToast(`Opening ${firstLaunch.label || 'destination'}...`);
                 }
             }
 
@@ -2820,10 +2845,28 @@
                     ];
                 };
 
-                const boxes = [];
-                const gap = kinds.length > 1 ? 2.6 : 0;
-                const startX = -((kinds.length - 1) * gap) / 2;
-                kinds.forEach((k, idx) => boxes.push(...getBoxesForKind(k, startX + idx * gap)));
+                const pyShapes = isBuild123dScript(codeText) ? parseBuild123dPrimitives(codeText) : [];
+                let boxes = [];
+                if (pyShapes.length > 0) {
+                    let maxAbs = 0.001;
+                    pyShapes.forEach(s => {
+                        const sx = s.type === 'box' ? s.dims[0] : s.type === 'sphere' ? s.dims[0] * 2 : (s.dims[0] || 1) * 2;
+                        const sy = s.type === 'box' ? s.dims[2] : s.type === 'cylinder' || s.type === 'cone' ? (s.dims[1] || 1) : (s.dims[0] || 1) * 2;
+                        const sz = s.type === 'box' ? s.dims[1] : (s.dims[0] || 1) * 2;
+                        maxAbs = Math.max(maxAbs, Math.abs(s.x) + sx / 2, Math.abs(s.z) + sy / 2, Math.abs(s.y) + sz / 2);
+                    });
+                    const normScale = maxAbs > 2.4 || maxAbs < 0.5 ? (1.4 / maxAbs) : 1;
+                    boxes = pyShapes.filter(s => !(s.isSubtract && pyShapes.length > 1)).map((s, idx) => {
+                        const bw = (s.type === 'box' ? s.dims[0] : (s.dims[0] || 0.5) * 2) * normScale;
+                        const bh = (s.type === 'box' ? s.dims[2] : (s.type === 'cylinder' || s.type === 'cone' ? (s.dims[1] || 1) : (s.dims[0] || 0.5) * 2)) * normScale;
+                        const bd = (s.type === 'box' ? s.dims[1] : (s.dims[0] || 0.5) * 2) * normScale;
+                        return [s.x * normScale, s.z * normScale, -s.y * normScale, bw, bh, bd, idx % 2 === 0 ? '#38bdf8' : '#f59e0b'];
+                    });
+                } else {
+                    const gap = kinds.length > 1 ? 2.6 : 0;
+                    const startX = -((kinds.length - 1) * gap) / 2;
+                    kinds.forEach((k, idx) => boxes.push(...getBoxesForKind(k, startX + idx * gap)));
+                }
 
                 const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
                 const renderFrame = () => {
@@ -3355,6 +3398,363 @@
             return sub;
         }
 
+        function isBuild123dScript(codeText) {
+            const s = String(codeText || '');
+            if (!s.trim() || /\b(?:BoxGeometry|CylinderGeometry|SphereGeometry|THREE\.)\b/.test(s)) return false;
+            return /\b(?:from\s+build123d\b|BuildPart\b|Locations\s*\(|PolarLocations\s*\(|(?:Box|Cylinder|Sphere|Cone|Torus)\s*\()/i.test(s);
+        }
+
+        function evalPyNum(expr, vars) {
+            const str = String(expr || '').trim();
+            if (!str) return NaN;
+            if (/^-?\d+(?:\.\d+)?$/.test(str)) return Number(str);
+
+            // Safe arithmetic recursive-descent evaluator (no eval/Function)
+            let pos = 0;
+            const skipWs = () => { while (pos < str.length && /\s/.test(str[pos])) pos++; };
+            const parseExpr = () => {
+                let left = parseTerm();
+                skipWs();
+                while (pos < str.length && (str[pos] === '+' || str[pos] === '-')) {
+                    const op = str[pos++];
+                    const right = parseTerm();
+                    left = op === '+' ? left + right : left - right;
+                    skipWs();
+                }
+                return left;
+            };
+            const parseTerm = () => {
+                let left = parseFactor();
+                skipWs();
+                while (pos < str.length && (str[pos] === '*' || str[pos] === '/')) {
+                    const op = str[pos++];
+                    const right = parseFactor();
+                    left = op === '*' ? left * right : (right !== 0 ? left / right : 0);
+                    skipWs();
+                }
+                return left;
+            };
+            const parseFactor = () => {
+                skipWs();
+                if (pos < str.length && str[pos] === '-') { pos++; return -parseFactor(); }
+                if (pos < str.length && str[pos] === '+') { pos++; return parseFactor(); }
+                if (pos < str.length && str[pos] === '(') {
+                    pos++;
+                    const inner = parseExpr();
+                    skipWs();
+                    if (str[pos] === ')') pos++;
+                    return inner;
+                }
+                const numM = str.slice(pos).match(/^\d+(?:\.\d+)?/);
+                if (numM) {
+                    pos += numM[0].length;
+                    return Number(numM[0]);
+                }
+                const idM = str.slice(pos).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+                if (idM) {
+                    pos += idM[0].length;
+                    const key = idM[0];
+                    if (vars && Object.prototype.hasOwnProperty.call(vars, key)) {
+                        return Number(vars[key]);
+                    }
+                    return NaN;
+                }
+                return NaN;
+            };
+            const val = parseExpr();
+            skipWs();
+            return pos === str.length && Number.isFinite(val) ? val : NaN;
+        }
+
+        function splitPyArgs(argStr) {
+            const out = [];
+            let cur = '';
+            let depth = 0;
+            for (let i = 0; i < argStr.length; i++) {
+                const ch = argStr[i];
+                if (ch === '(' || ch === '[') depth++;
+                else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+                if (ch === ',' && depth === 0) {
+                    if (cur.trim()) out.push(cur.trim());
+                    cur = '';
+                } else {
+                    cur += ch;
+                }
+            }
+            if (cur.trim()) out.push(cur.trim());
+            return out;
+        }
+
+        function parsePyTuples(str, vars) {
+            const tuples = [];
+            let i = 0;
+            while (i < str.length) {
+                if (str[i] === '(') {
+                    let depth = 1;
+                    let j = i + 1;
+                    while (j < str.length && depth > 0) {
+                        if (str[j] === '(') depth++;
+                        else if (str[j] === ')') depth--;
+                        j++;
+                    }
+                    if (depth === 0) {
+                        const inner = str.slice(i + 1, j - 1);
+                        const parts = splitPyArgs(inner).map(p => evalPyNum(p, vars));
+                        if (parts.length >= 2 && parts.every(Number.isFinite)) {
+                            tuples.push([parts[0], parts[1], parts[2] ?? 0]);
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+                i++;
+            }
+            return tuples;
+        }
+
+        function parseBuild123dPrimitives(codeText) {
+            const lines = String(codeText || '').split(/\r?\n/);
+            const baseVars = {};
+            const primitives = [];
+
+            const parseCallArgs = (argText, localVars) => {
+                const parts = splitPyArgs(argText);
+                const pos = [];
+                const kw = {};
+                for (const p of parts) {
+                    const eqIdx = p.indexOf('=');
+                    if (eqIdx !== -1 && !/[()+\-*/]/.test(p.slice(0, eqIdx).trim())) {
+                        kw[p.slice(0, eqIdx).trim().toLowerCase()] = p.slice(eqIdx + 1).trim();
+                    } else {
+                        pos.push(p);
+                    }
+                }
+                const numAt = (idx, names, fallback) => {
+                    for (const n of names) {
+                        if (kw[n] !== undefined) {
+                            const v = evalPyNum(kw[n], localVars);
+                            if (Number.isFinite(v)) return v;
+                        }
+                    }
+                    if (pos[idx] !== undefined) {
+                        const v = evalPyNum(pos[idx], localVars);
+                        if (Number.isFinite(v)) return v;
+                    }
+                    return fallback;
+                };
+                const isSubtract = /Mode\.SUBTRACT/i.test(kw.mode || argText);
+                return { pos, kw, numAt, isSubtract };
+            };
+
+            const stack = [];
+            const popIndent = (indent) => {
+                while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
+                    stack.pop();
+                }
+            };
+
+            for (let i = 0; i < lines.length; i++) {
+                const raw = lines[i];
+                const stripped = raw.replace(/#.*$/, '');
+                const trimmed = stripped.trim();
+                if (!trimmed) continue;
+                const indent = raw.search(/\S/);
+                popIndent(indent);
+
+                // Parse Python variable assignments (tuple or single)
+                const assignM = trimmed.match(/^([A-Za-z_][A-Za-z0-9_,\s]*)\s*=\s*(.+)$/);
+                if (assignM && !trimmed.startsWith('with ') && !trimmed.startsWith('from ') && !trimmed.startsWith('import ')) {
+                    const lhsList = assignM[1].split(',').map(s => s.trim()).filter(Boolean);
+                    const rhsList = splitPyArgs(assignM[2]);
+                    if (lhsList.length === rhsList.length && lhsList.every(id => /^[A-Za-z_]\w*$/.test(id))) {
+                        const snapVars = { ...baseVars };
+                        let ok = true;
+                        const vals = rhsList.map(r => {
+                            const v = evalPyNum(r, snapVars);
+                            if (!Number.isFinite(v)) ok = false;
+                            return v;
+                        });
+                        if (ok) {
+                            lhsList.forEach((name, idx) => { baseVars[name] = vals[idx]; });
+                        }
+                    }
+                    continue;
+                }
+
+                // Track simple for loops inside BuildPart
+                const forListM = trimmed.match(/^for\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)?)\s+in\s+\[(.+)\]\s*:$/);
+                if (forListM) {
+                    const loopVarNames = forListM[1].split(',').map(s => s.trim());
+                    const itemsText = forListM[2];
+                    const items = loopVarNames.length > 1
+                        ? parsePyTuples(itemsText, baseVars)
+                        : splitPyArgs(itemsText).map(x => [evalPyNum(x, baseVars)]).filter(a => Number.isFinite(a[0]));
+                    if (items.length > 0 && items.length <= 24) {
+                        stack.push({ indent, type: 'for', loopVarNames, items, locs: null, rot: [0, 0, 0] });
+                    }
+                    continue;
+                }
+
+                // Track with Locations(...) / PolarLocations(...) / Rot(...)
+                const locM = trimmed.match(/^with\s+Locations\s*\((.+)\)\s*:$/);
+                if (locM) {
+                    stack.push({ indent, type: 'loc', expr: locM[1], rot: [0, 0, 0] });
+                    continue;
+                }
+                const polarM = trimmed.match(/^with\s+PolarLocations\s*\((.+)\)\s*:$/);
+                if (polarM) {
+                    stack.push({ indent, type: 'polar', expr: polarM[1], rot: [0, 0, 0] });
+                    continue;
+                }
+                const rotM = trimmed.match(/^with\s+Rot\s*\((.+)\)\s*:$/);
+                if (rotM) {
+                    stack.push({ indent, type: 'rot', expr: rotM[1] });
+                    continue;
+                }
+
+                const primM = trimmed.match(/^(Box|Cylinder|Sphere|Cone|Torus)\s*\((.*)\)$/);
+                if (!primM) continue;
+                const primType = primM[1].toLowerCase();
+                const primArgsRaw = primM[2];
+
+                // Expand active for-loop combinations
+                const forFrames = stack.filter(f => f.type === 'for');
+                const combos = forFrames.length > 0
+                    ? forFrames[0].items.map(vals => {
+                        const v = { ...baseVars };
+                        forFrames[0].loopVarNames.forEach((n, idx) => { v[n] = vals[idx]; });
+                        return v;
+                    })
+                    : [{ ...baseVars }];
+
+                for (const localVars of combos) {
+                    let activePositions = [[0, 0, 0, 0]]; // [x, y, z, yawRad]
+                    let activeRot = [0, 0, 0];
+
+                    for (const frame of stack) {
+                        if (frame.type === 'loc') {
+                            const pts = parsePyTuples(frame.expr, localVars);
+                            if (pts.length > 0) {
+                                const next = [];
+                                for (const [bx, by, bz, br] of activePositions) {
+                                    for (const [px, py, pz] of pts) {
+                                        next.push([bx + px, by + py, bz + pz, br]);
+                                    }
+                                }
+                                activePositions = next;
+                            }
+                        } else if (frame.type === 'polar') {
+                            const pArgs = parseCallArgs(frame.expr, localVars);
+                            const r = pArgs.numAt(0, ['radius'], 1);
+                            const count = Math.min(32, Math.max(1, Math.round(pArgs.numAt(1, ['count'], 8))));
+                            const next = [];
+                            for (const [bx, by, bz] of activePositions) {
+                                for (let k = 0; k < count; k++) {
+                                    const th = (k / count) * Math.PI * 2;
+                                    next.push([bx + r * Math.cos(th), by + r * Math.sin(th), bz, th]);
+                                }
+                            }
+                            activePositions = next;
+                        } else if (frame.type === 'rot') {
+                            const rArgs = parseCallArgs(frame.expr, localVars);
+                            activeRot = [
+                                activeRot[0] + rArgs.numAt(0, ['x'], 0),
+                                activeRot[1] + rArgs.numAt(1, ['y'], 0),
+                                activeRot[2] + rArgs.numAt(2, ['z'], 0),
+                            ];
+                        }
+                    }
+
+                    const call = parseCallArgs(primArgsRaw, localVars);
+                    let dims = [1, 1, 1];
+                    if (primType === 'box') {
+                        dims = [
+                            Math.max(0.05, call.numAt(0, ['length', 'x', 'width'], 1)),
+                            Math.max(0.05, call.numAt(1, ['width', 'y', 'depth'], 1)),
+                            Math.max(0.05, call.numAt(2, ['height', 'z'], 1)),
+                        ];
+                    } else if (primType === 'cylinder') {
+                        dims = [
+                            Math.max(0.03, call.numAt(0, ['radius', 'r'], 0.5)),
+                            Math.max(0.05, call.numAt(1, ['height', 'h'], 1)),
+                        ];
+                    } else if (primType === 'sphere') {
+                        dims = [Math.max(0.05, call.numAt(0, ['radius', 'r'], 0.6))];
+                    } else if (primType === 'cone') {
+                        dims = [
+                            Math.max(0.02, call.numAt(0, ['bottom_radius'], 0.5)),
+                            Math.max(0.01, call.numAt(1, ['top_radius'], 0.15)),
+                            Math.max(0.05, call.numAt(2, ['height'], 0.8)),
+                        ];
+                    } else if (primType === 'torus') {
+                        dims = [
+                            Math.max(0.08, call.numAt(0, ['major_radius'], 1.0)),
+                            Math.max(0.02, call.numAt(1, ['minor_radius'], 0.25)),
+                        ];
+                    }
+
+                    for (const [px, py, pz, yaw] of activePositions) {
+                        primitives.push({
+                            type: primType,
+                            x: px,
+                            y: py,
+                            z: pz,
+                            rx: (activeRot[0] * Math.PI) / 180,
+                            ry: ((activeRot[2] * Math.PI) / 180) + (yaw || 0),
+                            rz: (activeRot[1] * Math.PI) / 180,
+                            dims,
+                            isSubtract: call.isSubtract,
+                        });
+                    }
+                }
+            }
+            return primitives;
+        }
+
+        function buildThreeFromBuild123dCode(codeText, materials) {
+            const { wireMat, accentMat, frameMat } = materials;
+            const primitives = parseBuild123dPrimitives(codeText);
+            if (!primitives.length) return null;
+
+            const sub = new THREE.Group();
+            const hasAdds = primitives.some(p => !p.isSubtract);
+            primitives.forEach((p, idx) => {
+                if (p.isSubtract && hasAdds && p.type === 'box') return;
+                const mat = p.isSubtract ? frameMat : (idx % 2 === 0 ? wireMat : accentMat);
+                let geo = null;
+                if (p.type === 'box') {
+                    geo = new THREE.BoxGeometry(p.dims[0], p.dims[2], p.dims[1], 2, 2, 2);
+                } else if (p.type === 'cylinder') {
+                    geo = new THREE.CylinderGeometry(p.dims[0], p.dims[0], p.dims[1], 18);
+                } else if (p.type === 'sphere') {
+                    geo = new THREE.SphereGeometry(p.dims[0], 16, 14);
+                } else if (p.type === 'cone') {
+                    geo = new THREE.CylinderGeometry(p.dims[1], p.dims[0], p.dims[2], 18);
+                } else if (p.type === 'torus') {
+                    geo = new THREE.TorusGeometry(p.dims[0], p.dims[1], 14, 32);
+                }
+                if (!geo) return;
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(p.x, p.z, -p.y);
+                if (p.type === 'torus') mesh.rotation.x = Math.PI / 2;
+                if (p.rx) mesh.rotation.x += p.rx;
+                if (p.ry) mesh.rotation.y += p.ry;
+                if (p.rz) mesh.rotation.z += p.rz;
+                sub.add(mesh);
+            });
+
+            if (sub.children.length === 0) return null;
+            const rawBox = new THREE.Box3().setFromObject(sub);
+            const rawSize = new THREE.Vector3();
+            rawBox.getSize(rawSize);
+            const maxRaw = Math.max(rawSize.x, rawSize.y, rawSize.z, 0.01);
+            if (maxRaw > 4.5 || maxRaw < 0.8) {
+                const s = 2.6 / maxRaw;
+                sub.scale.setScalar(s);
+            }
+            return sub;
+        }
+
         function initThreePreview(canvasId, shapeType, objectKind, chairCount, codeText) {
             const canvas = document.getElementById(canvasId);
             if (!canvas) return;
@@ -3381,29 +3781,37 @@
                 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
                 const scene = new THREE.Scene();
-                const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 120);
+                const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 500);
 
                 const group = new THREE.Group();
                 const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
                 const accentMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
                 const frameMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, wireframe: true });
 
-                const kinds = detectAll3dKindsFromCode(codeText || (typeof objectKind === 'string' && objectKind.length > 40 ? objectKind : ''), objectKind, shapeType);
-                const subGroups = kinds.map((k) =>
-                    buildThreeSubgroupByKind(k, { wireMat, accentMat, frameMat }, chairCount, codeText)
-                );
+                const parsedBuild123dGroup = isBuild123dScript(codeText)
+                    ? buildThreeFromBuild123dCode(codeText, { wireMat, accentMat, frameMat })
+                    : null;
 
-                if (subGroups.length === 1) {
-                    group.add(subGroups[0]);
+                if (parsedBuild123dGroup) {
+                    group.add(parsedBuild123dGroup);
                 } else {
-                    const spacing = 3.1;
-                    const startX = -((subGroups.length - 1) * spacing) / 2;
-                    subGroups.forEach((sg, idx) => {
-                        const sb = new THREE.Box3().setFromObject(sg);
-                        const sgMinY = Number.isFinite(sb.min.y) ? sb.min.y : 0;
-                        sg.position.set(startX + idx * spacing, -sgMinY, 0);
-                        group.add(sg);
-                    });
+                    const kinds = detectAll3dKindsFromCode(codeText || (typeof objectKind === 'string' && objectKind.length > 40 ? objectKind : ''), objectKind, shapeType);
+                    const subGroups = kinds.map((k) =>
+                        buildThreeSubgroupByKind(k, { wireMat, accentMat, frameMat }, chairCount, codeText)
+                    );
+
+                    if (subGroups.length === 1) {
+                        group.add(subGroups[0]);
+                    } else {
+                        const spacing = 3.1;
+                        const startX = -((subGroups.length - 1) * spacing) / 2;
+                        subGroups.forEach((sg, idx) => {
+                            const sb = new THREE.Box3().setFromObject(sg);
+                            const sgMinY = Number.isFinite(sb.min.y) ? sb.min.y : 0;
+                            sg.position.set(startX + idx * spacing, -sgMinY, 0);
+                            group.add(sg);
+                        });
+                    }
                 }
 
                 // Auto-frame camera based on mesh bounding box
@@ -3415,6 +3823,9 @@
                 group.position.sub(center);
 
                 const maxDim = Math.max(size.x, size.y, size.z, 1.5);
+                camera.near = Math.max(0.05, maxDim * 0.005);
+                camera.far = Math.max(250, maxDim * 25);
+                camera.updateProjectionMatrix();
                 let zoomFactor = 1.85;
                 const setDefaultCamera = () => {
                     zoomFactor = 1.85;
@@ -3638,6 +4049,12 @@
         function triggerSafeLaunch(url) {
             if (!isSafeLaunchUrl(url)) return false;
             const trimmed = String(url).trim();
+            if (/^https?:\/\//i.test(trimmed)) {
+                try {
+                    const opened = window.open(trimmed, '_blank', 'noopener,noreferrer');
+                    if (opened) return true;
+                } catch {}
+            }
             const a = document.createElement('a');
             a.href = trimmed;
             if (/^https?:\/\//i.test(trimmed)) {
@@ -3673,8 +4090,10 @@
                     window.__hudCodeStore[uid] = { code: String(res.code), filename };
 
                     const isThree = framework.includes('three');
+                    const isPyCad = framework.includes('build123d') || /\.py$/i.test(filename) || isBuild123dScript(res.code);
+                    const has3dPreview = isThree || isPyCad;
                     const canvasId = 'three_' + uid;
-                    if (isThree) {
+                    if (has3dPreview) {
                         queueThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, String(res.code || ''));
                     }
 
@@ -3691,7 +4110,7 @@
                         </div>
                         <div class="hud-card-body">
                             <pre class="hud-code-pre">${escapeHtml(res.code)}</pre>
-                            ${isThree ? `<div class="three-canvas-wrap">
+                            ${has3dPreview ? `<div class="three-canvas-wrap">
                                 <canvas id="${canvasId}" class="three-preview-canvas"></canvas>
                                 <div class="three-controls-bar">
                                     <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
@@ -4902,11 +5321,7 @@
                     return;
                 }
                 const item = queueItems[idx];
-                const utterance = new SpeechSynthesisUtterance(item.text);
-                utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
-                utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
-
-                utterance.onstart = () => {
+                const activateSegment = () => {
                     if (sessionId !== activeSpeechSessionId) return;
                     clearSpeechHighlights();
                     if (item.el) {
@@ -4914,16 +5329,14 @@
                         scrollSpeechSegmentToCenter(item.el);
                     }
                 };
-                utterance.onboundary = () => {
-                    if (sessionId !== activeSpeechSessionId) return;
-                    if (item.el) {
-                        if (!item.el.classList.contains('speech-active')) {
-                            clearSpeechHighlights();
-                            item.el.classList.add('speech-active');
-                        }
-                        scrollSpeechSegmentToCenter(item.el);
-                    }
-                };
+                activateSegment();
+
+                const utterance = new SpeechSynthesisUtterance(item.text);
+                utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
+                utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
+
+                utterance.onstart = activateSegment;
+                utterance.onboundary = activateSegment;
                 utterance.onend = () => {
                     if (sessionId !== activeSpeechSessionId) return;
                     if (item.el) item.el.classList.remove('speech-active');
@@ -4966,11 +5379,11 @@
                 if (normCode.length > 100 && (normGen.includes(normCode) || normCode.includes(normGen))) {
                     return entry;
                 }
-                // Check if block defines the exact same single design/file (buildProceduralMesh / THREE.Scene for same shape)
-                if (/\b(export\s+function\s+buildProceduralMesh|new\s+THREE\.Scene)\b/.test(fullCode)) {
+                // Check if block defines the exact same single design/file (buildProceduralMesh / THREE.Scene / build123d BuildPart for same named shape)
+                if (/\b(export\s+function\s+buildProceduralMesh|new\s+THREE\.Scene|with\s+BuildPart\s*\()\b/.test(fullCode)) {
                     const blockKinds = detectAll3dKindsFromCode(fullCode, '', '');
                     const entryKinds = detectAll3dKindsFromCode(entry.code, entry.object_type, entry.shape);
-                    if (blockKinds.length === 1 && entryKinds.length === 1 && blockKinds[0] === entryKinds[0]) {
+                    if (blockKinds.length === 1 && entryKinds.length === 1 && blockKinds[0] === entryKinds[0] && blockKinds[0] !== 'custom') {
                         return entry;
                     }
                 }
@@ -4984,7 +5397,9 @@
                 return `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin:6px 0;">[3D CAD script already rendered in card above: <code>${escapeHtml(dupEntry.filename || 'procedural_mesh.js')}</code>]</div>`;
             }
 
-            const is3dCode = /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|PlaneGeometry|BufferGeometry|IcosahedronGeometry|MeshBasicMaterial|MeshStandardMaterial|MeshPhongMaterial|MeshLambertMaterial|WebGLRenderer|PerspectiveCamera)\b/i.test(fullCode)
+            const isPyCad = isBuild123dScript(fullCode);
+            const is3dCode = isPyCad
+                || /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|PlaneGeometry|BufferGeometry|IcosahedronGeometry|MeshBasicMaterial|MeshStandardMaterial|MeshPhongMaterial|MeshLambertMaterial|WebGLRenderer|PerspectiveCamera)\b/i.test(fullCode)
                 || /\bfrom\s+build123d\b/i.test(fullCode);
             if (!is3dCode) {
                 return `<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`;
@@ -4992,13 +5407,13 @@
 
             const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
             window.__hudCodeStore = window.__hudCodeStore || {};
-            window.__hudCodeStore[uid] = { code: fullCode, filename: 'procedural_mesh.js' };
+            window.__hudCodeStore[uid] = { code: fullCode, filename: isPyCad ? 'cad_model.py' : 'procedural_mesh.js' };
             queueThreePreview(uid, 'custom', '', 2, fullCode);
 
             return `<div class="hud-card" style="margin: 10px 0;">
                 <div class="hud-card-header">
                     <div class="hud-card-title">
-                        <span class="hud-badge hud-badge-info">3D CAD / Three.js</span>
+                        <span class="hud-badge hud-badge-info">${isPyCad ? '3D CAD / build123d' : '3D CAD / Three.js'}</span>
                         <span>Live Interactive Preview</span>
                     </div>
                     <div class="hud-card-actions">
