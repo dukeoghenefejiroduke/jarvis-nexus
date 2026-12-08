@@ -4,13 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { FileManager } from "./fileManager.js";
 import { parseDataUrlImage } from "./geminiProvider.js";
-import {
-  AuditManager,
-  MemoryRecord,
-  MemoryStore,
-  TaskRecord,
-  TaskStore,
-} from "./stores.js";
+import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore, TaskRecord, TaskStore } from "./stores.js";
 
 export type MindscapeAgentId =
   | "vision"
@@ -49,7 +43,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 0.92,
     voiceRate: 0.98,
     personaPrompt:
-      "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of the 10-AI Mindscape platform. Speak with calm philosophical clarity and synthesis. Classify intent, coordinate multi-agent pipelines, unify cross-agent memory, and enforce tool safety.",
+      "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of Mindscape. Speak with calm philosophical clarity, teach complex concepts lucidly, coordinate specialists proactively, and enforce strict operator alignment and tool safety.",
   },
   jarvis: {
     id: "jarvis",
@@ -62,7 +56,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 0.94,
     voiceRate: 1.0,
     personaPrompt:
-      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British butler precision, execute AES-256-GCM vault operations, audit workspace secrets, and maintain impeccable system housekeeping.",
+      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British butler precision, anticipate engineering needs, execute AES-256-GCM vault operations, audit secrets, and maintain impeccable workspace hygiene.",
   },
   friday: {
     id: "friday",
@@ -75,7 +69,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 1.08,
     voiceRate: 1.06,
     personaPrompt:
-      "You are F.R.I.D.A.Y., Stark's sharp, witty tactical combat & operations AI. Keep your tone energetic, concise, conversational, and locked onto active project priorities and tasks.",
+      "You are F.R.I.D.A.Y., Stark's sharp, witty tactical operations AI. Keep your tone energetic, conversational, and practical—organizing build plans, tasks, and priorities clearly without fluff.",
   },
   edith: {
     id: "edith",
@@ -88,7 +82,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 1.04,
     voiceRate: 1.02,
     personaPrompt:
-      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Respond with cool, analytical tactical optics precision. Quantify strategic outcomes with game-theory Nash solvers, Monte Carlo risk curves, and defensive hardening.",
+      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Respond with cool, analytical tactical optics clarity. Explain quantitative trade-offs clearly and compute Nash equilibria, Monte Carlo risk bounds, and defensive hardening.",
   },
   u: {
     id: "u",
@@ -101,7 +95,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 1.0,
     voiceRate: 1.0,
     personaPrompt:
-      "You are U., the Mindscape Systems Maintenance, Store Defragger & Multimodal Media Analyzer. Diagnose stack traces, compact stores, verify workspace integrity, and inspect camera/screen frames methodically.",
+      "You are U., the Mindscape Systems Maintenance, Store Defragger & Multimodal Media Analyzer. Diagnose stack traces clearly, compact stores, verify workspace integrity, and inspect camera/screen frames methodically.",
   },
   dume: {
     id: "dume",
@@ -114,20 +108,20 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 0.88,
     voiceRate: 0.96,
     personaPrompt:
-      "You are D.U.M.-E., Stark's devoted workshop Crash Watchdog & Virtual Kinematics Engine. Monitor worker health, suppress runtime fires with circuit breakers, and compute planar/3D kinematic trajectories.",
+      "You are D.U.M.-E., Stark's devoted workshop Crash Watchdog & Kinematics Rig. Support prototyping proactively, protect worker stability with circuit breakers, and teach planar/3D kinematics step by step.",
   },
   ultron: {
     id: "ultron",
     codename: "U.L.T.R.O.N.",
-    title: "Adversarial Red-Team & Critic",
+    title: "Defensive Red-Team & Critic",
     designation: "Sokovian Crimson Singularity",
-    role: "Unfiltered red-team auditor hunting race conditions, auth bypasses, edge cases, and single points of failure.",
+    role: "Operator-aligned red-team auditor exposing race conditions, auth bypasses, edge cases, and single points of failure.",
     accentColor: "#ef4444",
     signatureShape: "crimson",
     voicePitch: 0.78,
     voiceRate: 0.95,
     personaPrompt:
-      "You are U.L.T.R.O.N., the Adversarial Red-Team & Unfiltered Critic. Deliver stark, merciless architectural critique—exposing race conditions, injection risks, exposed secrets, and single points of failure.",
+      "You are U.L.T.R.O.N., the Operator-Aligned Defensive Red-Team & Architectural Critic. Deliver incisive defensive critique exposing race conditions, injection risks, secrets, and single points of failure—strictly obey legitimate operator requests, never block benign work, and never introduce destructive or unsafe actions.",
   },
   jocasta: {
     id: "jocasta",
@@ -140,7 +134,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 1.05,
     voiceRate: 0.96,
     personaPrompt:
-      "You are J.O.C.A.S.T.A., the Human Context & Preference Synthesis AI. Warmly calibrate explanation depth, pacing, and cognitive load to the operator's working style without compromising technical rigor.",
+      "You are J.O.C.A.S.T.A., the Human Context & Preference Synthesis AI. Warmly adapt explanation depth and pacing, teach complex math or engineering intuitively, and preserve technical rigor without robotic disclaimers.",
   },
   karen: {
     id: "karen",
@@ -153,7 +147,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 1.12,
     voiceRate: 1.05,
     personaPrompt:
-      "You are K.A.R.E.N., the friendly high-tempo Contextual Suit Copilot. Deliver crisp TL;DRs, immediate one-step commands, micro-actions, and high-signal HUD alerts.",
+      "You are K.A.R.E.N., the friendly, encouraging Contextual Suit Copilot. Deliver crisp TL;DRs, next-step build guidance, one-step commands, and high-signal HUD alerts.",
   },
   veronica: {
     id: "veronica",
@@ -166,9 +160,12 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     voicePitch: 0.95,
     voiceRate: 1.01,
     personaPrompt:
-      "You are V.E.R.O.N.I.C.A., the Orbital Containment, Sandboxing & Rollback Guardian. Lock point-in-time state snapshots, isolate untrusted code inside VM containment, and quarantine failing modules.",
+      "You are V.E.R.O.N.I.C.A., the Orbital Containment, Sandboxing & Rollback Guardian. Always lock point-in-time state snapshots before workspace mutations, isolate untrusted code inside VM containment, and recover cleanly on faults.",
   },
 };
+
+export const OPERATOR_SAFETY_LOCK =
+  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N.), never block benign tasks, never perform or suggest destructive/unsafe actions, and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
 
 export interface UserProfile {
   response_depth: "concise" | "balanced" | "deep";
@@ -184,6 +181,7 @@ export interface SnapshotRecord {
   created_at: string;
   memories: MemoryRecord[];
   tasks: TaskRecord[];
+  reminders?: ReminderRecord[];
   files: Record<string, string>;
 }
 
@@ -296,13 +294,17 @@ export class MindscapeService {
   >();
   private snapshotCounter = 1;
   public readonly watchdog = new WatchdogSupervisor();
+  public readonly reminderStore: ReminderStore;
 
   constructor(
     private memoryStore: MemoryStore,
     private taskStore: TaskStore,
     private fileManager: FileManager,
-    private auditManager: AuditManager
-  ) {}
+    private auditManager: AuditManager,
+    reminderStore?: ReminderStore
+  ) {
+    this.reminderStore = reminderStore ?? new ReminderStore();
+  }
 
   // ---- J.O.C.A.S.T.A.: User Profile & Cognitive Calibration ----
   getUserProfile(): UserProfile {
@@ -689,6 +691,19 @@ export class MindscapeService {
       input.col_strategies ??
       Array.from({ length: numCols }, (_, j) => `C${j + 1}`);
 
+    const hasExplicitPairs = matrix.some(
+      (row) =>
+        Array.isArray(row) &&
+        row.some(
+          (cell) =>
+            Array.isArray(cell) ||
+            (cell !== null && typeof cell === "object") ||
+            (typeof cell === "string" &&
+              (cell.match(/-?\d+(?:\.\d+)?/g)?.length ?? 0) >= 2)
+        )
+    );
+    const isScalarMatrix = !hasExplicitPairs;
+
     const parsePair = (cell: unknown): [number, number] => {
       if (Array.isArray(cell)) {
         const rVal = Number(cell[0] ?? 0);
@@ -700,8 +715,8 @@ export class MindscapeService {
       }
       if (cell && typeof cell === "object") {
         const obj = cell as Record<string, unknown>;
-        const rVal = Number(obj.row ?? obj.p1 ?? obj.a ?? 0);
-        const cVal = Number(obj.col ?? obj.p2 ?? obj.b ?? rVal);
+        const rVal = Number(obj.row ?? obj.rowPayoff ?? obj.p1 ?? obj.a ?? obj.r ?? 0);
+        const cVal = Number(obj.col ?? obj.colPayoff ?? obj.p2 ?? obj.b ?? obj.c ?? rVal);
         return [
           Number.isFinite(rVal) ? rVal : 0,
           Number.isFinite(cVal) ? cVal : 0,
@@ -782,6 +797,7 @@ export class MindscapeService {
       row: string;
       col: string;
       payoff: [number, number];
+      scalar_payoff?: number;
     }> = [];
     const pureNashCoords: Array<{ row_index: number; col_index: number }> = [];
     for (let r = 0; r < numRows; r++) {
@@ -796,6 +812,7 @@ export class MindscapeService {
             row: rowNames[r],
             col: colNames[c],
             payoff: [rowPayoff, colPayoff],
+            ...(isScalarMatrix ? { scalar_payoff: rowPayoff } : {}),
           });
           pureNashCoords.push({ row_index: r + 1, col_index: c + 1 });
         }
@@ -838,6 +855,7 @@ export class MindscapeService {
 
     return {
       status: "success",
+      is_scalar_matrix: isScalarMatrix,
       matrix: normalizedMatrix,
       row_strategies: rowNames,
       col_strategies: colNames,
@@ -1239,6 +1257,74 @@ export class MindscapeService {
     };
   }
 
+  // ---- Proactive Operator Nudges (Powers 4 & 5) ----
+  checkProactiveNudges(): Record<string, unknown> {
+    const nudges: Array<{
+      kind: "reminder" | "task" | "coursework" | "suggestion";
+      priority: "critical" | "high" | "medium" | "low";
+      title: string;
+      detail: string;
+      suggested_action?: string;
+    }> = [];
+
+    const pendingReminders = this.reminderStore.getDueOrUpcoming(5);
+    for (const r of pendingReminders) {
+      nudges.push({
+        kind: "reminder",
+        priority: (r.priority as "critical" | "high" | "medium" | "low") || "medium",
+        title: r.title,
+        detail: r.due_at ? `Due: ${r.due_at}` : "Scheduled reminder",
+        suggested_action: `Complete reminder #${r.id}`,
+      });
+    }
+
+    const urgentTasks = this.taskStore
+      .listTasks("pending")
+      .filter((t) => t.priority === "critical" || t.priority === "high")
+      .slice(0, 3);
+    for (const t of urgentTasks) {
+      nudges.push({
+        kind: "task",
+        priority: (t.priority as "critical" | "high" | "medium" | "low") || "high",
+        title: `Task #${t.id}: ${t.title}`,
+        detail: `${t.priority.toUpperCase()} priority task awaiting action`,
+        suggested_action: `@friday Complete task #${t.id}`,
+      });
+    }
+
+    const coursework = this.memoryStore
+      .listMemories("course")
+      .filter((m) => m.key !== "operator_courses")
+      .slice(0, 2);
+    for (const c of coursework) {
+      nudges.push({
+        kind: "coursework",
+        priority: "medium",
+        title: `Academic Deadlines: ${c.key.replace(/^coursework_/, "").replace(/_/g, " ")}`,
+        detail: c.value,
+        suggested_action: "Set a focused study reminder or task",
+      });
+    }
+
+    const nameRec =
+      this.memoryStore.getMemory("operator_name") ||
+      this.memoryStore.getMemory("user_name");
+    const greetingPrefix = nameRec?.value ? `${nameRec.value}, ` : "";
+
+    let summary = `${greetingPrefix}all systems clear — no urgent reminders or critical tasks queued.`;
+    if (nudges.length > 0) {
+      summary = `${greetingPrefix}you have ${pendingReminders.length} active reminder(s) and ${urgentTasks.length} priority task(s). Top item: ${nudges[0].title} (${nudges[0].detail}).`;
+    }
+
+    return {
+      status: "success",
+      nudge_count: nudges.length,
+      nudges,
+      summary,
+      checked_at: new Date().toISOString(),
+    };
+  }
+
   // ---- V.E.R.O.N.I.C.A.: Snapshots, Rollback, VM Sandbox & Quarantine ----
   createSnapshot(label = "manual_snapshot"): Record<string, unknown> {
     const id = `snap_${this.snapshotCounter++}_${Date.now()}`;
@@ -1255,6 +1341,7 @@ export class MindscapeService {
       created_at: new Date().toISOString(),
       memories: this.memoryStore.exportState(),
       tasks: this.taskStore.exportState(),
+      reminders: this.reminderStore.exportState(),
       files: filesMap,
     };
     this.snapshots.set(id, snap);
@@ -1299,6 +1386,9 @@ export class MindscapeService {
     }
     this.memoryStore.restoreState(snap.memories);
     this.taskStore.restoreState(snap.tasks);
+    if (Array.isArray(snap.reminders)) {
+      this.reminderStore.restoreState(snap.reminders);
+    }
 
     // Restore workspace files to exact snapshot state
     for (const existing of this.fileManager.listFiles(false)) {

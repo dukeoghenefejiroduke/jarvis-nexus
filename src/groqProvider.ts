@@ -137,6 +137,20 @@ function isToolCallJson400Error(err: GroqErrorInfo): boolean {
   );
 }
 
+function isToolChoiceNoneError(err: GroqErrorInfo): boolean {
+  return /tool\s*choice\s*is\s*none|model\s*called\s*a\s*tool|called\s*a\s*tool/i.test(
+    err.message
+  );
+}
+
+function stripToolCallsFromText(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*?<\/function>/gi, "")
+    .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*$/gi, "")
+    .trim();
+}
+
 function isPayloadTooLargeError(err: GroqErrorInfo): boolean {
   if (err.status === 413) return true;
   if (err.status === 429) return false;
@@ -211,6 +225,7 @@ export class GroqProvider implements BaseModelProvider {
       maxToolChars?: number;
       maxTotalChars?: number;
       keepRecent?: number;
+      stripToolsHistory?: boolean;
     }
   ): Array<Record<string, unknown>> {
     const maxSystemChars = limits?.maxSystemChars ?? 2400;
@@ -218,23 +233,53 @@ export class GroqProvider implements BaseModelProvider {
     const maxToolChars = limits?.maxToolChars ?? 2800;
     const maxTotalChars = limits?.maxTotalChars ?? 12000;
     const keepRecent = limits?.keepRecent ?? 2;
+    const stripToolsHistory = Boolean(limits?.stripToolsHistory);
+
+    const effectiveSys = stripToolsHistory
+      ? `${systemPrompt}\nImportant: Do not call any tools or output <function=...> markup. Reply in plain text using the existing context.`
+      : systemPrompt;
 
     const sysMsg: Record<string, unknown> = {
       role: "system",
-      content: boundText(systemPrompt, maxSystemChars, "system"),
+      content: boundText(effectiveSys, maxSystemChars, "system"),
     };
 
     const bodyMsgs: Array<Record<string, unknown>> = [];
     for (const msg of messages) {
       const cap = msg.role === "tool" ? maxToolChars : maxMsgChars;
       const rawContent = msg.content || "";
+
+      if (stripToolsHistory) {
+        if (msg.role === "tool") {
+          const toolLabel = msg.name ? ` (${msg.name})` : "";
+          bodyMsgs.push({
+            role: "user",
+            content: boundText(
+              `[Tool output${toolLabel}]: ${rawContent}`,
+              cap,
+              "tool"
+            ),
+          });
+          continue;
+        }
+        if (msg.role === "assistant" && msg.tool_calls && msg.tool_calls.length > 0) {
+          if (rawContent.trim()) {
+            bodyMsgs.push({
+              role: "assistant",
+              content: boundText(stripToolCallsFromText(rawContent) || rawContent, cap, "assistant"),
+            });
+          }
+          continue;
+        }
+      }
+
       const m: Record<string, unknown> = {
         role: msg.role,
         content: boundText(rawContent, cap, msg.role),
       };
       if (msg.name) m.name = msg.name;
       if (msg.tool_call_id) m.tool_call_id = msg.tool_call_id;
-      if (msg.tool_calls && msg.tool_calls.length > 0) {
+      if (!stripToolsHistory && msg.tool_calls && msg.tool_calls.length > 0) {
         m.tool_calls = msg.tool_calls.map((tc) => ({
           id: tc.id,
           type: "function",
@@ -385,8 +430,9 @@ export class GroqProvider implements BaseModelProvider {
       ? this.baseUrl
       : `${this.baseUrl}/chat/completions`;
 
+    const hasTools = Boolean(tools && tools.length > 0);
     const formatTools = (compactDesc = false) =>
-      tools && tools.length > 0
+      hasTools && tools
         ? tools.map((t) => ({
             type: "function",
             function: {
@@ -413,18 +459,77 @@ export class GroqProvider implements BaseModelProvider {
         compactTools?: boolean;
       }
     ): Record<string, unknown> => {
+      const formattedTools = formatTools(opts?.compactTools);
+      const useTools = Boolean(includeTools && formattedTools && formattedTools.length > 0);
       const p: Record<string, unknown> = {
         model: this.model,
-        messages: this.buildApiMessages(messages, sysPrompt, opts),
+        messages: this.buildApiMessages(messages, sysPrompt, {
+          ...opts,
+          stripToolsHistory: !useTools,
+        }),
         temperature,
         max_tokens: opts?.maxTokens ?? 2048,
       };
-      const formattedTools = formatTools(opts?.compactTools);
-      if (includeTools && formattedTools) {
+      if (useTools && formattedTools) {
         p.tools = formattedTools;
         p.tool_choice = "auto";
       }
       return p;
+    };
+
+    const runCleanNoToolFallback = async (
+      fallbackErr?: GroqErrorInfo
+    ): Promise<ModelResponse> => {
+      if (fallbackErr?.failedGeneration) {
+        const cleanedText = stripToolCallsFromText(fallbackErr.failedGeneration);
+        if (cleanedText && cleanedText.length >= 12) {
+          return {
+            content: cleanedText,
+            tool_calls: [],
+            provider_mode: `Active (${this.providerName} / ${this.model})`,
+          };
+        }
+      }
+      const textFallbackPrompt =
+        systemPrompt +
+        "\n\nRespond directly in clear technical text using the conversation history and any existing tool outputs (do not emit raw function-call syntax).";
+      const cleanRes = await this.postChatCompletion(
+        url,
+        buildPayload(textFallbackPrompt, false, 0.2, {
+          maxToolChars: 1400,
+          maxTotalChars: 6500,
+        })
+      );
+      if (cleanRes.ok) {
+        const parsed = await this.parseSuccessResponse(cleanRes);
+        const safeText = parsed.content
+          ? stripToolCallsFromText(parsed.content) || parsed.content
+          : "";
+        return {
+          content: safeText || "Completed summary using existing tool observations.",
+          tool_calls: [],
+          provider_mode: parsed.provider_mode,
+        };
+      }
+      const cleanErr = await this.readErrorInfo(cleanRes);
+      if (cleanErr.failedGeneration) {
+        const cleaned = stripToolCallsFromText(cleanErr.failedGeneration);
+        if (cleaned && cleaned.length >= 12) {
+          return {
+            content: cleaned,
+            tool_calls: [],
+            provider_mode: `Active (${this.providerName} / ${this.model})`,
+          };
+        }
+      }
+      if (cleanRes.status === 429) {
+        throw new Error(
+          `${this.providerName} API rate limit exceeded (429)${cleanErr.cleanDetail}`
+        );
+      }
+      throw new Error(
+        `${this.providerName} API returned HTTP ${cleanErr.status}${cleanErr.cleanDetail}`
+      );
     };
 
     const res = await this.postChatCompletion(
@@ -433,7 +538,17 @@ export class GroqProvider implements BaseModelProvider {
     );
 
     if (res.ok) {
-      return this.parseSuccessResponse(res);
+      const parsed = await this.parseSuccessResponse(res);
+      if (!hasTools && parsed.tool_calls.length > 0) {
+        return {
+          content:
+            (parsed.content ? stripToolCallsFromText(parsed.content) : "") ||
+            "Completed response in text-only mode.",
+          tool_calls: [],
+          provider_mode: parsed.provider_mode,
+        };
+      }
+      return parsed;
     }
 
     if (res.status === 429) {
@@ -460,15 +575,43 @@ export class GroqProvider implements BaseModelProvider {
         })
       );
       if (retry429Res.ok) {
-        return this.parseSuccessResponse(retry429Res);
+        const parsed = await this.parseSuccessResponse(retry429Res);
+        if (!hasTools && parsed.tool_calls.length > 0) {
+          return {
+            content:
+              (parsed.content ? stripToolCallsFromText(parsed.content) : "") ||
+              "Completed response in text-only mode.",
+            tool_calls: [],
+            provider_mode: parsed.provider_mode,
+          };
+        }
+        return parsed;
       }
       const retry429Err = await this.readErrorInfo(retry429Res);
+      if (retry429Res.status === 400 && isToolChoiceNoneError(retry429Err)) {
+        return runCleanNoToolFallback(retry429Err);
+      }
       throw new Error(
         `Groq API rate limit exceeded (429)${retry429Err.cleanDetail}`
       );
     }
 
     const firstErr = await this.readErrorInfo(res);
+
+    // Recover cleanly when Groq rejects a no-tool stage with "Tool choice is none, but model called a tool"
+    if (firstErr.status === 400 && isToolChoiceNoneError(firstErr)) {
+      if (hasTools) {
+        const recovered = extractRecoverableToolCalls(firstErr.failedGeneration, tools);
+        if (recovered.length > 0) {
+          return {
+            content: null,
+            tool_calls: recovered,
+            provider_mode: `Active (${this.providerName} / ${this.model})`,
+          };
+        }
+      }
+      return runCleanNoToolFallback(firstErr);
+    }
 
     // Automatic trim-and-retry once when Groq rejects payload size (HTTP 413 / context limit)
     if (isPayloadTooLargeError(firstErr)) {
@@ -491,6 +634,9 @@ export class GroqProvider implements BaseModelProvider {
         return this.parseSuccessResponse(retry413Res);
       }
       const retry413Err = await this.readErrorInfo(retry413Res);
+      if (retry413Res.status === 400 && isToolChoiceNoneError(retry413Err)) {
+        return runCleanNoToolFallback(retry413Err);
+      }
       if (retry413Res.status === 429) {
         throw new Error(
           `Groq API rate limit exceeded (429)${retry413Err.cleanDetail}`
@@ -503,6 +649,9 @@ export class GroqProvider implements BaseModelProvider {
 
     // Resilient recovery for HTTP 400 tool-call JSON parsing failures
     if (isToolCallJson400Error(firstErr)) {
+      if (!hasTools) {
+        return runCleanNoToolFallback(firstErr);
+      }
       const strictSystemPrompt =
         systemPrompt +
         "\n\nSTRICT TOOL-CALL JSON RULE: Whenever calling any tool, output strictly valid RFC 8259 JSON for function arguments (double-quoted keys and strings, escaped newlines \\n inside strings, zero unescaped line breaks or trailing commas, and no extra prose).";
@@ -534,21 +683,7 @@ export class GroqProvider implements BaseModelProvider {
       }
 
       // Clean text-mode fallback inside provider so the turn succeeds without dropping into an error fallback
-      const textFallbackPrompt =
-        systemPrompt +
-        "\n\nRespond directly in clear technical text using the conversation history and any existing tool outputs (do not emit raw function-call syntax).";
-      const cleanRes = await this.postChatCompletion(
-        url,
-        buildPayload(textFallbackPrompt, false, 0.3)
-      );
-      if (cleanRes.ok) {
-        return this.parseSuccessResponse(cleanRes);
-      }
-
-      const cleanErr = await this.readErrorInfo(cleanRes);
-      throw new Error(
-        `${this.providerName} API returned HTTP ${cleanErr.status}${cleanErr.cleanDetail}`
-      );
+      return runCleanNoToolFallback(retryErr);
     }
 
     throw new Error(

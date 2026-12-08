@@ -382,6 +382,150 @@ export class TaskStore {
   }
 }
 
+export interface ReminderRecord {
+  id: number;
+  title: string;
+  due_at: string | null;
+  priority: string;
+  category: string;
+  status: "pending" | "completed";
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export class ReminderStore {
+  private reminders = new Map<number, ReminderRecord>();
+  private nextId = 1;
+
+  constructor(private persistPath?: string) {
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
+    try {
+      const raw = JSON.parse(
+        fs.readFileSync(this.persistPath, "utf-8")
+      ) as ReminderRecord[];
+      if (Array.isArray(raw)) {
+        this.restoreState(raw, false);
+      }
+    } catch {
+      // ignore corrupted persistence file
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(
+        this.persistPath,
+        JSON.stringify(this.exportState(), null, 2),
+        "utf-8"
+      );
+    } catch {
+      // ignore disk write errors
+    }
+  }
+
+  createReminder(
+    title: string,
+    dueAt: string | null = null,
+    priority = "medium",
+    category = "general"
+  ): ReminderRecord {
+    const cleanTitle = (title || "").trim();
+    if (!cleanTitle) {
+      throw new Error("Reminder title is required.");
+    }
+    const now = new Date().toISOString().replace("T", " ").slice(0, 19);
+    const normPriority = VALID_PRIORITIES.has(priority.toLowerCase())
+      ? priority.toLowerCase()
+      : "medium";
+    const id = this.nextId++;
+    const rec: ReminderRecord = {
+      id,
+      title: cleanTitle,
+      due_at: dueAt ? dueAt.trim() : null,
+      priority: normPriority,
+      category: (category || "general").trim().toLowerCase(),
+      status: "pending",
+      created_at: now,
+      updated_at: now,
+      completed_at: null,
+    };
+    this.reminders.set(id, rec);
+    this.saveToDisk();
+    return { ...rec };
+  }
+
+  getReminder(id: number): ReminderRecord | null {
+    const rec = this.reminders.get(id);
+    return rec ? { ...rec } : null;
+  }
+
+  listReminders(status?: "pending" | "completed" | string): ReminderRecord[] {
+    const filterStatus = status ? status.toLowerCase() : undefined;
+    const priorityRank: Record<string, number> = {
+      critical: 1,
+      high: 2,
+      medium: 3,
+      low: 4,
+    };
+    return Array.from(this.reminders.values())
+      .filter((r) => (!filterStatus || filterStatus === "all" ? true : r.status === filterStatus))
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
+        if (a.due_at && b.due_at && a.due_at !== b.due_at) {
+          return a.due_at.localeCompare(b.due_at);
+        }
+        const rankDiff =
+          (priorityRank[a.priority] ?? 3) - (priorityRank[b.priority] ?? 3);
+        if (rankDiff !== 0) return rankDiff;
+        return b.created_at.localeCompare(a.created_at);
+      })
+      .map((r) => ({ ...r }));
+  }
+
+  completeReminder(id: number): ReminderRecord | null {
+    const rec = this.reminders.get(id);
+    if (!rec) return null;
+    const now = new Date().toISOString().replace("T", " ").slice(0, 19);
+    rec.status = "completed";
+    rec.completed_at = now;
+    rec.updated_at = now;
+    this.saveToDisk();
+    return { ...rec };
+  }
+
+  deleteReminder(id: number): boolean {
+    const deleted = this.reminders.delete(id);
+    if (deleted) this.saveToDisk();
+    return deleted;
+  }
+
+  getDueOrUpcoming(limit = 5): ReminderRecord[] {
+    return this.listReminders("pending").slice(0, limit);
+  }
+
+  exportState(): ReminderRecord[] {
+    return Array.from(this.reminders.values()).map((r) => ({ ...r }));
+  }
+
+  restoreState(records: ReminderRecord[], persist = true): void {
+    this.reminders.clear();
+    let maxId = 0;
+    for (const r of records) {
+      this.reminders.set(r.id, { ...r });
+      if (r.id > maxId) maxId = r.id;
+    }
+    this.nextId = maxId + 1;
+    if (persist) this.saveToDisk();
+  }
+}
+
 export interface SkillDefinition {
   name: string;
   description: string;

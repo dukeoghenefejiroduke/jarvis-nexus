@@ -391,16 +391,24 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
-      if (toolName === "get_current_time") {
+      if (toolName === "get_current_time" || toolName === "get_time_context") {
+        const extra = outputData.period ? ` — ${outputData.period}` : "";
         return {
-          content: `It is currently ${outputData.formatted} (${outputData.timezone}).`,
+          content: `It is ${outputData.formatted} (${outputData.timezone})${extra}.`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
       }
 
-      if (toolName === "calculator") {
-        const res = outputData.result ?? outputData.error ?? "unknown";
+      if (toolName === "calculator" || toolName === "calculate_expr") {
+        if (outputData.conversion) {
+          return {
+            content: `${outputData.conversion}`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        const res = outputData.result ?? outputData.error ?? outputData.message ?? "unknown";
         return {
           content: `${outputData.expression} = ${res}`,
           tool_calls: [],
@@ -408,9 +416,78 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
+      if (toolName === "web_search_quick") {
+        const results = (outputData.results || []) as Array<{ title?: string; url?: string; snippet?: string }>;
+        const linksText = results
+          .slice(0, 3)
+          .map((r) => `- **${r.title || "Result"}**: ${r.snippet || ""} (${r.url || ""})`)
+          .join("\n");
+        return {
+          content: `${outputData.summary || "Web lookup ready."}${linksText ? `\n\n${linksText}` : ""}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "set_reminder" || toolName === "complete_reminder") {
+        return {
+          content: String(outputData.message || "Reminder updated."),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "list_reminders") {
+        const rems = (outputData.reminders || []) as Array<{ id: number; title: string; due_at?: string | null; status: string }>;
+        if (rems.length === 0) {
+          return {
+            content: "No pending reminders scheduled right now.",
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content:
+            `Active reminders (${rems.length}):\n` +
+            rems
+              .map(
+                (r) =>
+                  `- **#${r.id}**: ${r.title}${r.due_at ? ` (${r.due_at})` : ""} [${r.status}]`
+              )
+              .join("\n"),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "open_app_or_url") {
+        if (outputData.status === "error") {
+          return {
+            content: String(outputData.message || "Target blocked or invalid."),
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: `Prepared safe launch link for **${outputData.label || outputData.app}**: ${outputData.url}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "check_proactive_nudges") {
+        const nudges = (outputData.nudges || []) as Array<{ title: string; detail: string }>;
+        const detailLines = nudges.slice(0, 4).map((n) => `- **${n.title}** — ${n.detail}`).join("\n");
+        return {
+          content: `${outputData.summary || "Proactive check complete."}${detailLines ? `\n\n${detailLines}` : ""}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
       if (toolName === "save_memory") {
         return {
-          content: "Got it. I'll remember that.",
+          content: "Noted. I've stored that in Mindscape memory.",
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -426,7 +503,7 @@ export class MockModelProvider implements BaseModelProvider {
           };
         }
         return {
-          content: "I couldn't find that in my memory.",
+          content: "I couldn't find that saved in memory yet.",
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -435,6 +512,24 @@ export class MockModelProvider implements BaseModelProvider {
       if (toolName === "search_memory") {
         const results = (outputData.results || []) as Array<Record<string, unknown>>;
         if (results.length > 0) {
+          const nameMem = results.find(
+            (r) => r.key === "operator_name" || r.key === "user_name"
+          );
+          const courseMem = results.find((r) => r.key === "operator_courses");
+          if (nameMem && results.length <= 2 && !courseMem) {
+            return {
+              content: `You're **${String(nameMem.value)}**.`,
+              tool_calls: [],
+              provider_mode: "Active (Mock Simulation)",
+            };
+          }
+          if (courseMem && results.every((r) => String(r.category) === "course" || String(r.key).includes("course"))) {
+            return {
+              content: `You're taking **${String(courseMem.value)}**.`,
+              tool_calls: [],
+              provider_mode: "Active (Mock Simulation)",
+            };
+          }
           const rows = ["| Key | Value |", "|---|---|"];
           for (const r of results) {
             rows.push(
@@ -442,13 +537,13 @@ export class MockModelProvider implements BaseModelProvider {
             );
           }
           return {
-            content: `Here is what I found in memory:\n\n${rows.join("\n")}`,
+            content: `Here is what I have in Mindscape memory:\n\n${rows.join("\n")}`,
             tool_calls: [],
             provider_mode: "Active (Mock Simulation)",
           };
         }
         return {
-          content: "I couldn't find any matching memories.",
+          content: "I don't have a matching record stored yet—tell me once and I'll keep it across sessions.",
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -457,6 +552,35 @@ export class MockModelProvider implements BaseModelProvider {
       if (toolName === "list_memories") {
         const mems = (outputData.memories || []) as Array<Record<string, unknown>>;
         if (mems.length > 0) {
+          const userMsgsList = messages
+            .filter((m) => m.role === "user")
+            .map((m) => m.content);
+          const latestUserPrompt = userMsgsList[userMsgsList.length - 1] || "";
+          const isIdentityOrCourseQuery = /\b(my name|who am i|what courses|what classes|remember about me)\b/i.test(
+            latestUserPrompt
+          );
+          if (isIdentityOrCourseQuery) {
+            const nameMem = mems.find(
+              (m) => m.key === "operator_name" || m.key === "user_name"
+            );
+            const courseMem = mems.find((m) => m.key === "operator_courses");
+            const parts: string[] = [];
+            if (nameMem) parts.push(`You're **${String(nameMem.value)}**`);
+            if (courseMem) {
+              parts.push(
+                parts.length > 0
+                  ? `currently taking **${String(courseMem.value)}**`
+                  : `You're taking **${String(courseMem.value)}**`
+              );
+            }
+            if (parts.length > 0) {
+              return {
+                content: parts.join(", ") + ".",
+                tool_calls: [],
+                provider_mode: "Active (Mock Simulation)",
+              };
+            }
+          }
           const rows = ["| Key | Value | Category |", "|---|---|---|"];
           for (const m of mems) {
             rows.push(
@@ -1313,14 +1437,72 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
+      const completeRemMatch = userContent.match(
+        /\b(?:complete|finish|done|mark)\s+reminder\s+#?(\d+)\b/i
+      );
+      if (completeRemMatch && hasTool("complete_reminder")) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rem_complete_1",
+              name: "complete_reminder",
+              arguments: { id: Number(completeRemMatch[1]) },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        /\b(?:list|show|what are my|check|view)\s+reminders\b/i.test(userContent) &&
+        hasTool("list_reminders")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rem_list_1",
+              name: "list_reminders",
+              arguments: { status: "pending" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      const remSetMatch = userContent.match(
+        /^(?:please\s+)?(?:set\s+(?:a\s+)?reminder\s+(?:to|for|about)?\s*|remind\s+me\s+(?:to|about)?\s*)(.+)/i
+      );
+      if (remSetMatch && !lower.includes("create task") && hasTool("set_reminder")) {
+        const rawBody = remSetMatch[1].replace(/[.!?]+$/, "").trim();
+        const dueMatch = rawBody.match(
+          /\b(?:at|on|by|tomorrow|tonight|this evening|in)\s+([^,]+)$/i
+        );
+        const dueAt = dueMatch ? dueMatch[0].trim() : undefined;
+        const title = dueMatch
+          ? rawBody.slice(0, dueMatch.index).trim() || rawBody
+          : rawBody;
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_rem_set_1",
+              name: "set_reminder",
+              arguments: { title, ...(dueAt ? { due_at: dueAt } : {}) },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
       if (
         ((lower.includes("create") && lower.includes("task")) ||
-          lower.includes("remind me to") ||
           lower.includes("add task")) &&
         hasTool("create_task")
       ) {
         const match = userContent.match(
-          /(?:create\s+(?:a\s+)?(?:high-priority\s+|medium-priority\s+|low-priority\s+|high\s+priority\s+|medium\s+priority\s+|low\s+priority\s+)?task\s*(?::|to|called)?\s*|remind\s+me\s+to\s+|add\s+task\s+)(.+)/i
+          /(?:create\s+(?:a\s+)?(?:high-priority\s+|medium-priority\s+|low-priority\s+|high\s+priority\s+|medium\s+priority\s+|low\s+priority\s+)?task\s*(?::|to|called)?\s*|add\s+task\s+)(.+)/i
         );
         const title = match ? match[1].replace(/\.+$/, "").trim() : userContent;
         const priority = [
@@ -1484,18 +1666,101 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
+        /\b(?:proactive nudges?|any nudges|check in|what'?s coming up|what do i have due|anything due)\b/i.test(
+          userContent
+        ) &&
+        hasTool("check_proactive_nudges")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_nudges_1",
+              name: "check_proactive_nudges",
+              arguments: {},
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      const openTargetMatch = userContent.match(
+        /^(?:please\s+)?(?:open|launch|go to|visit)\s+(?:the\s+)?(?:app\s+|website\s+|url\s+)?(.+)/i
+      );
+      if (
+        openTargetMatch &&
+        hasTool("open_app_or_url") &&
+        !/\.(?:ts|js|json|py|md|txt|csv|html)\b/i.test(openTargetMatch[1])
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_open_url_1",
+              name: "open_app_or_url",
+              arguments: { target: openTargetMatch[1].replace(/[.!?]+$/, "").trim() },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      const webSearchMatch = userContent.match(
+        /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for)\s+(.+)/i
+      );
+      if (webSearchMatch && hasTool("web_search_quick")) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_web_search_1",
+              name: "web_search_quick",
+              arguments: { query: webSearchMatch[1].replace(/[?!.]+$/, "").trim() },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
         (lower.startsWith("what is my ") ||
           lower.startsWith("what's my ") ||
           lower.startsWith("what is our ") ||
+          lower.includes("who am i") ||
+          lower.includes("what courses") ||
+          lower.includes("what classes") ||
           lower.includes("search memory") ||
           lower.includes("recall") ||
           lower.includes("what do you remember")) &&
         hasTool("search_memory")
       ) {
+        const isNameQ = /\b(name|who am i|remember about me)\b/.test(lower);
+        const isCourseQ = /\b(course|courses|class|classes|assignment)\b/.test(lower);
+        if ((isNameQ && isCourseQ) || lower.includes("what do you remember about me")) {
+          if (hasTool("list_memories")) {
+            return {
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_mem_list_1",
+                  name: "list_memories",
+                  arguments: {},
+                },
+              ],
+              provider_mode: "Active (Mock Simulation)",
+            };
+          }
+        }
         const match = userContent.match(
           /(?:what is my|what's my|what is our|search memory|recall|what do you remember about)\s+(.+)/i
         );
-        const query = match ? match[1].replace(/\?+$/, "").trim() : userContent;
+        const query = isCourseQ
+          ? "course"
+          : isNameQ
+            ? "name"
+            : match
+              ? match[1].replace(/\?+$/, "").trim()
+              : userContent;
         return {
           content: null,
           tool_calls: [
@@ -1510,36 +1775,42 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
-        ["time", "clock", "date", "what time"].some((kw) =>
+        ["time", "clock", "date", "what time", "what day"].some((kw) =>
           lower.includes(kw)
         ) &&
-        hasTool("get_current_time")
+        (hasTool("get_time_context") || hasTool("get_current_time"))
       ) {
         return {
           content: null,
           tool_calls: [
-            { id: "call_time_1", name: "get_current_time", arguments: {} },
+            {
+              id: "call_time_1",
+              name: hasTool("get_time_context") ? "get_time_context" : "get_current_time",
+              arguments: {},
+            },
           ],
           provider_mode: "Active (Mock Simulation)",
         };
       }
 
-      const calcMatch = lower.match(
-        /(?:calculate|compute|what is)\s+([\d.+\-*/()\s]+)/
+      const calcMatch = userContent.match(
+        /^(?:please\s+)?(?:calculate|compute|evaluate|convert|what is)\s+(.+)/i
       );
       if (
         (calcMatch ||
+          /\d+(?:\.\d+)?\s*(?:°?[a-zA-Z]+)\s+(?:to|in)\s+°?[a-zA-Z]+/i.test(userContent) ||
+          /\d+(?:\.\d+)?\s*%\s+of\s+\d+(?:\.\d+)?/i.test(userContent) ||
           (["+", "-", "*", "/"].some((op) => userContent.includes(op)) &&
             /\d/.test(userContent))) &&
-        hasTool("calculator")
+        (hasTool("calculate_expr") || hasTool("calculator"))
       ) {
-        const expr = calcMatch ? calcMatch[1].trim() : userContent;
+        const expr = (calcMatch ? calcMatch[1] : userContent).replace(/[?!.]+$/, "").trim();
         return {
           content: null,
           tool_calls: [
             {
               id: "call_calc_1",
-              name: "calculator",
+              name: hasTool("calculate_expr") ? "calculate_expr" : "calculator",
               arguments: { expression: expr },
             },
           ],
@@ -1548,17 +1819,24 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
-        (lower.includes("remember") || lower.includes("save memory")) &&
+        (lower.includes("remember") ||
+          lower.includes("save memory") ||
+          /^(?:my name is|call me)\s+/i.test(userContent) ||
+          /^(?:i(?:'m| am)\s+taking|my courses)/i.test(userContent)) &&
         hasTool("save_memory")
       ) {
         let key = "user_note";
         let value = userContent;
         let category = "general";
-        if (lower.includes("name")) {
-          const match = userContent.match(/(?:name\s+is|=)\s+([a-zA-Z0-9_\s]+)/i);
-          key = "user_name";
-          value = match ? match[1].trim() : "User";
+        if (lower.includes("name") || /^call me /i.test(userContent)) {
+          const match = userContent.match(/(?:name\s+is|call\s+me|=)\s+([a-zA-Z0-9_.\s'-]+)/i);
+          key = "operator_name";
+          value = match ? match[1].replace(/[.!?]+$/, "").trim() : "Operator";
           category = "identity";
+        } else if (/course|class/i.test(userContent)) {
+          key = "operator_courses";
+          value = userContent;
+          category = "course";
         } else {
           const match = userContent.match(
             /remember\s+(?:that\s+)?(.+?)\s+(?:is|=)\s+(.+)/i
@@ -1599,16 +1877,54 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
+    if (
+      /\b(?:teach|explain|how does|how do|walk me through|help me understand|invent|design|prototype|brainstorm)\b/i.test(
+        userContent
+      )
+    ) {
+      const voicePrefix = spUpper.includes("J.A.R.V.I.S.")
+        ? "J.A.R.V.I.S. here."
+        : spUpper.includes("F.R.I.D.A.Y.")
+          ? "Got you, boss."
+          : spUpper.includes("E.D.I.T.H.")
+            ? "Tactical optics breaking this down clearly:"
+            : spUpper.includes("U.L.T.R.O.N.")
+              ? "U.L.T.R.O.N. defensive & structural breakdown—aligned cleanly with your goal:"
+              : spUpper.includes("D.U.M.-E.")
+                ? "Workshop rig ready to walk through the mechanics step by step:"
+                : spUpper.includes("J.O.C.A.S.T.A.")
+                  ? "Let's take this at a comfortable pace—step by step:"
+                  : spUpper.includes("K.A.R.E.N.")
+                    ? "Suit HUD quick breakdown:"
+                    : spUpper.includes("V.E.R.O.N.I.C.A.")
+                      ? "Containment & safe-iteration guide:"
+                      : spUpper.includes("U.")
+                        ? "Systems telemetry breakdown:"
+                        : "Let's break this down with clarity:";
+
+      const topicHint = lower.includes("kinematic")
+        ? "Forward kinematics maps joint angles (theta1, theta2) to end-effector position (x, y); inverse kinematics applies the Law of Cosines to solve elbow angle first, then shoulder angle within reach [|L1-L2|, L1+L2]."
+        : lower.includes("nash") || lower.includes("payoff") || lower.includes("game theory")
+          ? "A pure Nash equilibrium occurs in any cell where the row player achieves their column maximum AND the column player simultaneously achieves their row maximum—so neither player gains by deviating alone."
+          : `For "${userContent}": start from the core invariant or constraint, test a small verifiable case inside a V.E.R.O.N.I.C.A. snapshot, then build outward cleanly.`;
+
+      return {
+        content: `${voicePrefix} ${topicHint}`,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
     const mcuReplies: Array<[string, string]> = [
-      ["J.A.R.V.I.S.", `At your service. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes or run a workspace security audit?`],
-      ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want me to spin up tasks or check project priorities.`],
-      ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to run Nash payoff matrices or Monte Carlo scenario bounds.`],
-      ["U.L.T.R.O.N.", `I've parsed "${userContent}". Every architecture hides an unguarded assumption—summon a red-team audit if you dare.`],
-      ["D.U.M.-E.", `D.U.M.-E. standing by with fire suppression and servo kinematics telemetry for "${userContent}".`],
-      ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Recommend capturing a baseline snapshot before modifying workspace files.`],
-      ["J.O.C.A.S.T.A.", `Noted "${userContent}". Calibration matrices aligned cleanly with your preferred depth and pacing.`],
-      ["K.A.R.E.N.", `Suit HUD locked on "${userContent}". Ask for a TL;DR or attach a frame for instant visual recon.`],
-      ["U.", `Systems grid inspected "${userContent}". Store compaction and trace verification remain standing by.`],
+      ["J.A.R.V.I.S.", `At your service. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes, organize your reminders, or run a workspace check?`],
+      ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want me to spin up tasks, map a build plan, or check priorities.`],
+      ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to run Nash payoff matrices, Monte Carlo bounds, or trade-off analysis.`],
+      ["U.L.T.R.O.N.", `U.L.T.R.O.N. aligned and standing by on "${userContent}". I can run a defensive red-team audit to expose race conditions and injection seams, or assist directly with your build.`],
+      ["D.U.M.-E.", `D.U.M.-E. standing by in the workshop with fire suppression and servo kinematics support for "${userContent}".`],
+      ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Baseline snapshot guardrails are active before any workspace mutation.`],
+      ["J.O.C.A.S.T.A.", `Noted "${userContent}". Calibration matrices aligned cleanly with your preferred depth, clarity, and pacing.`],
+      ["K.A.R.E.N.", `Suit HUD locked on "${userContent}". Ask for a TL;DR, next build step, or attach a frame for visual recon.`],
+      ["U.", `Systems grid inspected "${userContent}". Store compaction and trace diagnostics remain standing by.`],
     ];
 
     for (const [tag, reply] of mcuReplies) {
@@ -1649,14 +1965,28 @@ export class NebiusProvider implements BaseModelProvider {
     const apiMessages: Array<Record<string, unknown>> = [
       { role: "system", content: systemPrompt },
     ];
+    const hasTools = Boolean(tools && tools.length > 0);
     for (const msg of messages) {
+      if (!hasTools && msg.role === "tool") {
+        apiMessages.push({
+          role: "user",
+          content: `[Tool output${msg.name ? ` (${msg.name})` : ""}]: ${msg.content || ""}`,
+        });
+        continue;
+      }
+      if (!hasTools && msg.role === "assistant" && msg.tool_calls && msg.tool_calls.length > 0) {
+        if (msg.content && msg.content.trim()) {
+          apiMessages.push({ role: "assistant", content: msg.content });
+        }
+        continue;
+      }
       const m: Record<string, unknown> = {
         role: msg.role,
         content: msg.content || "",
       };
       if (msg.name) m.name = msg.name;
       if (msg.tool_call_id) m.tool_call_id = msg.tool_call_id;
-      if (msg.tool_calls && msg.tool_calls.length > 0) {
+      if (hasTools && msg.tool_calls && msg.tool_calls.length > 0) {
         m.tool_calls = msg.tool_calls.map((tc) => ({
           id: tc.id,
           type: "function",
@@ -1672,7 +2002,7 @@ export class NebiusProvider implements BaseModelProvider {
       temperature: 0.7,
       max_tokens: 1024,
     };
-    if (tools && tools.length > 0) {
+    if (hasTools && tools) {
       payload.tools = tools.map((t) => ({
         type: "function",
         function: {

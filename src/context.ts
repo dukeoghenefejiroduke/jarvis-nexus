@@ -2,6 +2,7 @@ import { FileManager, WorkspaceFileInfo } from "./fileManager.js";
 import {
   MemoryRecord,
   MemoryStore,
+  ReminderStore,
   SkillDefinition,
   SkillRegistry,
   TaskRecord,
@@ -57,10 +58,43 @@ export class ContextManager {
       }
 
       if (
-        qLower.includes("name") &&
+        ["name", "who am i", "identity", "call me"].some((w) =>
+          qLower.includes(w)
+        ) &&
         (catLower === "identity" || keyLower.includes("name"))
       ) {
+        score += 6;
+      }
+
+      if (
+        ["course", "courses", "class", "classes", "assignment", "assignments", "homework", "exam", "study", "semester", "major"].some(
+          (w) => qLower.includes(w)
+        ) &&
+        (catLower === "course" ||
+          catLower === "academic" ||
+          keyLower.includes("course") ||
+          keyLower.includes("assignment") ||
+          keyLower.includes("major"))
+      ) {
+        score += 6;
+      }
+
+      if (
+        ["prefer", "preference", "style", "tone", "pacing"].some((w) =>
+          qLower.includes(w)
+        ) &&
+        catLower === "preference"
+      ) {
         score += 5;
+      }
+
+      if (
+        ["previous", "prior", "last session", "earlier", "context", "last time"].some(
+          (w) => qLower.includes(w)
+        ) &&
+        catLower === "session"
+      ) {
+        score += 4;
       }
 
       return { score, mem };
@@ -76,6 +110,113 @@ export class ContextManager {
       0,
       lim
     );
+  }
+
+  captureOperatorFact(userMessage: string): string[] {
+    const trimmed = (userMessage || "").trim();
+    if (!trimmed) return [];
+    const savedKeys: string[] = [];
+
+    // 1. Operator Name / Identity ("My name is...", "Call me...")
+    const nameMatch = trimmed.match(
+      /(?:^|[.!?]\s+)(?:my name is|call me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40}?)(?:[.!?,]|$)/i
+    );
+    if (nameMatch) {
+      const nameVal = nameMatch[1].trim();
+      if (nameVal && !/^(what|who|how|when|where|why)\b/i.test(nameVal)) {
+        this.memoryStore.saveMemory("operator_name", nameVal, "identity");
+        savedKeys.push("operator_name");
+      }
+    }
+
+    // 2. Courses / Academic schedule
+    const courseMatch = trimmed.match(
+      /(?:i(?:'m| am)\s+(?:taking|enrolled in)|my courses(?: are)?|my classes(?: are)?)\s+([^.!?]{3,140})/i
+    );
+    if (courseMatch) {
+      const coursesVal = courseMatch[1].trim();
+      if (coursesVal && !/\?/.test(coursesVal)) {
+        this.memoryStore.saveMemory("operator_courses", coursesVal, "course");
+        savedKeys.push("operator_courses");
+      }
+    }
+
+    // 3. Explicit assignment / deadline facts
+    const assignMatch = trimmed.match(
+      /(?:my\s+)?([a-zA-Z0-9_-]+\s+)?(?:assignment|homework|exam|midterm|project)\s+(?:is\s+)?due\s+([^.!?]{2,80})/i
+    );
+    if (assignMatch && !trimmed.endsWith("?")) {
+      const label = (assignMatch[1] ? `${assignMatch[1].trim()} ` : "") + "deadline";
+      const safeKey = `coursework_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+      this.memoryStore.saveMemory(safeKey, trimmed.slice(0, 180), "course");
+      savedKeys.push(safeKey);
+    }
+
+    // 4. Operator preferences
+    const prefMatch = trimmed.match(
+      /(?:i prefer|always keep responses?|my preferred style is)\s+([^.!?]{3,120})/i
+    );
+    if (prefMatch && !trimmed.endsWith("?")) {
+      this.memoryStore.saveMemory(
+        "operator_preference",
+        prefMatch[1].trim(),
+        "preference"
+      );
+      savedKeys.push("operator_preference");
+    }
+
+    // 5. Rolling session topic context (skip meta recall questions)
+    if (
+      trimmed.length >= 6 &&
+      !/^(what is my name|who am i|what time|hi|hello|hey)\b/i.test(trimmed)
+    ) {
+      this.memoryStore.saveMemory(
+        "last_session_topic",
+        trimmed.slice(0, 140),
+        "session"
+      );
+    }
+
+    return savedKeys;
+  }
+
+  buildOperatorContextSnippet(reminderStore?: ReminderStore): string {
+    const parts: string[] = [];
+    const nameRec =
+      this.memoryStore.getMemory("operator_name") ||
+      this.memoryStore.getMemory("user_name");
+    if (nameRec?.value) parts.push(`operator="${nameRec.value}"`);
+
+    const coursesRec = this.memoryStore.getMemory("operator_courses");
+    if (coursesRec?.value) parts.push(`courses="${coursesRec.value}"`);
+
+    const prefRec = this.memoryStore.getMemory("operator_preference");
+    if (prefRec?.value) parts.push(`preference="${prefRec.value.slice(0, 70)}"`);
+
+    const courseworkRecs = this.memoryStore
+      .listMemories("course")
+      .filter((m) => m.key !== "operator_courses")
+      .slice(0, 2);
+    if (courseworkRecs.length > 0) {
+      parts.push(
+        `coursework="${courseworkRecs.map((c) => c.value.slice(0, 60)).join("; ")}"`
+      );
+    }
+
+    const pendingReminders = reminderStore ? reminderStore.getDueOrUpcoming(2) : [];
+    if (pendingReminders.length > 0) {
+      parts.push(
+        `reminders=${pendingReminders.map((r) => `${r.title}${r.due_at ? ` (${r.due_at})` : ""}`).join("; ")}`
+      );
+    }
+
+    const lastTopic = this.memoryStore.getMemory("last_session_topic");
+    if (lastTopic?.value) {
+      parts.push(`recent="${lastTopic.value.slice(0, 65)}"`);
+    }
+
+    if (parts.length === 0) return "";
+    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 340)}]`;
   }
 
   getRelevantTasks(

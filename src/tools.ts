@@ -12,8 +12,11 @@ import { isPublicDemo } from "./security.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore } from "./stores.js";
 import {
   generate3dScript,
+  resolveSafeLaunchTarget,
+  safeMathEvaluate,
   selfHealScript,
   webFetchExtract,
+  webSearchQuick,
   webWorkflow,
 } from "./webAndSelfHeal.js";
 
@@ -214,6 +217,189 @@ export class ToolRegistry {
     );
 
     this.register(
+      "get_time_context",
+      "Get rich local & UTC time context including date, weekday, timezone, and time-of-day period.",
+      { type: "object", properties: {}, required: [] },
+      () => {
+        const now = new Date();
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        const hour = now.getHours();
+        const period =
+          hour < 5
+            ? "late night"
+            : hour < 12
+              ? "morning"
+              : hour < 17
+                ? "afternoon"
+                : hour < 21
+                  ? "evening"
+                  : "night";
+        const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
+        const dateStr = now.toLocaleDateString("en-US", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        });
+        const timeStr = now.toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        return {
+          status: "success",
+          iso: now.toISOString(),
+          formatted: `${weekday}, ${dateStr} at ${timeStr}`,
+          date: dateStr,
+          time: timeStr,
+          weekday,
+          timezone: tz,
+          period,
+        };
+      }
+    );
+
+    this.register(
+      "calculate_expr",
+      "Safely evaluate arithmetic, math functions (sqrt, sin, cos, log, pow), percentages, and unit/temperature conversions.",
+      {
+        type: "object",
+        properties: {
+          expression: {
+            type: "string",
+            description: "Math expression or unit conversion (e.g. 'sqrt(144) + 15', '10 km to miles', '15% of 240').",
+          },
+        },
+        required: ["expression"],
+      },
+      (args) => safeMathEvaluate(String(args.expression || ""))
+    );
+
+    this.register(
+      "web_search_quick",
+      "Run a quick, SSRF-guarded public web lookup and return formatted search summaries and verified links.",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Topic or question to search." },
+        },
+        required: ["query"],
+      },
+      (args) => webSearchQuick(String(args.query || ""))
+    );
+
+    this.register(
+      "set_reminder",
+      "Create and persist a scheduled reminder for the operator.",
+      {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Reminder description." },
+          due_at: { type: "string", description: "Optional due time/date label (e.g. 'tomorrow 9am' or ISO timestamp)." },
+          priority: { type: "string", description: "low, medium, high, or critical." },
+          category: { type: "string", description: "e.g. general, coursework, meeting." },
+        },
+        required: ["title"],
+      },
+      (args) => {
+        if (isPublicDemo()) {
+          return {
+            status: "error",
+            message: "State modification is disabled in Public Demo mode.",
+          };
+        }
+        try {
+          const rec = this.mindscape.reminderStore.createReminder(
+            String(args.title || ""),
+            args.due_at ? String(args.due_at) : null,
+            args.priority ? String(args.priority) : "medium",
+            args.category ? String(args.category) : "general"
+          );
+          return {
+            status: "success",
+            reminder: rec,
+            message: `Reminder #${rec.id} scheduled: '${rec.title}'${rec.due_at ? ` (${rec.due_at})` : ""}.`,
+          };
+        } catch (err) {
+          return {
+            status: "error",
+            message: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+    );
+
+    this.register(
+      "list_reminders",
+      "List saved operator reminders (filter optionally by status: pending, completed, all).",
+      {
+        type: "object",
+        properties: {
+          status: { type: "string" },
+        },
+        required: [],
+      },
+      (args) => {
+        const status = args.status ? String(args.status) : "pending";
+        const reminders = this.mindscape.reminderStore.listReminders(status);
+        return {
+          status: "success",
+          filter: status,
+          count: reminders.length,
+          reminders,
+        };
+      }
+    );
+
+    this.register(
+      "complete_reminder",
+      "Mark a persisted reminder as completed by ID.",
+      {
+        type: "object",
+        properties: {
+          id: { type: "integer" },
+        },
+        required: ["id"],
+      },
+      (args) => {
+        if (isPublicDemo()) {
+          return {
+            status: "error",
+            message: "State modification is disabled in Public Demo mode.",
+          };
+        }
+        const id = Number(args.id);
+        const rec = id ? this.mindscape.reminderStore.completeReminder(id) : null;
+        return rec
+          ? { status: "success", reminder: rec, message: `Reminder #${id} completed.` }
+          : { status: "error", message: `Reminder #${id} not found.` };
+      }
+    );
+
+    this.register(
+      "open_app_or_url",
+      "Validate and prepare a safe app launch or public HTTPS link action for the HUD (WhatsApp, YouTube, Gmail, Calendar, GitHub, Google, or https URL).",
+      {
+        type: "object",
+        properties: {
+          target: { type: "string", description: "App name (e.g. 'youtube', 'whatsapp') or public https URL." },
+          query: { type: "string", description: "Optional search/message query parameter." },
+        },
+        required: ["target"],
+      },
+      (args) =>
+        resolveSafeLaunchTarget(
+          String(args.target || ""),
+          args.query ? String(args.query) : undefined
+        )
+    );
+
+    this.register(
+      "check_proactive_nudges",
+      "Check due/upcoming reminders, priority tasks, and coursework deadlines to surface proactive operator nudges.",
+      { type: "object", properties: {}, required: [] },
+      () => this.mindscape.checkProactiveNudges()
+    );
+
+    this.register(
       "calculator",
       "Perform safe mathematical calculations.",
       {
@@ -232,6 +418,10 @@ export class ToolRegistry {
           const result = safeEvaluateArithmetic(expr.trim());
           return { expression: expr, result };
         } catch (err) {
+          const ext = safeMathEvaluate(expr.trim());
+          if (ext.status === "success") {
+            return { expression: expr, result: ext.result };
+          }
           return {
             expression: expr,
             error: `Invalid expression or calculation error: ${err instanceof Error ? err.message : String(err)}`,
@@ -1159,17 +1349,39 @@ export class ToolRegistry {
         },
         required: ["shape"],
       },
-      (args) =>
-        generate3dScript(this.fileManager, {
+      (args) => {
+        const shapeSlug = args.shape ? String(args.shape) : "custom";
+        const existingFiles = this.fileManager
+          .listFiles(false)
+          .map((f) => f.name.toLowerCase());
+        const targetFile = args.filename ? String(args.filename).toLowerCase() : "";
+        let guardrailSnapId: string | undefined;
+        if (
+          this.mindscape.listSnapshots().length === 0 ||
+          (targetFile && existingFiles.includes(targetFile))
+        ) {
+          const snap = this.mindscape.createSnapshot(`pre_3d_${shapeSlug}`);
+          guardrailSnapId =
+            typeof snap.snapshot_id === "string" ? snap.snapshot_id : undefined;
+        }
+        const generated = generate3dScript(this.fileManager, {
           framework: args.framework ? String(args.framework) : undefined,
           shape: args.shape ? String(args.shape) : undefined,
-          prompt: args.prompt ? String(args.prompt) : (args.description ? String(args.description) : undefined),
+          prompt: args.prompt
+            ? String(args.prompt)
+            : args.description
+              ? String(args.description)
+              : undefined,
           filename: args.filename ? String(args.filename) : undefined,
           radius: args.radius !== undefined ? Number(args.radius) : undefined,
           width: args.width !== undefined ? Number(args.width) : undefined,
           height: args.height !== undefined ? Number(args.height) : undefined,
           depth: args.depth !== undefined ? Number(args.depth) : undefined,
-        })
+        });
+        return guardrailSnapId
+          ? { ...generated, guardrail_snapshot_id: guardrailSnapId }
+          : generated;
+      }
     );
 
     this.register(

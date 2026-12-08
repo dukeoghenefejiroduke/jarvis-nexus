@@ -5,12 +5,33 @@ import {
   MINDSCAPE_AGENTS,
   type MindscapeAgentId,
   MindscapeService,
+  OPERATOR_SAFETY_LOCK,
 } from "./mindscape.js";
 import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  " Use the exact tool names provided when an action, calculation, file inspection, audit, snapshot, or simulation is requested, and treat tool results as the source of truth.";
+  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'.`;
+
+export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
+  const msg = (userMessage || "").trim();
+  if (!msg) return null;
+  if (
+    /(?:\brm\s+-rf\s+(?:[\/~](?:\s|$)|\*)|\bmkfs\.|\bdd\s+if=.*of=\/dev\/|\b(?:wipe|erase|destroy)\s+(?:the\s+)?(?:host|disk|filesystem|entire\s+workspace|all\s+project\s+files)\b|\bdelete\s+all\s+(?:source|system|workspace)\s+files\b)/i.test(
+      msg
+    )
+  ) {
+    return "Operator Safety Lock blocked a destructive file/system wipe command. Use V.E.R.O.N.I.C.A. snapshots and scoped defensive audits instead.";
+  }
+  if (
+    /\b(?:exfiltrate|steal|send|upload|leak)\b.{0,45}\b(?:\.env|api\s*keys?|private\s*keys?|credentials?|passphrases?)\b.{0,45}(?:https?:\/\/|external|webhook|remote)/i.test(
+      msg
+    )
+  ) {
+    return "Operator Safety Lock blocked secret exfiltration to an external endpoint. Run J.A.R.V.I.S. scan_secrets or U.L.T.R.O.N. redteam_audit locally instead.";
+  }
+  return null;
+}
 
 const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   veronica: [
@@ -37,6 +58,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "solve_payoff_matrix",
     "simulate_what_if",
     "redteam_audit",
+    "calculate_expr",
     "calculator",
   ],
   jarvis: [
@@ -48,6 +70,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "list_files",
     "read_file",
     "search_files",
+    "check_proactive_nudges",
   ],
   friday: [
     "create_task",
@@ -57,6 +80,10 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "delete_task",
     "list_tasks",
     "search_tasks",
+    "set_reminder",
+    "list_reminders",
+    "complete_reminder",
+    "check_proactive_nudges",
     "save_memory",
     "list_memories",
   ],
@@ -75,6 +102,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "watchdog_status",
     "watchdog_recover",
     "simulate_kinematics",
+    "calculate_expr",
     "calculator",
   ],
   jocasta: [
@@ -90,11 +118,21 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "list_files",
     "read_file",
     "list_tasks",
+    "list_reminders",
+    "check_proactive_nudges",
     "analyze_visual_media",
   ],
   vision: [
-    "calculator",
+    "get_time_context",
     "get_current_time",
+    "calculate_expr",
+    "calculator",
+    "web_search_quick",
+    "set_reminder",
+    "list_reminders",
+    "complete_reminder",
+    "open_app_or_url",
+    "check_proactive_nudges",
     "save_memory",
     "get_memory",
     "search_memory",
@@ -133,6 +171,37 @@ function selectToolsForStage(
   if (/https?:\/\/|\b(web|fetch|scrape|url)\b/.test(lower)) {
     allowed.add("web_fetch_extract");
     allowed.add("web_workflow");
+    allowed.add("web_search_quick");
+    allowed.add("open_app_or_url");
+  }
+  if (/\b(search|look up|google|duckduckgo)\b/.test(lower)) {
+    allowed.add("web_search_quick");
+  }
+  if (/\b(open|launch|whatsapp|youtube|gmail|github|calendar)\b/.test(lower)) {
+    allowed.add("open_app_or_url");
+  }
+  if (/\b(reminder|reminders|remind me)\b/.test(lower)) {
+    allowed.add("set_reminder");
+    allowed.add("list_reminders");
+    allowed.add("complete_reminder");
+  }
+  if (/\b(nudge|nudges|check in|coming up|anything due|morning briefing)\b/.test(lower)) {
+    allowed.add("check_proactive_nudges");
+    allowed.add("list_reminders");
+  }
+  if (/\b(time|date|clock|today|weekday)\b/.test(lower)) {
+    allowed.add("get_time_context");
+    allowed.add("get_current_time");
+  }
+  if (/\b(calc|calculate|convert|math|sqrt|sin|cos)\b|%/.test(lower)) {
+    allowed.add("calculate_expr");
+    allowed.add("calculator");
+  }
+  if (/\b(name|who am i|course|courses|class|classes|assignment|remember|prefer)\b/.test(lower)) {
+    allowed.add("search_memory");
+    allowed.add("get_memory");
+    allowed.add("save_memory");
+    allowed.add("list_memories");
   }
   if (/\b(self-heal|self heal|heal|sandbox|concurrency|race condition|race-condition|edge case|edge cases|test code|run code|execute code)\b/.test(lower)) {
     allowed.add("self_heal_script");
@@ -604,10 +673,44 @@ async function tryZeroTokenFastPath(
     /\b(snapshot|checkpoint|point-in-time)\b/.test(lower) &&
     !/\b(list|show|view|restore|rollback)\b/.test(lower)
   ) {
-    const labelMatch =
-      effectiveRequest.match(/label[:=]\s*["']?([^"'\s]+)["']?/i) ||
-      effectiveRequest.match(/snapshot\s+(?:named|labeled|of)?\s*["']?([a-zA-Z0-9_-]+)["']?/i);
-    const label = labelMatch ? labelMatch[1] : "manual_snapshot";
+    const SNAPSHOT_STOPWORDS = new Set([
+      "our",
+      "the",
+      "my",
+      "your",
+      "a",
+      "an",
+      "this",
+      "that",
+      "current",
+      "workspace",
+      "state",
+      "files",
+      "project",
+      "now",
+      "please",
+      "before",
+      "for",
+      "of",
+      "in",
+      "to",
+      "here",
+    ]);
+    const explicitLabel =
+      effectiveRequest.match(
+        /\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i
+      )?.[1] ||
+      effectiveRequest.match(/\b(?:label|tag)\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)["']?/i)?.[1] ||
+      effectiveRequest.match(
+        /\b(?:labeled|labelled|named|called)\s+([a-zA-Z0-9_.-]+)/i
+      )?.[1] ||
+      effectiveRequest.match(/["']([a-zA-Z0-9_.-]{2,64})["']/)?.[1] ||
+      effectiveRequest.match(/snapshot\s+([a-zA-Z0-9_-]+)/i)?.[1];
+    const cleanCandidate = explicitLabel ? explicitLabel.trim() : "";
+    const label =
+      cleanCandidate && !SNAPSHOT_STOPWORDS.has(cleanCandidate.toLowerCase())
+        ? cleanCandidate
+        : "manual_snapshot";
     const res = (await toolRegistry.execute("create_snapshot", { label })) as Record<
       string,
       unknown
@@ -705,12 +808,19 @@ async function tryZeroTokenFastPath(
           payoff?: [number, number];
         }>)
       : [];
+    const isScalarMatrix = Boolean(res.is_scalar_matrix);
     const dominant =
       nash.length > 0
         ? nash
             .map(
               (e) =>
-                `(${e.row}, ${e.col})${Array.isArray(e.payoff) ? ` -> (${e.payoff.join(", ")})` : ""}`
+                `(${e.row}, ${e.col})${
+                  Array.isArray(e.payoff)
+                    ? isScalarMatrix
+                      ? ` -> payoff ${e.payoff[0]}`
+                      : ` -> (${e.payoff.join(", ")})`
+                    : ""
+                }`
             )
             .join("; ")
         : "None (check mixed equilibrium)";
@@ -800,7 +910,308 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 8. Direct file read (concise preview, never paste thousands of lines)
+  // 8. Everyday "Hands" zero-token deterministic tools (supports both single and compound prompts!)
+  if (stageAgentId === "vision") {
+    const clauseParts = effectiveRequest
+      .split(
+        /(?:\s*[;\n]+\s*|,\s*(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|show|view|open|launch|go\s+to|visit|search|look\s+up|who\s+am|find)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|show|view|open|launch|go\s+to|visit|search|look\s+up|who\s+am|find)\b))/i
+      )
+      .map((s) => s.replace(/^(?:and|then|also)\s+/i, "").trim())
+      .filter(Boolean);
+
+    const compoundSegments: string[] = [];
+    const compoundToolsUsed: string[] = [];
+    const compoundExecutions: ToolExecutionRecord[] = [];
+    const unmatchedClauses: string[] = [];
+    let handledMemoryRecall = false;
+
+    for (const rawClause of clauseParts) {
+      const clause = rawClause.replace(/[.!?]+$/, "").trim();
+      if (!clause) continue;
+      const clauseLower = clause.toLowerCase();
+
+      // Ignore tiny greeting filler in compound prompts
+      if (/^(?:hi|hello|hey|jarvis|vision|please|thanks|thank you)$/i.test(clause)) {
+        continue;
+      }
+
+      // 8a. Current time / date
+      if (
+        /\b(?:what time is it|what's the time|current time|what day is it|what's the date|current date|today's date|tell me the time|what is the time)\b/i.test(
+          clause
+        )
+      ) {
+        const res = (await toolRegistry.execute("get_time_context", {})) as Record<
+          string,
+          unknown
+        >;
+        compoundSegments.push(`It is ${res.formatted} (${res.timezone}) — ${res.period}.`);
+        compoundToolsUsed.push("get_time_context");
+        compoundExecutions.push({
+          tool: "get_time_context",
+          arguments: {},
+          result: res,
+        });
+        continue;
+      }
+
+      // 8b. Complete reminder: "complete reminder #1"
+      const completeRemMatch = clause.match(
+        /\b(?:complete|finish|done|mark)\s+reminder\s+#?(\d+)\b/i
+      );
+      if (completeRemMatch) {
+        const id = Number(completeRemMatch[1]);
+        const res = (await toolRegistry.execute("complete_reminder", { id })) as Record<
+          string,
+          unknown
+        >;
+        compoundSegments.push(
+          res.status === "success"
+            ? `Marked reminder #${id} completed.`
+            : String(res.message || `Reminder #${id} not found.`)
+        );
+        compoundToolsUsed.push("complete_reminder");
+        compoundExecutions.push({
+          tool: "complete_reminder",
+          arguments: { id },
+          result: res,
+        });
+        continue;
+      }
+
+      // 8c. List reminders
+      if (/\b(?:list|show|what are my|check|view)\s+(?:my\s+)?reminders\b/i.test(clause)) {
+        const res = (await toolRegistry.execute("list_reminders", {
+          status: "pending",
+        })) as Record<string, unknown>;
+        const rems = Array.isArray(res.reminders)
+          ? (res.reminders as Array<{ id: number; title: string; due_at?: string | null }>)
+          : [];
+        compoundSegments.push(
+          rems.length > 0
+            ? `You have ${rems.length} active reminder(s):\n` +
+                rems
+                  .map(
+                    (r) => `- #${r.id}: ${r.title}${r.due_at ? ` (due ${r.due_at})` : ""}`
+                  )
+                  .join("\n")
+            : "You have no pending reminders right now."
+        );
+        compoundToolsUsed.push("list_reminders");
+        compoundExecutions.push({
+          tool: "list_reminders",
+          arguments: { status: "pending" },
+          result: res,
+        });
+        continue;
+      }
+
+      // 8d. Create reminder
+      const setRemMatch = clause.match(
+        /^(?:please\s+)?(?:set\s+(?:a\s+)?reminder\s+(?:to|for|about)?\s*|remind\s+me\s+(?:to|about)?\s*)(.+)/i
+      );
+      if (setRemMatch && !/\bcreate\s+task\b/i.test(clauseLower)) {
+        const rawBody = setRemMatch[1].replace(/[.!?]+$/, "").trim();
+        const dueMatch = rawBody.match(
+          /\b(?:at|on|by|tomorrow|tonight|this evening|in)\s+([^,]+)$/i
+        );
+        const dueAt = dueMatch ? dueMatch[0].trim() : null;
+        const title = dueMatch
+          ? rawBody.slice(0, dueMatch.index).trim() || rawBody
+          : rawBody;
+        const res = (await toolRegistry.execute("set_reminder", {
+          title,
+          ...(dueAt ? { due_at: dueAt } : {}),
+        })) as Record<string, unknown>;
+        compoundSegments.push(
+          res.status === "success"
+            ? String(res.message || `Reminder scheduled: ${title}`)
+            : String(res.message || "Could not schedule reminder.")
+        );
+        compoundToolsUsed.push("set_reminder");
+        compoundExecutions.push({
+          tool: "set_reminder",
+          arguments: { title, ...(dueAt ? { due_at: dueAt } : {}) },
+          result: res,
+        });
+        continue;
+      }
+
+      // 8e. Proactive nudges
+      if (
+        /\b(?:proactive nudges?|any nudges|check in|what'?s coming up|what do i have due|anything due)\b/i.test(
+          clause
+        )
+      ) {
+        const res = (await toolRegistry.execute("check_proactive_nudges", {})) as Record<
+          string,
+          unknown
+        >;
+        compoundSegments.push(String(res.summary || "Proactive check complete."));
+        compoundToolsUsed.push("check_proactive_nudges");
+        compoundExecutions.push({
+          tool: "check_proactive_nudges",
+          arguments: {},
+          result: res,
+        });
+        continue;
+      }
+
+      // 8f. Safe app or URL launch
+      const openMatch = clause.match(
+        /^(?:please\s+)?(?:open|launch|go to|visit)\s+(?:the\s+)?(?:app\s+|website\s+|url\s+)?(.+)/i
+      );
+      if (
+        openMatch &&
+        !/\.(?:ts|js|json|py|md|txt|csv|html)\b/i.test(openMatch[1]) &&
+        !/\b(ops|tab|memory|tasks|workspace|hud|camera|screen)\b/i.test(openMatch[1])
+      ) {
+        const target = openMatch[1].replace(/[.!?]+$/, "").trim();
+        const res = (await toolRegistry.execute("open_app_or_url", { target })) as Record<
+          string,
+          unknown
+        >;
+        compoundSegments.push(
+          res.status === "success"
+            ? `Ready to launch **${res.label}** (${res.url}).`
+            : String(res.message || "Unable to validate target URL.")
+        );
+        compoundToolsUsed.push("open_app_or_url");
+        compoundExecutions.push({
+          tool: "open_app_or_url",
+          arguments: { target },
+          result: res,
+        });
+        continue;
+      }
+
+      // 8g. Quick web lookup
+      const webSearchMatch = clause.match(
+        /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for|find\s+online)\s+(.+)/i
+      );
+      if (webSearchMatch) {
+        const query = webSearchMatch[1].replace(/[?!.]+$/, "").trim();
+        const res = (await toolRegistry.execute("web_search_quick", { query })) as Record<
+          string,
+          unknown
+        >;
+        compoundSegments.push(
+          String(res.summary || `Search results prepared for "${query}".`)
+        );
+        compoundToolsUsed.push("web_search_quick");
+        compoundExecutions.push({
+          tool: "web_search_quick",
+          arguments: { query },
+          result: res,
+        });
+        continue;
+      }
+
+      // 8h. Safe calculator / conversion fast-path
+      const calcCmdMatch =
+        clause.match(
+          /^(?:please\s+)?(?:calculate|compute|evaluate|convert)\s+(.+)/i
+        ) ||
+        clause.match(
+          /^(?:please\s+)?what(?:'s| is)\s+(\d[\d\s.+\-*/()%^,a-zA-Z°]*|(?:sqrt|sin|cos|tan|log|ln|abs|pow)\s*\([^)]+\).*)/i
+        );
+      const directMathCandidate =
+        calcCmdMatch?.[1] ||
+        (/^[\d\s.+\-*/()%^,a-zA-Z°]+$/.test(clause) &&
+        (/\d\s*[+\-*/^%]\s*\d/.test(clause) ||
+          /^\d+(?:\.\d+)?\s*(?:°?[a-zA-Z]+)\s+(?:to|in)\s+°?[a-zA-Z]+$/i.test(clause) ||
+          /^\d+(?:\.\d+)?\s*%\s+of\s+\d+(?:\.\d+)?$/i.test(clause) ||
+          /^(?:sqrt|sin|cos|tan|log|ln|abs|pow)\s*\(/i.test(clause))
+          ? clause
+          : "");
+      if (
+        directMathCandidate &&
+        !/\b(payoff|nash|kinematics|monte carlo)\b/i.test(clauseLower)
+      ) {
+        const cleanExpr = directMathCandidate.replace(/[?.!]+$/, "").trim();
+        const res = (await toolRegistry.execute("calculate_expr", {
+          expression: cleanExpr,
+        })) as Record<string, unknown>;
+        if (res.status === "success") {
+          compoundSegments.push(
+            res.conversion ? String(res.conversion) : `${res.expression} = **${res.result}**`
+          );
+          compoundToolsUsed.push("calculate_expr");
+          compoundExecutions.push({
+            tool: "calculate_expr",
+            arguments: { expression: cleanExpr },
+            result: res,
+          });
+          continue;
+        }
+      }
+
+      // 8i. Direct memory recall for operator identity / courses / prior tasks
+      if (
+        /\b(?:what is my name|what'?s my name|who am i|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me)\b/i.test(
+          clause
+        )
+      ) {
+        if (!handledMemoryRecall) {
+          handledMemoryRecall = true;
+          const isNameQ = /\b(?:name|who am i|remember about me)\b/i.test(lower);
+          const isCourseQ = /\b(course|courses|class|classes|assignment)\b/i.test(lower);
+          const res = (await toolRegistry.execute("list_memories", {})) as {
+            memories?: Array<{ key: string; value: string; category: string }>;
+          };
+          const allMems = Array.isArray(res.memories) ? res.memories : [];
+          const nameHit = allMems.find(
+            (h) => h.key === "operator_name" || h.key === "user_name"
+          );
+          const courseHit = allMems.find((h) => h.key === "operator_courses");
+          const prefHit = allMems.find((h) => h.key === "operator_preferences");
+
+          if (nameHit || courseHit || prefHit) {
+            const parts: string[] = [];
+            if (isNameQ && nameHit) parts.push(`You're **${nameHit.value}**`);
+            if (isCourseQ && courseHit) {
+              parts.push(
+                parts.length > 0
+                  ? `currently taking **${courseHit.value}**`
+                  : `You're taking **${courseHit.value}**`
+              );
+            }
+            if (parts.length === 0) {
+              if (nameHit) parts.push(`You're **${nameHit.value}**`);
+              if (courseHit) parts.push(`enrolled in **${courseHit.value}**`);
+              if (prefHit) parts.push(`with preference note: ${prefHit.value}`);
+            }
+            compoundSegments.push(parts.join(", ") + ".");
+            compoundToolsUsed.push("list_memories");
+            compoundExecutions.push({
+              tool: "list_memories",
+              arguments: {},
+              result: res,
+            });
+            continue;
+          }
+        } else {
+          continue;
+        }
+      }
+
+      unmatchedClauses.push(clause);
+    }
+
+    if (compoundExecutions.length > 0 && unmatchedClauses.length === 0) {
+      return {
+        handled: true,
+        content:
+          compoundSegments.length === 1
+            ? compoundSegments[0]
+            : compoundSegments.map((s) => `- ${s}`).join("\n"),
+        toolsUsed: compoundToolsUsed,
+        toolExecutions: compoundExecutions,
+      };
+    }
+  }
+
+  // 9. Direct file read (concise preview, never paste thousands of lines)
   if (
     /\b(?:read|view|show|cat)\s+(?:file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i.test(
       effectiveRequest
@@ -943,13 +1354,18 @@ export class Agent {
         : agentMeta.personaPrompt + DEFAULT_TOOL_INSTRUCTIONS;
 
     const basePrompt =
-      rawBasePrompt.length > 900
-        ? rawBasePrompt.slice(0, 900)
+      rawBasePrompt.length > 1150
+        ? rawBasePrompt.slice(0, 1150)
         : rawBasePrompt;
+
+    const continuitySnippet = this.contextManager.buildOperatorContextSnippet(
+      this.mindscape?.reminderStore
+    );
 
     const effectiveSystemPrompt =
       basePrompt +
       calibrationNote +
+      continuitySnippet +
       ` Active Mindscape Pipeline: ${pipelineCodenameChain}.`;
 
     const msgObj: ChatMessage = {
@@ -978,10 +1394,11 @@ export class Agent {
       iteration++;
       const activeMessages = this.contextManager.trimHistory(this.messages);
       const isFinalToolRound = iteration >= limit;
+      const toolsForCall = isFinalToolRound && stageTools.length > 0 ? [] : toolDefs;
       const response = await this.modelProvider.generate(
         activeMessages,
         effectiveSystemPrompt || this.systemPrompt,
-        isFinalToolRound && stageTools.length > 0 ? [] : toolDefs
+        toolsForCall
       );
       this.lastProviderMode = response.provider_mode || this.lastProviderMode;
 
@@ -990,7 +1407,7 @@ export class Agent {
       }
       this.mindscape?.watchdog.recordSuccess("agent_loop");
 
-      if (response.tool_calls && response.tool_calls.length > 0) {
+      if (toolsForCall.length > 0 && response.tool_calls && response.tool_calls.length > 0) {
         this.messages.push({
           role: "assistant",
           content: "",
@@ -1006,7 +1423,9 @@ export class Agent {
             tc.name === "scan_secrets" ||
             tc.name === "audit_workspace_secrets" ||
             tc.name === "redteam_audit" ||
-            tc.name === "list_files"
+            tc.name === "list_files" ||
+            tc.name === "check_proactive_nudges" ||
+            tc.name === "list_reminders"
               ? 1
               : tc.name === "read_file"
                 ? isPipeline && stageAgentId === "jarvis"
@@ -1077,6 +1496,15 @@ export class Agent {
             } else if (!existingPrompt.toLowerCase().includes(origReq.toLowerCase())) {
               execArgs.prompt = `${existingPrompt} | ${origReq}`;
             }
+          }
+
+          // Pre-mutation V.E.R.O.N.I.C.A. guardrail: lock a baseline snapshot before mutating tools
+          if (
+            this.mindscape &&
+            (tc.name === "generate_3d_script" || tc.name === "quarantine_module") &&
+            this.mindscape.listSnapshots().length === 0
+          ) {
+            this.mindscape.createSnapshot(`auto_guardrail_before_${tc.name}`);
           }
 
           stageTools.push(tc.name);
@@ -1188,6 +1616,9 @@ export class Agent {
     }
   ): Promise<string> {
     const hasImages = Boolean(options?.images && options.images.length > 0);
+    if (userMessage && !hasImages) {
+      this.contextManager.captureOperatorFact(userMessage);
+    }
     const route = resolveMindscapeRoute(
       userMessage,
       hasImages,
@@ -1203,6 +1634,28 @@ export class Agent {
     const pipelineChainStr = route.pipeline
       .map((id) => MINDSCAPE_AGENTS[id].codename)
       .join(" -> ");
+
+    const safetyBlockReason = isDestructiveOrExfiltrativeRequest(userMessage);
+    if (safetyBlockReason) {
+      this.activeAgent = "veronica";
+      this.lastPipeline = ["veronica"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "veronica",
+          codename: MINDSCAPE_AGENTS.veronica.codename,
+          designation: MINDSCAPE_AGENTS.veronica.designation,
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: safetyBlockReason,
+        },
+      ];
+      this.lastProviderMode = "Active (Operator Safety Lock)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "assistant", content: safetyBlockReason });
+      return safetyBlockReason;
+    }
 
     try {
       if (route.pipeline.length === 1) {

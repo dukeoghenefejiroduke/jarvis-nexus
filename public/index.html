@@ -132,14 +132,18 @@
         .status-zone {
             display: flex;
             align-items: center;
-            flex-shrink: 0;
-            white-space: nowrap;
-            padding: 4px 10px;
-            max-width: 48%;
-            overflow: hidden;
+            flex-wrap: wrap;
+            gap: 6px;
+            flex-shrink: 1;
+            min-width: 0;
+            padding: 2px 0;
         }
 
         .provider-readout {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
             font-family: var(--font-mono);
             font-size: 0.72rem;
             color: var(--text-secondary);
@@ -147,9 +151,23 @@
             border: 1px solid var(--border);
             border-radius: 6px;
             padding: 4px 8px;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            line-height: 1.3;
+        }
+
+        .provider-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
             white-space: nowrap;
+        }
+
+        .provider-chip-live {
+            color: var(--success);
+            font-weight: 600;
+        }
+
+        .provider-chip-muted {
+            color: var(--text-muted);
         }
 
         /* Tab Panels */
@@ -440,34 +458,36 @@
             background: var(--accent-soft);
         }
 
-        .agent-roster-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 5px;
-        }
-
-        .agent-core-btn {
-            background: var(--bg-surface);
-            border: 1px solid var(--border);
-            border-left: 2px solid var(--agent-accent, var(--accent));
-            color: var(--text-secondary);
-            border-radius: 5px;
-            padding: 5px 7px;
-            font-family: var(--font-mono);
-            font-size: 0.66rem;
-            text-align: left;
-            cursor: pointer;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            transition: border-color 0.15s, color 0.15s, background-color 0.15s;
-        }
-
-        .agent-core-btn:hover,
-        .agent-core-btn.active {
+        .proactive-nudge-banner {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            background: rgba(234, 179, 8, 0.08);
+            border: 1px solid rgba(234, 179, 8, 0.28);
+            border-left: 3px solid var(--accent);
+            border-radius: 7px;
+            padding: 7px 10px;
+            margin-bottom: 10px;
+            font-size: 0.78rem;
             color: var(--text-primary);
-            border-color: var(--agent-accent, var(--accent));
-            background: rgba(255, 255, 255, 0.04);
+        }
+
+        .proactive-nudge-banner.visible {
+            display: flex;
+            flex-wrap: wrap;
+        }
+
+        .proactive-nudge-text {
+            flex: 1;
+            min-width: 180px;
+            line-height: 1.35;
+        }
+
+        .proactive-nudge-actions {
+            display: flex;
+            gap: 6px;
+            align-items: center;
         }
 
         /* Conversation & Multimodal Stage */
@@ -1019,6 +1039,15 @@
                 gap: 8px;
                 padding: 8px 10px;
             }
+            .status-zone {
+                width: 100%;
+                order: 2;
+                justify-content: flex-start;
+            }
+            .provider-readout {
+                width: 100%;
+                justify-content: flex-start;
+            }
             .nav-zone {
                 order: 3;
                 width: 100%;
@@ -1112,11 +1141,6 @@
                         <button type="button" class="feature-btn" onclick="switchTab('mindscape')">Open Ops Lab</button>
                     </div>
                 </div>
-
-                <div class="sidebar-section" aria-label="Mindscape Intelligences">
-                    <div class="sidebar-section-title">10-AI Roster</div>
-                    <div id="agentRosterGrid" class="agent-roster-grid"></div>
-                </div>
             </aside>
 
             <!-- Right Conversation & Multimodal Stage -->
@@ -1133,11 +1157,12 @@
                         <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
                             <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Out
                         </label>
+                        <button id="voiceInBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleVoiceInput()" aria-pressed="false" title="Speak directly into chat (Web Speech Recognition)">Voice In</button>
                         <div class="vad-meter" id="vadMeter" title="Voice Activity Detection">
                             <div id="vadFill" class="vad-fill"></div>
                         </div>
-                        <button id="duplexVoiceBtn" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
-                        <button class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
+                        <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
                     </div>
                 </div>
 
@@ -1151,6 +1176,14 @@
                         <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Capture Frame</button>
                         <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Inspect</button>
                         <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Clear</button>
+                    </div>
+                </div>
+
+                <div id="proactiveNudgeBanner" class="proactive-nudge-banner" role="status" aria-live="polite">
+                    <div id="proactiveNudgeText" class="proactive-nudge-text"></div>
+                    <div class="proactive-nudge-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="setPrompt('Check my reminders and proactive nudges'); sendChat();">Check In</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissProactiveNudge()">Dismiss</button>
                     </div>
                 </div>
 
@@ -1558,27 +1591,6 @@
             svg.innerHTML = commonOuter + inner;
         }
 
-        function renderAgentRoster(activeId) {
-            const grid = document.getElementById('agentRosterGrid');
-            if (!grid) return;
-            const list = DEFAULT_AGENTS.map(a => mindscapeAgents[a.id] || a);
-            grid.innerHTML = list.map(a => {
-                const isActive = a.id === activeId;
-                return `<button type="button" class="agent-core-btn ${isActive ? 'active' : ''}" style="--agent-accent:${escapeHtml(a.accentColor || '#eab308')};" title="${escapeHtml(a.role || a.designation || '')}" onclick="summonMindscapeAgent('${escapeHtml(a.id)}')">${escapeHtml(a.codename)}</button>`;
-            }).join('');
-        }
-
-        function summonMindscapeAgent(agentId) {
-            const input = document.getElementById('chatInput');
-            if (!input) return;
-            const handle = '@' + agentId + ' ';
-            const cur = input.value.trim();
-            const stripped = cur.replace(/^@[a-z0-9_-]+\s*/i, '');
-            input.value = handle + stripped;
-            applyMcuTheme(agentId);
-            input.focus();
-        }
-
         function applyMcuTheme(agentId, overrides) {
             const meta = mindscapeAgents[agentId] || mindscapeAgents.vision;
             if (!meta) return;
@@ -1601,11 +1613,9 @@
             if (roleEl) roleEl.textContent = meta.role;
 
             renderHoloCoreSvg(shape);
-            renderAgentRoster(agentId);
         }
 
         async function loadMindscapeAgents() {
-            renderAgentRoster('vision');
             try {
                 const res = await fetch('/api/mindscape/agents');
                 const data = await res.json();
@@ -1618,9 +1628,102 @@
             }
         }
 
+        let voiceInputActive = false;
+        let voiceInputRecognition = null;
+
+        function stopVoiceInput() {
+            voiceInputActive = false;
+            if (voiceInputRecognition) {
+                try { voiceInputRecognition.stop(); } catch {}
+                voiceInputRecognition = null;
+            }
+            const btn = document.getElementById('voiceInBtn');
+            if (btn) {
+                btn.textContent = 'Voice In';
+                btn.classList.remove('btn-danger');
+                btn.setAttribute('aria-pressed', 'false');
+            }
+        }
+
+        function toggleVoiceInput() {
+            if (voiceInputActive) {
+                stopVoiceInput();
+                return;
+            }
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                showToast('Speech recognition unavailable in this browser; please type or use Chrome/Edge/Safari.');
+                return;
+            }
+            bargeInInterrupt('voice_input');
+            try {
+                voiceInputRecognition = new SpeechRecognition();
+                voiceInputRecognition.lang = 'en-US';
+                voiceInputRecognition.continuous = false;
+                voiceInputRecognition.interimResults = true;
+                let finalTranscript = '';
+
+                voiceInputRecognition.onstart = function() {
+                    voiceInputActive = true;
+                    const btn = document.getElementById('voiceInBtn');
+                    if (btn) {
+                        btn.textContent = 'Listening...';
+                        btn.classList.add('btn-danger');
+                        btn.setAttribute('aria-pressed', 'true');
+                    }
+                    showToast('Listening for your voice...');
+                };
+
+                voiceInputRecognition.onresult = function(event) {
+                    let interim = '';
+                    for (let i = event.resultIndex; i < event.results.length; i++) {
+                        const res = event.results[i];
+                        if (res.isFinal) {
+                            finalTranscript += res[0].transcript;
+                        } else {
+                            interim += res[0].transcript;
+                        }
+                    }
+                    const input = document.getElementById('chatInput');
+                    if (input) {
+                        input.value = (finalTranscript || interim).trim();
+                    }
+                };
+
+                voiceInputRecognition.onerror = function(event) {
+                    stopVoiceInput();
+                    if (event && event.error && event.error !== 'aborted' && event.error !== 'no-speech') {
+                        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                            showToast('Microphone permission denied. Allow mic access in browser settings.');
+                        } else {
+                            showToast('Voice input error: ' + event.error);
+                        }
+                    }
+                };
+
+                voiceInputRecognition.onend = function() {
+                    const spoken = finalTranscript.trim();
+                    stopVoiceInput();
+                    if (spoken) {
+                        const input = document.getElementById('chatInput');
+                        if (input) input.value = spoken;
+                        sendChat();
+                    }
+                };
+
+                voiceInputRecognition.start();
+            } catch (err) {
+                stopVoiceInput();
+                showToast('Could not start voice input.');
+            }
+        }
+
         function bargeInInterrupt(reason) {
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
+            }
+            if (reason === 'manual_stop') {
+                stopVoiceInput();
             }
             if (activeChatAbortController) {
                 try {
@@ -1648,13 +1751,21 @@
                 return;
             }
             try {
-                duplexStream = await navigator.mediaDevices.getUserMedia({
-                    audio: {
-                        echoCancellation: true,
-                        noiseSuppression: true,
-                        autoGainControl: true
+                try {
+                    duplexStream = await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            echoCancellation: true,
+                            noiseSuppression: true,
+                            autoGainControl: true
+                        }
+                    });
+                } catch (constraintErr) {
+                    if (constraintErr && constraintErr.name === 'OverconstrainedError') {
+                        duplexStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    } else {
+                        throw constraintErr;
                     }
-                });
+                }
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 audioCtx = new AudioCtx();
                 const source = audioCtx.createMediaStreamSource(duplexStream);
@@ -1674,8 +1785,16 @@
                 runVadLoop();
                 startContinuousSpeechRecognition();
             } catch (err) {
-                showToast('Microphone permission denied or unavailable.');
-                console.error('Duplex mic error:', err);
+                stopDuplexVoice();
+                const errName = (err && err.name) || '';
+                const errMsg = (err && err.message) || '';
+                if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError' || /permission|denied/i.test(errMsg)) {
+                    showToast('Microphone access blocked. Allow mic permission in browser/iframe settings to use Duplex Voice.');
+                } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+                    showToast('No microphone device detected.');
+                } else {
+                    showToast('Microphone unavailable in this browser context.');
+                }
             }
         }
 
@@ -3030,11 +3149,49 @@
             </svg>`;
         }
 
+        function buildToolCardDedupKey(name, args, res) {
+            if (name === 'redteam_audit' || name === 'red_team_audit') {
+                return `redteam_audit:${String((res && res.scope) || (args && args.scope) || 'workspace')}`;
+            }
+            if (name === 'scan_secrets' || name === 'audit_workspace_secrets') {
+                return `secret_scan:${String((res && res.scope) || (args && args.scope) || 'workspace')}`;
+            }
+            if (name === 'check_proactive_nudges') return 'check_proactive_nudges';
+            if (name === 'list_reminders') return `list_reminders:${String((res && res.filter) || (args && args.status) || 'pending')}`;
+            if (name === 'get_time_context' || name === 'get_current_time') return 'time_context';
+            if (name === 'defrag_optimize_store') return 'defrag_optimize_store';
+            if (name === 'solve_payoff_matrix') {
+                return `solve_payoff_matrix:${JSON.stringify((args && args.matrix) || (res && res.matrix) || '')}`;
+            }
+            if (name === 'simulate_what_if') {
+                return `simulate_what_if:${String(res?.base_value ?? args?.base_value ?? '')}:${String(res?.trials ?? args?.trials ?? '')}`;
+            }
+            if (name === 'simulate_kinematics') {
+                return `simulate_kinematics:${String(res?.target?.x ?? args?.target_x ?? '')},${String(res?.target?.y ?? args?.target_y ?? '')}`;
+            }
+            if (name === 'create_snapshot') return `create_snapshot:${String(res?.snapshot_id || '')}`;
+            if (name === 'read_file') return `read_file:${String(res?.filename || args?.filename || '')}`;
+            if (name === 'calculate_expr' || name === 'calculator') {
+                return `calc:${String(res?.expression || args?.expression || '')}`;
+            }
+            if (name === 'web_search_quick') return `web_search_quick:${String(res?.query || args?.query || '')}`;
+            if (name === 'open_app_or_url') return `open_app_or_url:${String(res?.url || args?.target || '')}`;
+            if (name === 'set_reminder' || name === 'complete_reminder') {
+                return `${name}:${String(res?.reminder?.id || args?.id || args?.title || '')}`;
+            }
+            return `${name}:${JSON.stringify(args || {})}`;
+        }
+
+        function isSafeHttpUrl(url) {
+            return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+        }
+
         function renderStructuredToolCards(toolActivity) {
             if (!Array.isArray(toolActivity) || toolActivity.length === 0) return '';
             const cards = [];
             const fallbackNames = [];
             const seen3dFiles = new Set();
+            const seenCardKeys = new Set();
 
             for (const act of toolActivity) {
                 const name = act.tool;
@@ -3078,6 +3235,134 @@
                                 </div>
                             </div>` : ''}
                         </div>
+                    </div>`);
+                    continue;
+                }
+
+                const dedupKey = buildToolCardDedupKey(name, args, res);
+                if (seenCardKeys.has(dedupKey)) continue;
+                seenCardKeys.add(dedupKey);
+
+                if ((name === 'get_time_context' || name === 'get_current_time') && res && (res.formatted || res.iso || res.local_time)) {
+                    const formatted = res.formatted || `${res.day_of_week || ''} ${res.local_time || ''}`.trim();
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">CLOCK</span>
+                                <span>${escapeHtml(formatted)}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.74rem; color:var(--text-secondary);">
+                            Timezone: <strong style="color:var(--text-primary);">${escapeHtml(res.timezone || 'Local')}</strong>${res.period ? ` &middot; Period: <strong>${escapeHtml(res.period)}</strong>` : ''}
+                        </div>
+                    </div>`);
+                } else if ((name === 'calculate_expr' || name === 'calculator') && res && (res.result !== undefined || res.status === 'success')) {
+                    const exprLabel = res.expression || args.expression || 'Expression';
+                    const outVal = res.formatted || (res.unit ? `${res.result} ${res.unit}` : String(res.result ?? ''));
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">CALCULATOR</span>
+                                <span>${escapeHtml(exprLabel)}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.84rem; color:var(--text-primary);">
+                            = <strong>${escapeHtml(outVal)}</strong>${res.detail ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(res.detail)}</div>` : ''}
+                        </div>
+                    </div>`);
+                } else if (name === 'web_search_quick' && res && res.status === 'success') {
+                    const items = Array.isArray(res.results) ? res.results : [];
+                    const linksHtml = items.map(it => {
+                        const safeHref = isSafeHttpUrl(it.url) ? escapeHtml(it.url) : '';
+                        return `<div style="padding:6px 8px; border-left:2px solid var(--accent-border); margin-bottom:5px; background:var(--bg-inset); border-radius:4px;">
+                            <div style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">
+                                ${safeHref ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none;">${escapeHtml(it.title || it.url)}</a>` : escapeHtml(it.title || '')}
+                            </div>
+                            ${it.snippet ? `<div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">${escapeHtml(it.snippet)}</div>` : ''}
+                        </div>`;
+                    }).join('');
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">WEB SEARCH</span>
+                                <span>${escapeHtml(res.query || args.query || '')}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            ${res.summary ? `<div style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:6px;">${escapeHtml(res.summary)}</div>` : ''}
+                            ${linksHtml}
+                        </div>
+                    </div>`);
+                } else if ((name === 'set_reminder' || name === 'complete_reminder') && res && res.status === 'success' && res.reminder) {
+                    const r = res.reminder;
+                    const isDone = r.status === 'completed';
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${isDone ? 'hud-badge-info' : 'hud-badge-warn'}">${isDone ? 'REMINDER DONE' : 'REMINDER SET'}</span>
+                                <span>#${escapeHtml(r.id)} &middot; ${escapeHtml(r.title)}</span>
+                            </div>
+                            ${!isDone ? `<div class="hud-card-actions"><button class="btn btn-secondary btn-sm" onclick="completeReminderFromHud(${Number(r.id)})">Complete</button></div>` : ''}
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.73rem; color:var(--text-secondary);">
+                            Priority: <strong>${escapeHtml(r.priority || 'medium')}</strong>${r.due_at ? ` &middot; Due: <strong>${escapeHtml(r.due_at)}</strong>` : ''}
+                        </div>
+                    </div>`);
+                } else if (name === 'list_reminders' && res && res.status === 'success') {
+                    const list = Array.isArray(res.reminders) ? res.reminders : [];
+                    const listHtml = list.length === 0
+                        ? '<div style="color:var(--text-secondary);">No saved reminders in this view.</div>'
+                        : list.map(r => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 8px; border-left:2px solid var(--accent-border); margin-bottom:4px; background:var(--bg-inset); border-radius:4px;">
+                            <div>
+                                <div style="font-size:0.79rem; color:var(--text-primary);">#${escapeHtml(r.id)} ${escapeHtml(r.title)}</div>
+                                <div class="mono" style="font-size:0.69rem; color:var(--text-muted);">${escapeHtml(r.status)}${r.due_at ? ` &middot; ${escapeHtml(r.due_at)}` : ''}</div>
+                            </div>
+                            ${r.status !== 'completed' ? `<button class="btn btn-secondary btn-sm" onclick="completeReminderFromHud(${Number(r.id)})">Done</button>` : ''}
+                        </div>`).join('');
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">REMINDERS</span>
+                                <span>${escapeHtml(list.length)} ${escapeHtml(res.filter || 'pending')} item(s)</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">${listHtml}</div>
+                    </div>`);
+                } else if (name === 'open_app_or_url' && res && res.status === 'success' && isSafeHttpUrl(res.url)) {
+                    const safeUrl = escapeHtml(res.url);
+                    const uid = 'link_' + Math.random().toString(36).slice(2, 9);
+                    window.__hudCodeStore[uid] = { code: String(res.url), filename: 'launch_url.txt' };
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">LAUNCH ACTION</span>
+                                <span>${escapeHtml(res.label || res.app || 'Destination')}</span>
+                            </div>
+                            <div class="hud-card-actions">
+                                <a class="btn btn-sm" href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open ${escapeHtml(res.app || 'Link')}</a>
+                                <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy URL</button>
+                            </div>
+                        </div>
+                        <div class="hud-card-body mono" style="font-size:0.72rem; color:var(--text-secondary); word-break:break-all;">
+                            ${safeUrl}
+                        </div>
+                    </div>`);
+                } else if (name === 'check_proactive_nudges' && res && res.status === 'success') {
+                    const items = Array.isArray(res.nudges) ? res.nudges : [];
+                    const nudgesHtml = items.length === 0
+                        ? '<div style="color:var(--success);">All clear — no urgent reminders or pending priority tasks.</div>'
+                        : items.map(n => `<div style="padding:5px 8px; border-left:2px solid var(--accent); margin-bottom:4px; background:var(--bg-inset); border-radius:4px;">
+                            <div style="font-size:0.79rem; font-weight:600; color:var(--text-primary);">[${escapeHtml(String(n.kind || 'nudge').toUpperCase())}] ${escapeHtml(n.title || '')}</div>
+                            <div style="font-size:0.73rem; color:var(--text-secondary);">${escapeHtml(n.detail || '')}${n.suggested_action ? ` &middot; Next: ${escapeHtml(n.suggested_action)}` : ''}</div>
+                        </div>`).join('');
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">PROACTIVE CHECK-IN</span>
+                                <span>${escapeHtml(res.nudge_count ?? items.length)} active item(s)</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">${nudgesHtml}</div>
                     </div>`);
                 } else if ((name === 'scan_secrets' || name === 'audit_workspace_secrets') && res && typeof res.files_scanned === 'number') {
                     const findings = Array.isArray(res.findings) ? res.findings : [];
@@ -3158,7 +3443,8 @@
                         <div class="hud-card-body">${bodyHtml}</div>
                     </div>`);
                 } else if (name === 'solve_payoff_matrix' && res && res.status === 'success') {
-                    const matrix = Array.isArray(args.matrix) ? args.matrix : (Array.isArray(res.matrix) ? res.matrix : null);
+                    const matrix = Array.isArray(res.matrix) ? res.matrix : (Array.isArray(args.matrix) ? args.matrix : null);
+                    const isScalarMatrix = Boolean(res.is_scalar_matrix);
                     const rowNames = Array.isArray(args.row_strategies) ? args.row_strategies : (Array.isArray(res.row_strategies) ? res.row_strategies : (matrix ? matrix.map((_, i) => `R${i + 1}`) : []));
                     const colNames = Array.isArray(args.col_strategies) ? args.col_strategies : (Array.isArray(res.col_strategies) ? res.col_strategies : (matrix && matrix[0] ? matrix[0].map((_, j) => `C${j + 1}`) : []));
                     const nashSet = new Set((res.pure_nash_equilibria || []).map(n => `${n.row}|${n.col}`));
@@ -3172,7 +3458,11 @@
                             row.forEach((cell, c) => {
                                 const key = `${rowNames[r] || `R${r+1}`}|${colNames[c] || `C${c+1}`}`;
                                 const isNash = nashSet.has(key);
-                                const cellText = Array.isArray(cell) ? `(${cell[0] ?? 0}, ${cell[1] ?? 0})` : String(cell ?? '--');
+                                const cellText = Array.isArray(cell)
+                                    ? (isScalarMatrix ? String(cell[0] ?? 0) : `(${cell[0] ?? 0}, ${cell[1] ?? 0})`)
+                                    : (cell && typeof cell === 'object'
+                                        ? `(${cell.row ?? cell.p1 ?? 0}, ${cell.col ?? cell.p2 ?? cell.row ?? 0})`
+                                        : String(cell ?? '--'));
                                 matrixHtml += `<td class="${isNash ? 'nash-highlight' : ''}">${escapeHtml(cellText)}${isNash ? ' ★' : ''}</td>`;
                             });
                             matrixHtml += '</tr>';
@@ -3180,7 +3470,13 @@
                         matrixHtml += '</tbody></table>';
                     }
 
-                    const nashText = (res.pure_nash_equilibria || []).map(n => `${n.row} vs ${n.col} (${Array.isArray(n.payoff) ? n.payoff.join(', ') : ''})`).join('; ') || 'None (check mixed equilibrium)';
+                    const nashText = (res.pure_nash_equilibria || []).map(n => {
+                        if (isScalarMatrix) {
+                            const val = n.scalar_payoff !== undefined ? n.scalar_payoff : (Array.isArray(n.payoff) ? n.payoff[0] : '');
+                            return `${n.row} vs ${n.col} (payoff ${val})`;
+                        }
+                        return `${n.row} vs ${n.col} (${Array.isArray(n.payoff) ? n.payoff.join(', ') : ''})`;
+                    }).join('; ') || 'None (check mixed equilibrium)';
                     cards.push(`<div class="hud-card">
                         <div class="hud-card-header">
                             <div class="hud-card-title">
@@ -3335,7 +3631,7 @@
                         <div class="hud-card-body mono" style="font-size:0.74rem; color:var(--danger);">${escapeHtml(res.message || res.error)}</div>
                     </div>`);
                 } else if (name) {
-                    fallbackNames.push(name);
+                    if (!fallbackNames.includes(name)) fallbackNames.push(name);
                 }
             }
 
@@ -3979,27 +4275,89 @@
                 const data = await res.json();
                 const badge = document.getElementById('providerBadge');
                 if (badge) {
-                    badge.textContent = data.live_providers_summary || data.provider_mode || 'Auto Router';
                     badge.title = data.provider_mode || '';
+                    if (data.provider === 'mock') {
+                        badge.innerHTML = `<span class="provider-chip">Offline Mock</span>`;
+                    } else {
+                        const chips = [
+                            `<span class="provider-chip ${data.groq_configured ? 'provider-chip-live' : 'provider-chip-muted'}">Groq: ${data.groq_configured ? 'active' : 'missing'}</span>`,
+                            `<span class="provider-chip ${data.gemini_configured ? 'provider-chip-live' : 'provider-chip-muted'}">Gemini: ${data.gemini_configured ? 'active' : 'missing'}</span>`
+                        ];
+                        badge.innerHTML = chips.join('<span class="meta-sep">&middot;</span>');
+                    }
                 }
             } catch {}
         }
         setInterval(loadStatus, 5000);
+
+        async function completeReminderFromHud(id) {
+            try {
+                const res = await apiJson('/api/reminders/complete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id })
+                });
+                if (res && res.status === 'success') {
+                    showToast(`Completed reminder #${id}.`);
+                    loadProactiveNudges();
+                } else {
+                    showToast((res && res.message) || 'Could not complete reminder.');
+                }
+            } catch (err) {
+                showToast('Reminder update failed: ' + err.message);
+            }
+        }
+
+        function dismissProactiveNudge() {
+            const banner = document.getElementById('proactiveNudgeBanner');
+            if (banner) banner.classList.remove('visible');
+        }
+
+        async function loadProactiveNudges() {
+            const banner = document.getElementById('proactiveNudgeBanner');
+            const textEl = document.getElementById('proactiveNudgeText');
+            if (!banner || !textEl) return;
+            try {
+                const data = await fetch('/api/mindscape/nudges').then(r => r.json());
+                if (data && Number(data.nudge_count) > 0 && data.summary) {
+                    textEl.textContent = data.summary;
+                    banner.classList.add('visible');
+                } else {
+                    banner.classList.remove('visible');
+                }
+            } catch {}
+        }
+
+        function formatSpeechNaturally(rawText) {
+            return String(rawText || '')
+                .replace(/```[\s\S]*?```/g, ' Code snippet omitted. ')
+                .replace(/\|[^\n]*\|/g, ' ')
+                .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, '$1')
+                .replace(/https?:\/\/\S+/gi, ' link available in panel ')
+                .replace(/\bV\.I\.S\.I\.O\.N\.?/g, 'Vision')
+                .replace(/\bJ\.A\.R\.V\.I\.S\.?/g, 'Jarvis')
+                .replace(/\bF\.R\.I\.D\.A\.Y\.?/g, 'Friday')
+                .replace(/\bE\.D\.I\.T\.H\.?/g, 'Edith')
+                .replace(/\bV\.E\.R\.O\.N\.I\.C\.A\.?/g, 'Veronica')
+                .replace(/\bU\.L\.T\.R\.O\.N\.?/g, 'Ultron')
+                .replace(/\bJ\.O\.C\.A\.S\.T\.A\.?/g, 'Jocasta')
+                .replace(/\bK\.A\.R\.E\.N\.?/g, 'Karen')
+                .replace(/\bD\.U\.M\.-E\.?/g, 'Dummy')
+                .replace(/\b(?:As an AI(?: language model)?|I am an AI(?: assistant)?|I don't have feelings or consciousness)[,.:\s]*/gi, '')
+                .replace(/[#*`~_>|]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
 
         function speakText(text, voiceProfile) {
             const ttsToggle = document.getElementById('ttsToggle');
             if (!ttsToggle || !ttsToggle.checked) return;
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
-                const cleanSpeech = String(text)
-                    .replace(/```[\s\S]*?```/g, ' ')
-                    .replace(/[#*`|]/g, ' ')
-                    .replace(/\s+/g, ' ')
-                    .trim()
-                    .slice(0, 450);
+                const cleanSpeech = formatSpeechNaturally(text).slice(0, 480);
                 if (!cleanSpeech) return;
                 const utterance = new SpeechSynthesisUtterance(cleanSpeech);
-                utterance.rate = Number(voiceProfile?.voiceRate) || 1.0;
+                utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
                 utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
                 window.speechSynthesis.speak(utterance);
             }
@@ -4214,6 +4572,7 @@
             applyMcuTheme('vision');
             loadMindscapeAgents();
             loadStatus();
+            loadProactiveNudges();
 
             const sendBtn = document.getElementById('sendBtn');
             if (sendBtn) sendBtn.addEventListener('click', sendChat);

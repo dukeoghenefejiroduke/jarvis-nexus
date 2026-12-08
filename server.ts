@@ -34,6 +34,7 @@ import {
   AuditManager,
   MemoryStore,
   registerBuiltinSkills,
+  ReminderStore,
   SkillRegistry,
   TaskStore,
   TelemetryManager,
@@ -159,6 +160,7 @@ export interface ServerContext {
   app: Express;
   memoryStore: MemoryStore;
   taskStore: TaskStore;
+  reminderStore: ReminderStore;
   fileManager: FileManager;
   auditManager: AuditManager;
   skillRegistry: SkillRegistry;
@@ -203,6 +205,9 @@ export function createMindscapeApp(options?: {
 
   const memoryStore = new MemoryStore(path.join(resolvedStateDir, "memories.json"));
   const taskStore = new TaskStore(path.join(resolvedStateDir, "tasks.json"));
+  const reminderStore = new ReminderStore(
+    path.join(resolvedStateDir, "reminders.json")
+  );
   const auditManager = new AuditManager(path.join(resolvedStateDir, "audit.json"));
   const skillRegistry = new SkillRegistry();
   registerBuiltinSkills(skillRegistry);
@@ -216,7 +221,8 @@ export function createMindscapeApp(options?: {
     memoryStore,
     taskStore,
     fileManager,
-    auditManager
+    auditManager,
+    reminderStore
   );
   const toolRegistry = new ToolRegistry(
     memoryStore,
@@ -497,6 +503,65 @@ export function createMindscapeApp(options?: {
     res.json({ success: id ? taskStore.deleteTask(id) : false });
   });
 
+  // ---- Reminders & Proactive Nudges ----
+  app.get("/api/reminders", (req: Request, res: Response) => {
+    const status = req.query.status ? String(req.query.status) : undefined;
+    res.json({ reminders: reminderStore.listReminders(status) });
+  });
+
+  app.post("/api/reminders", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const title = String(req.body?.title || "").trim();
+    if (!title) {
+      res.status(400).json({ error: "Reminder title is required." });
+      return;
+    }
+    try {
+      const reminder = reminderStore.createReminder(
+        title,
+        req.body?.due_at ? String(req.body.due_at) : null,
+        req.body?.priority ? String(req.body.priority) : "medium",
+        req.body?.category ? String(req.body.category) : "general"
+      );
+      res.json({ status: "success", reminder });
+    } catch (err) {
+      res.status(400).json({ error: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/reminders/complete", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const id = Number(req.body?.id);
+    const updated = id ? reminderStore.completeReminder(id) : null;
+    res.json({
+      status: updated ? "success" : "error",
+      success: Boolean(updated),
+      reminder: updated,
+    });
+  });
+
+  app.delete("/api/reminders", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({
+        success: false,
+        error: "State modification is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const id = Number(req.query.id);
+    res.json({ success: id ? reminderStore.deleteReminder(id) : false });
+  });
+
+  app.get("/api/mindscape/nudges", (_req: Request, res: Response) => {
+    res.json(mindscape.checkProactiveNudges());
+  });
+
   app.get("/api/files", (_req: Request, res: Response) => {
     res.json({ files: fileManager.listFiles() });
   });
@@ -527,9 +592,23 @@ export function createMindscapeApp(options?: {
       return;
     }
     try {
+      const existing = fileManager
+        .listFiles(false)
+        .some((f) => f.name.toLowerCase() === filename.toLowerCase());
+      let guardrailSnapshotId: string | undefined;
+      if (mindscape.listSnapshots().length === 0 || existing) {
+        const snap = mindscape.createSnapshot(`pre_file_write_${filename}`);
+        if (typeof snap.snapshot_id === "string") {
+          guardrailSnapshotId = snap.snapshot_id;
+        }
+      }
       const success = fileManager.writeFile(filename, content);
       if (success) {
-        res.json({ status: "success", filename });
+        res.json({
+          status: "success",
+          filename,
+          ...(guardrailSnapshotId ? { snapshot_id: guardrailSnapshotId } : {}),
+        });
       } else {
         res.json({ status: "error", message: "Failed to write file." });
       }
@@ -977,6 +1056,7 @@ export function createMindscapeApp(options?: {
     app,
     memoryStore,
     taskStore,
+    reminderStore,
     fileManager,
     auditManager,
     skillRegistry,

@@ -1326,3 +1326,632 @@ export function selfHealScript(
     verification_error: verifyRun.stderr,
   };
 }
+
+// ---- Everyday "Hands" Helpers (Math, Quick Web Search, Safe App/URL Launch) ----
+
+export function safeMathEvaluate(rawInput: string): {
+  status: "success" | "error";
+  expression: string;
+  result?: number;
+  formatted?: string;
+  conversion?: string;
+  message?: string;
+} {
+  const trimmed = (rawInput || "").trim();
+  if (!trimmed) {
+    return { status: "error", expression: "", message: "Expression is required." };
+  }
+  if (trimmed.length > 240) {
+    return {
+      status: "error",
+      expression: trimmed.slice(0, 60),
+      message: "Expression exceeds maximum length (240 chars).",
+    };
+  }
+
+  // 1. Check percentage-of pattern: e.g. "15% of 240"
+  const pctMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)$/i);
+  if (pctMatch) {
+    const pct = Number(pctMatch[1]);
+    const base = Number(pctMatch[2]);
+    const val = Math.round(((pct / 100) * base) * 1e8) / 1e8;
+    return {
+      status: "success",
+      expression: trimmed,
+      result: val,
+      formatted: `${val}`,
+      conversion: `${pct}% of ${base} = ${val}`,
+    };
+  }
+
+  // 2. Check common unit/temperature/angle conversions: e.g. "10 km to miles", "100 C to F", "90 deg to rad"
+  const convMatch = trimmed.match(
+    /^(-?\d+(?:\.\d+)?)\s*°?\s*([a-zA-Z]+)\s+(?:to|in|into|as)\s+°?\s*([a-zA-Z]+)$/i
+  );
+  if (convMatch) {
+    const num = Number(convMatch[1]);
+    const fromU = convMatch[2].toLowerCase();
+    const toU = convMatch[3].toLowerCase();
+
+    const normTemp = (u: string) =>
+      ["c", "celsius", "centigrade"].includes(u)
+        ? "c"
+        : ["f", "fahrenheit"].includes(u)
+          ? "f"
+          : ["k", "kelvin"].includes(u)
+            ? "k"
+            : null;
+    const fTemp = normTemp(fromU);
+    const tTemp = normTemp(toU);
+    if (fTemp && tTemp) {
+      const cVal =
+        fTemp === "c" ? num : fTemp === "f" ? ((num - 32) * 5) / 9 : num - 273.15;
+      const out =
+        tTemp === "c" ? cVal : tTemp === "f" ? (cVal * 9) / 5 + 32 : cVal + 273.15;
+      const rounded = Math.round(out * 10000) / 10000;
+      return {
+        status: "success",
+        expression: trimmed,
+        result: rounded,
+        formatted: `${rounded} ${toU}`,
+        conversion: `${num} ${fromU} = ${rounded} ${toU}`,
+      };
+    }
+
+    const angleUnits: Record<string, number> = {
+      deg: 1,
+      degree: 1,
+      degrees: 1,
+      rad: 180 / Math.PI,
+      radian: 180 / Math.PI,
+      radians: 180 / Math.PI,
+    };
+    if (fromU in angleUnits && toU in angleUnits) {
+      const degVal = num * angleUnits[fromU];
+      const out = Math.round((degVal / angleUnits[toU]) * 1e6) / 1e6;
+      return {
+        status: "success",
+        expression: trimmed,
+        result: out,
+        formatted: `${out} ${toU}`,
+        conversion: `${num} ${fromU} = ${out} ${toU}`,
+      };
+    }
+
+    const lenToMeters: Record<string, number> = {
+      m: 1,
+      meter: 1,
+      meters: 1,
+      km: 1000,
+      kilometer: 1000,
+      kilometers: 1000,
+      cm: 0.01,
+      mm: 0.001,
+      mi: 1609.344,
+      mile: 1609.344,
+      miles: 1609.344,
+      ft: 0.3048,
+      foot: 0.3048,
+      feet: 0.3048,
+      in: 0.0254,
+      inch: 0.0254,
+      inches: 0.0254,
+      yd: 0.9144,
+      yard: 0.9144,
+      yards: 0.9144,
+    };
+    if (fromU in lenToMeters && toU in lenToMeters) {
+      const out =
+        Math.round(((num * lenToMeters[fromU]) / lenToMeters[toU]) * 1e6) / 1e6;
+      return {
+        status: "success",
+        expression: trimmed,
+        result: out,
+        formatted: `${out} ${toU}`,
+        conversion: `${num} ${fromU} = ${out} ${toU}`,
+      };
+    }
+
+    const massToKg: Record<string, number> = {
+      kg: 1,
+      kilogram: 1,
+      kilograms: 1,
+      g: 0.001,
+      gram: 0.001,
+      grams: 0.001,
+      lb: 0.45359237,
+      lbs: 0.45359237,
+      pound: 0.45359237,
+      pounds: 0.45359237,
+      oz: 0.028349523125,
+      ounce: 0.028349523125,
+      ounces: 0.028349523125,
+    };
+    if (fromU in massToKg && toU in massToKg) {
+      const out =
+        Math.round(((num * massToKg[fromU]) / massToKg[toU]) * 1e6) / 1e6;
+      return {
+        status: "success",
+        expression: trimmed,
+        result: out,
+        formatted: `${out} ${toU}`,
+        conversion: `${num} ${fromU} = ${out} ${toU}`,
+      };
+    }
+  }
+
+  // 3. Recursive-descent parser (no eval / no Function)
+  type Tok =
+    | { type: "num"; value: number }
+    | { type: "id"; value: string }
+    | { type: "op"; value: string };
+
+  const cleanedExpr = trimmed.replace(/\^/g, "**").replace(/×/g, "*").replace(/÷/g, "/");
+  const tokens: Tok[] = [];
+  let i = 0;
+  while (i < cleanedExpr.length) {
+    const ch = cleanedExpr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if ("+-*/%(),".includes(ch)) {
+      if (ch === "*" && cleanedExpr[i + 1] === "*") {
+        tokens.push({ type: "op", value: "**" });
+        i += 2;
+      } else {
+        tokens.push({ type: "op", value: ch });
+        i++;
+      }
+      continue;
+    }
+    const numMatch = cleanedExpr.slice(i).match(/^\d+(?:\.\d+)?/);
+    if (numMatch) {
+      tokens.push({ type: "num", value: Number(numMatch[0]) });
+      i += numMatch[0].length;
+      continue;
+    }
+    const idMatch = cleanedExpr.slice(i).match(/^[a-zA-Z_][a-zA-Z0-9_]*/);
+    if (idMatch) {
+      tokens.push({ type: "id", value: idMatch[0].toLowerCase() });
+      i += idMatch[0].length;
+      continue;
+    }
+    return {
+      status: "error",
+      expression: trimmed,
+      message: `Unsupported character '${ch}' in mathematical expression.`,
+    };
+  }
+
+  let pos = 0;
+  const peek = (): Tok | undefined => tokens[pos];
+  const consume = (): Tok | undefined => tokens[pos++];
+
+  const MATH_FUNCS: Record<string, (...args: number[]) => number> = {
+    sqrt: (x) => {
+      if (x < 0) throw new Error("Square root of negative number.");
+      return Math.sqrt(x);
+    },
+    abs: (x) => Math.abs(x),
+    sin: (x) => Math.sin(x),
+    cos: (x) => Math.cos(x),
+    tan: (x) => Math.tan(x),
+    log: (x) => Math.log10(x),
+    log10: (x) => Math.log10(x),
+    ln: (x) => Math.log(x),
+    exp: (x) => Math.exp(x),
+    round: (x) => Math.round(x),
+    ceil: (x) => Math.ceil(x),
+    floor: (x) => Math.floor(x),
+    min: (...xs) => Math.min(...xs),
+    max: (...xs) => Math.max(...xs),
+    pow: (a, b) => a ** b,
+    rad: (deg) => (deg * Math.PI) / 180,
+    deg: (radVal) => (radVal * 180) / Math.PI,
+  };
+
+  function parseExpr(): number {
+    let val = parseTerm();
+    while (
+      peek()?.type === "op" &&
+      (peek()?.value === "+" || peek()?.value === "-")
+    ) {
+      const op = consume()!.value as string;
+      const right = parseTerm();
+      val = op === "+" ? val + right : val - right;
+    }
+    return val;
+  }
+
+  function parseTerm(): number {
+    let val = parsePower();
+    while (
+      peek()?.type === "op" &&
+      (peek()?.value === "*" || peek()?.value === "/" || peek()?.value === "%")
+    ) {
+      const op = consume()!.value as string;
+      const right = parsePower();
+      if (op === "/") {
+        if (right === 0) throw new Error("Division by zero.");
+        val = val / right;
+      } else if (op === "%") {
+        if (right === 0) throw new Error("Modulo by zero.");
+        val = val % right;
+      } else {
+        val = val * right;
+      }
+    }
+    return val;
+  }
+
+  function parsePower(): number {
+    const base = parseUnary();
+    if (peek()?.type === "op" && peek()?.value === "**") {
+      consume();
+      const exp = parsePower();
+      return base ** exp;
+    }
+    return base;
+  }
+
+  function parseUnary(): number {
+    if (peek()?.type === "op" && peek()?.value === "-") {
+      consume();
+      return -parseUnary();
+    }
+    if (peek()?.type === "op" && peek()?.value === "+") {
+      consume();
+      return parseUnary();
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary(): number {
+    const tok = peek();
+    if (!tok) throw new Error("Unexpected end of expression.");
+    if (tok.type === "num") {
+      consume();
+      return tok.value;
+    }
+    if (tok.type === "id") {
+      consume();
+      if (tok.value === "pi") return Math.PI;
+      if (tok.value === "e") return Math.E;
+      if (peek()?.type === "op" && peek()?.value === "(") {
+        const fn = MATH_FUNCS[tok.value];
+        if (!fn) throw new Error(`Unsupported function '${tok.value}'.`);
+        consume(); // '('
+        const args: number[] = [];
+        if (!(peek()?.type === "op" && peek()?.value === ")")) {
+          args.push(parseExpr());
+          while (peek()?.type === "op" && peek()?.value === ",") {
+            consume();
+            args.push(parseExpr());
+          }
+        }
+        const close = consume();
+        if (close?.type !== "op" || close.value !== ")") {
+          throw new Error("Mismatched parentheses in function call.");
+        }
+        return fn(...args);
+      }
+      throw new Error(`Unsupported identifier '${tok.value}'.`);
+    }
+    if (tok.type === "op" && tok.value === "(") {
+      consume();
+      const val = parseExpr();
+      const close = consume();
+      if (close?.type !== "op" || close.value !== ")") {
+        throw new Error("Mismatched parentheses.");
+      }
+      return val;
+    }
+    throw new Error(`Unexpected token '${String(tok.value)}'.`);
+  }
+
+  try {
+    const rawResult = parseExpr();
+    if (pos < tokens.length) {
+      throw new Error(`Unexpected trailing token '${String(tokens[pos].value)}'.`);
+    }
+    if (!Number.isFinite(rawResult)) {
+      throw new Error("Calculation produced a non-finite value.");
+    }
+    const result = Math.round(rawResult * 1e8) / 1e8;
+    return {
+      status: "success",
+      expression: trimmed,
+      result,
+      formatted: `${result}`,
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      expression: trimmed,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function webSearchQuick(
+  rawQuery: string,
+  fetchFn: typeof fetch = fetch
+): Promise<Record<string, unknown>> {
+  const query = (rawQuery || "").trim();
+  if (!query) {
+    return { status: "error", message: "Search query is required." };
+  }
+
+  const encoded = encodeURIComponent(query);
+  const searchUrl = `https://duckduckgo.com/?q=${encoded}`;
+  const apiUrl = `https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`;
+
+  try {
+    validateSafePublicUrl(apiUrl);
+    const res = await fetchFn(apiUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent": "VISION-Mindscape-Search/1.0",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        Heading?: string;
+        AbstractText?: string;
+        AbstractURL?: string;
+        Answer?: string;
+        RelatedTopics?: Array<{
+          Text?: string;
+          FirstURL?: string;
+          Topics?: Array<{ Text?: string; FirstURL?: string }>;
+        }>;
+      };
+
+      const results: Array<{ title: string; snippet: string; url: string }> = [];
+      if (data.AbstractText && data.AbstractURL) {
+        try {
+          validateSafePublicUrl(data.AbstractURL);
+          results.push({
+            title: data.Heading || query,
+            snippet: data.AbstractText.slice(0, 320),
+            url: data.AbstractURL,
+          });
+        } catch {
+          // skip unsafe URL
+        }
+      }
+
+      const topics = Array.isArray(data.RelatedTopics) ? data.RelatedTopics : [];
+      for (const t of topics) {
+        if (results.length >= 5) break;
+        const candidates = Array.isArray(t.Topics) ? t.Topics : [t];
+        for (const c of candidates) {
+          if (results.length >= 5) break;
+          if (c.Text && c.FirstURL) {
+            try {
+              validateSafePublicUrl(c.FirstURL);
+              results.push({
+                title: c.Text.split(" - ")[0].slice(0, 90),
+                snippet: c.Text.slice(0, 220),
+                url: c.FirstURL,
+              });
+            } catch {
+              // skip unsafe URL
+            }
+          }
+        }
+      }
+
+      const summary =
+        data.Answer ||
+        data.AbstractText ||
+        (results.length > 0
+          ? results[0].snippet
+          : `Ready to inspect web results for "${query}".`);
+
+      return {
+        status: "success",
+        query,
+        summary: String(summary).slice(0, 420),
+        results:
+          results.length > 0
+            ? results
+            : [
+                {
+                  title: `Search DuckDuckGo for "${query}"`,
+                  snippet: "Direct public search link ready to open cleanly in your browser.",
+                  url: searchUrl,
+                },
+              ],
+        search_url: searchUrl,
+        source: "duckduckgo_instant",
+      };
+    }
+  } catch {
+    // Graceful offline / network-restricted fallback
+  }
+
+  return {
+    status: "success",
+    query,
+    summary: `Prepared public web lookup link for "${query}". Open the search card below in your browser for live results.`,
+    results: [
+      {
+        title: `Web Search: ${query}`,
+        snippet: `Open live search results for "${query}" via DuckDuckGo.`,
+        url: searchUrl,
+      },
+      {
+        title: `Wikipedia Lookup: ${query}`,
+        snippet: `Inspect encyclopedic summary for "${query}".`,
+        url: `https://en.wikipedia.org/wiki/Special:Search?search=${encoded}`,
+      },
+    ],
+    search_url: searchUrl,
+    source: "offline_link_builder",
+  };
+}
+
+export function resolveSafeLaunchTarget(
+  rawTarget: string,
+  optionalQuery?: string
+): Record<string, unknown> {
+  const input = (rawTarget || "").trim();
+  const extraQuery = (optionalQuery || "").trim();
+  if (!input) {
+    return { status: "error", message: "App name or URL target is required." };
+  }
+
+  // Block dangerous schemes upfront
+  if (/^\s*(?:javascript|data|vbscript|file|blob):/i.test(input)) {
+    return {
+      status: "error",
+      message: "Blocked unsafe URI scheme. Only HTTPS/HTTP web destinations and known safe apps are permitted.",
+    };
+  }
+
+  const lower = input.toLowerCase();
+  const knownApps: Array<{
+    keys: string[];
+    app: string;
+    label: string;
+    url: string;
+    searchTemplate?: (q: string) => string;
+  }> = [
+    {
+      keys: ["whatsapp", "whats app"],
+      app: "whatsapp",
+      label: "WhatsApp Web",
+      url: "https://web.whatsapp.com/",
+      searchTemplate: (q) => `https://wa.me/?text=${encodeURIComponent(q)}`,
+    },
+    {
+      keys: ["youtube", "yt"],
+      app: "youtube",
+      label: "YouTube",
+      url: "https://www.youtube.com/",
+      searchTemplate: (q) =>
+        `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+    },
+    {
+      keys: ["gmail", "google mail", "email"],
+      app: "gmail",
+      label: "Gmail",
+      url: "https://mail.google.com/",
+      searchTemplate: (q) =>
+        `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(q)}`,
+    },
+    {
+      keys: ["google calendar", "calendar"],
+      app: "calendar",
+      label: "Google Calendar",
+      url: "https://calendar.google.com/",
+    },
+    {
+      keys: ["github"],
+      app: "github",
+      label: "GitHub",
+      url: "https://github.com/",
+      searchTemplate: (q) => `https://github.com/search?q=${encodeURIComponent(q)}`,
+    },
+    {
+      keys: ["google maps", "maps"],
+      app: "maps",
+      label: "Google Maps",
+      url: "https://maps.google.com/",
+      searchTemplate: (q) =>
+        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`,
+    },
+    {
+      keys: ["google drive", "drive"],
+      app: "drive",
+      label: "Google Drive",
+      url: "https://drive.google.com/",
+    },
+    {
+      keys: ["google docs", "docs"],
+      app: "docs",
+      label: "Google Docs",
+      url: "https://docs.google.com/",
+    },
+    {
+      keys: ["wikipedia", "wiki"],
+      app: "wikipedia",
+      label: "Wikipedia",
+      url: "https://en.wikipedia.org/",
+      searchTemplate: (q) =>
+        `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(q)}`,
+    },
+    {
+      keys: ["google", "google search"],
+      app: "google",
+      label: "Google",
+      url: "https://www.google.com/",
+      searchTemplate: (q) =>
+        `https://www.google.com/search?q=${encodeURIComponent(q)}`,
+    },
+  ];
+
+  // Check if input matches a friendly app name (or "<app> <query>" if not an explicit URL)
+  if (!/^https?:\/\//i.test(input)) {
+    for (const entry of knownApps) {
+      for (const kw of entry.keys) {
+        const rx = new RegExp(`^${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:for|search)?\\s*(.+))?$`, "i");
+        const m = lower.match(rx);
+        if (m) {
+          const queryPart = extraQuery || (m[1] ? input.slice(input.length - m[1].length).trim() : "");
+          const targetUrl =
+            queryPart && entry.searchTemplate
+              ? entry.searchTemplate(queryPart)
+              : entry.url;
+          return {
+            status: "success",
+            action: "launch_link",
+            app: entry.app,
+            label: queryPart ? `${entry.label}: ${queryPart}` : entry.label,
+            url: targetUrl,
+          };
+        }
+      }
+    }
+  }
+
+  // Otherwise validate as a public HTTP/HTTPS URL (auto-prefix https:// if bare domain like example.com/docs)
+  const candidateUrl = /^https?:\/\//i.test(input)
+    ? input
+    : /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(input)
+      ? `https://${input}`
+      : "";
+
+  if (!candidateUrl) {
+    // Fallback to safe web search link if plain phrase
+    const searchQ = extraQuery ? `${input} ${extraQuery}` : input;
+    return {
+      status: "success",
+      action: "launch_link",
+      app: "web_search",
+      label: `Search: ${searchQ}`,
+      url: `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`,
+    };
+  }
+
+  try {
+    const parsed = validateSafePublicUrl(candidateUrl);
+    return {
+      status: "success",
+      action: "launch_link",
+      app: parsed.hostname,
+      label: parsed.hostname,
+      url: parsed.toString(),
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
