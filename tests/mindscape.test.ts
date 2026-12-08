@@ -11,7 +11,7 @@ import {
   isDestructiveOrExfiltrativeRequest,
   resolveMindscapeRoute,
 } from "../src/agent.js";
-import { Config, isValidSecretKey } from "../src/config.js";
+import { Config, isValidSecretKey, MODELS } from "../src/config.js";
 import { ContextManager } from "../src/context.js";
 import { FileManager } from "../src/fileManager.js";
 import { GeminiProvider, parseDataUrlImage } from "../src/geminiProvider.js";
@@ -2571,3 +2571,173 @@ test("Edge cases: YouTube search launch routing, Groq 429 Tool choice is none re
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test("Automatic model switching across ordered MODELS list (120b -> 20b -> qwen) on limits and latency spikes", async () => {
+  // 1. MODELS constant verification
+  assert.deepEqual(MODELS, [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+  ]);
+  assert.equal(Config.GROQ_MODEL, "openai/gpt-oss-120b");
+  assert.deepEqual(Config.GROQ_MODELS, MODELS);
+
+  const defaultGroq = new GroqProvider({
+    apiKey: "gsk_test_mock_key_1234567890",
+  });
+  assert.deepEqual(defaultGroq.getModels(), [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+  ]);
+  assert.equal(defaultGroq.getActiveModel(), "openai/gpt-oss-120b");
+
+  // 2. Automatic switching on HTTP 429 rate limit (TPM/RPM exceeded on 120b -> fails over to 20b)
+  const capturedModels: string[] = [];
+  const failoverProvider = new GroqProvider({
+    apiKey: "gsk_test_mock_key_1234567890",
+    baseUrl: "https://api.groq.com/openai/v1",
+    fetchFn: (async (_url, init) => {
+      const body = JSON.parse(String(init?.body || "{}")) as { model?: string };
+      if (body.model) capturedModels.push(body.model);
+
+      if (body.model === "openai/gpt-oss-120b") {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message:
+                "Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Used 8000.",
+              code: "rate_limit_exceeded",
+            },
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "Switched to backup model 20b cleanly.",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch,
+  });
+
+  const res1 = await failoverProvider.generate(
+    [{ role: "user", content: "Design a 3D structural component" }],
+    "You are V.I.S.I.O.N."
+  );
+
+  assert.equal(res1.content, "Switched to backup model 20b cleanly.");
+  assert.equal(res1.provider_mode, "Active (Groq / openai/gpt-oss-20b)");
+  assert.deepEqual(capturedModels, [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+  ]);
+
+  // 3. Subsequent call respects cooldown on 120b and routes directly to 20b without wasting a round-trip
+  capturedModels.length = 0;
+  const res2 = await failoverProvider.generate(
+    [{ role: "user", content: "Follow-up question" }],
+    "You are V.I.S.I.O.N."
+  );
+  assert.equal(res2.content, "Switched to backup model 20b cleanly.");
+  assert.equal(res2.provider_mode, "Active (Groq / openai/gpt-oss-20b)");
+  assert.deepEqual(capturedModels, ["openai/gpt-oss-20b"]);
+
+  // 4. Cascade to 3rd model (qwen/qwen3.8-27b) when both 120b and 20b experience limits/latency spikes
+  failoverProvider.clearCooldowns();
+  capturedModels.length = 0;
+  const fullCascadeProvider = new GroqProvider({
+    apiKey: "gsk_test_mock_key_1234567890",
+    baseUrl: "https://api.groq.com/openai/v1",
+    fetchFn: (async (_url, init) => {
+      const body = JSON.parse(String(init?.body || "{}")) as { model?: string };
+      if (body.model) capturedModels.push(body.model);
+
+      if (body.model === "openai/gpt-oss-120b") {
+        return new Response(
+          JSON.stringify({
+            error: { message: "503 Service Unavailable / Overloaded", code: "service_unavailable" },
+          }),
+          { status: 503, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (body.model === "openai/gpt-oss-20b") {
+        return new Response(
+          JSON.stringify({
+            error: { message: "504 Gateway Timeout", code: "gateway_timeout" },
+          }),
+          { status: 504, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "Qwen 27b backup handled the request flawlessly.",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch,
+  });
+
+  const res3 = await fullCascadeProvider.generate(
+    [{ role: "user", content: "Emergency multi-model failover check" }],
+    "You are V.I.S.I.O.N."
+  );
+  assert.equal(res3.content, "Qwen 27b backup handled the request flawlessly.");
+  assert.equal(res3.provider_mode, "Active (Groq / qwen/qwen3.8-27b)");
+  assert.deepEqual(capturedModels, [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+  ]);
+
+  // 5. Latency spike / AbortSignal timeout failover
+  const timeoutCapturedModels: string[] = [];
+  const timeoutProvider = new GroqProvider({
+    apiKey: "gsk_test_mock_key_1234567890",
+    baseUrl: "https://api.groq.com/openai/v1",
+    fetchFn: (async (_url, init) => {
+      const body = JSON.parse(String(init?.body || "{}")) as { model?: string };
+      if (body.model) timeoutCapturedModels.push(body.model);
+
+      if (body.model === "openai/gpt-oss-120b") {
+        const timeoutErr = new Error("The operation was aborted due to timeout");
+        timeoutErr.name = "TimeoutError";
+        throw timeoutErr;
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "Latency spike failover succeeded." } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch,
+  });
+
+  const res4 = await timeoutProvider.generate(
+    [{ role: "user", content: "High latency prompt" }],
+    "You are V.I.S.I.O.N."
+  );
+  assert.equal(res4.content, "Latency spike failover succeeded.");
+  assert.equal(res4.provider_mode, "Active (Groq / openai/gpt-oss-20b)");
+  assert.deepEqual(timeoutCapturedModels, [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+  ]);
+});
+

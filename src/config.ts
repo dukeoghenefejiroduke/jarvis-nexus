@@ -18,6 +18,14 @@ export function isValidSecretKey(val: string | undefined): boolean {
   return true;
 }
 
+export const MODELS = [
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "qwen/qwen3.8-27b",
+] as const;
+
+export type GroqModelName = (typeof MODELS)[number];
+
 export const Config = {
   get GROQ_API_KEY(): string {
     return process.env.GROQ_API_KEY || "";
@@ -26,7 +34,10 @@ export const Config = {
     return process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1";
   },
   get GROQ_MODEL(): string {
-    return process.env.GROQ_MODEL || "openai/gpt-oss-20b";
+    return process.env.GROQ_MODEL || MODELS[0];
+  },
+  get GROQ_MODELS(): readonly string[] {
+    return MODELS;
   },
   get MISTRAL_API_KEY(): string {
     return process.env.MISTRAL_API_KEY || "";

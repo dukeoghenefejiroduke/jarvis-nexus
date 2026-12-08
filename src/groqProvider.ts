@@ -1,4 +1,5 @@
-import { Config, isValidSecretKey } from "./config.js";
+import { Config, isValidSecretKey, MODELS } from "./config.js";
+export { MODELS };
 import type {
   BaseModelProvider,
   ChatMessage,
@@ -159,6 +160,39 @@ function isPayloadTooLargeError(err: GroqErrorInfo): boolean {
   );
 }
 
+function isNonFailoverError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /HTTP 413|request too large|payload too large|entity too large|maximum context length|context_length_exceeded/i.test(
+    msg
+  );
+}
+
+function isFailoverEligibleError(err: unknown): boolean {
+  if (isNonFailoverError(err)) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  const name = err instanceof Error ? err.name : "";
+
+  if (
+    name === "AbortError" ||
+    name === "TimeoutError" ||
+    /timeout|aborted|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network|socket hang up|fetch failed/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /rate limit|429|too many requests|tpm|rpm|quota|503|504|502|408|overloaded|service unavailable|gateway timeout/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function boundText(text: string, maxChars: number, label = "content"): string {
   if (text.length <= maxChars) return text;
   const keep = Math.max(80, maxChars - 60);
@@ -193,23 +227,78 @@ export class GroqProvider implements BaseModelProvider {
   protected readonly apiKey: string;
   protected readonly baseUrl: string;
   protected readonly model: string;
+  protected readonly models: string[];
   protected readonly customHeaders: Record<string, string>;
   protected readonly fetchFn: GroqFetchFn;
+  protected readonly modelCooldowns: Map<string, number> = new Map();
+  protected readonly defaultTimeoutMs: number;
 
   constructor(options?: {
     providerName?: string;
     apiKey?: string;
     baseUrl?: string;
     model?: string;
+    models?: string[];
     headers?: Record<string, string>;
     fetchFn?: GroqFetchFn;
+    timeoutMs?: number;
   }) {
     this.providerName = options?.providerName ?? "Groq";
     this.apiKey = options?.apiKey ?? Config.GROQ_API_KEY;
     this.baseUrl = (options?.baseUrl ?? Config.GROQ_BASE_URL).replace(/\/+$/, "");
     this.model = options?.model ?? Config.GROQ_MODEL;
+
+    if (options?.models && options.models.length > 0) {
+      this.models = [...options.models];
+    } else if (this.providerName === "Groq") {
+      if (options?.model) {
+        this.models = [
+          options.model,
+          ...MODELS.filter((m) => m !== options.model),
+        ];
+      } else {
+        this.models = [...MODELS];
+      }
+    } else {
+      this.models = [this.model];
+    }
+
     this.customHeaders = options?.headers ?? {};
     this.fetchFn = options?.fetchFn ?? fetch;
+    this.defaultTimeoutMs = options?.timeoutMs ?? 20000;
+  }
+
+  getModels(): string[] {
+    return [...this.models];
+  }
+
+  getActiveModel(): string {
+    return this.getOrderedCandidateModels()[0] || this.model;
+  }
+
+  clearCooldowns(): void {
+    this.modelCooldowns.clear();
+  }
+
+  setCooldown(modelName: string, durationMs: number = 45000): void {
+    this.modelCooldowns.set(modelName, Date.now() + durationMs);
+  }
+
+  getOrderedCandidateModels(): string[] {
+    const now = Date.now();
+    const available: string[] = [];
+    const coolingDown: string[] = [];
+
+    for (const m of this.models) {
+      const cooldownUntil = this.modelCooldowns.get(m) ?? 0;
+      if (cooldownUntil > now) {
+        coolingDown.push(m);
+      } else {
+        available.push(m);
+      }
+    }
+
+    return available.length > 0 ? [...available, ...coolingDown] : [...this.models];
   }
 
   isConfigured(): boolean {
@@ -366,7 +455,8 @@ export class GroqProvider implements BaseModelProvider {
 
   private async postChatCompletion(
     url: string,
-    payload: Record<string, unknown>
+    payload: Record<string, unknown>,
+    timeoutMs?: number
   ): Promise<Response> {
     return this.fetchFn(url, {
       method: "POST",
@@ -376,11 +466,15 @@ export class GroqProvider implements BaseModelProvider {
         ...this.customHeaders,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeoutMs ?? this.defaultTimeoutMs),
     });
   }
 
-  private async parseSuccessResponse(res: Response): Promise<ModelResponse> {
+  private async parseSuccessResponse(
+    res: Response,
+    modelName?: string
+  ): Promise<ModelResponse> {
+    const effectiveModel = modelName || this.model;
     const data = (await res.json()) as {
       choices?: Array<{
         message?: {
@@ -413,19 +507,17 @@ export class GroqProvider implements BaseModelProvider {
     return {
       content: message.content ?? null,
       tool_calls: toolCalls,
-      provider_mode: `Active (${this.providerName} / ${this.model})`,
+      provider_mode: `Active (${this.providerName} / ${effectiveModel})`,
     };
   }
 
-  async generate(
+  private async executeForModel(
+    targetModel: string,
     messages: ChatMessage[],
     systemPrompt: string,
-    tools?: ToolDefinition[]
+    tools?: ToolDefinition[],
+    hasBackupModel: boolean = false
   ): Promise<ModelResponse> {
-    if (!this.isConfigured()) {
-      throw new Error(`${this.providerName} API key is missing or unconfigured.`);
-    }
-
     const url = this.baseUrl.endsWith("/chat/completions")
       ? this.baseUrl
       : `${this.baseUrl}/chat/completions`;
@@ -462,7 +554,7 @@ export class GroqProvider implements BaseModelProvider {
       const formattedTools = formatTools(opts?.compactTools);
       const useTools = Boolean(includeTools && formattedTools && formattedTools.length > 0);
       const p: Record<string, unknown> = {
-        model: this.model,
+        model: targetModel,
         messages: this.buildApiMessages(messages, sysPrompt, {
           ...opts,
           stripToolsHistory: !useTools,
@@ -490,7 +582,7 @@ export class GroqProvider implements BaseModelProvider {
           return {
             content: cleanedText,
             tool_calls: [],
-            provider_mode: `Active (${this.providerName} / ${this.model})`,
+            provider_mode: `Active (${this.providerName} / ${targetModel})`,
           };
         }
       }
@@ -505,7 +597,7 @@ export class GroqProvider implements BaseModelProvider {
         })
       );
       if (cleanRes.ok) {
-        const parsed = await this.parseSuccessResponse(cleanRes);
+        const parsed = await this.parseSuccessResponse(cleanRes, targetModel);
         const safeText = parsed.content
           ? stripToolCallsFromText(parsed.content) || parsed.content
           : "";
@@ -522,7 +614,7 @@ export class GroqProvider implements BaseModelProvider {
           return {
             content: cleaned,
             tool_calls: [],
-            provider_mode: `Active (${this.providerName} / ${this.model})`,
+            provider_mode: `Active (${this.providerName} / ${targetModel})`,
           };
         }
       }
@@ -530,12 +622,12 @@ export class GroqProvider implements BaseModelProvider {
         return {
           content: "Ready to help—could you rephrase that briefly or confirm what you'd like me to do?",
           tool_calls: [],
-          provider_mode: `Active (${this.providerName} / ${this.model})`,
+          provider_mode: `Active (${this.providerName} / ${targetModel})`,
         };
       }
       if (cleanRes.status === 429) {
         throw new Error(
-          `${this.providerName} API rate limit exceeded (429)${cleanErr.cleanDetail}`
+          `${this.providerName} API rate limit exceeded on ${targetModel} (429)${cleanErr.cleanDetail}`
         );
       }
       throw new Error(
@@ -549,7 +641,7 @@ export class GroqProvider implements BaseModelProvider {
     );
 
     if (res.ok) {
-      const parsed = await this.parseSuccessResponse(res);
+      const parsed = await this.parseSuccessResponse(res, targetModel);
       if (!hasTools && parsed.tool_calls.length > 0) {
         return {
           content:
@@ -572,12 +664,20 @@ export class GroqProvider implements BaseModelProvider {
             return {
               content: null,
               tool_calls: recovered,
-              provider_mode: `Active (${this.providerName} / ${this.model})`,
+              provider_mode: `Active (${this.providerName} / ${targetModel})`,
             };
           }
         }
         return runCleanNoToolFallback(first429Err);
       }
+
+      // If backup models are available in the failover chain, failover immediately without delay
+      if (hasBackupModel) {
+        throw new Error(
+          `${this.providerName} rate limit on ${targetModel} (429)${first429Err.cleanDetail}`
+        );
+      }
+
       let waitMs = 1500;
       if (retryAfterHeader) {
         const parsedSec = parseFloat(retryAfterHeader);
@@ -600,7 +700,7 @@ export class GroqProvider implements BaseModelProvider {
         })
       );
       if (retry429Res.ok) {
-        const parsed = await this.parseSuccessResponse(retry429Res);
+        const parsed = await this.parseSuccessResponse(retry429Res, targetModel);
         if (!hasTools && parsed.tool_calls.length > 0) {
           return {
             content:
@@ -620,14 +720,14 @@ export class GroqProvider implements BaseModelProvider {
             return {
               content: null,
               tool_calls: recovered,
-              provider_mode: `Active (${this.providerName} / ${this.model})`,
+              provider_mode: `Active (${this.providerName} / ${targetModel})`,
             };
           }
         }
         return runCleanNoToolFallback(retry429Err);
       }
       throw new Error(
-        `Groq API rate limit exceeded (429)${retry429Err.cleanDetail}`
+        `Groq API rate limit exceeded on ${targetModel} (429)${retry429Err.cleanDetail}`
       );
     }
 
@@ -641,7 +741,7 @@ export class GroqProvider implements BaseModelProvider {
           return {
             content: null,
             tool_calls: recovered,
-            provider_mode: `Active (${this.providerName} / ${this.model})`,
+            provider_mode: `Active (${this.providerName} / ${targetModel})`,
           };
         }
       }
@@ -666,7 +766,7 @@ export class GroqProvider implements BaseModelProvider {
         })
       );
       if (retry413Res.ok) {
-        return this.parseSuccessResponse(retry413Res);
+        return this.parseSuccessResponse(retry413Res, targetModel);
       }
       const retry413Err = await this.readErrorInfo(retry413Res);
       if (isToolChoiceNoneError(retry413Err)) {
@@ -696,7 +796,7 @@ export class GroqProvider implements BaseModelProvider {
         buildPayload(strictSystemPrompt, true, 0.1)
       );
       if (retryRes.ok) {
-        return this.parseSuccessResponse(retryRes);
+        return this.parseSuccessResponse(retryRes, targetModel);
       }
 
       const retryErr = await this.readErrorInfo(retryRes);
@@ -716,7 +816,7 @@ export class GroqProvider implements BaseModelProvider {
         return {
           content: null,
           tool_calls: recoveredCalls,
-          provider_mode: `Active (${this.providerName} / ${this.model})`,
+          provider_mode: `Active (${this.providerName} / ${targetModel})`,
         };
       }
 
@@ -724,9 +824,63 @@ export class GroqProvider implements BaseModelProvider {
       return runCleanNoToolFallback(retryErr);
     }
 
+    // Server limits / degradation
+    if ([502, 503, 504, 408].includes(firstErr.status)) {
+      throw new Error(
+        `${this.providerName} API returned HTTP ${firstErr.status} on ${targetModel}${firstErr.cleanDetail}`
+      );
+    }
+
     throw new Error(
       `${this.providerName} API returned HTTP ${firstErr.status}${firstErr.cleanDetail}`
     );
+  }
+
+  async generate(
+    messages: ChatMessage[],
+    systemPrompt: string,
+    tools?: ToolDefinition[]
+  ): Promise<ModelResponse> {
+    if (!this.isConfigured()) {
+      throw new Error(`${this.providerName} API key is missing or unconfigured.`);
+    }
+
+    const candidates = this.getOrderedCandidateModels();
+    let lastError: Error | null = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const currentModel = candidates[i];
+      const hasBackup = i < candidates.length - 1;
+
+      try {
+        const res = await this.executeForModel(
+          currentModel,
+          messages,
+          systemPrompt,
+          tools,
+          hasBackup
+        );
+        return res;
+      } catch (err: unknown) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        lastError = error;
+
+        // Persistent 413 context limit or non-failover errors abort immediately
+        if (isNonFailoverError(error)) {
+          throw error;
+        }
+
+        // If we have another model and error is failover-eligible (429, 503, 504, 408, timeout, network error)
+        if (hasBackup && isFailoverEligibleError(error)) {
+          this.setCooldown(currentModel, 45_000);
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw lastError ?? new Error(`${this.providerName} failed to generate a response.`);
   }
 }
 

@@ -364,6 +364,7 @@ export function createMindscapeApp(options?: {
       groq_configured: groqConfigured,
       groq_status: groqConfigured ? "Groq: active" : "Groq: missing",
       groq_model: Config.GROQ_MODEL,
+      groq_models: Config.GROQ_MODELS,
       mistral_configured: mistralConfigured,
       mistral_status: mistralConfigured ? "Mistral: active" : "Mistral: missing",
       mistral_model: Config.MISTRAL_MODEL,
