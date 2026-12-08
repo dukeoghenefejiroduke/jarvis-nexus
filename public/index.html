@@ -563,6 +563,7 @@
             font-size: 0.89rem;
             word-break: break-word;
             line-height: 1.54;
+            scroll-margin-top: 12px;
         }
 
         .message.user {
@@ -1073,6 +1074,9 @@
             .hud-card-header {
                 flex-wrap: wrap;
                 gap: 6px;
+            }
+            .message {
+                scroll-margin-top: 16px;
             }
         }
     </style>
@@ -1719,6 +1723,7 @@
         }
 
         function bargeInInterrupt(reason) {
+            cancelScheduledChatScroll();
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
             }
@@ -2006,23 +2011,84 @@
             });
         }
 
-        function appendChatHtml(html) {
+        let userManualScrolled = false;
+        let pendingChatScrollRafId = null;
+        let pendingScrollTarget = null;
+
+        function cancelScheduledChatScroll() {
+            if (pendingChatScrollRafId !== null) {
+                cancelAnimationFrame(pendingChatScrollRafId);
+                pendingChatScrollRafId = null;
+            }
+        }
+
+        function markManualScroll() {
+            userManualScrolled = true;
+            pendingScrollTarget = null;
+            cancelScheduledChatScroll();
+        }
+
+        function scrollChatItemToStart(targetEl, smooth) {
+            if (!targetEl || !targetEl.isConnected) return;
+            const behavior = smooth === false ? 'auto' : 'smooth';
             const messagesDiv = document.getElementById('messages');
-            if (!messagesDiv) return;
+            const isInternalScroller =
+                messagesDiv &&
+                messagesDiv.scrollHeight > messagesDiv.clientHeight + 2 &&
+                ['auto', 'scroll'].includes(getComputedStyle(messagesDiv).overflowY);
+
+            if (isInternalScroller) {
+                const containerRect = messagesDiv.getBoundingClientRect();
+                const elRect = targetEl.getBoundingClientRect();
+                const marginTop = parseFloat(getComputedStyle(targetEl).scrollMarginTop || '12') || 12;
+                const targetTop = Math.max(
+                    0,
+                    messagesDiv.scrollTop + (elRect.top - containerRect.top) - marginTop
+                );
+                messagesDiv.scrollTo({ top: targetTop, behavior });
+            } else {
+                targetEl.scrollIntoView({ behavior, block: 'start', inline: 'nearest' });
+            }
+        }
+
+        function appendChatHtml(html, options) {
+            const opts = options || {};
+            const messagesDiv = document.getElementById('messages');
+            if (!messagesDiv) return null;
+            if (opts.resetManualScroll) {
+                userManualScrolled = false;
+            }
             messagesDiv.insertAdjacentHTML('beforeend', html);
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-            requestAnimationFrame(() => {
+            const appendedEl = messagesDiv.lastElementChild;
+
+            const shouldScroll =
+                opts.scrollToStart !== false &&
+                (!userManualScrolled || opts.forceScroll === true);
+            if (shouldScroll && appendedEl) {
+                pendingScrollTarget = appendedEl;
+            }
+
+            cancelScheduledChatScroll();
+            pendingChatScrollRafId = requestAnimationFrame(() => {
+                pendingChatScrollRafId = null;
                 flushPendingThreePreviews();
-                const mDiv = document.getElementById('messages');
-                if (mDiv) mDiv.scrollTop = mDiv.scrollHeight;
+                const target = pendingScrollTarget;
+                pendingScrollTarget = null;
+                if (target && (!userManualScrolled || opts.forceScroll === true)) {
+                    scrollChatItemToStart(target, opts.smooth !== false);
+                }
             });
+            return appendedEl;
         }
 
         async function analyzeAttachedVisual() {
             if (!attachedImageData) return showToast('Capture or upload an image first.');
             const promptInput = document.getElementById('chatInput');
             const prompt = (promptInput && promptInput.value.trim()) || 'Identify parts, UI layout bugs, or readable code in this frame.';
-            appendChatHtml(`<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Visual Capture</div>${escapeHtml(prompt)}</div>`);
+            appendChatHtml(
+                `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Visual Capture</div>${escapeHtml(prompt)}</div>`,
+                { scrollToStart: true, resetManualScroll: true, forceScroll: true }
+            );
             applyMcuTheme('u');
             const panel = document.getElementById('holoCorePanel');
             if (panel) panel.setAttribute('data-thinking', 'true');
@@ -2033,7 +2099,10 @@
                     body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture' })
                 });
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
-                appendChatHtml(`<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`);
+                appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`,
+                    { scrollToStart: true }
+                );
                 speakText(text, mindscapeAgents.u);
             } catch (err) {
                 showToast('Vision inspection failed: ' + err.message);
@@ -2082,7 +2151,10 @@
             if (!messagesDiv) return;
 
             const imgTag = attachedImageData ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>' : '';
-            appendChatHtml(`<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`);
+            appendChatHtml(
+                `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`,
+                { scrollToStart: true, resetManualScroll: true, forceScroll: true }
+            );
             input.value = '';
 
             if (activeChatAbortController) {
@@ -2094,7 +2166,10 @@
             if (corePanel) corePanel.setAttribute('data-thinking', 'true');
 
             const loadingId = 'loading_' + Math.random().toString(36).substring(2);
-            appendChatHtml(`<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Selecting</span></div>Routing intent across Mindscape...</div>`);
+            appendChatHtml(
+                `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Selecting</span></div>Routing intent across Mindscape...</div>`,
+                { scrollToStart: false }
+            );
 
             const payload = {
                 message: msg,
@@ -4584,6 +4659,28 @@
                     if (e.key === 'Enter') sendChat();
                 });
             }
+
+            const messagesDiv = document.getElementById('messages');
+            if (messagesDiv) {
+                messagesDiv.addEventListener('wheel', markManualScroll, { passive: true });
+                messagesDiv.addEventListener('touchmove', markManualScroll, { passive: true });
+                messagesDiv.addEventListener('pointerdown', (e) => {
+                    if (e.target === messagesDiv && e.offsetX > messagesDiv.clientWidth - 2) {
+                        markManualScroll();
+                    }
+                });
+            }
+            window.addEventListener('wheel', markManualScroll, { passive: true });
+            window.addEventListener('touchmove', markManualScroll, { passive: true });
+            window.addEventListener('keydown', (e) => {
+                const active = document.activeElement;
+                if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+                    return;
+                }
+                if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) {
+                    markManualScroll();
+                }
+            });
         });
     </script>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>

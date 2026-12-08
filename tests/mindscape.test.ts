@@ -2321,6 +2321,13 @@ test("Fixes: Groq tool_choice=none recovery, compound prompt multi-tools, snapsh
     assert.ok(html.includes("Array.isArray(res.matrix) ? res.matrix"));
     assert.ok(html.includes("isScalarMatrix"));
     assert.ok(!html.includes("console.error('Duplex mic error:'"));
+    assert.ok(html.includes("scroll-margin-top: 12px"));
+    assert.ok(html.includes("function scrollChatItemToStart("));
+    assert.ok(html.includes("block: 'start'"));
+    assert.ok(html.includes("userManualScrolled"));
+    assert.ok(html.includes("cancelScheduledChatScroll"));
+    assert.ok(!html.includes("messagesDiv.scrollTop = messagesDiv.scrollHeight"));
+    assert.ok(!html.includes("mDiv.scrollTop = mDiv.scrollHeight"));
 
     const meta = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), "metadata.json"), "utf-8")
