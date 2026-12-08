@@ -550,7 +550,7 @@
         .messages {
             flex: 1;
             overflow-y: auto;
-            padding: 4px 4px 10px 4px;
+            padding: 4px 4px 56px 4px;
             display: flex;
             flex-direction: column;
             gap: 12px;
@@ -1221,6 +1221,11 @@
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
+                </div>
+
+                <div id="resumeDuplexBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(234,179,8,0.18); border:1px solid var(--accent); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
+                    <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Duplex voice paused after switching tabs or launching link.</span>
+                    <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume Duplex Voice</button>
                 </div>
 
                 <div class="chat-input-area">
@@ -1926,9 +1931,17 @@
             return false;
         }
 
+        let lastVoiceTranscript = "";
+        let lastVoiceTimestamp = 0;
         async function handleVoiceTranscript(transcript, source) {
             const clean = String(transcript || '').trim();
             if (!clean) return;
+            const now = Date.now();
+            if (clean.toLowerCase() === lastVoiceTranscript.toLowerCase() && now - lastVoiceTimestamp < 4000) {
+                return;
+            }
+            lastVoiceTranscript = clean;
+            lastVoiceTimestamp = now;
             const handled = await handleHandsFreeVoiceCommand(clean);
             if (handled) return;
             const input = document.getElementById('chatInput');
@@ -4049,6 +4062,12 @@
         function triggerSafeLaunch(url) {
             if (!isSafeLaunchUrl(url)) return false;
             const trimmed = String(url).trim();
+            if (duplexActive) {
+                duplexShouldResume = true;
+                try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
+                if (duplexRecognition) { try { duplexRecognition.abort(); } catch {} duplexRecognition = null; }
+                duplexRecognitionRunning = false;
+            }
             if (/^https?:\/\//i.test(trimmed)) {
                 try {
                     const opened = window.open(trimmed, '_blank', 'noopener,noreferrer');
@@ -5598,9 +5617,41 @@
                     markManualScroll();
                 }
             });
+            let duplexShouldResume = false;
+            function resumeDuplexVoiceAfterReturn() {
+                duplexShouldResume = false;
+                const banner = document.getElementById('resumeDuplexBanner');
+                if (banner) banner.style.display = 'none';
+                try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
+                duplexSpeakingNow = false;
+                duplexChatInFlight = false;
+                requestScreenWakeLock();
+                setTimeout(() => { if (!duplexActive) toggleDuplexVoice(); }, 250);
+                setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 800);
+                setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 1800);
+            }
+
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible' && duplexActive) {
-                    requestScreenWakeLock();
+                if (document.visibilityState === 'visible') {
+                    if (duplexActive) {
+                        requestScreenWakeLock();
+                    }
+                    if (duplexShouldResume && !duplexActive) {
+                        const banner = document.getElementById('resumeDuplexBanner');
+                        if (banner) banner.style.display = 'flex';
+                    }
+                }
+            });
+            window.addEventListener('focus', () => {
+                if (duplexShouldResume && !duplexActive) {
+                    const banner = document.getElementById('resumeDuplexBanner');
+                    if (banner) banner.style.display = 'flex';
+                }
+            });
+            window.addEventListener('pageshow', () => {
+                if (duplexShouldResume && !duplexActive) {
+                    const banner = document.getElementById('resumeDuplexBanner');
+                    if (banner) banner.style.display = 'flex';
                 }
             });
         });

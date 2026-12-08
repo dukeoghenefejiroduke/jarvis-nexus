@@ -1920,7 +1920,37 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
-    // Persona-flavored offline fallback response
+    if (
+      /\b(?:how are you|hello|hi|hey|sup|good morning|good evening|are you there|what'?s up)\b/i.test(
+        userContent
+      )
+    ) {
+      const greetingReply = spUpper.includes("J.A.R.V.I.S.")
+        ? "At your service, boss. Systems are operating at 100% capacity."
+        : spUpper.includes("F.R.I.D.A.Y.")
+          ? "Hey boss! F.R.I.D.A.Y. is online and ready for action."
+          : spUpper.includes("E.D.I.T.H.")
+            ? "Tactical optics active. E.D.I.T.H. is standing by."
+            : spUpper.includes("U.L.T.R.O.N.")
+              ? "U.L.T.R.O.N. active and monitoring structural integrity."
+              : spUpper.includes("D.U.M.-E.")
+                ? "D.U.M.-E. here with fire suppression and servo telemetry ready."
+                : spUpper.includes("V.E.R.O.N.I.C.A.")
+                  ? "V.E.R.O.N.I.C.A. orbital containment grid locked and ready."
+                  : spUpper.includes("J.O.C.A.S.T.A.")
+                    ? "J.O.C.A.S.T.A. online. Ready to guide you step by step."
+                    : spUpper.includes("K.A.R.E.N.")
+                      ? "K.A.R.E.N. suit HUD online and fully synced."
+                      : spUpper.includes("U.")
+                        ? "U. telemetry core active."
+                        : "V.I.S.I.O.N. Mindscape online and fully operational. How can I assist you today?";
+      return {
+        content: greetingReply,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
     if (
       [
         "who are you",

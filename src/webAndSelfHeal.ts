@@ -163,6 +163,8 @@ export interface Generate3dInput {
 type ProceduralObjectKind =
   | "vehicle"
   | "robot"
+  | "robot_arm"
+  | "helmet"
   | "house"
   | "human"
   | "table_set"
@@ -192,6 +194,13 @@ function classify3dObject(text: string): {
   legCount: number;
 } {
   const lower = text.toLowerCase();
+
+  if (/\b(robot arm|manipulator|mechanical arm|arm|articulated arm)\b/.test(lower)) {
+    return { kind: "robot_arm", slug: "robot_arm", chairCount: 0, legCount: 0 };
+  }
+  if (/\b(helmet|mask|visor|faceplate|mk helmet)\b/.test(lower)) {
+    return { kind: "helmet", slug: "mcu_helmet", chairCount: 0, legCount: 0 };
+  }
 
   // 1. Vehicles (cars, trucks, racers, beast car, buggy, rover) — prioritized over chairs/tables
   if (
