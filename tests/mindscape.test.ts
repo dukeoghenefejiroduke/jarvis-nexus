@@ -2340,6 +2340,128 @@ test("Fixes: Groq tool_choice=none recovery, compound prompt multi-tools, snapsh
   }
 });
 
+test("Hands-free voice-to-voice upgrade: expanded deep links, voice_mode auto-launch, teleprompter sync, Wake Lock, and HUD voice commands", async () => {
+  const ws = makeTempWorkspace();
+  try {
+    // 1. Expanded resolveSafeLaunchTarget deep links & safety checks
+    const telRes = resolveSafeLaunchTarget("call +1 (555) 123-4567") as {
+      status: string;
+      scheme: string;
+      url: string;
+    };
+    assert.equal(telRes.status, "success");
+    assert.equal(telRes.scheme, "tel");
+    assert.equal(telRes.url, "tel:+15551234567");
 
+    const mailRes = resolveSafeLaunchTarget(
+      "email alex@example.com about Sprint Review saying Hello team"
+    ) as { status: string; scheme: string; url: string };
+    assert.equal(mailRes.status, "success");
+    assert.equal(mailRes.scheme, "mailto");
+    assert.ok(mailRes.url.startsWith("mailto:alex@example.com"));
+    assert.match(mailRes.url, /subject=Sprint%20Review/);
+    assert.match(mailRes.url, /body=Hello%20team/);
 
+    const waPhone = resolveSafeLaunchTarget("whatsapp +15559876543 On my way") as {
+      status: string;
+      url: string;
+    };
+    assert.equal(waPhone.status, "success");
+    assert.equal(waPhone.url, "https://wa.me/15559876543?text=On%20my%20way");
 
+    const mapsDir = resolveSafeLaunchTarget("directions to Golden Gate Bridge") as {
+      status: string;
+      url: string;
+    };
+    assert.equal(mapsDir.status, "success");
+    assert.equal(
+      mapsDir.url,
+      "https://www.google.com/maps/dir/?api=1&destination=Golden%20Gate%20Bridge"
+    );
+
+    const googleSearch = resolveSafeLaunchTarget("google TypeScript decorators") as {
+      status: string;
+      url: string;
+    };
+    assert.equal(googleSearch.status, "success");
+    assert.equal(
+      googleSearch.url,
+      "https://www.google.com/search?q=TypeScript%20decorators"
+    );
+
+    // Unsafe schemes remain blocked
+    assert.equal(resolveSafeLaunchTarget("javascript:alert(1)").status, "error");
+    assert.equal(resolveSafeLaunchTarget("http://127.0.0.1:3000/secret").status, "error");
+
+    // 2. /api/chat voice_mode returns auto_launch_actions and handles natural voice commands
+    const appCtx = createMindscapeApp({ workspaceDir: ws });
+    const server = appCtx.app.listen(0);
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      const voiceRes = await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "directions to Golden Gate Bridge",
+          voice_mode: true,
+        }),
+      }).then(
+        (r) =>
+          r.json() as Promise<{
+            voice_mode: boolean;
+            auto_launch_actions: Array<{ app: string; url: string; scheme: string }>;
+            tool_activity: Array<{ tool: string; result: Record<string, unknown> }>;
+          }>
+      );
+      assert.equal(voiceRes.voice_mode, true);
+      assert.equal(voiceRes.auto_launch_actions.length, 1);
+      assert.equal(voiceRes.auto_launch_actions[0].app, "maps");
+      assert.match(voiceRes.auto_launch_actions[0].url, /maps\/dir\/\?api=1&destination=/);
+
+      const callRes = await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "call +1 555 222 3333",
+          voice_mode: true,
+        }),
+      }).then(
+        (r) =>
+          r.json() as Promise<{
+            auto_launch_actions: Array<{ app: string; url: string; scheme: string }>;
+          }>
+      );
+      assert.equal(callRes.auto_launch_actions.length, 1);
+      assert.equal(callRes.auto_launch_actions[0].url, "tel:+15552223333");
+    } finally {
+      server.close();
+    }
+
+    // 3. HUD HTML assertions for speech teleprompter, Wake Lock, continuous duplex loop, voice navigation & safe launch
+    const html = fs.readFileSync(path.resolve(process.cwd(), "public", "index.html"), "utf-8");
+    assert.ok(html.includes("data-speech-index"));
+    assert.ok(html.includes(".speech-segment.speech-active"));
+    assert.ok(html.includes("function annotateSpeechSegments("));
+    assert.ok(html.includes("function scrollSpeechSegmentToCenter("));
+    assert.ok(html.includes("block: 'center'"));
+    assert.ok(html.includes("pauseTeleprompterAutoFollow"));
+    assert.ok(html.includes("utterance.onboundary"));
+    assert.ok(html.includes("requestScreenWakeLock"));
+    assert.ok(html.includes("navigator.wakeLock.request('screen')"));
+    assert.ok(html.includes("releaseScreenWakeLock"));
+    assert.ok(html.includes("resumeDuplexRecognitionAfterSpeech"));
+    assert.ok(html.includes("isHandsFreeStopCommand"));
+    assert.ok(html.includes("stop listening"));
+    assert.ok(html.includes("end conversation"));
+    assert.ok(html.includes("function handleHandsFreeVoiceCommand("));
+    assert.ok(html.includes("function triggerSafeLaunch("));
+    assert.ok(html.includes("speakIfDue"));
+    assert.ok(html.includes("lastSpokenNudgeKey"));
+    assert.ok(!html.includes("window.open("));
+    assert.ok(!html.includes("window.alert("));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

@@ -580,6 +580,19 @@
             align-self: flex-start;
         }
 
+        .speech-segment {
+            border-radius: 4px;
+            transition: background-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
+            scroll-margin-top: 24px;
+        }
+
+        .speech-segment.speech-active {
+            background: var(--accent-soft, rgba(234, 179, 8, 0.16));
+            box-shadow: -3px 0 0 var(--accent, #eab308), 0 0 0 1px var(--accent-border, rgba(234, 179, 8, 0.42));
+            color: var(--text-primary);
+            padding: 1px 4px;
+        }
+
         .message .meta {
             font-size: 0.72rem;
             color: var(--text-secondary);
@@ -1166,6 +1179,7 @@
                             <div id="vadFill" class="vad-fill"></div>
                         </div>
                         <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
+                        <span id="wakeLockIndicator" class="mono" style="display:none; font-size:0.68rem; color:var(--success);">Screen Awake</span>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
                     </div>
                 </div>
@@ -1451,7 +1465,7 @@
         let attachedImageData = '';
         let activeMediaStream = null;
 
-        // Full-duplex Voice + AEC + VAD state
+        // Full-duplex Voice + AEC + VAD + Wake Lock + Teleprompter state
         let duplexActive = false;
         let duplexStream = null;
         let audioCtx = null;
@@ -1459,6 +1473,14 @@
         let vadDataArray = null;
         let vadRafId = null;
         let duplexRecognition = null;
+        let duplexRecognitionRunning = false;
+        let duplexSpeakingNow = false;
+        let duplexChatInFlight = false;
+        let duplexStoppingAfterSpeech = false;
+        let duplexRearmTimer = null;
+        let duplexNudgePollTimer = null;
+        let screenWakeLock = null;
+        let lastSpokenNudgeKey = '';
         let lastBargeInAt = 0;
 
         function hexToRgba(hex, alpha) {
@@ -1709,9 +1731,7 @@
                     const spoken = finalTranscript.trim();
                     stopVoiceInput();
                     if (spoken) {
-                        const input = document.getElementById('chatInput');
-                        if (input) input.value = spoken;
-                        sendChat();
+                        handleVoiceTranscript(spoken, 'voice_in');
                     }
                 };
 
@@ -1722,8 +1742,213 @@
             }
         }
 
+        function setWakeLockIndicator(active) {
+            const el = document.getElementById('wakeLockIndicator');
+            if (!el) return;
+            el.style.display = active ? 'inline' : 'none';
+        }
+
+        async function requestScreenWakeLock() {
+            if (!('wakeLock' in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') {
+                return false;
+            }
+            if (screenWakeLock) return true;
+            try {
+                screenWakeLock = await navigator.wakeLock.request('screen');
+                setWakeLockIndicator(true);
+                if (screenWakeLock && typeof screenWakeLock.addEventListener === 'function') {
+                    screenWakeLock.addEventListener('release', () => {
+                        screenWakeLock = null;
+                        setWakeLockIndicator(false);
+                    });
+                }
+                return true;
+            } catch {
+                screenWakeLock = null;
+                setWakeLockIndicator(false);
+                return false;
+            }
+        }
+
+        function releaseScreenWakeLock() {
+            if (screenWakeLock) {
+                try { screenWakeLock.release(); } catch {}
+                screenWakeLock = null;
+            }
+            setWakeLockIndicator(false);
+        }
+
+        function pauseDuplexRecognitionForSpeech() {
+            if (duplexRearmTimer) {
+                clearTimeout(duplexRearmTimer);
+                duplexRearmTimer = null;
+            }
+            if (duplexRecognition && duplexRecognitionRunning) {
+                try { duplexRecognition.abort(); } catch {}
+                duplexRecognitionRunning = false;
+            }
+        }
+
+        function resumeDuplexRecognitionAfterSpeech(delayMs) {
+            if (!duplexActive || duplexStoppingAfterSpeech || duplexSpeakingNow || duplexChatInFlight) return;
+            if (duplexRearmTimer) clearTimeout(duplexRearmTimer);
+            duplexRearmTimer = setTimeout(() => {
+                duplexRearmTimer = null;
+                if (!duplexActive || duplexStoppingAfterSpeech || duplexSpeakingNow || duplexChatInFlight) return;
+                startContinuousSpeechRecognition();
+            }, typeof delayMs === 'number' ? delayMs : 220);
+        }
+
+        function isHandsFreeStopCommand(transcript) {
+            return /^(?:please\s+)?(?:stop listening|end voice|end conversation|voice off|stop duplex|exit voice mode|goodbye voice)[.!?\s]*$/i.test(String(transcript || '').trim());
+        }
+
+        function speakShortHudNotice(text, opts) {
+            const msgEl = appendChatHtml(
+                `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Hands-Free Control</span></div>${renderMarkdown(text)}</div>`,
+                { scrollToStart: true, resetManualScroll: true }
+            );
+            speakText(text, mindscapeAgents.vision, {
+                messageEl: msgEl,
+                onComplete: opts && opts.onComplete
+            });
+        }
+
+        async function handleHandsFreeVoiceCommand(transcript) {
+            const clean = String(transcript || '').trim();
+            if (!clean) return true;
+
+            if (isHandsFreeStopCommand(clean)) {
+                duplexStoppingAfterSpeech = true;
+                const doneMsg = 'Hands-free voice mode ended.';
+                const msgEl = appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Voice Off</span></div>${escapeHtml(doneMsg)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                const ttsToggle = document.getElementById('ttsToggle');
+                if (ttsToggle && ttsToggle.checked && 'speechSynthesis' in window) {
+                    speakText(doneMsg, mindscapeAgents.vision, {
+                        messageEl: msgEl,
+                        onComplete: () => {
+                            duplexStoppingAfterSpeech = false;
+                            stopDuplexVoice();
+                        }
+                    });
+                } else {
+                    duplexStoppingAfterSpeech = false;
+                    stopDuplexVoice();
+                }
+                showToast(doneMsg);
+                return true;
+            }
+
+            // Tab switching voice commands
+            const tabMatch = clean.match(
+                /^(?:please\s+)?(?:open|go\s+to|switch\s+to|show)\s+(?:the\s+)?(hud|chat|ops(?:\s+lab)?|mindscape|memory|tasks|workspace|files)(?:\s+tab)?[.!?\s]*$/i
+            );
+            if (tabMatch) {
+                const rawTarget = tabMatch[1].toLowerCase();
+                let targetTab = 'chat';
+                let targetLabel = 'HUD';
+                if (/^(?:ops|mindscape)/.test(rawTarget)) {
+                    targetTab = 'mindscape';
+                    targetLabel = 'Ops Lab';
+                } else if (rawTarget === 'memory') {
+                    targetTab = 'memory';
+                    targetLabel = 'Memory';
+                } else if (rawTarget === 'tasks') {
+                    targetTab = 'tasks';
+                    targetLabel = 'Tasks';
+                } else if (/^(?:workspace|files)$/.test(rawTarget)) {
+                    targetTab = 'files';
+                    targetLabel = 'Workspace';
+                }
+                switchTab(targetTab);
+                showToast(`Switched to ${targetLabel}`);
+                speakText(`Opened ${targetLabel}.`, mindscapeAgents.vision, {
+                    onComplete: () => resumeDuplexRecognitionAfterSpeech(200)
+                });
+                return true;
+            }
+
+            // Clear chat voice command
+            if (/^(?:please\s+)?clear(?:\s+the)?\s+chat[.!?\s]*$/i.test(clean)) {
+                clearChat();
+                speakText('Chat cleared.', mindscapeAgents.vision, {
+                    onComplete: () => resumeDuplexRecognitionAfterSpeech(200)
+                });
+                return true;
+            }
+
+            // Quick action voice shortcuts routed cleanly through Mindscape chat/tools
+            if (/^(?:please\s+)?(?:create|take)(?:\s+a)?\s+snapshot[.!?\s]*$/i.test(clean)) {
+                const input = document.getElementById('chatInput');
+                if (input) input.value = 'Create a point-in-time snapshot checkpoint';
+                sendChat({ fromVoice: true });
+                return true;
+            }
+            if (/^(?:please\s+)?(?:run\s+(?:a\s+)?)?secret\s+scan[.!?\s]*$/i.test(clean)) {
+                const input = document.getElementById('chatInput');
+                if (input) input.value = 'Scan workspace for exposed API keys or secrets';
+                sendChat({ fromVoice: true });
+                return true;
+            }
+            if (/^(?:please\s+)?(?:run\s+(?:a\s+)?)?red[-\s]?team\s+workspace[.!?\s]*$/i.test(clean)) {
+                const input = document.getElementById('chatInput');
+                if (input) input.value = 'Run a red-team vulnerability critique on our workspace';
+                sendChat({ fromVoice: true });
+                return true;
+            }
+
+            // Proactive & pending reminders readout by voice
+            if (/^(?:please\s+)?(?:read|tell\s+me|check)\s+(?:my\s+)?(?:pending\s+|due\s+)?reminders[.!?\s]*$/i.test(clean)) {
+                try {
+                    const [remData, nudgeData] = await Promise.all([
+                        fetch('/api/reminders?status=pending').then(r => r.json()).catch(() => ({ reminders: [] })),
+                        fetch('/api/mindscape/nudges').then(r => r.json()).catch(() => ({ nudges: [] }))
+                    ]);
+                    const reminders = Array.isArray(remData.reminders) ? remData.reminders : [];
+                    const spokenSummary = reminders.length > 0
+                        ? `You have ${reminders.length} pending reminder${reminders.length === 1 ? '' : 's'}. ` +
+                          reminders.map((r, i) => `Number ${i + 1}: ${r.title}${r.due_at ? `, due ${r.due_at}` : ''}.`).join(' ')
+                        : (nudgeData && nudgeData.summary) || 'You have no pending reminders right now.';
+                    speakShortHudNotice(spokenSummary, {
+                        onComplete: () => resumeDuplexRecognitionAfterSpeech(220)
+                    });
+                } catch {
+                    speakShortHudNotice('Unable to fetch reminders right now.', {
+                        onComplete: () => resumeDuplexRecognitionAfterSpeech(220)
+                    });
+                }
+                return true;
+            }
+
+            return false;
+        }
+
+        async function handleVoiceTranscript(transcript, source) {
+            const clean = String(transcript || '').trim();
+            if (!clean) return;
+            const handled = await handleHandsFreeVoiceCommand(clean);
+            if (handled) return;
+            const input = document.getElementById('chatInput');
+            if (input) {
+                input.value = clean;
+                sendChat({ fromVoice: true, voiceSource: source || 'duplex' });
+            }
+        }
+
+        function clearSpeechHighlights() {
+            document.querySelectorAll('.speech-segment.speech-active').forEach(el => {
+                el.classList.remove('speech-active');
+            });
+        }
+
         function bargeInInterrupt(reason) {
             cancelScheduledChatScroll();
+            activeSpeechSessionId++;
+            duplexSpeakingNow = false;
+            clearSpeechHighlights();
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
             }
@@ -1735,13 +1960,16 @@
                     activeChatAbortController.abort();
                 } catch {}
                 activeChatAbortController = null;
+                duplexChatInFlight = false;
             }
             const panel = document.getElementById('holoCorePanel');
             if (panel) panel.setAttribute('data-thinking', 'false');
             if (reason === 'vad_barge_in') {
                 showToast('Barge-In: interrupted speech output, listening...');
+                resumeDuplexRecognitionAfterSpeech(120);
             } else if (reason === 'manual_stop') {
                 showToast('Voice / stream halted.');
+                if (duplexActive) resumeDuplexRecognitionAfterSpeech(200);
             }
         }
 
@@ -1780,15 +2008,25 @@
                 vadDataArray = new Uint8Array(vadAnalyser.fftSize);
 
                 duplexActive = true;
+                duplexStoppingAfterSpeech = false;
                 const meter = document.getElementById('vadMeter');
                 if (meter) meter.classList.add('active');
                 if (btn) {
                     btn.textContent = 'Duplex Live';
                     btn.classList.add('btn-danger');
                 }
-                showToast('Full-Duplex AEC + VAD Barge-In enabled.');
+                await requestScreenWakeLock();
+                showToast('Hands-free Duplex Voice + Wake Lock enabled. Say "stop listening" to end.');
                 runVadLoop();
                 startContinuousSpeechRecognition();
+
+                if (duplexNudgePollTimer) clearInterval(duplexNudgePollTimer);
+                duplexNudgePollTimer = setInterval(() => {
+                    if (duplexActive) loadProactiveNudges({ speakIfDue: true });
+                }, 45000);
+                setTimeout(() => {
+                    if (duplexActive) loadProactiveNudges({ speakIfDue: true });
+                }, 800);
             } catch (err) {
                 stopDuplexVoice();
                 const errName = (err && err.name) || '';
@@ -1805,12 +2043,29 @@
 
         function stopDuplexVoice() {
             duplexActive = false;
+            duplexStoppingAfterSpeech = false;
+            duplexSpeakingNow = false;
+            activeSpeechSessionId++;
+            clearSpeechHighlights();
+            if (duplexRearmTimer) {
+                clearTimeout(duplexRearmTimer);
+                duplexRearmTimer = null;
+            }
+            if (duplexNudgePollTimer) {
+                clearInterval(duplexNudgePollTimer);
+                duplexNudgePollTimer = null;
+            }
+            if ('speechSynthesis' in window) {
+                try { window.speechSynthesis.cancel(); } catch {}
+            }
+            releaseScreenWakeLock();
             if (vadRafId) cancelAnimationFrame(vadRafId);
             vadRafId = null;
             if (duplexRecognition) {
-                try { duplexRecognition.stop(); } catch {}
+                try { duplexRecognition.abort(); } catch {}
                 duplexRecognition = null;
             }
+            duplexRecognitionRunning = false;
             if (duplexStream) {
                 duplexStream.getTracks().forEach(t => t.stop());
                 duplexStream = null;
@@ -1846,7 +2101,7 @@
             }
 
             const now = Date.now();
-            const isSpeakingOrBusy = ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
+            const isSpeakingOrBusy = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
             if (rms > 0.055 && isSpeakingOrBusy && now - lastBargeInAt > 700) {
                 lastBargeInAt = now;
                 bargeInInterrupt('vad_barge_in');
@@ -1856,31 +2111,44 @@
 
         function startContinuousSpeechRecognition() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition || !duplexActive) return;
-            duplexRecognition = new SpeechRecognition();
-            duplexRecognition.lang = 'en-US';
-            duplexRecognition.continuous = true;
-            duplexRecognition.interimResults = false;
-            duplexRecognition.onresult = function(event) {
-                const last = event.results[event.results.length - 1];
-                if (last && last.isFinal) {
-                    const transcript = last[0].transcript.trim();
-                    if (transcript) {
-                        bargeInInterrupt('speech_final');
-                        const input = document.getElementById('chatInput');
-                        if (input) {
-                            input.value = transcript;
-                            sendChat();
+            if (!SpeechRecognition || !duplexActive || duplexSpeakingNow || duplexChatInFlight || duplexRecognitionRunning) return;
+            try {
+                if (duplexRecognition) {
+                    try { duplexRecognition.abort(); } catch {}
+                }
+                duplexRecognition = new SpeechRecognition();
+                duplexRecognition.lang = 'en-US';
+                duplexRecognition.continuous = true;
+                duplexRecognition.interimResults = false;
+                duplexRecognition.onstart = function() {
+                    duplexRecognitionRunning = true;
+                };
+                duplexRecognition.onresult = function(event) {
+                    if (duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking)) {
+                        return;
+                    }
+                    const last = event.results[event.results.length - 1];
+                    if (last && last.isFinal) {
+                        const transcript = last[0].transcript.trim();
+                        if (transcript) {
+                            bargeInInterrupt('speech_final');
+                            handleVoiceTranscript(transcript, 'duplex');
                         }
                     }
-                }
-            };
-            duplexRecognition.onend = function() {
-                if (duplexActive) {
-                    try { duplexRecognition.start(); } catch {}
-                }
-            };
-            try { duplexRecognition.start(); } catch {}
+                };
+                duplexRecognition.onerror = function() {
+                    duplexRecognitionRunning = false;
+                };
+                duplexRecognition.onend = function() {
+                    duplexRecognitionRunning = false;
+                    if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                        resumeDuplexRecognitionAfterSpeech(200);
+                    }
+                };
+                duplexRecognition.start();
+            } catch {
+                duplexRecognitionRunning = false;
+            }
         }
 
         async function startCameraFeed() {
@@ -2012,6 +2280,7 @@
         }
 
         let userManualScrolled = false;
+        let pauseTeleprompterAutoFollow = false;
         let pendingChatScrollRafId = null;
         let pendingScrollTarget = null;
 
@@ -2024,6 +2293,7 @@
 
         function markManualScroll() {
             userManualScrolled = true;
+            pauseTeleprompterAutoFollow = true;
             pendingScrollTarget = null;
             cancelScheduledChatScroll();
         }
@@ -2051,15 +2321,77 @@
             }
         }
 
+        function scrollSpeechSegmentToCenter(segEl) {
+            if (!segEl || !segEl.isConnected || pauseTeleprompterAutoFollow || userManualScrolled) return;
+            const messagesDiv = document.getElementById('messages');
+            const isInternalScroller =
+                messagesDiv &&
+                messagesDiv.scrollHeight > messagesDiv.clientHeight + 2 &&
+                ['auto', 'scroll'].includes(getComputedStyle(messagesDiv).overflowY);
+
+            if (isInternalScroller) {
+                const containerRect = messagesDiv.getBoundingClientRect();
+                const segRect = segEl.getBoundingClientRect();
+                const offsetTop = messagesDiv.scrollTop + (segRect.top - containerRect.top);
+                const centerTop = Math.max(0, offsetTop - (messagesDiv.clientHeight / 2) + (segRect.height / 2));
+                messagesDiv.scrollTo({ top: centerTop, behavior: 'smooth' });
+            } else {
+                segEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+            }
+        }
+
+        function annotateSpeechSegments(messageEl) {
+            if (!messageEl || !messageEl.classList || !messageEl.classList.contains('assistant')) return [];
+            let nextIndex = 0;
+            const skipSelector = '.meta, .handoff-stepper, .tool-activity, .hud-card, pre, code, table, button, a.btn';
+            const walk = (node) => {
+                if (!node) return;
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    if (node.matches && node.matches(skipSelector)) return;
+                    if (node.classList && node.classList.contains('speech-segment')) return;
+                    Array.from(node.childNodes).forEach(walk);
+                    return;
+                }
+                if (node.nodeType === Node.TEXT_NODE) {
+                    const text = node.nodeValue || '';
+                    if (!text.trim()) return;
+                    const parts = text.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) || [text];
+                    const nonEmpty = parts.filter(p => p.trim().length > 0);
+                    if (!nonEmpty.length) return;
+                    const frag = document.createDocumentFragment();
+                    for (const part of parts) {
+                        if (!part.trim()) {
+                            frag.appendChild(document.createTextNode(part));
+                            continue;
+                        }
+                        const span = document.createElement('span');
+                        span.className = 'speech-segment';
+                        span.setAttribute('data-speech-index', String(nextIndex++));
+                        span.textContent = part;
+                        frag.appendChild(span);
+                    }
+                    if (node.parentNode) {
+                        node.parentNode.replaceChild(frag, node);
+                    }
+                }
+            };
+            walk(messageEl);
+            return Array.from(messageEl.querySelectorAll('[data-speech-index]'));
+        }
+
         function appendChatHtml(html, options) {
             const opts = options || {};
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return null;
             if (opts.resetManualScroll) {
                 userManualScrolled = false;
+                pauseTeleprompterAutoFollow = false;
             }
             messagesDiv.insertAdjacentHTML('beforeend', html);
             const appendedEl = messagesDiv.lastElementChild;
+            if (appendedEl && appendedEl.classList.contains('assistant')) {
+                annotateSpeechSegments(appendedEl);
+            }
 
             const shouldScroll =
                 opts.scrollToStart !== false &&
@@ -2099,11 +2431,11 @@
                     body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture' })
                 });
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
-                appendChatHtml(
+                const msgEl = appendChatHtml(
                     `<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`,
-                    { scrollToStart: true }
+                    { scrollToStart: true, resetManualScroll: true }
                 );
-                speakText(text, mindscapeAgents.u);
+                speakText(text, mindscapeAgents.u, { messageEl: msgEl });
             } catch (err) {
                 showToast('Vision inspection failed: ' + err.message);
             } finally {
@@ -2140,7 +2472,9 @@
             if (tabName === 'mindscape') { loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); }
         }
 
-        async function sendChat() {
+        async function sendChat(sendOptions) {
+            const opts = (sendOptions && typeof sendOptions === 'object' && !('preventDefault' in sendOptions)) ? sendOptions : {};
+            const isVoiceTurn = Boolean(opts.fromVoice || duplexActive);
             const input = document.getElementById('chatInput');
             if (!input) return;
             const msg = input.value.trim();
@@ -2149,6 +2483,9 @@
 
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return;
+
+            pauseDuplexRecognitionForSpeech();
+            duplexChatInFlight = true;
 
             const imgTag = attachedImageData ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>' : '';
             appendChatHtml(
@@ -2175,6 +2512,7 @@
                 message: msg,
                 persona: 'default',
                 agent: 'auto',
+                voice_mode: isVoiceTurn,
                 image_data: attachedImageData || undefined
             };
             if (attachedImageData) {
@@ -2241,6 +2579,7 @@
             }
 
             activeChatAbortController = null;
+            duplexChatInFlight = false;
             if (corePanel) corePanel.setAttribute('data-thinking', 'false');
 
             const loadingEl = document.getElementById(loadingId);
@@ -2253,6 +2592,7 @@
                     const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit). Check network connectivity.';
                     appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(errDetail)}</div>`);
                 }
+                if (duplexActive) resumeDuplexRecognitionAfterSpeech(240);
                 return;
             }
 
@@ -2311,11 +2651,36 @@
                 generated3dEntries,
                 userPrompt: window.__lastSubmittedPrompt || ''
             })}</div>`;
-            appendChatHtml(html);
+            const renderedMsgEl = appendChatHtml(html, { resetManualScroll: true });
+
+            if (isVoiceTurn) {
+                const launchList = Array.isArray(data.auto_launch_actions) && data.auto_launch_actions.length > 0
+                    ? data.auto_launch_actions
+                    : (Array.isArray(data.tool_activity)
+                        ? data.tool_activity
+                            .filter(a => a && a.tool === 'open_app_or_url' && a.result && a.result.status === 'success' && a.result.url)
+                            .map(a => ({ label: a.result.label || a.result.app || 'Destination', url: a.result.url }))
+                        : []);
+                if (launchList.length > 0) {
+                    const firstLaunch = launchList[0];
+                    if (triggerSafeLaunch(firstLaunch.url)) {
+                        showToast(`Launching ${firstLaunch.label || 'destination'}...`);
+                    }
+                }
+            }
+
+            loadProactiveNudges({ speakIfDue: false });
 
             speakText(data.response || 'No response', {
                 voicePitch: data.voice_pitch,
                 voiceRate: data.voice_rate
+            }, {
+                messageEl: renderedMsgEl,
+                onComplete: () => {
+                    if (duplexActive && !duplexStoppingAfterSpeech) {
+                        resumeDuplexRecognitionAfterSpeech(240);
+                    }
+                }
             });
         }
 
@@ -3261,6 +3626,31 @@
             return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
         }
 
+        function isSafeLaunchUrl(url) {
+            if (typeof url !== 'string') return false;
+            const trimmed = url.trim();
+            if (/^\s*(?:javascript|data|vbscript|file|blob):/i.test(trimmed)) return false;
+            return /^https?:\/\//i.test(trimmed) ||
+                /^tel:[+\d().\-\s#*]{3,}$/i.test(trimmed) ||
+                /^mailto:[^\s?@]+@[^\s?@]+\.[^\s?@]+(?:\?.*)?$/i.test(trimmed);
+        }
+
+        function triggerSafeLaunch(url) {
+            if (!isSafeLaunchUrl(url)) return false;
+            const trimmed = String(url).trim();
+            const a = document.createElement('a');
+            a.href = trimmed;
+            if (/^https?:\/\//i.test(trimmed)) {
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+            }
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            return true;
+        }
+
         function renderStructuredToolCards(toolActivity) {
             if (!Array.isArray(toolActivity) || toolActivity.length === 0) return '';
             const cards = [];
@@ -3403,8 +3793,9 @@
                         </div>
                         <div class="hud-card-body">${listHtml}</div>
                     </div>`);
-                } else if (name === 'open_app_or_url' && res && res.status === 'success' && isSafeHttpUrl(res.url)) {
+                } else if (name === 'open_app_or_url' && res && res.status === 'success' && isSafeLaunchUrl(res.url)) {
                     const safeUrl = escapeHtml(res.url);
+                    const isWebUrl = /^https?:\/\//i.test(String(res.url).trim());
                     const uid = 'link_' + Math.random().toString(36).slice(2, 9);
                     window.__hudCodeStore[uid] = { code: String(res.url), filename: 'launch_url.txt' };
                     cards.push(`<div class="hud-card">
@@ -3414,7 +3805,7 @@
                                 <span>${escapeHtml(res.label || res.app || 'Destination')}</span>
                             </div>
                             <div class="hud-card-actions">
-                                <a class="btn btn-sm" href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open ${escapeHtml(res.app || 'Link')}</a>
+                                <a class="btn btn-sm" href="${safeUrl}"${isWebUrl ? ' target="_blank" rel="noopener noreferrer"' : ''} style="text-decoration:none;">Open ${escapeHtml(res.app || 'Link')}</a>
                                 <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy URL</button>
                             </div>
                         </div>
@@ -4388,7 +4779,8 @@
             if (banner) banner.classList.remove('visible');
         }
 
-        async function loadProactiveNudges() {
+        async function loadProactiveNudges(options) {
+            const opts = options || {};
             const banner = document.getElementById('proactiveNudgeBanner');
             const textEl = document.getElementById('proactiveNudgeText');
             if (!banner || !textEl) return;
@@ -4397,6 +4789,23 @@
                 if (data && Number(data.nudge_count) > 0 && data.summary) {
                     textEl.textContent = data.summary;
                     banner.classList.add('visible');
+                    const nudges = Array.isArray(data.nudges) ? data.nudges : [];
+                    const hasReminderOrUrgent = nudges.some(n => n.kind === 'reminder' || n.priority === 'critical' || n.priority === 'high');
+                    const nudgeKey = JSON.stringify(nudges.slice(0, 3).map(n => `${n.kind}:${n.title}:${n.detail}`));
+                    if (
+                        opts.speakIfDue &&
+                        duplexActive &&
+                        hasReminderOrUrgent &&
+                        nudgeKey !== lastSpokenNudgeKey &&
+                        !duplexSpeakingNow &&
+                        !duplexChatInFlight &&
+                        !('speechSynthesis' in window && window.speechSynthesis.speaking)
+                    ) {
+                        lastSpokenNudgeKey = nudgeKey;
+                        speakText(`Heads up. ${data.summary}`, mindscapeAgents.vision, {
+                            onComplete: () => resumeDuplexRecognitionAfterSpeech(240)
+                        });
+                    }
                 } else {
                     banner.classList.remove('visible');
                 }
@@ -4424,18 +4833,111 @@
                 .trim();
         }
 
-        function speakText(text, voiceProfile) {
+        let activeSpeechSessionId = 0;
+
+        function speakText(text, voiceProfile, options) {
+            const opts = options || {};
+            const onComplete = typeof opts.onComplete === 'function' ? opts.onComplete : null;
             const ttsToggle = document.getElementById('ttsToggle');
-            if (!ttsToggle || !ttsToggle.checked) return;
-            if ('speechSynthesis' in window) {
-                window.speechSynthesis.cancel();
-                const cleanSpeech = formatSpeechNaturally(text).slice(0, 480);
-                if (!cleanSpeech) return;
-                const utterance = new SpeechSynthesisUtterance(cleanSpeech);
+            if (!ttsToggle || !ttsToggle.checked || !('speechSynthesis' in window)) {
+                duplexSpeakingNow = false;
+                clearSpeechHighlights();
+                if (onComplete) onComplete();
+                return;
+            }
+
+            activeSpeechSessionId++;
+            const sessionId = activeSpeechSessionId;
+            clearSpeechHighlights();
+            window.speechSynthesis.cancel();
+
+            const domSegments = opts.messageEl
+                ? Array.from(opts.messageEl.querySelectorAll('[data-speech-index]'))
+                : [];
+
+            const queueItems = [];
+            if (domSegments.length > 0) {
+                for (const segEl of domSegments) {
+                    const spoken = formatSpeechNaturally(segEl.textContent || '');
+                    if (spoken) {
+                        queueItems.push({ el: segEl, text: spoken });
+                    }
+                }
+            }
+
+            if (queueItems.length === 0) {
+                const naturalFull = formatSpeechNaturally(text);
+                if (!naturalFull) {
+                    duplexSpeakingNow = false;
+                    if (onComplete) onComplete();
+                    return;
+                }
+                const chunks = naturalFull.match(/[^.!?]+(?:[.!?]+|$)/g) || [naturalFull];
+                for (const chunk of chunks) {
+                    const clean = chunk.trim();
+                    if (clean) queueItems.push({ el: null, text: clean });
+                }
+            }
+
+            if (queueItems.length === 0) {
+                duplexSpeakingNow = false;
+                if (onComplete) onComplete();
+                return;
+            }
+
+            duplexSpeakingNow = true;
+            pauseDuplexRecognitionForSpeech();
+
+            const finishSession = () => {
+                if (sessionId !== activeSpeechSessionId) return;
+                clearSpeechHighlights();
+                duplexSpeakingNow = false;
+                if (onComplete) onComplete();
+            };
+
+            const speakNext = (idx) => {
+                if (sessionId !== activeSpeechSessionId) return;
+                if (idx >= queueItems.length) {
+                    finishSession();
+                    return;
+                }
+                const item = queueItems[idx];
+                const utterance = new SpeechSynthesisUtterance(item.text);
                 utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
                 utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
+
+                utterance.onstart = () => {
+                    if (sessionId !== activeSpeechSessionId) return;
+                    clearSpeechHighlights();
+                    if (item.el) {
+                        item.el.classList.add('speech-active');
+                        scrollSpeechSegmentToCenter(item.el);
+                    }
+                };
+                utterance.onboundary = () => {
+                    if (sessionId !== activeSpeechSessionId) return;
+                    if (item.el) {
+                        if (!item.el.classList.contains('speech-active')) {
+                            clearSpeechHighlights();
+                            item.el.classList.add('speech-active');
+                        }
+                        scrollSpeechSegmentToCenter(item.el);
+                    }
+                };
+                utterance.onend = () => {
+                    if (sessionId !== activeSpeechSessionId) return;
+                    if (item.el) item.el.classList.remove('speech-active');
+                    speakNext(idx + 1);
+                };
+                utterance.onerror = () => {
+                    if (sessionId !== activeSpeechSessionId) return;
+                    if (item.el) item.el.classList.remove('speech-active');
+                    speakNext(idx + 1);
+                };
                 window.speechSynthesis.speak(utterance);
-            }
+            };
+
+            speakNext(0);
         }
 
         function findDuplicate3dEntry(fullCode, mdOptions) {
@@ -4679,6 +5181,11 @@
                 }
                 if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) {
                     markManualScroll();
+                }
+            });
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && duplexActive) {
+                    requestScreenWakeLock();
                 }
             });
         });

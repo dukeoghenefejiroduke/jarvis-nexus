@@ -1815,6 +1815,97 @@ export function resolveSafeLaunchTarget(
   }
 
   const lower = input.toLowerCase();
+
+  // 1. Phone dialer (tel:)
+  const telMatch =
+    input.match(/^\s*tel:\s*([+\d().\-\s#*]+)\s*$/i) ||
+    input.match(/^\s*(?:call|dial|phone)\s+(\+?[\d().\-\s#*]{3,})\s*$/i);
+  if (telMatch) {
+    const rawPhone = telMatch[1].trim();
+    const cleaned = rawPhone.replace(/[^\d+*#]/g, "");
+    const normalized = cleaned.startsWith("+")
+      ? "+" + cleaned.slice(1).replace(/\+/g, "")
+      : cleaned.replace(/\+/g, "");
+    const digitsOnly = normalized.replace(/\D/g, "");
+    if (digitsOnly.length < 3) {
+      return { status: "error", message: "Valid phone number is required for tel: link." };
+    }
+    return {
+      status: "success",
+      action: "launch_link",
+      scheme: "tel",
+      app: "phone",
+      label: `Call ${rawPhone}`,
+      url: `tel:${normalized}`,
+    };
+  }
+
+  // 2. Email compose (mailto:)
+  const mailtoDirectMatch = input.match(/^\s*mailto:\s*([^\s?]+)(?:\?(.*))?$/i);
+  const emailCmdMatch = input.match(
+    /^\s*(?:send\s+(?:an?\s+)?)?(?:email|mail)\s+(?:to\s+)?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})(?:\s+(?:about|subject)\s+(.+?))?(?:\s+(?:saying|body)\s+(.+))?$/i
+  );
+  if (mailtoDirectMatch || emailCmdMatch) {
+    const addr = (mailtoDirectMatch?.[1] || emailCmdMatch?.[1] || "").trim();
+    if (!/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(addr)) {
+      return { status: "error", message: "Invalid email recipient address." };
+    }
+    let mailtoUrl = `mailto:${addr}`;
+    if (mailtoDirectMatch?.[2]) {
+      mailtoUrl += `?${mailtoDirectMatch[2]}`;
+    } else {
+      const params: string[] = [];
+      const subj = emailCmdMatch?.[2]?.trim();
+      const body = (emailCmdMatch?.[3] || extraQuery || "").trim();
+      if (subj) params.push(`subject=${encodeURIComponent(subj)}`);
+      if (body) params.push(`body=${encodeURIComponent(body)}`);
+      if (params.length > 0) mailtoUrl += `?${params.join("&")}`;
+    }
+    return {
+      status: "success",
+      action: "launch_link",
+      scheme: "mailto",
+      app: "email",
+      label: `Email ${addr}`,
+      url: mailtoUrl,
+    };
+  }
+
+  // 3. Google Maps directions / navigation
+  const dirMatch = input.match(
+    /^\s*(?:(?:google\s+)?maps\s+directions(?:\s+to)?|directions\s+to|navigate\s+to|route\s+to)\s+(.+)/i
+  );
+  if (dirMatch) {
+    const dest = dirMatch[1].trim();
+    if (dest) {
+      return {
+        status: "success",
+        action: "launch_link",
+        scheme: "https",
+        app: "maps",
+        label: `Directions: ${dest}`,
+        url: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`,
+      };
+    }
+  }
+
+  const buildWhatsAppUrl = (q: string): string => {
+    const trimmedQ = q.trim();
+    const phoneAndMsg = trimmedQ.match(
+      /^(?:to\s+)?(\+?[\d][\d\s()-]{5,18}[\d])(?:\s+(?:saying|message|text|:)?\s*(.+))?$/i
+    );
+    if (phoneAndMsg) {
+      const digits = phoneAndMsg[1].replace(/\D/g, "");
+      const msg = (phoneAndMsg[2] || "").trim();
+      if (digits.length >= 7) {
+        return msg
+          ? `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`
+          : `https://wa.me/${digits}`;
+      }
+    }
+    return `https://wa.me/?text=${encodeURIComponent(trimmedQ)}`;
+  };
+
   const knownApps: Array<{
     keys: string[];
     app: string;
@@ -1827,7 +1918,7 @@ export function resolveSafeLaunchTarget(
       app: "whatsapp",
       label: "WhatsApp Web",
       url: "https://web.whatsapp.com/",
-      searchTemplate: (q) => `https://wa.me/?text=${encodeURIComponent(q)}`,
+      searchTemplate: buildWhatsAppUrl,
     },
     {
       keys: ["youtube", "yt"],
@@ -1887,7 +1978,7 @@ export function resolveSafeLaunchTarget(
         `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(q)}`,
     },
     {
-      keys: ["google", "google search"],
+      keys: ["google search", "google"],
       app: "google",
       label: "Google",
       url: "https://www.google.com/",
@@ -1900,7 +1991,7 @@ export function resolveSafeLaunchTarget(
   if (!/^https?:\/\//i.test(input)) {
     for (const entry of knownApps) {
       for (const kw of entry.keys) {
-        const rx = new RegExp(`^${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:for|search)?\\s*(.+))?$`, "i");
+        const rx = new RegExp(`^${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:for|search|to|message)?\\s*(.+))?$`, "i");
         const m = lower.match(rx);
         if (m) {
           const queryPart = extraQuery || (m[1] ? input.slice(input.length - m[1].length).trim() : "");
@@ -1911,6 +2002,7 @@ export function resolveSafeLaunchTarget(
           return {
             status: "success",
             action: "launch_link",
+            scheme: "https",
             app: entry.app,
             label: queryPart ? `${entry.label}: ${queryPart}` : entry.label,
             url: targetUrl,
@@ -1933,6 +2025,7 @@ export function resolveSafeLaunchTarget(
     return {
       status: "success",
       action: "launch_link",
+      scheme: "https",
       app: "web_search",
       label: `Search: ${searchQ}`,
       url: `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`,
@@ -1944,6 +2037,7 @@ export function resolveSafeLaunchTarget(
     return {
       status: "success",
       action: "launch_link",
+      scheme: parsed.protocol.replace(":", ""),
       app: parsed.hostname,
       label: parsed.hostname,
       url: parsed.toString(),

@@ -914,7 +914,7 @@ async function tryZeroTokenFastPath(
   if (stageAgentId === "vision") {
     const clauseParts = effectiveRequest
       .split(
-        /(?:\s*[;\n]+\s*|,\s*(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|show|view|open|launch|go\s+to|visit|search|look\s+up|who\s+am|find)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|show|view|open|launch|go\s+to|visit|search|look\s+up|who\s+am|find)\b))/i
+        /(?:\s*[;\n]+\s*|,\s*(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b))/i
       )
       .map((s) => s.replace(/^(?:and|then|also)\s+/i, "").trim())
       .filter(Boolean);
@@ -979,8 +979,8 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8c. List reminders
-      if (/\b(?:list|show|what are my|check|view)\s+(?:my\s+)?reminders\b/i.test(clause)) {
+      // 8c. List / read reminders
+      if (/\b(?:list|show|read|what are my|check|view)\s+(?:my\s+)?(?:pending\s+|due\s+|upcoming\s+)?reminders\b/i.test(clause)) {
         const res = (await toolRegistry.execute("list_reminders", {
           status: "pending",
         })) as Record<string, unknown>;
@@ -1057,20 +1057,59 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8f. Safe app or URL launch
+      // 8f. Safe app, deep-link, or URL launch
       const openMatch = clause.match(
-        /^(?:please\s+)?(?:open|launch|go to|visit)\s+(?:the\s+)?(?:app\s+|website\s+|url\s+)?(.+)/i
+        /^(?:please\s+)?(?:open|launch|go to|visit|start)\s+(?:the\s+)?(?:app\s+|website\s+|url\s+)?(.+)/i
       );
-      if (
+      const telCmdMatch = clause.match(
+        /^(?:please\s+)?(?:call|dial|phone)\s+(\+?[\d().\-\s#*]{3,})$/i
+      ) || clause.match(/^(tel:\s*[+\d().\-\s#*]{3,})$/i);
+      const emailCmdMatch = clause.match(
+        /^(?:please\s+)?(?:send\s+(?:an?\s+)?)?(?:email|mail)\s+(?:to\s+)?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}.*)$/i
+      ) || clause.match(/^(mailto:\s*[^\s?]+(?:\?.*)?)$/i);
+      const directionsCmdMatch = clause.match(
+        /^(?:please\s+)?(?:(?:get\s+)?directions\s+to|navigate\s+to|route\s+to)\s+(.+)/i
+      );
+      const whatsappCmdMatch =
+        clause.match(
+          /^(?:please\s+)?(?:send\s+)?whatsapp\s+(?:message\s+(?:to\s+)?)?(.+)/i
+        ) ||
+        clause.match(
+          /^(?:please\s+)?message\s+(\+?[\d().\-\s]{7,})\s+on\s+whatsapp(?:\s+(?:saying\s+)?(.+))?$/i
+        );
+      const siteSearchMatch = clause.match(
+        /^(?:please\s+)?search\s+(?:on\s+)?(youtube|google|github|maps|google maps|wikipedia)\s+(?:for\s+)?(.+)/i
+      );
+
+      let resolvedLaunchTarget = "";
+      if (telCmdMatch) {
+        resolvedLaunchTarget = /^tel:/i.test(telCmdMatch[1])
+          ? telCmdMatch[1].trim()
+          : `call ${telCmdMatch[1].trim()}`;
+      } else if (emailCmdMatch) {
+        resolvedLaunchTarget = /^mailto:/i.test(emailCmdMatch[1])
+          ? emailCmdMatch[1].trim()
+          : `email ${emailCmdMatch[1].trim()}`;
+      } else if (directionsCmdMatch) {
+        resolvedLaunchTarget = `directions to ${directionsCmdMatch[1].trim()}`;
+      } else if (whatsappCmdMatch) {
+        resolvedLaunchTarget = whatsappCmdMatch[2]
+          ? `whatsapp ${whatsappCmdMatch[1].trim()} ${whatsappCmdMatch[2].trim()}`
+          : `whatsapp ${whatsappCmdMatch[1].trim()}`;
+      } else if (siteSearchMatch) {
+        resolvedLaunchTarget = `${siteSearchMatch[1].trim()} ${siteSearchMatch[2].trim()}`;
+      } else if (
         openMatch &&
         !/\.(?:ts|js|json|py|md|txt|csv|html)\b/i.test(openMatch[1]) &&
         !/\b(ops|tab|memory|tasks|workspace|hud|camera|screen)\b/i.test(openMatch[1])
       ) {
-        const target = openMatch[1].replace(/[.!?]+$/, "").trim();
-        const res = (await toolRegistry.execute("open_app_or_url", { target })) as Record<
-          string,
-          unknown
-        >;
+        resolvedLaunchTarget = openMatch[1].replace(/[.!?]+$/, "").trim();
+      }
+
+      if (resolvedLaunchTarget) {
+        const res = (await toolRegistry.execute("open_app_or_url", {
+          target: resolvedLaunchTarget,
+        })) as Record<string, unknown>;
         compoundSegments.push(
           res.status === "success"
             ? `Ready to launch **${res.label}** (${res.url}).`
@@ -1079,7 +1118,7 @@ async function tryZeroTokenFastPath(
         compoundToolsUsed.push("open_app_or_url");
         compoundExecutions.push({
           tool: "open_app_or_url",
-          arguments: { target },
+          arguments: { target: resolvedLaunchTarget },
           result: res,
         });
         continue;

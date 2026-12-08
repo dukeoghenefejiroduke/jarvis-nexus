@@ -376,11 +376,11 @@ export class ToolRegistry {
 
     this.register(
       "open_app_or_url",
-      "Validate and prepare a safe app launch or public HTTPS link action for the HUD (WhatsApp, YouTube, Gmail, Calendar, GitHub, Google, or https URL).",
+      "Validate and prepare a safe app launch, deep link, or public HTTPS link action for the HUD (YouTube, WhatsApp/wa.me, Gmail/mailto:, Google Search, Maps/directions, Phone tel:, Calendar, GitHub, or https URL).",
       {
         type: "object",
         properties: {
-          target: { type: "string", description: "App name (e.g. 'youtube', 'whatsapp') or public https URL." },
+          target: { type: "string", description: "App name/intent (e.g. 'youtube lo-fi', 'directions to Golden Gate', 'tel:+15551234567', 'mailto:user@example.com') or public https URL." },
           query: { type: "string", description: "Optional search/message query parameter." },
         },
         required: ["target"],

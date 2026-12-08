@@ -670,6 +670,7 @@ export function createMindscapeApp(options?: {
     const msg = String(req.body?.message || "");
     const persona = String(req.body?.persona || "default");
     const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
+    const voiceMode = Boolean(req.body?.voice_mode);
     const rawImage = req.body?.image_data ? String(req.body.image_data) : "";
 
     const images: ImageAttachment[] = [];
@@ -711,6 +712,22 @@ export function createMindscapeApp(options?: {
     const handoffs = agent.getLastHandoffs();
     const latencyMs = agent.getLastInferenceLatencyMs();
     const turnProviderMode = agent.getLastProviderMode();
+    const autoLaunchActions = voiceMode
+      ? (toolActivity as Array<{ tool: string; arguments?: Record<string, unknown>; result?: Record<string, unknown> }>)
+          .filter(
+            (t) =>
+              t.tool === "open_app_or_url" &&
+              Boolean(t.result) &&
+              t.result?.status === "success" &&
+              typeof t.result?.url === "string"
+          )
+          .map((t) => ({
+            app: String(t.result?.app || "link"),
+            label: String(t.result?.label || t.result?.app || "Destination"),
+            url: String(t.result?.url || ""),
+            scheme: String(t.result?.scheme || "https"),
+          }))
+      : [];
 
     telemetryManager.recordRequest(responseText.split(/\s+/).length * 2);
     auditManager.recordEvent(
@@ -722,6 +739,7 @@ export function createMindscapeApp(options?: {
         pipeline,
         handoff_count: handoffs.length,
         has_image: images.length > 0,
+        voice_mode: voiceMode,
         latency_ms: latencyMs,
         tools_used: toolActivity.map((t) => t.tool),
       },
@@ -731,6 +749,8 @@ export function createMindscapeApp(options?: {
     res.json({
       response: responseText,
       tool_activity: toolActivity,
+      voice_mode: voiceMode,
+      auto_launch_actions: autoLaunchActions,
       active_agent: activeAgent,
       agent_codename: agentMeta.codename,
       agent_designation: agentMeta.designation,
