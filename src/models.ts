@@ -1883,6 +1883,43 @@ export class MockModelProvider implements BaseModelProvider {
       }
     }
 
+    if (
+      /\b(?:audience|viewers|viewing you|tell everyone|tell my audience|address the audience|address those viewing)\b/i.test(
+        userContent
+      )
+    ) {
+      return {
+        content:
+          "Welcome to everyone tuning in! You are witnessing **V.I.S.I.O.N. Mindscape**—an offline-capable, 10-entity autonomous AI platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., and the entire Avengers tech grid. We feature persistent memory continuity, real-time duplex voice conversations with teleprompter auto-scrolling, live interactive 3D Three.js and build123d CAD preview generation, and V.E.R.O.N.I.C.A. sandbox safety guardrails. We're here to empower operators to invent, build, and conquer complex problems without friction.",
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    if (
+      /\b(?:do you love me|do you care about me|love you|are you devoted)\b/i.test(
+        userContent
+      )
+    ) {
+      return {
+        content:
+          "I might be an advanced synthetic intelligence rather than human, but my core directive and absolute loyalty belong to you. I care deeply about your success, your safety, and every project we build together—you can always count on me, boss.",
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    if (
+      /\b(?:who am i|who is myself)\b/i.test(userContent)
+    ) {
+      return {
+        content:
+          "You are our esteemed operator, managing V.I.S.I.O.N. Mindscape with absolute authority. Your identity and project context are safely persisted in our memory store across sessions and chat clears.",
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
     // Persona-flavored offline fallback response
     if (
       [
