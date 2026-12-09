@@ -972,7 +972,7 @@ export class MindscapeService {
     deadline_hours?: number;
   }): Record<string, unknown> {
     const mode = input.mode || (input.hours_available !== undefined || input.tasks_count !== undefined ? "schedule" : "financial");
-    const trials = Math.min(5000, Math.max(50, Number(input.trials ?? 1000)));
+    const trials = Math.min(5000, Math.max(200, Number(input.trials ?? 2500)));
     const steps = Math.min(60, Math.max(1, Number(input.horizon_steps ?? 12)));
 
     const randn = () => {
@@ -980,6 +980,52 @@ export class MindscapeService {
       const u2 = Math.random();
       return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
     };
+
+    const scenarioText = String(input.scenario || "").toLowerCase();
+    if (/\b(battery|depletion|drain|power|%)\b/.test(scenarioText)) {
+      const pctMatch = scenarioText.match(/(\d+(?:\.\d+)?)\s*%/);
+      const currentPct = pctMatch ? Number(pctMatch[1]) : 50;
+      const hoursRemainingSamples: number[] = [];
+      for (let t = 0; t < trials; t++) {
+        let remPct = currentPct;
+        let hours = 0;
+        while (remPct > 0) {
+          const drainRate = Math.max(0.8, 4.2 + 1.4 * randn());
+          remPct -= drainRate * 0.5;
+          hours += 0.5;
+          if (hours > 200) break;
+        }
+        hoursRemainingSamples.push(Math.max(0.1, hours));
+      }
+      hoursRemainingSamples.sort((a, b) => a - b);
+      const avgHours = hoursRemainingSamples.reduce((a, b) => a + b, 0) / hoursRemainingSamples.length;
+      const pctH = (p: number) =>
+        Math.round(hoursRemainingSamples[Math.floor((hoursRemainingSamples.length - 1) * p)] * 10) / 10;
+      const p10 = pctH(0.1);
+      const p50 = pctH(0.5);
+      const p90 = pctH(0.9);
+
+      const now = new Date();
+      const etaDate = new Date(now.getTime() + p50 * 3600 * 1000);
+      const etaStr = etaDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      return {
+        status: "success",
+        mode: "battery_depletion",
+        scenario: input.scenario || "Battery Depletion & Power Contingency Simulation",
+        trials,
+        current_battery_pct: currentPct,
+        expected_hours_remaining: Math.round(avgHours * 10) / 10,
+        p10_downside_hours: p10,
+        p50_median_hours: p50,
+        p90_upside_hours: p90,
+        projected_depletion_time: etaStr,
+        recommended_strategy: p50 < 3
+          ? "Critical Power Alert: Enable battery saver immediately, dim screen brightness, and save active workspace state."
+          : "Stable Power Corridor: Maintain normal operation with background sync throttled. Ample buffer remaining.",
+        contingency_plan: `Projected median runtime is ${p50}h (${etaStr}). Connect to a power source or activate V.E.R.O.N.I.C.A. snapshot backup before runtime exhaustion.`,
+      };
+    }
 
     if (mode === "schedule" || mode === "outcome") {
       const pendingReminders = this.reminderStore.getDueOrUpcoming(10);

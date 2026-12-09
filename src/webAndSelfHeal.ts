@@ -2787,12 +2787,13 @@ export function resolveSafeLaunchTarget(
     };
   }
 
-  const lower = input.toLowerCase();
+  const cleanedInput = input.replace(/^(?:please\s+)?(?:open|launch|visit|go\s+to)\s+/i, "");
+  const lower = cleanedInput.toLowerCase();
 
   // 1. Phone dialer (tel:)
   const telMatch =
-    input.match(/^\s*tel:\s*([+\d().\-\s#*]+)\s*$/i) ||
-    input.match(/^\s*(?:call|dial|phone)\s+(\+?[\d().\-\s#*]{3,})\s*$/i);
+    cleanedInput.match(/^\s*tel:\s*([+\d().\-\s#*]+)\s*$/i) ||
+    cleanedInput.match(/^\s*(?:call|dial|phone)\s+(\+?[\d().\-\s#*]{3,})\s*$/i);
   if (telMatch) {
     const rawPhone = telMatch[1].trim();
     const cleaned = rawPhone.replace(/[^\d+*#]/g, "");
@@ -2814,8 +2815,8 @@ export function resolveSafeLaunchTarget(
   }
 
   // 2. Email compose (mailto:)
-  const mailtoDirectMatch = input.match(/^\s*mailto:\s*([^\s?]+)(?:\?(.*))?$/i);
-  const emailCmdMatch = input.match(
+  const mailtoDirectMatch = cleanedInput.match(/^\s*mailto:\s*([^\s?]+)(?:\?(.*))?$/i);
+  const emailCmdMatch = cleanedInput.match(
     /^\s*(?:send\s+(?:an?\s+)?)?(?:email|mail)\s+(?:to\s+)?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})(?:\s+(?:about|subject)\s+(.+?))?(?:\s+(?:saying|body)\s+(.+))?$/i
   );
   if (mailtoDirectMatch || emailCmdMatch) {
@@ -2845,7 +2846,7 @@ export function resolveSafeLaunchTarget(
   }
 
   // 3. Google Maps directions / navigation
-  const dirMatch = input.match(
+  const dirMatch = cleanedInput.match(
     /^\s*(?:(?:google\s+)?maps\s+directions(?:\s+to)?|directions\s+to|navigate\s+to|route\s+to)\s+(.+)/i
   );
   if (dirMatch) {
@@ -2961,13 +2962,14 @@ export function resolveSafeLaunchTarget(
   ];
 
   // Check if input matches a friendly app name (or "<app> <query>" if not an explicit URL)
-  if (!/^https?:\/\//i.test(input)) {
+  if (!/^https?:\/\//i.test(cleanedInput)) {
     for (const entry of knownApps) {
       for (const kw of entry.keys) {
         const rx = new RegExp(`^${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:for|search|to|message)?\\s*(.+))?$`, "i");
         const m = lower.match(rx);
         if (m) {
-          const queryPart = extraQuery || (m[1] ? input.slice(input.length - m[1].length).trim() : "");
+          const rawQueryPart = extraQuery || (m[1] ? cleanedInput.slice(cleanedInput.length - m[1].length).trim() : "");
+          const queryPart = rawQueryPart.replace(/^(?:for|search\s+for|to)\s+/i, "").trim();
           const targetUrl =
             queryPart && entry.searchTemplate
               ? entry.searchTemplate(queryPart)
@@ -2986,10 +2988,10 @@ export function resolveSafeLaunchTarget(
   }
 
   // Otherwise validate as a public HTTP/HTTPS URL (auto-prefix https:// if bare domain like example.com/docs)
-  const candidateUrl = /^https?:\/\//i.test(input)
-    ? input
-    : /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(input)
-      ? `https://${input}`
+  const candidateUrl = /^https?:\/\//i.test(cleanedInput)
+    ? cleanedInput
+    : /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(cleanedInput)
+      ? `https://${cleanedInput}`
       : "";
 
   if (!candidateUrl) {

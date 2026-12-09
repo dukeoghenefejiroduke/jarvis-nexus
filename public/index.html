@@ -2103,7 +2103,7 @@
         }
 
         function isHandsFreeStopCommand(transcript) {
-            return /^(?:please\s+)?(?:stop listening|end voice|end conversation|voice off|stop duplex|exit voice mode|goodbye voice)[.!?\s]*$/i.test(String(transcript || '').trim());
+            return /^(?:please\s+)?(?:stop listening|cancel conversation|end conversation|voice off|stop duplex|exit voice mode|goodbye voice|stop)[.!?\s]*$/i.test(String(transcript || '').trim());
         }
 
         function speakShortHudNotice(text, opts) {
@@ -2122,25 +2122,22 @@
             if (!clean) return true;
 
             if (isHandsFreeStopCommand(clean)) {
-                duplexStoppingAfterSpeech = true;
+                try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
+                try { if (duplexRecognition) duplexRecognition.abort(); } catch {}
+                try { if (wakeStandbyRecognition) wakeStandbyRecognition.abort(); } catch {}
+                try { if (voiceInputRecognition) voiceInputRecognition.abort(); } catch {}
+                duplexActive = false;
+                handsFreeActive = false;
+                wakeStandbyActive = false;
+                duplexRecognitionRunning = false;
+                wakeStandbyRunning = false;
+                duplexSpeakingNow = false;
+                duplexChatInFlight = false;
                 const doneMsg = 'Hands-free voice mode ended.';
-                const msgEl = appendChatHtml(
+                appendChatHtml(
                     `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Voice Off</span></div>${escapeHtml(doneMsg)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
                 );
-                const ttsToggle = document.getElementById('ttsToggle');
-                if (ttsToggle && ttsToggle.checked && 'speechSynthesis' in window) {
-                    speakText(doneMsg, mindscapeAgents.vision, {
-                        messageEl: msgEl,
-                        onComplete: () => {
-                            duplexStoppingAfterSpeech = false;
-                            stopDuplexVoice();
-                        }
-                    });
-                } else {
-                    duplexStoppingAfterSpeech = false;
-                    stopDuplexVoice();
-                }
                 showToast(doneMsg);
                 return true;
             }

@@ -2082,12 +2082,16 @@ export class MockModelProvider implements BaseModelProvider {
       const calcMatch = userContent.match(
         /^(?:please\s+)?(?:calculate|compute|evaluate|convert|what is)\s+(.+)/i
       );
+      const isPureMath =
+        /^[\d\s.+\-*/()%^,a-zA-Z°]+$/.test(userContent) &&
+        (/\d\s*[+\-*/^%]\s*\d/.test(userContent) ||
+          /^\d+(?:\.\d+)?\s*(?:°?[a-zA-Z]+)\s+(?:to|in)\s+°?[a-zA-Z]+$/i.test(userContent) ||
+          /^\d+(?:\.\d+)?\s*%\s+of\s+\d+(?:\.\d+)?$/i.test(userContent));
       if (
-        (calcMatch ||
+        (calcMatch || isPureMath ||
           /\d+(?:\.\d+)?\s*(?:°?[a-zA-Z]+)\s+(?:to|in)\s+°?[a-zA-Z]+/i.test(userContent) ||
-          /\d+(?:\.\d+)?\s*%\s+of\s+\d+(?:\.\d+)?/i.test(userContent) ||
-          (["+", "-", "*", "/"].some((op) => userContent.includes(op)) &&
-            /\d/.test(userContent))) &&
+          /\d+(?:\.\d+)?\s*%\s+of\s+\d+(?:\.\d+)?/i.test(userContent)) &&
+        !/\b(sentence|summary|status|report|review|description)\b/i.test(userContent) &&
         (hasTool("calculate_expr") || hasTool("calculator"))
       ) {
         const expr = (calcMatch ? calcMatch[1] : userContent).replace(/[?!.]+$/, "").trim();

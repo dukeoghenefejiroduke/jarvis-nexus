@@ -3198,4 +3198,60 @@ test("Wake Standby (?wake=1), Vision Frame Scan, Live Device Telemetry, V.E.R.O.
   }
 });
 
+test("Multi-thousand trial battery depletion simulation, search query filler stripping, prose calc protection, and quadcopter 3D geometry", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  try {
+    const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+
+    // 1. Monte Carlo battery depletion simulation (2500 trials)
+    const battSim = ctx.mindscape.simulateWhatIf({
+      mode: "schedule",
+      scenario: "Battery at 14% depletion rate",
+      trials: 2500,
+    }) as {
+      status: string;
+      mode: string;
+      current_battery_pct: number;
+      expected_hours_remaining: number;
+      p50_median_hours: number;
+      projected_depletion_time: string;
+      recommended_strategy: string;
+    };
+    assert.equal(battSim.status, "success");
+    assert.equal(battSim.mode, "battery_depletion");
+    assert.equal(battSim.current_battery_pct, 14);
+    assert.equal(typeof battSim.expected_hours_remaining, "number");
+    assert.equal(typeof battSim.p50_median_hours, "number");
+    assert.ok(battSim.projected_depletion_time.length > 0);
+    assert.ok(battSim.recommended_strategy.length > 10);
+
+    // 2. App search URL resolution stripping leading 'for ' in 'open YouTube search for Iron Man'
+    const launchRes = resolveSafeLaunchTarget("open YouTube search for Iron Man");
+    assert.equal(launchRes.status, "success");
+    assert.equal(launchRes.app, "youtube");
+    assert.match(launchRes.url, /Iron%20Man/);
+    assert.doesNotMatch(launchRes.url, /for%20Iron/);
+
+    // 3. Quadcopter 3D assembly generator (build123d and threejs)
+    const droneRes = generate3dScript(ctx.fileManager, { framework: "threejs", shape: "quadcopter drone", prompt: "quadcopter drone" });
+    assert.equal(droneRes.object_type, "drone");
+    assert.match(String(droneRes.code), /buildProceduralMesh/);
+
+    // 4. Prose sentence like 'Give me a 2-sentence status summary,' does not trigger calculator in mock provider
+    const mockProvider = new MockModelProvider();
+    const routerTools = ctx.toolRegistry.getDefinitions();
+    const modelRes = await mockProvider.generate(
+      [{ role: "user", content: "Give me a 2-sentence status summary," }],
+      "You are V.I.S.I.O.N.",
+      routerTools
+    );
+    assert.equal(modelRes.tool_calls?.length || 0, 0);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+
 
