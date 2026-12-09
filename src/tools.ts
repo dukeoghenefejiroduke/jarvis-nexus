@@ -1,3 +1,4 @@
+import { Config } from "./config.js";
 import { ContextManager } from "./context.js";
 import { FileManager } from "./fileManager.js";
 import { MindscapeService, UserProfile } from "./mindscape.js";
@@ -11,6 +12,7 @@ import {
 import { isPublicDemo } from "./security.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore } from "./stores.js";
 import {
+  diagnoseAndHealFile,
   generate3dScript,
   resolveSafeLaunchTarget,
   safeMathEvaluate,
@@ -1011,7 +1013,7 @@ export class ToolRegistry {
 
     this.register(
       "simulate_what_if",
-      "Run a Monte Carlo what-if risk-reward simulation returning expected value, P10/P50/P90 percentiles, and loss probability (E.D.I.T.H.).",
+      "Run a Monte Carlo what-if outcome or deadline/schedule risk simulation returning expected value, P10/P50/P90 percentiles, on-time probability, and recommended contingency plan (E.D.I.T.H. / F.R.I.D.A.Y. / MISS MINUTES).",
       {
         type: "object",
         properties: {
@@ -1020,6 +1022,11 @@ export class ToolRegistry {
           volatility: { type: "number" },
           trials: { type: "integer" },
           horizon_steps: { type: "integer" },
+          mode: { type: "string", description: "'financial', 'outcome', or 'schedule'." },
+          scenario: { type: "string" },
+          hours_available: { type: "number" },
+          tasks_count: { type: "integer" },
+          deadline_hours: { type: "number" },
         },
         required: [],
       },
@@ -1035,6 +1042,21 @@ export class ToolRegistry {
           horizon_steps:
             args.horizon_steps !== undefined
               ? Number(args.horizon_steps)
+              : undefined,
+          mode:
+            args.mode === "schedule" || args.mode === "outcome" || args.mode === "financial"
+              ? args.mode
+              : undefined,
+          scenario: args.scenario ? String(args.scenario) : undefined,
+          hours_available:
+            args.hours_available !== undefined
+              ? Number(args.hours_available)
+              : undefined,
+          tasks_count:
+            args.tasks_count !== undefined ? Number(args.tasks_count) : undefined,
+          deadline_hours:
+            args.deadline_hours !== undefined
+              ? Number(args.deadline_hours)
               : undefined,
         })
     );
@@ -1070,7 +1092,7 @@ export class ToolRegistry {
 
     this.register(
       "analyze_visual_media",
-      "Analyze captured webcam frames, screen captures, or uploaded images (U.).",
+      "Scan and analyze captured webcam frames, screen captures, or uploaded images for equations, code, circuits, diagrams, or objects with structured HUD overlay callouts (K.A.R.E.N. / F.R.I.D.A.Y. / U.).",
       {
         type: "object",
         properties: {
@@ -1079,6 +1101,7 @@ export class ToolRegistry {
           size_kb: { type: "number" },
           label: { type: "string" },
           image_data: { type: "string" },
+          mode: { type: "string" },
         },
         required: [],
       },
@@ -1089,6 +1112,7 @@ export class ToolRegistry {
           size_kb: args.size_kb !== undefined ? Number(args.size_kb) : undefined,
           label: args.label ? String(args.label) : undefined,
           image_data: args.image_data ? String(args.image_data) : undefined,
+          mode: args.mode === "inspect" ? "inspect" : "scan",
         })
     );
 
@@ -1189,7 +1213,7 @@ export class ToolRegistry {
       })
     );
 
-    // ---- K.A.R.E.N. Contextual HUD Copilot ----
+    // ---- K.A.R.E.N. Contextual HUD Copilot & Step-by-Step Tutor ----
     this.register(
       "karen_hud_brief",
       "Generate an immediate TL;DR, one-step command, micro-actions, and high-signal alerts for the active workspace context (K.A.R.E.N.).",
@@ -1202,6 +1226,46 @@ export class ToolRegistry {
         this.mindscape.karenHudBrief(
           args.active_file ? String(args.active_file) : undefined
         )
+    );
+
+    this.register(
+      "karen_tutor",
+      "Run an interactive step-by-step engineering/coding lesson or mastery quiz with instant answer grading and persisted progress (K.A.R.E.N.).",
+      {
+        type: "object",
+        properties: {
+          topic: { type: "string" },
+          action: { type: "string", description: "'start', 'next', 'quiz', 'answer', or 'status'." },
+          answer: { type: "string", description: "Chosen option letter or text when action='answer'." },
+        },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.runKarenTutor({
+          topic: args.topic ? String(args.topic) : undefined,
+          action:
+            args.action === "next" ||
+            args.action === "quiz" ||
+            args.action === "answer" ||
+            args.action === "status"
+              ? args.action
+              : "start",
+          answer: args.answer ? String(args.answer) : undefined,
+        })
+    );
+
+    // ---- J.A.R.V.I.S. / V.E.R.O.N.I.C.A. Live Device Telemetry & Diagnostics ----
+    this.register(
+      "get_device_telemetry",
+      "Read live device battery, network latency/online status, ordered model cascade health, workspace integrity, and upcoming deadlines (J.A.R.V.I.S. / V.E.R.O.N.I.C.A.).",
+      {
+        type: "object",
+        properties: {
+          include_integrity: { type: "boolean" },
+        },
+        required: [],
+      },
+      () => this.mindscape.getDeviceDiagnostics(Config.GROQ_MODELS as unknown as string[])
     );
 
     // ---- V.E.R.O.N.I.C.A. Snapshots, Rollback & Sandbox ----
@@ -1399,6 +1463,24 @@ export class ToolRegistry {
         selfHealScript(this.mindscape, this.fileManager, {
           code: String(args.code || ""),
           filename: args.filename ? String(args.filename) : undefined,
+        })
+    );
+
+    this.register(
+      "diagnose_and_heal",
+      "Snapshot a workspace file, scan for syntax/runtime/security defects, propose a verified fix (writing only when confirm_apply=true), and preserve rollback_snapshot_id (V.E.R.O.N.I.C.A.).",
+      {
+        type: "object",
+        properties: {
+          filename: { type: "string" },
+          confirm_apply: { type: "boolean" },
+        },
+        required: ["filename"],
+      },
+      (args) =>
+        diagnoseAndHealFile(this.mindscape, this.fileManager, {
+          filename: String(args.filename || ""),
+          confirm_apply: Boolean(args.confirm_apply),
         })
     );
   }

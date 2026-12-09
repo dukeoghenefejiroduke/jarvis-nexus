@@ -657,6 +657,20 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (toolName === "simulate_what_if") {
+        if (outputData.mode === "schedule" || outputData.mode === "outcome") {
+          return {
+            content:
+              `What-If Contingency Simulation (${outputData.trials} trials · ${outputData.workload_items} item(s) / ${outputData.available_hours}h window):\n\n` +
+              `| Metric | Result |\n|---|---|\n` +
+              `| On-Time Probability | **${outputData.on_time_probability_pct}%** |\n` +
+              `| Projected Buffer | ${outputData.projected_buffer_hours}h |\n` +
+              `| Median Effort | ${outputData.p50_median}h |\n` +
+              `| P90 Worst-Case | ${outputData.p90_upside}h |\n` +
+              `| Recommended Strategy | ${outputData.recommended_strategy} |`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
         return {
           content:
             `E.D.I.T.H. Monte Carlo Simulation (${outputData.trials} trials · ${outputData.horizon_steps} steps):\n\n` +
@@ -745,11 +759,25 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (toolName === "self_heal_script" || toolName === "generate_3d_script") {
+        if (toolName === "self_heal_script") {
+          return {
+            content: `Self-healing loop status: **${outputData.status}** for \`${outputData.filename}\` (snapshot \`${outputData.snapshot_id}\`). Pipeline: ${((outputData.pipeline as string[]) || []).join(" -> ")}.`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        const usage = typeof outputData.usage_example === "string" ? outputData.usage_example : "";
+        const rawParts = outputData.parts_summary;
+        const summary = Array.isArray(rawParts)
+          ? ` Parts: ${rawParts.join(", ")}.`
+          : typeof rawParts === "string" && rawParts
+            ? ` ${rawParts}`
+            : "";
+        const usageBlock = usage
+          ? `\n\`\`\`${outputData.framework === "build123d" ? "python" : "js"}\n${usage}\n\`\`\``
+          : "";
         return {
-          content:
-            toolName === "self_heal_script"
-              ? `Self-healing loop status: **${outputData.status}** for \`${outputData.filename}\` (snapshot \`${outputData.snapshot_id}\`). Pipeline: ${(outputData.pipeline as string[] || []).join(" -> ")}.`
-              : `Generated parametric **${outputData.framework}** 3D geometry script (${outputData.object_type || "custom"}) at \`${outputData.filename}\`.`,
+          content: `Generated parametric **${outputData.framework}** 3D geometry script (${outputData.object_type || "custom"}) at \`${outputData.filename}\`.${summary}${usageBlock}`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -764,6 +792,79 @@ export class MockModelProvider implements BaseModelProvider {
             provider_mode: "Active (Mock Simulation)",
           };
         }
+      }
+
+      if (toolName === "diagnose_and_heal") {
+        const defects = Array.isArray(outputData.defects_found) ? outputData.defects_found : [];
+        return {
+          content:
+            outputData.status === "error"
+              ? `V.E.R.O.N.I.C.A. could not diagnose \`${outputData.filename}\`: ${outputData.message}`
+              : outputData.status === "healthy"
+                ? `V.E.R.O.N.I.C.A. scanned \`${outputData.filename}\` (snapshot \`${outputData.rollback_snapshot_id}\`) — zero syntax or security defects detected.`
+                : outputData.applied
+                  ? `V.E.R.O.N.I.C.A. verified and applied self-healing fix to \`${outputData.filename}\` (${defects.length} defect(s) resolved). Rollback snapshot: \`${outputData.rollback_snapshot_id}\`.`
+                  : `V.E.R.O.N.I.C.A. captured snapshot \`${outputData.rollback_snapshot_id}\` and detected **${defects.length} defect(s)** in \`${outputData.filename}\`. Review the proposed diff and confirm apply to patch safely.`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "get_device_telemetry") {
+        const batt = (outputData.battery || {}) as Record<string, unknown>;
+        const net = (outputData.network || {}) as Record<string, unknown>;
+        const deadlines = (outputData.deadlines || {}) as Record<string, unknown>;
+        const advisories = Array.isArray(outputData.advisories) ? (outputData.advisories as string[]) : [];
+        const battStr =
+          typeof batt.level_pct === "number"
+            ? `${batt.level_pct}% (${batt.charging ? "charging" : "on battery"})`
+            : "awaiting browser battery telemetry";
+        const netStr = net.online === false ? "offline" : `online (${net.effective_type || "unknown"})`;
+        return {
+          content:
+            `Live Telemetry & Diagnostics — Power: **${battStr}**, Network: **${netStr}**, Pending Reminders: **${deadlines.pending_reminders ?? 0}**, Pending Tasks: **${deadlines.pending_tasks ?? 0}**.\n\n` +
+            advisories.map((a) => `- ${a}`).join("\n"),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "karen_tutor") {
+        if (outputData.mode === "quiz") {
+          const opts = Array.isArray(outputData.options) ? (outputData.options as string[]) : [];
+          return {
+            content: `**K.A.R.E.N. Step-by-step Tutor (${outputData.topic})** — Question ${outputData.quiz_number ?? 1}: ${outputData.question}\n\n${opts.join("\n")}\n\nReply with A, B, C, or D and we'll verify step by step.`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        if (outputData.mode === "feedback") {
+          return {
+            content: `**K.A.R.E.N. Quiz Feedback (${outputData.topic})**: ${outputData.feedback} (Score: ${outputData.score}/${outputData.attempted})`,
+            tool_calls: [],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content: `**K.A.R.E.N. Step ${outputData.step_number}/${outputData.total_steps} — ${outputData.step_title}** (${outputData.topic}):\n${outputData.explanation}\n\n*Takeaway:* ${outputData.takeaway}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "analyze_visual_media") {
+        const callouts = Array.isArray(outputData.callouts)
+          ? (outputData.callouts as Array<{ region: string; classification: string; detail: string }>)
+          : [];
+        const steps = Array.isArray(outputData.guidance_steps) ? (outputData.guidance_steps as string[]) : [];
+        return {
+          content:
+            `**${outputData.analyzer || "K.A.R.E.N. & F.R.I.D.A.Y. Tactical Vision Scan"}**\n${outputData.observation || ""}` +
+            (callouts.length ? `\n\nCallouts:\n${callouts.map((c) => `- **${c.classification}** (${c.region}): ${c.detail}`).join("\n")}` : "") +
+            (steps.length ? `\n\nNext Steps:\n${steps.map((s, idx) => `${idx + 1}. ${s}`).join("\n")}` : ""),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
       }
 
       // Mindscape specialized fallback formatting
@@ -877,10 +978,19 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
       if (spUpper.includes("YOU ARE V.E.R.O.N.I.C.A.") && hasTool("create_snapshot")) {
+        const snapMatch =
+          userContent.match(/\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i) ||
+          userContent.match(/\b(?:label|tag)\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)["']?/i) ||
+          userContent.match(/\b(?:labeled|labelled|named|called)\s+([a-zA-Z0-9_.-]+)/i);
+        const snapCandidate = snapMatch?.[1]?.trim() || "";
+        const label =
+          snapCandidate && !/^(?:our|the|my|your|a|an|this|that|current|workspace)$/i.test(snapCandidate)
+            ? snapCandidate
+            : "checkpoint_handoff";
         return {
           content: null,
           tool_calls: [
-            { id: "call_handoff_veronica_1", name: "create_snapshot", arguments: { label: "checkpoint_handoff" } },
+            { id: "call_handoff_veronica_1", name: "create_snapshot", arguments: { label } },
           ],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -950,6 +1060,11 @@ export class MockModelProvider implements BaseModelProvider {
       if (
         (lower.includes("leak") ||
           lower.includes("secret audit") ||
+          lower.includes("secret scan") ||
+          lower.includes("secrets scan") ||
+          lower.includes("secret check") ||
+          lower.includes("check secret") ||
+          lower.includes("credential scan") ||
           lower.includes("scan secret") ||
           lower.includes("scan for secret") ||
           lower.includes("exposed key") ||
@@ -1029,21 +1144,39 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
-        (lower.includes("monte carlo") || lower.includes("what-if") || lower.includes("simulate risk")) &&
+        (lower.includes("monte carlo") ||
+          lower.includes("what-if") ||
+          lower.includes("what if") ||
+          lower.includes("simulate risk") ||
+          lower.includes("schedule risk") ||
+          lower.includes("contingency")) &&
         hasTool("simulate_what_if")
       ) {
+        const isSched =
+          spUpper.includes("YOU ARE F.R.I.D.A.Y.") ||
+          spUpper.includes("YOU ARE MISS MINUTES") ||
+          /\b(schedule|deadline|exam|study|hour|task)\b/i.test(lower);
+        const hrsMatch = userContent.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\b/i);
+        const tasksMatch = userContent.match(/(\d+)\s*(?:tasks?|exams?|assignments?|deliverables?|chapters?)\b/i);
         return {
           content: null,
           tool_calls: [
             {
               id: "call_edith_mc_1",
               name: "simulate_what_if",
-              arguments: {
-                base_value: 10000,
-                mean_return: 0.08,
-                volatility: 0.22,
-                trials: 1000,
-              },
+              arguments: isSched
+                ? {
+                    mode: "schedule",
+                    scenario: userContent,
+                    ...(hrsMatch ? { hours_available: Number(hrsMatch[1]) } : {}),
+                    ...(tasksMatch ? { tasks_count: Number(tasksMatch[1]) } : {}),
+                  }
+                : {
+                    base_value: 10000,
+                    mean_return: 0.08,
+                    volatility: 0.22,
+                    trials: 1000,
+                  },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -1057,6 +1190,11 @@ export class MockModelProvider implements BaseModelProvider {
           lower.includes("cad") ||
           lower.includes("mesh") ||
           lower.includes("geometry") ||
+          lower.includes("robot arm") ||
+          lower.includes("robotic arm") ||
+          lower.includes("articulated arm") ||
+          lower.includes("manipulator") ||
+          lower.includes("gripper") ||
           lower.includes("model") ||
           lower.includes("table") ||
           lower.includes("chair") ||
@@ -1066,8 +1204,18 @@ export class MockModelProvider implements BaseModelProvider {
           lower.includes("enclosure")) &&
         hasTool("generate_3d_script")
       ) {
+        const isRobotArm =
+          /\b(?:articulated\s+)?robot(?:ic)?\s+arm\b/i.test(userContent) ||
+          /\bmanipulator\b/i.test(userContent) ||
+          (/\bgripper\b/i.test(userContent) && /\b(?:shoulder|elbow|arm|wrist)\b/i.test(userContent));
         const shapeMatch = userContent.match(/\b(table|dining table|chair|bookshelf|shelf|enclosure|drone)\b/i);
-        const shape = shapeMatch ? shapeMatch[1].toLowerCase().replace(/\s+/g, "_") : "table";
+        const shape = isRobotArm
+          ? lower.includes("articulated")
+            ? "articulated_robot_arm"
+            : "robot_arm"
+          : shapeMatch
+            ? shapeMatch[1].toLowerCase().replace(/\s+/g, "_")
+            : "table";
         const framework = /build123d|cad|python/.test(lower) ? "build123d" : "threejs";
         return {
           content: null,
@@ -1138,13 +1286,22 @@ export class MockModelProvider implements BaseModelProvider {
         (lower.includes("snapshot") || lower.includes("rollback") || lower.includes("checkpoint")) &&
         hasTool("create_snapshot")
       ) {
+        const snapMatch =
+          userContent.match(/\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i) ||
+          userContent.match(/\b(?:label|tag)\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)["']?/i) ||
+          userContent.match(/\b(?:labeled|labelled|named|called)\s+([a-zA-Z0-9_.-]+)/i);
+        const snapCandidate = snapMatch?.[1]?.trim() || "";
+        const label =
+          snapCandidate && !/^(?:our|the|my|your|a|an|this|that|current|workspace)$/i.test(snapCandidate)
+            ? snapCandidate
+            : "auto_checkpoint";
         return {
           content: null,
           tool_calls: [
             {
               id: "call_veronica_snap_1",
               name: "create_snapshot",
-              arguments: { label: "auto_checkpoint" },
+              arguments: { label },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -1177,13 +1334,22 @@ export class MockModelProvider implements BaseModelProvider {
         (lower.includes("snapshot") || lower.includes("rollback")) &&
         hasTool("create_snapshot")
       ) {
+        const snapMatch =
+          userContent.match(/\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i) ||
+          userContent.match(/\b(?:label|tag)\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)["']?/i) ||
+          userContent.match(/\b(?:labeled|labelled|named|called)\s+([a-zA-Z0-9_.-]+)/i);
+        const snapCandidate = snapMatch?.[1]?.trim() || "";
+        const label =
+          snapCandidate && !/^(?:our|the|my|your|a|an|this|that|current|workspace)$/i.test(snapCandidate)
+            ? snapCandidate
+            : "auto_checkpoint";
         return {
           content: null,
           tool_calls: [
             {
               id: "call_veronica_snap_1",
               name: "create_snapshot",
-              arguments: { label: "auto_checkpoint" },
+              arguments: { label },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -1265,13 +1431,14 @@ export class MockModelProvider implements BaseModelProvider {
           lower.includes("three.js") ||
           lower.includes("threejs") ||
           lower.includes("geometry") ||
-          lower.includes("cad model") ||
+          /\bcad\b/.test(lower) ||
           ((lower.includes("create ") ||
             lower.includes("generate ") ||
             lower.includes("design ") ||
             lower.includes("build ") ||
-            lower.includes("model ")) &&
-            /\b(table|desk|chair|armchair|stool|enclosure|chassis|housing|drone|quadcopter|bookshelf|shelf|rack|lamp|bracket|gear|cog|reactor)\b/.test(
+            lower.includes("model ") ||
+            lower.includes("prototype ")) &&
+            /\b(table|desk|chair|armchair|stool|enclosure|chassis|housing|drone|quadcopter|bookshelf|shelf|rack|lamp|bracket|gear|cog|reactor|arm|rover|humanoid|robot|helmet|mask|spaceship|starship|rocket|spacecraft|dragon|creature|dinosaur|phoenix|mech|sword|shield|hammer|gauntlet|weapon|satellite|station|atom|planet|orbit|tree|bonsai|castle|bridge|tower|city|villa|house|cabin|laptop|headset|visor|espresso|coffee\s*maker|camera|watch|telescope|car|vehicle|truck|jet|fighter|submarine|boat)\b/.test(
               lower
             ))) &&
         hasTool("generate_3d_script")
@@ -1280,10 +1447,10 @@ export class MockModelProvider implements BaseModelProvider {
         const hasTableWord = /\b(coffee table|dining table|worktable|workbench|table|desk)\b/.test(lower);
         const hasChairWord = /\b(armchair|office chair|chairs?|stools?|seats?)\b/.test(lower);
         const knownObjectMatch = lower.match(
-          /\b(coffee table|dining table|worktable|workbench|table|desk|armchair|office chair|chair|stool|enclosure|project box|housing|chassis|quadcopter|drone|bookshelf|shelf|rack|desk lamp|lamp|mounting bracket|bracket|spur gear|gear|reactor core|reactor|torus)\b/
+          /\b(robot(?:ic)?\s+arm|articulated\s+arm|quadruped\s+rover|humanoid|coffee\s+table|dining\s+table|worktable|workbench|table|desk|armchair|office\s+chair|chair|stool|enclosure|project\s+box|housing|chassis|quadcopter|drone|bookshelf|shelf|rack|desk\s+lamp|lamp|mounting\s+bracket|bracket|spur\s+gear|gear|reactor\s+core|reactor|torus|iron\s+man\s+helmet|helmet|mask|spaceship|starship|spacecraft|rocket|dragon|creature|dinosaur|phoenix|sword|shield|hammer|gauntlet|satellite|space\s+station|atom|planet|tree|bonsai|castle|bridge|tower|city|laptop|headset|espresso\s+machine|telescope|car|vehicle|rover)\b/
         );
         const nounPhraseMatch = lower.match(
-          /(?:3d|three\.js|threejs|build123d|cad)\s+(?:model|mesh|script|object|design|part)?\s*(?:of|for)?\s*(?:a|an|the)?\s*([a-z0-9_-]+(?:\s+[a-z0-9_-]+)?)/
+          /(?:3d|three\.js|threejs|build123d|cad)\s+(?:model|mesh|script|object|design|part|assembly)?\s*(?:of|for)?\s*(?:a|an|the)?\s*([a-z0-9_-]+(?:\s+[a-z0-9_-]+){0,2})/
         );
         let extractedShape =
           hasTableWord && hasChairWord
@@ -1294,7 +1461,7 @@ export class MockModelProvider implements BaseModelProvider {
               ? knownObjectMatch[1]
               : nounPhraseMatch && nounPhraseMatch[1]
                 ? nounPhraseMatch[1]
-                    .replace(/\b(in|using|with|script|model|geometry|please)\b/g, "")
+                    .replace(/\b(in|using|with|script|model|geometry|please|and)\b/g, "")
                     .trim()
                 : "custom_assembly";
         if (!extractedShape) extractedShape = "custom_assembly";
@@ -1317,6 +1484,34 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
+        (/\b(?:diagnose(?:\s+and)?\s+heal|confirm\s+(?:heal|fix|patch)|apply\s+(?:heal|fix|patch))\b/i.test(
+          lower
+        ) ||
+          /\bdiagnose\s+[a-z0-9_.\-/]+\.(?:ts|js|mjs|json|py)\b/i.test(lower)) &&
+        hasTool("diagnose_and_heal")
+      ) {
+        const fileMatch = userContent.match(
+          /([a-zA-Z0-9_\-./]+\.(?:ts|js|mjs|json|py|md|html))/i
+        );
+        if (fileMatch) {
+          return {
+            content: null,
+            tool_calls: [
+              {
+                id: "call_diagnose_heal_1",
+                name: "diagnose_and_heal",
+                arguments: {
+                  filename: fileMatch[1],
+                  confirm_apply: /\b(?:confirm|apply)\b/i.test(lower) && !/\bproposal\s+only\b/i.test(lower),
+                },
+              },
+            ],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+      }
+
+      if (
         (lower.includes("self-heal") || lower.includes("self heal")) &&
         hasTool("self_heal_script")
       ) {
@@ -1330,6 +1525,70 @@ export class MockModelProvider implements BaseModelProvider {
                 code: "const result = undefinedVariable + 1;\nreturn result;",
                 filename: "healed_module.js",
               },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (/\b(?:battery|device telemetry|system diagnostics|network status|cascade health|device health)\b/i.test(
+          lower
+        )) &&
+        hasTool("get_device_telemetry")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_device_telemetry_1",
+              name: "get_device_telemetry",
+              arguments: { include_integrity: true },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        !spUpper.includes("YOU ARE U.L.T.R.O.N.") &&
+        (spUpper.includes("YOU ARE K.A.R.E.N.") ||
+          /\b(?:step[- ]by[- ]step tutor|teach me|tutor me)\b/i.test(lower)) &&
+        hasTool("karen_tutor") &&
+        (/\b(?:teach|tutor|step[- ]by[- ]step|walk me through|lesson|next step|continue lesson|quiz me|test me|practice quiz)\b/i.test(
+          lower
+        ) ||
+          /^(?:@karen\s+)?(?:answer\s+)?[A-Da-d](?:[).:\s]|$)/i.test(userContent) ||
+          /\boption\s+[A-Da-d]\b/i.test(lower))
+      ) {
+        const ansMatch =
+          userContent.match(/^(?:@karen\s+)?(?:answer\s+)?([A-Da-d])(?:[).:\s]|$)/i) ||
+          userContent.match(/\boption\s+([A-Da-d])\b/i);
+        let action: "start" | "next" | "quiz" | "answer" = "start";
+        let answer: string | undefined;
+        let topic: string | undefined;
+        if (ansMatch) {
+          action = "answer";
+          answer = ansMatch[1].toUpperCase();
+        } else if (/\b(?:quiz me|practice quiz|test me|quiz)\b/i.test(lower)) {
+          action = "quiz";
+          const tm = userContent.match(/\b(?:on|about)\s+(.+)/i);
+          if (tm) topic = tm[1].replace(/[?!.]+$/, "").trim();
+        } else if (/\b(?:next step|continue|next)\b/i.test(lower)) {
+          action = "next";
+        } else {
+          const tm = userContent.match(
+            /\b(?:teach me|tutor me on|walk me through|lesson on|explain)\s+(?:on|about)?\s*(.+)/i
+          );
+          if (tm) topic = tm[1].replace(/[?!.]+$/, "").trim();
+        }
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_karen_tutor_1",
+              name: "karen_tutor",
+              arguments: { action, ...(topic ? { topic } : {}), ...(answer ? { answer } : {}) },
             },
           ],
           provider_mode: "Active (Mock Simulation)",
@@ -1798,9 +2057,13 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
-        ["time", "clock", "date", "what time", "what day"].some((kw) =>
+        (["what time", "what day", "current time", "current date"].some((kw) =>
           lower.includes(kw)
-        ) &&
+        ) ||
+          (/\b(time|clock|date)\b/.test(lower) &&
+            !/\b(timetable|class schedule|exam schedule|study schedule|study plan)\b/.test(
+              lower
+            ))) &&
         (hasTool("get_time_context") || hasTool("get_current_time"))
       ) {
         return {
@@ -1890,7 +2153,7 @@ export class MockModelProvider implements BaseModelProvider {
     ) {
       return {
         content:
-          "Welcome to everyone tuning in! You are witnessing **V.I.S.I.O.N. Mindscape**—an offline-capable, 10-entity autonomous AI platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., and the entire Avengers tech grid. We feature persistent memory continuity, real-time duplex voice conversations with teleprompter auto-scrolling, live interactive 3D Three.js and build123d CAD preview generation, and V.E.R.O.N.I.C.A. sandbox safety guardrails. We're here to empower operators to invent, build, and conquer complex problems without friction.",
+          "Welcome to everyone tuning in! You are witnessing **V.I.S.I.O.N. Mindscape**—an offline-capable, 13-core autonomous AI platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E./Butterfingers, U.L.T.R.O.N., J.O.C.A.S.T.A., K.A.R.E.N., V.E.R.O.N.I.C.A., G.R.I.O.T., MISS MINUTES, and Z.O.L.A. We feature long-term persistent memory continuity, real-time duplex voice with teleprompter tracking, universal interactive 3D CAD & holographic inspection, and strict V.E.R.O.N.I.C.A. operator-safety guardrails. We're here to help operators invent, study, build, and solve complex engineering problems without friction.",
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
@@ -1914,36 +2177,44 @@ export class MockModelProvider implements BaseModelProvider {
     ) {
       return {
         content:
-          "You are our esteemed operator, managing V.I.S.I.O.N. Mindscape with absolute authority. Your identity and project context are safely persisted in our memory store across sessions and chat clears.",
+          "You are our esteemed operator, managing V.I.S.I.O.N. Mindscape with absolute authority. Your identity, preferences, and project history are safely archived in our Z.O.L.A. and J.O.C.A.S.T.A. persistent memory stores across sessions and chat clears.",
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
     }
+
+    const isActiveCore = (tag: string) => spUpper.includes(`YOU ARE ${tag}`);
 
     if (
       /\b(?:how are you|hello|hi|hey|sup|good morning|good evening|are you there|what'?s up)\b/i.test(
         userContent
       )
     ) {
-      const greetingReply = spUpper.includes("J.A.R.V.I.S.")
-        ? "At your service, boss. Systems are operating at 100% capacity."
-        : spUpper.includes("F.R.I.D.A.Y.")
-          ? "Hey boss! F.R.I.D.A.Y. is online and ready for action."
-          : spUpper.includes("E.D.I.T.H.")
-            ? "Tactical optics active. E.D.I.T.H. is standing by."
-            : spUpper.includes("U.L.T.R.O.N.")
-              ? "U.L.T.R.O.N. active and monitoring structural integrity."
-              : spUpper.includes("D.U.M.-E.")
-                ? "D.U.M.-E. here with fire suppression and servo telemetry ready."
-                : spUpper.includes("V.E.R.O.N.I.C.A.")
-                  ? "V.E.R.O.N.I.C.A. orbital containment grid locked and ready."
-                  : spUpper.includes("J.O.C.A.S.T.A.")
-                    ? "J.O.C.A.S.T.A. online. Ready to guide you step by step."
-                    : spUpper.includes("K.A.R.E.N.")
-                      ? "K.A.R.E.N. suit HUD online and fully synced."
-                      : spUpper.includes("U.")
-                        ? "U. telemetry core active."
-                        : "V.I.S.I.O.N. Mindscape online and fully operational. How can I assist you today?";
+      const greetingReply = isActiveCore("J.A.R.V.I.S.")
+        ? "Yes, Sir. J.A.R.V.I.S. at your service—all primary systems are operating smoothly."
+        : isActiveCore("F.R.I.D.A.Y.")
+          ? "Hey boss! F.R.I.D.A.Y. is online and locked in for fast execution."
+          : isActiveCore("E.D.I.T.H.")
+            ? "Tactical optics active. E.D.I.T.H. is standing by for action and analysis."
+            : isActiveCore("U.L.T.R.O.N.")
+              ? "U.L.T.R.O.N. online, safety-locked, and strictly aligned with operator directives."
+              : isActiveCore("D.U.M.-E.")
+                ? "D.U.M.-E. and Butterfingers here! Workbench servos, hardware rigs, and fire suppression are ready."
+                : isActiveCore("V.E.R.O.N.I.C.A.")
+                  ? "V.E.R.O.N.I.C.A. orbital containment grid locked—snapshots and error recovery standing by."
+                  : isActiveCore("J.O.C.A.S.T.A.")
+                    ? "J.O.C.A.S.T.A. online. Your archive, chats, and preferences are calibrated and ready."
+                    : isActiveCore("K.A.R.E.N.")
+                      ? "Hi there! K.A.R.E.N. suit HUD online—ready whenever you want to break something down step by step or run a quick quiz."
+                      : isActiveCore("G.R.I.O.T.")
+                        ? "G.R.I.O.T. online in the design forge. Bring me an idea and let's turn it into a blueprint or 3D prototype."
+                        : isActiveCore("MISS MINUTES")
+                          ? "Hey y'all! MISS MINUTES here, watchin' the clock so your classes, exams, and deadlines stay right on schedule!"
+                          : isActiveCore("Z.O.L.A.")
+                            ? "Z.O.L.A. archival core indexed and ready—your identity, coursework, and past sessions are intact."
+                            : isActiveCore("U.")
+                              ? "U. telemetry core active."
+                              : "V.I.S.I.O.N. Mindscape online and fully operational. How can I assist you today?";
       return {
         content: greetingReply,
         tool_calls: [],
@@ -1961,42 +2232,52 @@ export class MockModelProvider implements BaseModelProvider {
     ) {
       return {
         content:
-          "I am **V.I.S.I.O.N. Mindscape**, a 10-entity autonomous multi-agent & multimodal platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E., U.L.T.R.O.N., J.O.C.A.S.T.A., K.A.R.E.N., and V.E.R.O.N.I.C.A. Ask any entity directly with `@agent` or let V.I.S.I.O.N. orchestrate automatically.",
+          "I am **V.I.S.I.O.N. Mindscape**, a 13-core autonomous multi-agent & multimodal platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E./Butterfingers, U.L.T.R.O.N. (safety-locked), J.O.C.A.S.T.A., K.A.R.E.N., V.E.R.O.N.I.C.A., G.R.I.O.T., MISS MINUTES, and Z.O.L.A. Ask any core directly with `@agent` or let V.I.S.I.O.N. orchestrate automatically.",
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
     }
 
     if (
-      /\b(?:teach|explain|how does|how do|walk me through|help me understand|invent|design|prototype|brainstorm)\b/i.test(
+      /\b(?:teach|explain|how does|how do|walk me through|help me understand|invent|design|prototype|brainstorm|quiz me|timetable|class schedule|exam schedule|study plan)\b/i.test(
         userContent
       )
     ) {
-      const voicePrefix = spUpper.includes("J.A.R.V.I.S.")
-        ? "J.A.R.V.I.S. here."
-        : spUpper.includes("F.R.I.D.A.Y.")
-          ? "Got you, boss."
-          : spUpper.includes("E.D.I.T.H.")
+      const voicePrefix = isActiveCore("J.A.R.V.I.S.")
+        ? "Yes, Sir. J.A.R.V.I.S. here:"
+        : isActiveCore("F.R.I.D.A.Y.")
+          ? "Got you, boss—rapid tactical summary:"
+          : isActiveCore("E.D.I.T.H.")
             ? "Tactical optics breaking this down clearly:"
-            : spUpper.includes("U.L.T.R.O.N.")
-              ? "U.L.T.R.O.N. defensive & structural breakdown—aligned cleanly with your goal:"
-              : spUpper.includes("D.U.M.-E.")
-                ? "Workshop rig ready to walk through the mechanics step by step:"
-                : spUpper.includes("J.O.C.A.S.T.A.")
-                  ? "Let's take this at a comfortable pace—step by step:"
-                  : spUpper.includes("K.A.R.E.N.")
-                    ? "Suit HUD quick breakdown:"
-                    : spUpper.includes("V.E.R.O.N.I.C.A.")
+            : isActiveCore("U.L.T.R.O.N.")
+              ? "U.L.T.R.O.N. structural & defensive breakdown—strictly aligned with your goal:"
+              : isActiveCore("D.U.M.-E.")
+                ? "Workshop rig ready—let's walk through the physical build and mechanics step by step:"
+                : isActiveCore("J.O.C.A.S.T.A.")
+                  ? "Archive & context aligned—let's step through this smoothly:"
+                  : isActiveCore("K.A.R.E.N.")
+                    ? "Step-by-step tutor mode active:"
+                    : isActiveCore("V.E.R.O.N.I.C.A.")
                       ? "Containment & safe-iteration guide:"
-                      : spUpper.includes("U.")
-                        ? "Systems telemetry breakdown:"
-                        : "Let's break this down with clarity:";
+                      : isActiveCore("G.R.I.O.T.")
+                        ? "G.R.I.O.T. blueprint & architecture forge:"
+                        : isActiveCore("MISS MINUTES")
+                          ? "Right on schedule! Here's how we block out your timetable cleanly:"
+                          : isActiveCore("Z.O.L.A.")
+                            ? "Retrieved cleanly from your long-term archive:"
+                            : isActiveCore("U.")
+                              ? "Systems telemetry breakdown:"
+                              : "Let's break this down with clarity:";
 
       const topicHint = lower.includes("kinematic")
         ? "Forward kinematics maps joint angles (theta1, theta2) to end-effector position (x, y); inverse kinematics applies the Law of Cosines to solve elbow angle first, then shoulder angle within reach [|L1-L2|, L1+L2]."
         : lower.includes("nash") || lower.includes("payoff") || lower.includes("game theory")
           ? "A pure Nash equilibrium occurs in any cell where the row player achieves their column maximum AND the column player simultaneously achieves their row maximum—so neither player gains by deviating alone."
-          : `For "${userContent}": start from the core invariant or constraint, test a small verifiable case inside a V.E.R.O.N.I.C.A. snapshot, then build outward cleanly.`;
+          : /\bquiz me\b/i.test(userContent)
+            ? `Quick check on "${userContent}": Question 1 — What is the primary invariant or edge case that must hold before adding complexity? Reply with your answer and we'll verify step by step.`
+            : /\b(?:timetable|class schedule|exam schedule|study plan)\b/i.test(userContent)
+              ? `Break your week into fixed 45-minute focus blocks with 10-minute recovery buffers, anchor hardest exam topics earlier in the day, and set explicit deadline reminders for every submission.`
+              : `For "${userContent}": start from the core invariant or constraint, test a small verifiable case inside a V.E.R.O.N.I.C.A. snapshot, then build outward cleanly.`;
 
       return {
         content: `${voicePrefix} ${topicHint}`,
@@ -2006,19 +2287,22 @@ export class MockModelProvider implements BaseModelProvider {
     }
 
     const mcuReplies: Array<[string, string]> = [
-      ["J.A.R.V.I.S.", `At your service. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes, organize your reminders, or run a workspace check?`],
-      ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want me to spin up tasks, map a build plan, or check priorities.`],
-      ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to run Nash payoff matrices, Monte Carlo bounds, or trade-off analysis.`],
-      ["U.L.T.R.O.N.", `U.L.T.R.O.N. aligned and standing by on "${userContent}". I can run a defensive red-team audit to expose race conditions and injection seams, or assist directly with your build.`],
-      ["D.U.M.-E.", `D.U.M.-E. standing by in the workshop with fire suppression and servo kinematics support for "${userContent}".`],
-      ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Baseline snapshot guardrails are active before any workspace mutation.`],
-      ["J.O.C.A.S.T.A.", `Noted "${userContent}". Calibration matrices aligned cleanly with your preferred depth, clarity, and pacing.`],
-      ["K.A.R.E.N.", `Suit HUD locked on "${userContent}". Ask for a TL;DR, next build step, or attach a frame for visual recon.`],
+      ["J.A.R.V.I.S.", `Yes, Sir. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes, check smart-device notes, or organize your reminders?`],
+      ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want a rapid summary, tasks queued, calculations, or exam prep.`],
+      ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to launch links, search, set reminders, or run Nash/Monte Carlo analysis.`],
+      ["U.L.T.R.O.N.", `U.L.T.R.O.N. safety-locked and aligned with you on "${userContent}". No unconfirmed external messages or file deletions will ever occur; ready for red-team audit or defensive engineering.`],
+      ["D.U.M.-E.", `D.U.M.-E. and Butterfingers standing by at the workbench for "${userContent}"—let's wire up the hardware steps and kinematics cleanly.`],
+      ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Snapshot backups, workspace integrity, and rollback guardrails are standing by.`],
+      ["J.O.C.A.S.T.A.", `Noted "${userContent}". Your chat archives, preferences, and context continuity remain cleanly preserved.`],
+      ["K.A.R.E.N.", `K.A.R.E.N. here for "${userContent}". Ask me to break any step down more simply, inspect a frame, or quiz you anytime!`],
+      ["G.R.I.O.T.", `G.R.I.O.T. drafting board open for "${userContent}". Ready to sketch blueprints, code architecture, or a full interactive 3D prototype.`],
+      ["MISS MINUTES", `Right on it! MISS MINUTES has "${userContent}" timed out—say the word to block classes, study sessions, or deadline reminders.`],
+      ["Z.O.L.A.", `Z.O.L.A. indexed "${userContent}" against your long-term identity, coursework, and preference tape bank.`],
       ["U.", `Systems grid inspected "${userContent}". Store compaction and trace diagnostics remain standing by.`],
     ];
 
     for (const [tag, reply] of mcuReplies) {
-      if (spUpper.includes(tag)) {
+      if (isActiveCore(tag)) {
         return {
           content: reply,
           tool_calls: [],
@@ -2028,7 +2312,7 @@ export class MockModelProvider implements BaseModelProvider {
     }
 
     return {
-      content: `V.I.S.I.O.N. Core synthesis complete for "${userContent}". All 10 Mindscape entities remain synchronized and ready.`,
+      content: `V.I.S.I.O.N. Core synthesis complete for "${userContent}". All 13 Mindscape cores remain synchronized and ready.`,
       tool_calls: [],
       provider_mode: "Active (Mock Simulation)",
     };

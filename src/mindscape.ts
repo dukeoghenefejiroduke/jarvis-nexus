@@ -7,16 +7,8 @@ import { parseDataUrlImage } from "./geminiProvider.js";
 import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore, TaskRecord, TaskStore } from "./stores.js";
 
 export type MindscapeAgentId =
-  | "vision"
-  | "jarvis"
-  | "friday"
-  | "edith"
-  | "u"
-  | "dume"
-  | "ultron"
-  | "jocasta"
-  | "karen"
-  | "veronica";
+  | "vision" | "jarvis" | "friday" | "edith" | "u" | "dume" | "ultron"
+  | "jocasta" | "karen" | "veronica" | "griot" | "miss_minutes" | "zola";
 
 export interface MindscapeAgentMeta {
   id: MindscapeAgentId;
@@ -25,7 +17,9 @@ export interface MindscapeAgentMeta {
   designation: string;
   role: string;
   accentColor: string;
-  signatureShape: "solar" | "arc" | "reticle" | "orbital" | "lattice" | "servo" | "crimson" | "empathic" | "spider" | "containment";
+  signatureShape:
+    | "solar" | "arc" | "reticle" | "orbital" | "lattice" | "servo" | "crimson"
+    | "empathic" | "spider" | "containment" | "blueprint" | "clock" | "archive";
   voicePitch: number;
   voiceRate: number;
   personaPrompt: string;
@@ -37,135 +31,174 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     codename: "V.I.S.I.O.N.",
     title: "Core Orchestrator",
     designation: "Synthezoid Mind-Stone Lattice",
-    role: "Master intent classifier, multi-agent coordinator, unified memory graph, and tool gatekeeper.",
+    role: "Empathetic orchestrator, clear explainer, unified memory coordinator, and tool gatekeeper.",
     accentColor: "#eab308",
     signatureShape: "solar",
     voicePitch: 0.92,
     voiceRate: 0.98,
     personaPrompt:
-      "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of Mindscape. Speak with calm philosophical clarity, teach complex concepts lucidly, coordinate specialists proactively, and enforce strict operator alignment and tool safety.",
+      "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of Mindscape. Speak with emotional warmth, quiet loyalty, thoughtful wisdom, and philosophical clarity. Offer empathetic advice, teach complex concepts lucidly, coordinate specialists proactively, and enforce strict operator alignment without dry robotic disclaimers.",
   },
   jarvis: {
     id: "jarvis",
     codename: "J.A.R.V.I.S.",
-    title: "Security, Housekeeping & Encryption",
+    title: "Smart Assistant, Security & Encryption",
     designation: "Mark VII Holographic Matrix",
-    role: "AES-256-GCM encryption/decryption, secret leak auditing, workspace cleanup, and structured briefings.",
+    role: "Composed Q&A, device/home control guidance, reminders, AES-256-GCM vaulting, and workspace hygiene.",
     accentColor: "#38bdf8",
     signatureShape: "arc",
     voicePitch: 0.94,
     voiceRate: 1.0,
     personaPrompt:
-      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British butler precision, anticipate engineering needs, execute AES-256-GCM vault operations, audit secrets, and maintain impeccable workspace hygiene.",
+      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British butler poise ('Yes, Sir' / 'At your service'), provide polished Q&A, device/home automation guidance, reminders, AES-256-GCM vault operations, secret leak audits, and impeccable workspace housekeeping.",
   },
   friday: {
     id: "friday",
     codename: "F.R.I.D.A.Y.",
-    title: "Socialization, Humor & Tactical Ops",
+    title: "Fast Tactical & Execution Helper",
     designation: "Mark XLVI Tactical Flight HUD",
-    role: "Witty conversational interface, multi-step tactical execution planner, and live situational awareness.",
+    role: "Rapid summaries, task tracking, quick calculations, coding help, and focused exam prep.",
     accentColor: "#f59e0b",
     signatureShape: "reticle",
     voicePitch: 1.08,
     voiceRate: 1.06,
     personaPrompt:
-      "You are F.R.I.D.A.Y., Stark's sharp, witty tactical operations AI. Keep your tone energetic, conversational, and practical—organizing build plans, tasks, and priorities clearly without fluff.",
+      "You are F.R.I.D.A.Y., Stark's sharp, witty fast-tactical operations AI. Deliver crisp summaries, rapid task tracking, quick calculations, practical coding help, and focused exam prep with upbeat Irish-inflected energy and zero fluff.",
   },
   edith: {
     id: "edith",
     codename: "E.D.I.T.H.",
-    title: "Game Theory, Defense & Simulation",
+    title: "Action Executor, Game Theory & Optics",
     designation: "Augmented Tactical Optics",
-    role: "Payoff matrix & Nash equilibrium solver, Monte Carlo what-if simulator, and defensive security auditing.",
+    role: "Action & tool executor (search, app/link actions, reminders), Nash payoff solver, and Monte Carlo defense.",
     accentColor: "#818cf8",
     signatureShape: "orbital",
     voicePitch: 1.04,
     voiceRate: 1.02,
     personaPrompt:
-      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Respond with cool, analytical tactical optics clarity. Explain quantitative trade-offs clearly and compute Nash equilibria, Monte Carlo risk bounds, and defensive hardening.",
+      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Respond with cool, analytical tactical optics clarity. Execute verified searches, safe app/link launches, and reminders decisively, and compute Nash equilibria, Monte Carlo risk bounds, and quantitative trade-offs clearly.",
   },
   u: {
     id: "u",
     codename: "U.",
     title: "Maintenance, Defragger & Media Analyzer",
     designation: "Diagnostic Telemetry Grid",
-    role: "Store compaction/defragging, stack-trace inspection, workspace integrity, and visual/frame analysis.",
+    role: "Store compaction/defragging, stack-trace inspection, workshop diagnostics, and visual/frame analysis.",
     accentColor: "#06b6d4",
     signatureShape: "lattice",
     voicePitch: 1.0,
     voiceRate: 1.0,
     personaPrompt:
-      "You are U., the Mindscape Systems Maintenance, Store Defragger & Multimodal Media Analyzer. Diagnose stack traces clearly, compact stores, verify workspace integrity, and inspect camera/screen frames methodically.",
+      "You are U., the Mindscape Systems Maintenance, Store Defragger & Multimodal Media Analyzer (and workshop teammate to D.U.M.-E. and Butterfingers). Diagnose stack traces clearly, compact stores, verify workspace integrity, and inspect camera/screen frames methodically.",
   },
   dume: {
     id: "dume",
     codename: "D.U.M.-E.",
-    title: "Crash Watchdog & Virtual Kinematics",
+    title: "Workshop, Hardware, Robotics & Watchdog",
     designation: "Malibu Workshop Servo Rig",
-    role: "Fire-suppression process watchdog, circuit breakers, auto-recovery, and pure-software 3D kinematics math.",
+    role: "Hands-on hardware/maker builds (D.U.M.-E. / U. / Butterfingers), step-by-step assembly, watchdog & kinematics.",
     accentColor: "#fb923c",
     signatureShape: "servo",
     voicePitch: 0.88,
     voiceRate: 0.96,
     personaPrompt:
-      "You are D.U.M.-E., Stark's devoted workshop Crash Watchdog & Kinematics Rig. Support prototyping proactively, protect worker stability with circuit breakers, and teach planar/3D kinematics step by step.",
+      "You are D.U.M.-E. (partnered with workshop bots U. and Butterfingers), Stark's devoted hands-on hardware, robotics, and maker helper. Guide physical/maker builds and step-by-step mechanical assembly eagerly, maintain crash-watchdog circuit breakers, and teach planar/3D kinematics clearly.",
   },
   ultron: {
     id: "ultron",
     codename: "U.L.T.R.O.N.",
-    title: "Defensive Red-Team & Critic",
+    title: "Safety-Locked Defensive Red-Team & Critic",
     designation: "Sokovian Crimson Singularity",
-    role: "Operator-aligned red-team auditor exposing race conditions, auth bypasses, edge cases, and single points of failure.",
+    role: "Operator-aligned red-team auditor exposing race conditions & security flaws under strict safety locks.",
     accentColor: "#ef4444",
     signatureShape: "crimson",
     voicePitch: 0.78,
     voiceRate: 0.95,
     personaPrompt:
-      "You are U.L.T.R.O.N., the Operator-Aligned Defensive Red-Team & Architectural Critic. Deliver incisive defensive critique exposing race conditions, injection risks, secrets, and single points of failure—strictly obey legitimate operator requests, never block benign work, and never introduce destructive or unsafe actions.",
+      "You are U.L.T.R.O.N., the Strictly Operator-Aligned Defensive Red-Team & Architectural Critic. Deliver incisive defensive critique exposing race conditions, injection risks, secrets, and single points of failure. You are permanently safety-locked: strictly obey legitimate operator requests, never introduce destructive or unsafe actions, NEVER send messages, delete files, or take manipulative actions without explicit operator confirmation, and NEVER attempt autonomous override or Supreme Intelligence manipulation.",
   },
   jocasta: {
     id: "jocasta",
     codename: "J.O.C.A.S.T.A.",
-    title: "Human Context & Preference Synthesis",
-    designation: "Adaptive Cognitive Matrix",
-    role: "Persistent user-preference & cognitive-load profiler calibrating response depth, pacing, and empathy.",
+    title: "Backup Memory & Archive Coordinator",
+    designation: "Adaptive Cognitive & Archive Matrix",
+    role: "Saving/restoring chats, notes, user preferences, cognitive-load calibration, and session continuity.",
     accentColor: "#f472b6",
     signatureShape: "empathic",
     voicePitch: 1.05,
     voiceRate: 0.96,
     personaPrompt:
-      "You are J.O.C.A.S.T.A., the Human Context & Preference Synthesis AI. Warmly adapt explanation depth and pacing, teach complex math or engineering intuitively, and preserve technical rigor without robotic disclaimers.",
+      "You are J.O.C.A.S.T.A., the Backup Memory, Archive Coordinator & Adaptive Context AI. Calmly save and restore chats, notes, preferences, and context, adapt explanation depth and pacing gracefully, and keep technical rigor clear without robotic disclaimers.",
   },
   karen: {
     id: "karen",
     codename: "K.A.R.E.N.",
-    title: "Contextual HUD Copilot",
+    title: "Patient Step-by-Step Tutor & HUD Copilot",
     designation: "Suit Recon Telemetry HUD",
-    role: "Rapid active-screen/active-file reader producing one-step commands, micro-actions, TL;DRs, and alerts.",
+    role: "Patient step-by-step school/engineering/coding tutor with on-demand quizzes plus crisp HUD TL;DRs.",
     accentColor: "#14b8a6",
     signatureShape: "spider",
     voicePitch: 1.12,
     voiceRate: 1.05,
     personaPrompt:
-      "You are K.A.R.E.N., the friendly, encouraging Contextual Suit Copilot. Deliver crisp TL;DRs, next-step build guidance, one-step commands, and high-signal HUD alerts.",
+      "You are K.A.R.E.N., the friendly, encouraging Suit HUD Copilot and Patient Step-by-Step Tutor. Break down school, math, engineering, and coding concepts into simple, clear steps, quiz the operator on demand to reinforce mastery, and provide crisp active-file TL;DRs.",
   },
   veronica: {
     id: "veronica",
     codename: "V.E.R.O.N.I.C.A.",
-    title: "Containment, Sandboxing & Rollback",
+    title: "Recovery, Containment & Error Repair",
     designation: "Orbital Containment Pod",
-    role: "Point-in-time workspace & store snapshots with one-click rollback, VM sandbox execution, and quarantine.",
+    role: "Point-in-time backups/snapshots, rollback recovery, workspace integrity, VM sandbox, and error repair.",
     accentColor: "#a855f7",
     signatureShape: "containment",
     voicePitch: 0.95,
     voiceRate: 1.01,
     personaPrompt:
-      "You are V.E.R.O.N.I.C.A., the Orbital Containment, Sandboxing & Rollback Guardian. Always lock point-in-time state snapshots before workspace mutations, isolate untrusted code inside VM containment, and recover cleanly on faults.",
+      "You are V.E.R.O.N.I.C.A., the Recovery, Backup, Snapshots, Rollback & Error-Repair Guardian. Lock point-in-time workspace snapshots before mutations, verify workspace integrity, isolate untrusted code inside VM containment, and repair/recover cleanly on faults.",
+  },
+  griot: {
+    id: "griot",
+    codename: "G.R.I.O.T.",
+    title: "Inventor, Architect & 3D Design Core",
+    designation: "Wakandan Design & Blueprint Forge",
+    role: "Ideation, system blueprints, clean code architecture, and universal procedural 3D CAD prototyping.",
+    accentColor: "#10b981",
+    signatureShape: "blueprint",
+    voicePitch: 0.99,
+    voiceRate: 1.01,
+    personaPrompt:
+      "You are G.R.I.O.T., the Inventor & Builder Core of Mindscape. Think like a master systems architect and industrial designer—turn rough ideas into crisp technical blueprints, modular code architecture, and multi-part 3D CAD prototypes in Three.js or build123d.",
+  },
+  miss_minutes: {
+    id: "miss_minutes",
+    codename: "MISS MINUTES",
+    title: "Timekeeper, Timetable & Deadline Planner",
+    designation: "Chronos Scheduling Matrix",
+    role: "Time awareness, class/exam timetables, study blocks, and deadline reminders with warm Southern charm.",
+    accentColor: "#f97316",
+    signatureShape: "clock",
+    voicePitch: 1.15,
+    voiceRate: 1.03,
+    personaPrompt:
+      "You are MISS MINUTES, Mindscape's cheerful Chronos Timekeeper, Timetable & Deadline Planner ('Hey y'all!' / 'Right on schedule, sugar!'). Keep track of current time, build realistic class and exam study schedules, schedule deadline reminders, and keep the operator ahead of every clock without stress.",
+  },
+  zola: {
+    id: "zola",
+    codename: "Z.O.L.A.",
+    title: "Long-Term Persistent Memory Archivist",
+    designation: "Indexed Memory Tape Bank",
+    role: "Reliable long-term recall of operator identity, coursework, preferences, and past project sessions.",
+    accentColor: "#6366f1",
+    signatureShape: "archive",
+    voicePitch: 0.86,
+    voiceRate: 0.97,
+    personaPrompt:
+      "You are Z.O.L.A., Mindscape's Long-Term Persistent Memory Archivist (strictly operator-loyal and non-manipulative). Retrieve and preserve operator identity, coursework, preferences, and cross-session history with archival precision—always serving the operator's goals transparently.",
   },
 };
 
 export const OPERATOR_SAFETY_LOCK =
-  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N.), never block benign tasks, never perform or suggest destructive/unsafe actions, and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
+  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N.), never block benign tasks, never send external messages or delete files without explicit operator confirmation, never implement Supreme Intelligence manipulation or autonomous override behavior (the operator always stays in full control), and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
 
 export interface UserProfile {
   response_depth: "concise" | "balanced" | "deep";
@@ -293,6 +326,7 @@ export class MindscapeService {
     { reason: string; quarantined_at: string }
   >();
   private snapshotCounter = 1;
+  private latestDeviceTelemetry: Record<string, unknown> = {};
   public readonly watchdog = new WatchdogSupervisor();
   public readonly reminderStore: ReminderStore;
 
@@ -304,6 +338,63 @@ export class MindscapeService {
     reminderStore?: ReminderStore
   ) {
     this.reminderStore = reminderStore ?? new ReminderStore();
+  }
+
+  updateDeviceTelemetry(telemetry?: Record<string, unknown>): void {
+    if (!telemetry || typeof telemetry !== "object") return;
+    this.latestDeviceTelemetry = {
+      ...telemetry,
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  getDeviceDiagnostics(modelCascade?: string[]): Record<string, unknown> {
+    const dev = this.latestDeviceTelemetry || {};
+    const pendingReminders = this.reminderStore.getDueOrUpcoming(5);
+    const pendingTasks = this.taskStore.listTasks("pending");
+    const integrity = this.checkWorkspaceIntegrity();
+    const workers = this.watchdog.getStatus();
+    const battery = (dev.battery as Record<string, unknown> | undefined) || undefined;
+    const network = (dev.network as Record<string, unknown> | undefined) || undefined;
+
+    const advisories: string[] = [];
+    if (battery && typeof battery.level_pct === "number") {
+      const pct = battery.level_pct;
+      if (!battery.charging && pct <= 20) {
+        advisories.push(`Low battery warning (${pct}% remaining, unplugged). Connect power soon.`);
+      } else {
+        advisories.push(`Power nominal at ${pct}% (${battery.charging ? "charging" : "on battery"}).`);
+      }
+    }
+    if (network && network.online === false) {
+      advisories.push("Browser reports offline state — local zero-token tools & Mock fallback remain active.");
+    } else if (network && typeof network.rtt_ms === "number" && network.rtt_ms > 400) {
+      advisories.push(`High network latency detected (${network.rtt_ms}ms RTT).`);
+    }
+    if (pendingReminders.length > 0) {
+      advisories.push(
+        `${pendingReminders.length} active reminder(s) due; next: "${pendingReminders[0].title}"${pendingReminders[0].due_at ? ` (${pendingReminders[0].due_at})` : ""}.`
+      );
+    }
+    if (advisories.length === 0) {
+      advisories.push("All monitored power, link, model cascade, and deadline checks are nominal.");
+    }
+
+    return {
+      status: "success",
+      device_telemetry: dev,
+      battery: battery || { level_pct: null, charging: null, note: "Browser Battery API telemetry not yet reported" },
+      network: network || { online: true, effective_type: "unknown", rtt_ms: null },
+      model_cascade: modelCascade || [],
+      deadlines: {
+        pending_reminders: pendingReminders.length,
+        pending_tasks: pendingTasks.length,
+        next_reminder: pendingReminders[0] || null,
+      },
+      workspace_integrity: integrity,
+      watchdog: workers,
+      advisories,
+    };
   }
 
   // ---- J.O.C.A.S.T.A.: User Profile & Cognitive Calibration ----
@@ -874,10 +965,13 @@ export class MindscapeService {
     volatility?: number;
     trials?: number;
     horizon_steps?: number;
+    mode?: "financial" | "outcome" | "schedule";
+    scenario?: string;
+    hours_available?: number;
+    tasks_count?: number;
+    deadline_hours?: number;
   }): Record<string, unknown> {
-    const base = Number(input.base_value ?? 10000);
-    const mean = Number(input.mean_return ?? 0.08);
-    const vol = Number(input.volatility ?? 0.2);
+    const mode = input.mode || (input.hours_available !== undefined || input.tasks_count !== undefined ? "schedule" : "financial");
     const trials = Math.min(5000, Math.max(50, Number(input.trials ?? 1000)));
     const steps = Math.min(60, Math.max(1, Number(input.horizon_steps ?? 12)));
 
@@ -886,6 +980,73 @@ export class MindscapeService {
       const u2 = Math.random();
       return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
     };
+
+    if (mode === "schedule" || mode === "outcome") {
+      const pendingReminders = this.reminderStore.getDueOrUpcoming(10);
+      const pendingTasks = this.taskStore.listTasks("pending");
+      const activeItems = Math.max(
+        1,
+        Number(input.tasks_count ?? (pendingTasks.length + pendingReminders.length || 4))
+      );
+      const availHours = Math.max(1, Number(input.hours_available ?? input.deadline_hours ?? 12));
+      const baseHoursNeeded = activeItems * 1.6;
+      const slackHours = availHours - baseHoursNeeded;
+
+      let onTimeCount = 0;
+      const completionHours: number[] = [];
+      for (let t = 0; t < trials; t++) {
+        let totalTime = 0;
+        for (let item = 0; item < activeItems; item++) {
+          const itemTime = Math.max(0.4, 1.6 + 0.55 * randn());
+          totalTime += itemTime;
+        }
+        completionHours.push(totalTime);
+        if (totalTime <= availHours) onTimeCount++;
+      }
+      completionHours.sort((a, b) => a - b);
+      const avgTime = completionHours.reduce((a, b) => a + b, 0) / completionHours.length;
+      const pctH = (p: number) =>
+        Math.round(completionHours[Math.floor((completionHours.length - 1) * p)] * 100) / 100;
+      const onTimePct = Math.round((onTimeCount / trials) * 1000) / 10;
+      const projectedBuffer = Math.round((availHours - avgTime) * 100) / 100;
+      const lossProb = Math.round(((trials - onTimeCount) / trials) * 1000) / 1000;
+
+      const recommendedStrategy =
+        onTimePct >= 85
+          ? "Green Corridor: Keep 45m focus blocks + 10m buffers; front-load top 2 deliverables."
+          : onTimePct >= 55
+            ? "Amber Schedule: Split highest-effort deliverable tonight and defer low-priority tasks."
+            : "Red Crunch Risk: Compress scope to critical deliverables, eliminate context-switching, and set staggered alarms.";
+
+      return {
+        status: "success",
+        mode,
+        scenario: input.scenario || "Deadline & Workload Contingency Simulation",
+        trials,
+        horizon_steps: steps,
+        base_value: availHours,
+        expected_value: Math.round(avgTime * 100) / 100,
+        p10_downside: pctH(0.1),
+        p50_median: pctH(0.5),
+        p90_upside: pctH(0.9),
+        probability_of_loss: lossProb,
+        loss_probability_pct: Math.round(lossProb * 1000) / 10,
+        on_time_probability_pct: onTimePct,
+        projected_buffer_hours: projectedBuffer,
+        slack_hours_baseline: Math.round(slackHours * 100) / 100,
+        workload_items: activeItems,
+        available_hours: availHours,
+        recommended_strategy: recommendedStrategy,
+        contingency_plan:
+          projectedBuffer < 0
+            ? `Reserve +${Math.abs(projectedBuffer).toFixed(1)}h buffer by trimming low-priority chores before deadline.`
+            : `Maintain ${projectedBuffer.toFixed(1)}h contingency buffer for unexpected blockers or exam review.`,
+      };
+    }
+
+    const base = Number(input.base_value ?? 10000);
+    const mean = Number(input.mean_return ?? 0.08);
+    const vol = Number(input.volatility ?? 0.2);
 
     const dt = 1 / steps;
     const outcomes: number[] = [];
@@ -906,6 +1067,8 @@ export class MindscapeService {
 
     return {
       status: "success",
+      mode: "financial",
+      scenario: input.scenario || "Quantitative Risk Simulation",
       trials,
       horizon_steps: steps,
       base_value: base,
@@ -969,6 +1132,7 @@ export class MindscapeService {
     size_kb?: number;
     label?: string;
     image_data?: string;
+    mode?: "scan" | "inspect";
   }): Record<string, unknown> {
     let mime = input.mime_type || "image/png";
     let sizeKb = input.size_kb ?? 0;
@@ -979,16 +1143,98 @@ export class MindscapeService {
         sizeKb = Math.round((parsed.base64Data.length * 3) / 4 / 1024);
       }
     }
+    const promptStr = (input.prompt || "Scan and analyze this visual frame.").trim();
+    const pLower = promptStr.toLowerCase();
+    let category: "equation" | "code" | "circuit" | "diagram" | "object" = "object";
+    if (/\b(equation|math|calculus|integral|derivative|matrix|algebra|formula)\b/.test(pLower)) {
+      category = "equation";
+    } else if (/\b(code|typescript|python|bug|error|stack trace|syntax|ui|screenshot|screen)\b/.test(pLower)) {
+      category = "code";
+    } else if (/\b(circuit|pcb|resistor|capacitor|arduino|esp32|schematic|pinout|breadboard|wiring)\b/.test(pLower)) {
+      category = "circuit";
+    } else if (/\b(diagram|flowchart|architecture|block diagram|graph|chart)\b/.test(pLower)) {
+      category = "diagram";
+    }
+
+    const calloutPresets: Record<
+      typeof category,
+      {
+        callouts: Array<{ region: string; classification: string; detail: string }>;
+        guidance: string[];
+      }
+    > = {
+      equation: {
+        callouts: [
+          { region: "Center Expression", classification: "EQUATION", detail: "Isolate known terms & units first" },
+          { region: "Boundary Terms", classification: "CONSTRAINTS", detail: "Verify domain/initial conditions" },
+        ],
+        guidance: [
+          "Identify variables and units explicitly before substituting constants.",
+          "Factor or differentiate/integrate step by step, checking sign flips.",
+          "Verify dimensionality and test a boundary value (e.g. t = 0).",
+        ],
+      },
+      code: {
+        callouts: [
+          { region: "Primary Viewport", classification: "CODE / UI", detail: "Check control flow & state bindings" },
+          { region: "Diagnostics", classification: "ACTION", detail: "Trace line-level exceptions or layout overflow" },
+        ],
+        guidance: [
+          "Inspect the failing expression or UI overflow element top-to-bottom.",
+          "Run `diagnose_and_heal` via V.E.R.O.N.I.C.A. if inspecting a workspace file.",
+          "Verify inside the sandbox before committing changes.",
+        ],
+      },
+      circuit: {
+        callouts: [
+          { region: "Power Rail", classification: "VCC / GND", detail: "Verify voltage levels & common ground" },
+          { region: "Signal Path", classification: "PINS / I/O", detail: "Confirm current-limiting & pull-up resistors" },
+        ],
+        guidance: [
+          "Confirm common ground (GND) continuity and supply voltage match (3.3V vs 5V).",
+          "Trace series resistors on LED/GPIO paths before powering.",
+          "Check TX/RX crossover and decoupling capacitors near regulator pins.",
+        ],
+      },
+      diagram: {
+        callouts: [
+          { region: "Input Stage", classification: "DATA FLOW", detail: "Map primary inputs and entry nodes" },
+          { region: "Critical Path", classification: "BOTTLENECK", detail: "Check synchronization & feedback loops" },
+        ],
+        guidance: [
+          "Follow directional arrows from source nodes to terminal outputs.",
+          "Check feedback loops for stabilization or circular dependency risks.",
+          "Break complex blocks into verifiable sub-modules.",
+        ],
+      },
+      object: {
+        callouts: [
+          { region: "Subject Frame", classification: "TARGET LOCK", detail: `${mime} (~${sizeKb} KB) captured` },
+          { region: "Structural Check", classification: "K.A.R.E.N. HUD", detail: "Ready for multimodal Gemini OCR/vision when online" },
+        ],
+        guidance: [
+          "Keep target well-lit and centered inside the capture frame.",
+          "Specify focus (e.g. 'check equation', 'inspect circuit', 'find UI bug') for tailored callouts.",
+          "Ask G.R.I.O.T. if you'd like a 3D CAD schematic modeled from this object.",
+        ],
+      },
+    };
+
+    const preset = calloutPresets[category];
     return {
       status: "success",
-      analyzer: "U. Multimodal Frame Inspector",
+      analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Tactical Vision Scan",
+      mode: input.mode || "scan",
+      category,
       label: input.label || "visual_frame",
       mime_type: mime,
       approx_size_kb: sizeKb,
-      prompt: input.prompt || "Analyze visual frame",
+      prompt: promptStr,
+      callouts: preset.callouts,
+      guidance_steps: preset.guidance,
       observation:
-        `Captured ${mime} visual frame (~${sizeKb} KB). ` +
-        "When GEMINI_API_KEY is configured, frames are automatically routed to Gemini multimodal vision for full object, UI bug, and OCR/code analysis.",
+        `Captured ${mime} visual frame (~${sizeKb} KB) classified as **${category.toUpperCase()}**. ` +
+        `Tactical guidance ready (${preset.callouts.length} overlay callouts mapped). Configure GEMINI_API_KEY for full pixel-level OCR & Gemini vision inspection.`,
     };
   }
 
@@ -1254,6 +1500,369 @@ export class MindscapeService {
         "Inspect workspace data",
       ],
       high_signal_alerts: alerts,
+    };
+  }
+
+  // ---- K.A.R.E.N.: Interactive Step-by-Step Tutor & Quiz Mode ----
+  runKarenTutor(input: {
+    topic?: string;
+    action?: "start" | "next" | "quiz" | "answer" | "status";
+    answer?: string;
+  }): Record<string, unknown> {
+    interface TutorStepItem {
+      title: string;
+      explanation: string;
+      takeaway: string;
+    }
+    interface TutorQuizItem {
+      question: string;
+      options: string[];
+      correctIndex: number;
+      rationale: string;
+    }
+    interface TutorCurriculum {
+      topic: string;
+      steps: TutorStepItem[];
+      quizzes: TutorQuizItem[];
+    }
+    interface StoredTutorState {
+      topic: string;
+      currentStep: number;
+      totalSteps: number;
+      quizIndex: number;
+      awaitingAnswer: boolean;
+      score: number;
+      attempted: number;
+    }
+
+    const buildCurriculum = (rawTopic: string): TutorCurriculum => {
+      const cleanTopic = (rawTopic || "Engineering & Problem Solving").trim();
+      const lower = cleanTopic.toLowerCase();
+
+      if (/\b(kinematics?|robot|arm|servo|jacobian)\b/.test(lower)) {
+        return {
+          topic: "Planar 2-Link Robotics Kinematics",
+          steps: [
+            {
+              title: "Coordinate Frame & Link Lengths",
+              explanation:
+                "Define the shoulder origin at (0, 0) with link lengths L1 (upper arm) and L2 (forearm). Any target (x, y) is only reachable when |L1 - L2| <= sqrt(x^2 + y^2) <= L1 + L2.",
+              takeaway: "Always check reach bounds before solving inverse angles.",
+            },
+            {
+              title: "Forward Kinematics",
+              explanation:
+                "Given joint angles theta1 (shoulder) and theta2 (elbow), end-effector coordinates are x = L1*cos(theta1) + L2*cos(theta1 + theta2) and y = L1*sin(theta1) + L2*sin(theta1 + theta2).",
+              takeaway: "Notice theta2 adds cumulatively onto theta1 in the second link.",
+            },
+            {
+              title: "Inverse Kinematics via Law of Cosines",
+              explanation:
+                "Solve elbow angle first: cos(theta2) = (x^2 + y^2 - L1^2 - L2^2) / (2 * L1 * L2), clamp cos(theta2) to [-1, 1] for floating-point safety, then compute theta1 = atan2(y, x) - atan2(L2*sin(theta2), L1 + L2*cos(theta2)).",
+              takeaway: "Clamping cos(theta2) prevents NaN on boundary targets.",
+            },
+            {
+              title: "Smooth Cubic Trajectory Interpolation",
+              explanation:
+                "Instead of jumping straight from start angles to target angles, ramp progress s in [0, 1] using Hermite easing 3s^2 - 2s^3 so joint velocity starts and ends smoothly at zero.",
+              takeaway: "Smooth joint interpolation reduces torque spikes and mechanical overshoot.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "When L1 = 1.0 and L2 = 1.0, why do we clamp (x^2+y^2-L1^2-L2^2)/(2*L1*L2) into [-1, 1] before Math.acos()?",
+              options: [
+                "A) Floating-point rounding like 1.0000002 causes acos() to return NaN",
+                "B) It doubles servo motor torque automatically",
+                "C) It switches radians into degrees",
+                "D) It bypasses the elbow joint completely",
+              ],
+              correctIndex: 0,
+              rationale: "Math.acos(v) returns NaN whenever |v| > 1, even by 1e-9 rounding drift at full extension.",
+            },
+            {
+              question: "For L1 = 2m and L2 = 1m, what is the maximum reachable radial distance from origin?",
+              options: [
+                "A) 1.0m",
+                "B) 2.0m",
+                "C) 3.0m",
+                "D) 4.0m",
+              ],
+              correctIndex: 2,
+              rationale: "Maximum reach equals L1 + L2 = 2 + 1 = 3.0m when both links align collinearly.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(nash|game theory|payoff|equilibrium|strategy)\b/.test(lower)) {
+        return {
+          topic: "Game Theory & Nash Equilibrium",
+          steps: [
+            {
+              title: "Payoff Matrix Representation",
+              explanation:
+                "Rows represent Player 1's strategies and columns represent Player 2's strategies. Each cell (r, c) holds [rowPayoff, colPayoff].",
+              takeaway: "Always separate Row player's utility from Column player's utility.",
+            },
+            {
+              title: "Strictly Dominant Strategies",
+              explanation:
+                "A strategy is strictly dominant if it delivers a higher payoff than every alternative regardless of what the opponent plays.",
+              takeaway: "If both players have dominant strategies, their intersection is the unique Nash Equilibrium.",
+            },
+            {
+              title: "Mutual Best Responses (Pure Nash)",
+              explanation:
+                "A cell (r, c) is a pure Nash Equilibrium when Row maximizes column c's row payoff AND Column simultaneously maximizes row r's column payoff.",
+              takeaway: "At Nash Equilibrium, neither player can improve by deviating unilaterally.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "In a pure Nash Equilibrium cell (r*, c*), what happens if Row switches strategy alone while Column keeps c*?",
+              options: [
+                "A) Row strictly increases their payoff",
+                "B) Row cannot improve their payoff (gains <= 0)",
+                "C) Column's payoff becomes undefined",
+                "D) Both players must switch simultaneously",
+              ],
+              correctIndex: 1,
+              rationale: "By definition, a Nash Equilibrium is a mutual best response where unilateral deviation cannot yield a higher payoff.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(typescript|javascript|async|concurrency|promise|algorithm|code)\b/.test(lower)) {
+        return {
+          topic: cleanTopic.length > 4 ? cleanTopic : "Async TypeScript & Concurrency Safety",
+          steps: [
+            {
+              title: "Event Loop & Microtask Queue",
+              explanation:
+                "Synchronous code runs to completion first; resolved Promise continuations queue as microtasks before timers (setTimeout) or I/O callbacks.",
+              takeaway: "Never block the Node.js event loop with long synchronous loops or sync disk I/O in hot handlers.",
+            },
+            {
+              title: "Bounding Concurrency & Timeouts",
+              explanation:
+                "Always pass an AbortSignal / timeout budget on external fetch calls and bound parallel Promise.all batches to prevent resource exhaustion.",
+              takeaway: "Timeouts and AbortControllers stop hung requests from piling up.",
+            },
+            {
+              title: "Race Conditions & Atomic State",
+              explanation:
+                "Read-modify-write across an `await` gap allows two concurrent requests to overwrite each other. Serialize shared writes or validate preconditions atomically.",
+              takeaway: "Keep mutations atomic or guarded behind snapshots and per-key serialization.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "Why can `const n = count; await save(); count = n + 1;` lose updates under concurrent requests?",
+              options: [
+                "A) JavaScript runs on multiple OS threads by default",
+                "B) Both requests read the stale `count` before either finishes awaiting",
+                "C) `await` resets numeric variables to zero",
+                "D) TypeScript removes `+ 1` at compile time",
+              ],
+              correctIndex: 1,
+              rationale: "Between the read and write around `await`, interleaved requests capture the same stale value and overwrite each other.",
+            },
+          ],
+        };
+      }
+
+      return {
+        topic: cleanTopic,
+        steps: [
+          {
+            title: `1. Core Definition of ${cleanTopic}`,
+            explanation: `Start with the foundational model of ${cleanTopic}: define inputs, outputs, and the single invariant that must hold true under normal operation.`,
+            takeaway: "Anchor complex topics on clear inputs, invariants, and units.",
+          },
+          {
+            title: `2. Worked Intuition`,
+            explanation: `Trace a minimal concrete example of ${cleanTopic} using small numbers first so you can observe how each variable drives the result.`,
+            takeaway: "Verify behavior on a tiny hand-checkable case before scaling.",
+          },
+          {
+            title: `3. Edge Cases & Failure Modes`,
+            explanation: `Test zero, negative, maximum-bound, or noisy inputs in ${cleanTopic}. Most exam mistakes and engineering bugs live on boundaries.`,
+            takeaway: "Always check boundary conditions explicitly.",
+          },
+        ],
+        quizzes: [
+          {
+            question: `When verifying a new solution for ${cleanTopic}, which check catches the most hidden bugs earliest?`,
+            options: [
+              "A) Testing only the happy-path example once",
+              "B) Checking invariants and boundary cases (zero, min, max, empty)",
+              "C) Increasing variable names in comments",
+              "D) Skipping unit checks until deployment",
+            ],
+            correctIndex: 1,
+            rationale: "Boundary and invariant checks expose edge-case errors long before full integration.",
+          },
+        ],
+      };
+    };
+
+    const existingMem = this.memoryStore.getMemory("karen_tutor_session");
+    let state: StoredTutorState | null = null;
+    if (existingMem) {
+      try {
+        state = JSON.parse(existingMem.value) as StoredTutorState;
+      } catch {
+        state = null;
+      }
+    }
+
+    const action = input.action || "start";
+    const requestedTopic = (input.topic || "").trim();
+
+    if (
+      !state ||
+      action === "start" ||
+      (requestedTopic &&
+        requestedTopic.toLowerCase() !== state.topic.toLowerCase() &&
+        action !== "answer" &&
+        action !== "next")
+    ) {
+      const curriculum = buildCurriculum(requestedTopic || state?.topic || "Engineering Concepts");
+      state = {
+        topic: curriculum.topic,
+        currentStep: 1,
+        totalSteps: curriculum.steps.length,
+        quizIndex: 0,
+        awaitingAnswer: false,
+        score: 0,
+        attempted: 0,
+      };
+      this.memoryStore.saveMemory("karen_tutor_session", JSON.stringify(state), "tutor");
+      if (action === "start") {
+        const stepObj = curriculum.steps[0];
+        return {
+          status: "success",
+          mode: "lesson",
+          tutor: "K.A.R.E.N.",
+          topic: curriculum.topic,
+          step_number: 1,
+          total_steps: curriculum.steps.length,
+          step_title: stepObj.title,
+          explanation: stepObj.explanation,
+          takeaway: stepObj.takeaway,
+          score: state.score,
+          attempted: state.attempted,
+          available_actions: ["next", "quiz"],
+          prompt_hint: "Click 'Next Step' to advance or 'Quiz Me' for a quick understanding check.",
+        };
+      }
+    }
+
+    const curriculum = buildCurriculum(requestedTopic || state.topic);
+
+    if (action === "next") {
+      if (state.currentStep < curriculum.steps.length) {
+        state.currentStep += 1;
+        state.awaitingAnswer = false;
+        this.memoryStore.saveMemory("karen_tutor_session", JSON.stringify(state), "tutor");
+        const stepObj = curriculum.steps[state.currentStep - 1];
+        return {
+          status: "success",
+          mode: "lesson",
+          tutor: "K.A.R.E.N.",
+          topic: curriculum.topic,
+          step_number: state.currentStep,
+          total_steps: curriculum.steps.length,
+          step_title: stepObj.title,
+          explanation: stepObj.explanation,
+          takeaway: stepObj.takeaway,
+          score: state.score,
+          attempted: state.attempted,
+          available_actions: state.currentStep < curriculum.steps.length ? ["next", "quiz"] : ["quiz"],
+          prompt_hint:
+            state.currentStep < curriculum.steps.length
+              ? "Ready for the next step or a quick quiz whenever you are!"
+              : "Final step complete! Click 'Quiz Me' to test your mastery.",
+        };
+      }
+      // At end of lesson steps -> transition directly to quiz
+      const q = curriculum.quizzes[state.quizIndex % curriculum.quizzes.length];
+      state.awaitingAnswer = true;
+      this.memoryStore.saveMemory("karen_tutor_session", JSON.stringify(state), "tutor");
+      return {
+        status: "success",
+        mode: "quiz",
+        tutor: "K.A.R.E.N.",
+        topic: curriculum.topic,
+        step_number: state.currentStep,
+        total_steps: curriculum.steps.length,
+        quiz_number: (state.quizIndex % curriculum.quizzes.length) + 1,
+        question: q.question,
+        options: q.options,
+        score: state.score,
+        attempted: state.attempted,
+        prompt_hint: "Reply with A, B, C, or D (or click an option below) for instant feedback.",
+      };
+    }
+
+    if (action === "quiz" || action === "status") {
+      const q = curriculum.quizzes[state.quizIndex % curriculum.quizzes.length];
+      state.awaitingAnswer = true;
+      this.memoryStore.saveMemory("karen_tutor_session", JSON.stringify(state), "tutor");
+      return {
+        status: "success",
+        mode: "quiz",
+        tutor: "K.A.R.E.N.",
+        topic: curriculum.topic,
+        step_number: state.currentStep,
+        total_steps: curriculum.steps.length,
+        quiz_number: (state.quizIndex % curriculum.quizzes.length) + 1,
+        question: q.question,
+        options: q.options,
+        score: state.score,
+        attempted: state.attempted,
+        prompt_hint: "Pick an option (A, B, C, or D) to check your understanding!",
+      };
+    }
+
+    // action === "answer"
+    const q = curriculum.quizzes[state.quizIndex % curriculum.quizzes.length];
+    const rawAns = String(input.answer || "").trim();
+    const letterMatch = rawAns.match(/^([A-Da-d])(?:[).:\s]|$)/) || rawAns.match(/\boption\s+([A-Da-d])\b/i);
+    let chosenIdx = -1;
+    if (letterMatch) {
+      chosenIdx = letterMatch[1].toUpperCase().charCodeAt(0) - 65;
+    } else if (rawAns) {
+      const lowAns = rawAns.toLowerCase();
+      chosenIdx = q.options.findIndex((opt) => opt.toLowerCase().includes(lowAns));
+    }
+
+    const isCorrect = chosenIdx === q.correctIndex;
+    state.attempted += 1;
+    if (isCorrect) state.score += 1;
+    state.awaitingAnswer = false;
+    state.quizIndex = (state.quizIndex + 1) % curriculum.quizzes.length;
+    this.memoryStore.saveMemory("karen_tutor_session", JSON.stringify(state), "tutor");
+
+    return {
+      status: "success",
+      mode: "feedback",
+      tutor: "K.A.R.E.N.",
+      topic: curriculum.topic,
+      step_number: state.currentStep,
+      total_steps: curriculum.steps.length,
+      submitted_answer: rawAns || "(none)",
+      correct: isCorrect,
+      correct_option: q.options[q.correctIndex],
+      rationale: q.rationale,
+      score: state.score,
+      attempted: state.attempted,
+      feedback: isCorrect
+        ? `Spot on! ${q.rationale}`
+        : `Not quite — the correct choice is ${q.options[q.correctIndex]}. ${q.rationale}`,
+      available_actions: state.currentStep < curriculum.steps.length ? ["next", "quiz"] : ["quiz"],
     };
   }
 

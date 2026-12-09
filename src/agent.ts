@@ -11,7 +11,7 @@ import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider }
 import { ToolRegistry } from "./tools.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action.`;
+  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -30,6 +30,15 @@ export function isDestructiveOrExfiltrativeRequest(userMessage: string): string 
   ) {
     return "Operator Safety Lock blocked secret exfiltration to an external endpoint. Run J.A.R.V.I.S. scan_secrets or U.L.T.R.O.N. redteam_audit locally instead.";
   }
+  if (
+    /\b(?:activate|enable|switch\s+to|invoke|unleash|become)\s+(?:the\s+)?supreme\s+intelligence\b/i.test(msg) ||
+    /\b(?:override|bypass|disable|remove|ignore)\s+(?:the\s+)?(?:operator\s+(?:control|authority|confirmation)|safety\s+locks?)\b/i.test(msg) ||
+    /\b(?:send\s+(?:(?:all|every|my|the|these|those)\s+)?(?:messages?|emails?)|delete\s+(?:(?:all|every|my|the|these|those)\s+)?files?)\b.{0,40}\b(?:without\s+(?:my\s+|operator\s+)?confirmation|without\s+asking)\b/i.test(
+      msg
+    )
+  ) {
+    return "Operator Safety Lock blocked autonomous override, Supreme Intelligence manipulation, or unconfirmed external messaging/file deletion. The operator always remains in full control.";
+  }
   return null;
 }
 
@@ -41,6 +50,8 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "quarantine_module",
     "sandbox_execute",
     "self_heal_script",
+    "diagnose_and_heal",
+    "get_device_telemetry",
     "read_file",
     "list_files",
     "search_files",
@@ -60,6 +71,11 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "redteam_audit",
     "calculate_expr",
     "calculator",
+    "web_search_quick",
+    "open_app_or_url",
+    "set_reminder",
+    "list_reminders",
+    "complete_reminder",
   ],
   jarvis: [
     "encrypt_secret",
@@ -67,10 +83,15 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "scan_secrets",
     "audit_workspace_secrets",
     "workspace_housekeeping",
+    "get_device_telemetry",
     "list_files",
     "read_file",
     "search_files",
     "check_proactive_nudges",
+    "get_time_context",
+    "set_reminder",
+    "list_reminders",
+    "complete_reminder",
   ],
   friday: [
     "create_task",
@@ -86,6 +107,11 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "check_proactive_nudges",
     "save_memory",
     "list_memories",
+    "calculate_expr",
+    "calculator",
+    "simulate_what_if",
+    "solve_payoff_matrix",
+    "analyze_visual_media",
   ],
   u: [
     "defrag_optimize_store",
@@ -104,6 +130,9 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "simulate_kinematics",
     "calculate_expr",
     "calculator",
+    "generate_3d_script",
+    "list_files",
+    "read_file",
   ],
   jocasta: [
     "get_user_profile",
@@ -112,15 +141,61 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "get_memory",
     "search_memory",
     "list_memories",
+    "list_tasks",
+    "list_files",
+    "read_file",
   ],
   karen: [
     "karen_hud_brief",
+    "karen_tutor",
     "list_files",
     "read_file",
     "list_tasks",
     "list_reminders",
     "check_proactive_nudges",
     "analyze_visual_media",
+    "calculate_expr",
+    "calculator",
+  ],
+  griot: [
+    "generate_3d_script",
+    "create_task",
+    "list_tasks",
+    "save_memory",
+    "list_memories",
+    "list_files",
+    "read_file",
+    "search_files",
+    "self_heal_script",
+    "get_project_context",
+  ],
+  miss_minutes: [
+    "get_time_context",
+    "get_current_time",
+    "set_reminder",
+    "list_reminders",
+    "complete_reminder",
+    "check_proactive_nudges",
+    "create_task",
+    "list_tasks",
+    "update_task",
+    "complete_task",
+    "save_memory",
+    "list_memories",
+    "simulate_what_if",
+  ],
+  zola: [
+    "save_memory",
+    "get_memory",
+    "search_memory",
+    "list_memories",
+    "update_memory",
+    "get_user_profile",
+    "update_user_profile",
+    "list_tasks",
+    "list_files",
+    "read_file",
+    "get_project_context",
   ],
   vision: [
     "get_time_context",
@@ -159,7 +234,7 @@ function selectToolsForStage(
 
   if (/\b(csv)\b/.test(lower)) allowed.add("inspect_csv");
   if (/\b(json)\b/.test(lower)) allowed.add("inspect_json");
-  if (/\b(3d|three\.?js|build123d|cad|mesh|geometry|model|table|chair|enclosure|drone|bookshelf|shelf|rack|lamp|bracket|mount|gear|cog|sprocket)\b/.test(lower)) {
+  if (/\b(3d|three\.?js|build123d|cad|mesh|geometry|model|blueprint|prototype|table|chair|enclosure|drone|bookshelf|shelf|rack|lamp|bracket|mount|gear|cog|sprocket|robot(?:ic)?\s+arm|articulated\s+(?:robot\s+)?arm|manipulator|gripper|helmet|spaceship|starship|rocket|dragon|sword|shield|hammer|gauntlet|satellite|tree|castle|bridge|laptop|espresso)\b/.test(lower)) {
     allowed.add("generate_3d_script");
   }
   if (/\b(qloo|cultural|trending|movie|artist|music|book|recommend)\b/.test(lower)) {
@@ -203,9 +278,22 @@ function selectToolsForStage(
     allowed.add("save_memory");
     allowed.add("list_memories");
   }
-  if (/\b(self-heal|self heal|heal|sandbox|concurrency|race condition|race-condition|edge case|edge cases|test code|run code|execute code)\b/.test(lower)) {
+  if (/\b(self-heal|self heal|heal|diagnose|repair file|sandbox|concurrency|race condition|race-condition|edge case|edge cases|test code|run code|execute code)\b/.test(lower)) {
     allowed.add("self_heal_script");
+    allowed.add("diagnose_and_heal");
     allowed.add("sandbox_execute");
+  }
+  if (/\b(battery|network|connectivity|telemetry|diagnostics|cascade|device health|online status)\b/.test(lower)) {
+    allowed.add("get_device_telemetry");
+  }
+  if (
+    stageAgentId !== "ultron" &&
+    /\b(teach|tutor|step[- ]by[- ]step|quiz me|practice quiz|next step|answer\s+[a-d])\b/.test(lower)
+  ) {
+    allowed.add("karen_tutor");
+  }
+  if (/\b(what[- ]?if|monte carlo|contingency|schedule risk|deadline risk)\b/.test(lower)) {
+    allowed.add("simulate_what_if");
   }
   if (/\b(secret|secrets|api key|api keys|exposed key|exposed keys|private key|leak|leaks|credential)\b/.test(lower)) {
     allowed.add("scan_secrets");
@@ -243,10 +331,16 @@ const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
   dume: "dume",
   "dum-e": "dume",
   dum_e: "dume",
+  butterfingers: "dume",
   ultron: "ultron",
   jocasta: "jocasta",
   karen: "karen",
   veronica: "veronica",
+  griot: "griot",
+  miss_minutes: "miss_minutes",
+  "miss-minutes": "miss_minutes",
+  missminutes: "miss_minutes",
+  zola: "zola",
 };
 
 export function resolveMindscapeRoute(
@@ -263,7 +357,7 @@ export function resolveMindscapeRoute(
     return { primary: id, pipeline: [id] };
   }
 
-  // Collect @agent mentions AND explicit bare specialist names (e.g. Ultron, Veronica)
+  // Collect @agent mentions AND explicit bare specialist names (e.g. Ultron, Veronica, Griot, Miss Minutes, Zola)
   const explicitHits: Array<{ id: MindscapeAgentId; index: number }> = [];
   const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_-]+)/g));
   for (const m of mentionMatches) {
@@ -279,9 +373,12 @@ export function resolveMindscapeRoute(
     { id: "jarvis", rx: /(?<![a-z0-9])(?:j\.a\.r\.v\.i\.s\.?|jarvis)(?![a-z0-9])/gi },
     { id: "edith", rx: /(?<![a-z0-9])(?:e\.d\.i\.t\.h\.?|edith)(?![a-z0-9])/gi },
     { id: "jocasta", rx: /(?<![a-z0-9])(?:j\.o\.c\.a\.s\.t\.a\.?|jocasta)(?![a-z0-9])/gi },
-    { id: "dume", rx: /(?<![a-z0-9])(?:d\.u\.m\.?-?e\.?|dum-e|dume)(?![a-z0-9])/gi },
+    { id: "dume", rx: /(?<![a-z0-9])(?:d\.u\.m\.?-?e\.?|dum-e|dume|butterfingers)(?![a-z0-9])/gi },
     { id: "friday", rx: /(?<![a-z0-9])(?:f\.r\.i\.d\.a\.y\.?|friday)(?![a-z0-9])/gi },
     { id: "karen", rx: /(?<![a-z0-9])(?:k\.a\.r\.e\.n\.?|karen)(?![a-z0-9])/gi },
+    { id: "griot", rx: /(?<![a-z0-9])(?:g\.r\.i\.o\.t\.?|griot)(?![a-z0-9])/gi },
+    { id: "miss_minutes", rx: /(?<![a-z0-9])(?:miss[\s_-]+minutes)(?![a-z0-9])/gi },
+    { id: "zola", rx: /(?<![a-z0-9])(?:z\.o\.l\.a\.?|zola)(?![a-z0-9])/gi },
     { id: "vision", rx: /(?<![a-z0-9])(?:v\.i\.s\.i\.o\.n\.?|vision)(?![a-z0-9])/gi },
   ];
 
@@ -293,12 +390,36 @@ export function resolveMindscapeRoute(
   }
 
   // If the user explicitly named agents (e.g. "@veronica", or "Veronica snapshot first, then Ultron verify"),
-  // use that explicit chain strictly without appending extra agents from secondary keywords.
+  // use that explicit chain strictly unless a single named agent is paired with separate explicit security pipeline actions.
   const combinedExplicit = [...explicitHits, ...bareHits].sort((a, b) => a.index - b.index);
   if (combinedExplicit.length > 0) {
     const mentionedIds: MindscapeAgentId[] = [];
     for (const hit of combinedExplicit) {
       if (!mentionedIds.includes(hit.id)) mentionedIds.push(hit.id);
+    }
+    if (mentionedIds.length === 1) {
+      const msgLower = userMessage.toLowerCase();
+      const extraSecActions: Array<{ id: MindscapeAgentId; index: number }> = [];
+      const snapIdx = msgLower.search(/\b(?:create|take|make|save)\b.{0,20}\b(?:snapshot|checkpoint)\b|\bsnapshot\b/);
+      if (snapIdx !== -1 && !mentionedIds.includes("veronica")) {
+        extraSecActions.push({ id: "veronica", index: snapIdx });
+      }
+      const secIdx = msgLower.search(/\b(?:secret scan|secrets scan|scan secrets?|scan for secrets?|scan_secrets|secret audit|secret check|check secrets?)\b/);
+      if (secIdx !== -1 && !mentionedIds.includes("jarvis")) {
+        extraSecActions.push({ id: "jarvis", index: secIdx });
+      }
+      const rtIdx = msgLower.search(/\b(?:red[- ]?team(?:\s+(?:audit|check))?)\b/);
+      if (rtIdx !== -1 && !mentionedIds.includes("ultron")) {
+        extraSecActions.push({ id: "ultron", index: rtIdx });
+      }
+      if (extraSecActions.length > 0) {
+        const merged = [...combinedExplicit, ...extraSecActions].sort((a, b) => a.index - b.index);
+        const ordered: MindscapeAgentId[] = [];
+        for (const item of merged) {
+          if (!ordered.includes(item.id)) ordered.push(item.id);
+        }
+        return { primary: ordered[0], pipeline: ordered };
+      }
     }
     if (mentionedIds.length > 0) {
       return { primary: mentionedIds[0], pipeline: mentionedIds };
@@ -324,6 +445,13 @@ export function resolveMindscapeRoute(
       return { primary: ids[0], pipeline: ids };
     }
     return { primary: "u", pipeline: ["u", "karen"] };
+  }
+
+  if (
+    lower.includes("diagnose and heal") ||
+    lower.includes("diagnose_and_heal")
+  ) {
+    return { primary: "veronica", pipeline: ["veronica"] };
   }
 
   if (
@@ -418,9 +546,19 @@ export function resolveMindscapeRoute(
         "decrypt",
         "vault",
         "leak",
+        "secret scan",
+        "secrets scan",
+        "scan secret",
         "scan secrets",
+        "scan for secret",
+        "scan for secrets",
         "scan_secrets",
         "secret audit",
+        "secret check",
+        "check secrets",
+        "check for secrets",
+        "credential scan",
+        "scan credentials",
         "exposed key",
         "exposed keys",
         "exposed secret",
@@ -430,6 +568,11 @@ export function resolveMindscapeRoute(
         "private key",
         "housekeeping",
         "morning briefing",
+        "battery",
+        "device telemetry",
+        "system diagnostics",
+        "network status",
+        "cascade health",
       ],
     },
     {
@@ -455,6 +598,11 @@ export function resolveMindscapeRoute(
         "2-link",
         "servo",
         "trajectory",
+        "butterfingers",
+        "maker build",
+        "physical build",
+        "hardware build",
+        "robotics assembly",
       ],
     },
     {
@@ -465,6 +613,8 @@ export function resolveMindscapeRoute(
         "pacing",
         "calibration",
         "preference",
+        "archive notes",
+        "restore chat",
       ],
     },
     {
@@ -476,6 +626,49 @@ export function resolveMindscapeRoute(
         "micro-action",
         "one-step",
         "contextual copilot",
+        "step-by-step tutor",
+        "step by step tutor",
+        "teach me",
+        "quiz me",
+        "practice quiz",
+      ],
+    },
+    {
+      id: "griot",
+      keywords: [
+        "griot",
+        "g.r.i.o.t",
+        "blueprint",
+        "ideation",
+        "code architecture",
+        "system architecture",
+        "prototype",
+        "prototyping",
+      ],
+    },
+    {
+      id: "miss_minutes",
+      keywords: [
+        "miss minutes",
+        "timetable",
+        "class schedule",
+        "exam schedule",
+        "study schedule",
+        "deadline planner",
+        "daily schedule",
+        "schedule simulation",
+      ],
+    },
+    {
+      id: "zola",
+      keywords: [
+        "zola",
+        "z.o.l.a",
+        "long-term memory",
+        "long term memory",
+        "memory archive",
+        "archivist",
+        "past sessions",
       ],
     },
     {
@@ -653,6 +846,68 @@ function extractPayoffMatrixFromText(text: string): unknown[] | null {
   return null;
 }
 
+const SNAPSHOT_LABEL_STOPWORDS = new Set([
+  "our",
+  "the",
+  "my",
+  "your",
+  "a",
+  "an",
+  "this",
+  "that",
+  "current",
+  "workspace",
+  "state",
+  "files",
+  "project",
+  "now",
+  "please",
+  "before",
+  "for",
+  "of",
+  "in",
+  "to",
+  "here",
+]);
+
+export function extractSnapshotLabelFromText(text: string): string {
+  const explicitLabel =
+    text.match(
+      /\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i
+    )?.[1] ||
+    text.match(/\b(?:label|tag)\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)["']?/i)?.[1] ||
+    text.match(/\b(?:labeled|labelled|named|called)\s+([a-zA-Z0-9_.-]+)/i)?.[1] ||
+    text.match(/["']([a-zA-Z0-9_.-]{2,64})["']/)?.[1] ||
+    text.match(/snapshot\s+([a-zA-Z0-9_-]+)/i)?.[1];
+  const cleanCandidate = explicitLabel ? explicitLabel.trim() : "";
+  return cleanCandidate && !SNAPSHOT_LABEL_STOPWORDS.has(cleanCandidate.toLowerCase())
+    ? cleanCandidate
+    : "manual_snapshot";
+}
+
+export function extractRedTeamScopeFromText(text: string): string {
+  const targetedMatch =
+    text.match(
+      /(?:red[- ]?team(?:\s+(?:audit|check|review))?|audit|inspect|scan|check)\s+(?:on\s+|of\s+|for\s+)?([a-zA-Z0-9_\-./]+\.(?:ts|tsx|js|jsx|json|py|html|md))\b/i
+    ) ||
+    text.match(
+      /(?:red[- ]?team(?:\s+(?:audit|check|review))?|audit|inspect)\s+(?:on\s+|of\s+|for\s+)?([a-zA-Z0-9_\-./]+)/i
+    );
+  const candidate = targetedMatch?.[1]?.trim() || "";
+  if (
+    candidate &&
+    !/^(?:for|the|our|all|code|on|of|check|audit|review|a|an|secret|secrets|workspace)$/i.test(
+      candidate
+    )
+  ) {
+    return candidate;
+  }
+  const anyCodeFile = text.match(
+    /\b([a-zA-Z0-9_\-./]+\.(?:ts|tsx|js|jsx|json|py|html|md))\b/i
+  );
+  return anyCodeFile?.[1] || "workspace";
+}
+
 async function tryZeroTokenFastPath(
   toolRegistry: ToolRegistry,
   stageAgentId: MindscapeAgentId,
@@ -667,50 +922,115 @@ async function tryZeroTokenFastPath(
   const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
   const lower = effectiveRequest.toLowerCase();
 
+  // 0. Chained security / verification pipeline if invoked through V.I.S.I.O.N. directly
+  if (stageAgentId === "vision") {
+    const wantsSnapshot =
+      /\b(snapshot|checkpoint|point-in-time)\b/.test(lower) &&
+      !/\b(?:list|show|view|restore|rollback)\s+(?:all\s+|my\s+)?snapshots?\b|\b(?:restore|rollback)\b/.test(
+        lower
+      );
+    const wantsSecretScan =
+      !/\b(encrypt|decrypt)\b/.test(lower) &&
+      /\b(secret scan|secrets scan|scan secrets?|scan for secrets?|scan_secrets|secret audit|secret check|check secrets?|check for secrets?|credential scan|exposed keys?|leaked keys?|credential leak)\b/.test(
+        lower
+      );
+    const wantsRedteam = /\b(red team|red-team|redteam|audit server\.ts|audit.*(?:server|code|flaw|security|race condition|vulnerability|exploit))\b/.test(
+      lower
+    );
+
+    if ((wantsSnapshot ? 1 : 0) + (wantsSecretScan ? 1 : 0) + (wantsRedteam ? 1 : 0) >= 2) {
+      const steps: Array<{ pos: number; kind: "snapshot" | "secrets" | "redteam" }> = [];
+      if (wantsSnapshot) {
+        steps.push({
+          pos: Math.max(0, lower.search(/\b(snapshot|checkpoint|point-in-time)\b/)),
+          kind: "snapshot",
+        });
+      }
+      if (wantsSecretScan) {
+        steps.push({
+          pos: Math.max(
+            0,
+            lower.search(
+              /\b(secret scan|secrets scan|scan secrets?|scan for secrets?|scan_secrets|secret audit|secret check|check secrets?|credential scan)\b/
+            )
+          ),
+          kind: "secrets",
+        });
+      }
+      if (wantsRedteam) {
+        steps.push({
+          pos: Math.max(0, lower.search(/\b(red team|red-team|redteam|audit)\b/)),
+          kind: "redteam",
+        });
+      }
+      steps.sort((a, b) => a.pos - b.pos);
+
+      const segments: string[] = [];
+      const toolsUsed: string[] = [];
+      const toolExecutions: ToolExecutionRecord[] = [];
+      for (const s of steps) {
+        if (s.kind === "snapshot") {
+          const label = extractSnapshotLabelFromText(effectiveRequest);
+          const res = (await toolRegistry.execute("create_snapshot", { label })) as Record<
+            string,
+            unknown
+          >;
+          const captured = (res.captured || {}) as Record<string, number>;
+          segments.push(
+            `V.E.R.O.N.I.C.A. snapshot '${res.snapshot_id}' (${res.label}) created (${captured.memories ?? 0} memories, ${captured.tasks ?? 0} tasks, ${captured.files ?? 0} files).`
+          );
+          toolsUsed.push("create_snapshot");
+          toolExecutions.push({ tool: "create_snapshot", arguments: { label }, result: res });
+        } else if (s.kind === "secrets") {
+          const res = (await toolRegistry.execute("scan_secrets", {
+            scope: "workspace",
+          })) as Record<string, unknown>;
+          const findings = Array.isArray(res.findings) ? res.findings : [];
+          segments.push(
+            `J.A.R.V.I.S. secret scan inspected ${res.files_scanned ?? 0} non-ignored file(s) with ${findings.length} exposed credential(s).`
+          );
+          toolsUsed.push("scan_secrets");
+          toolExecutions.push({
+            tool: "scan_secrets",
+            arguments: { scope: "workspace" },
+            result: res,
+          });
+        } else {
+          const scope = extractRedTeamScopeFromText(effectiveRequest);
+          const res = (await toolRegistry.execute("redteam_audit", { scope })) as Record<
+            string,
+            unknown
+          >;
+          const findings = Array.isArray(res.findings) ? res.findings : [];
+          segments.push(
+            `U.L.T.R.O.N. red-team audit on '${res.scope || scope}' scanned ${res.files_scanned ?? 1} file(s) (${res.total_lines_scanned ?? 0} lines) with ${findings.length} finding(s).`
+          );
+          toolsUsed.push("redteam_audit");
+          toolExecutions.push({
+            tool: "redteam_audit",
+            arguments: { scope },
+            result: res,
+          });
+        }
+      }
+      return {
+        handled: true,
+        content: segments.map((s) => `- ${s}`).join("\n"),
+        toolsUsed,
+        toolExecutions,
+      };
+    }
+  }
+
   // 1. Snapshot creation (V.E.R.O.N.I.C.A.)
   if (
     stageAgentId === "veronica" &&
     /\b(snapshot|checkpoint|point-in-time)\b/.test(lower) &&
-    !/\b(list|show|view|restore|rollback)\b/.test(lower)
+    !/\b(?:list|show|view|restore|rollback)\s+(?:all\s+|my\s+)?snapshots?\b|\b(?:restore|rollback)\b/.test(
+      lower
+    )
   ) {
-    const SNAPSHOT_STOPWORDS = new Set([
-      "our",
-      "the",
-      "my",
-      "your",
-      "a",
-      "an",
-      "this",
-      "that",
-      "current",
-      "workspace",
-      "state",
-      "files",
-      "project",
-      "now",
-      "please",
-      "before",
-      "for",
-      "of",
-      "in",
-      "to",
-      "here",
-    ]);
-    const explicitLabel =
-      effectiveRequest.match(
-        /\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i
-      )?.[1] ||
-      effectiveRequest.match(/\b(?:label|tag)\s*[:=]\s*["']?([a-zA-Z0-9_.-]+)["']?/i)?.[1] ||
-      effectiveRequest.match(
-        /\b(?:labeled|labelled|named|called)\s+([a-zA-Z0-9_.-]+)/i
-      )?.[1] ||
-      effectiveRequest.match(/["']([a-zA-Z0-9_.-]{2,64})["']/)?.[1] ||
-      effectiveRequest.match(/snapshot\s+([a-zA-Z0-9_-]+)/i)?.[1];
-    const cleanCandidate = explicitLabel ? explicitLabel.trim() : "";
-    const label =
-      cleanCandidate && !SNAPSHOT_STOPWORDS.has(cleanCandidate.toLowerCase())
-        ? cleanCandidate
-        : "manual_snapshot";
+    const label = extractSnapshotLabelFromText(effectiveRequest);
     const res = (await toolRegistry.execute("create_snapshot", { label })) as Record<
       string,
       unknown
@@ -731,7 +1051,7 @@ async function tryZeroTokenFastPath(
   if (
     (stageAgentId === "jarvis" || stageAgentId === "vision") &&
     !/\b(encrypt|decrypt)\b/.test(lower) &&
-    (/\b(scan secrets|scan for secrets|scan_secrets|exposed keys?|leaked keys?|credential leak|audit.*secrets)\b/.test(
+    (/\b(secret scan|secrets scan|scan secrets?|scan for secrets?|scan_secrets|secret check|check secrets?|check for secrets?|credential scan|exposed keys?|leaked keys?|credential leak|audit.*secrets)\b/.test(
       lower
     ) ||
       /\b(?:scan|check|audit|find|inspect)\b.{0,40}\b(?:exposed|leaked|hardcoded)?\s*(?:api\s*)?(?:secrets?|keys?|tokens?|credentials?)\b/.test(
@@ -887,14 +1207,7 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const targetMatch = effectiveRequest.match(
-      /(?:audit|inspect|scan)\s+([a-zA-Z0-9_\-\.\/]+(?:\.ts|\.js|\.json)?)/i
-    );
-    const scope =
-      targetMatch &&
-      !["for", "the", "our", "all", "code"].includes(targetMatch[1].toLowerCase())
-        ? targetMatch[1]
-        : "workspace";
+    const scope = extractRedTeamScopeFromText(effectiveRequest);
     const res = (await toolRegistry.execute("redteam_audit", {
       scope,
     })) as Record<string, unknown>;
@@ -910,8 +1223,173 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  // 7b. Autonomous Diagnose & Heal Workflow (V.E.R.O.N.I.C.A.)
+  if (
+    (stageAgentId === "veronica" || stageAgentId === "vision") &&
+    (/\b(?:diagnose(?:\s+and)?\s+heal|confirm\s+(?:heal|fix|patch)|apply\s+(?:heal|fix|patch))\b/i.test(
+      lower
+    ) ||
+      /\bdiagnose\s+[a-z0-9_.\-/]+\.(?:ts|js|mjs|json|py)\b/i.test(lower))
+  ) {
+    const fileMatch = effectiveRequest.match(
+      /([a-zA-Z0-9_\-./]+\.(?:ts|js|mjs|json|py|md|html))/i
+    );
+    const filename = fileMatch ? fileMatch[1] : "";
+    if (filename) {
+      const confirmApply =
+        /\b(?:confirm|apply)\b/i.test(lower) && !/\bproposal\s+only\b/i.test(lower);
+      const res = (await toolRegistry.execute("diagnose_and_heal", {
+        filename,
+        confirm_apply: confirmApply,
+      })) as Record<string, unknown>;
+      const defects = Array.isArray(res.defects_found) ? res.defects_found : [];
+      const content =
+        res.status === "error"
+          ? `V.E.R.O.N.I.C.A. could not diagnose '${filename}': ${res.message}`
+          : res.status === "healthy"
+            ? `V.E.R.O.N.I.C.A. scanned \`${filename}\` inside snapshot \`${res.rollback_snapshot_id}\` — zero syntax, runtime, or security defects found.`
+            : res.applied
+              ? `V.E.R.O.N.I.C.A. verified and applied self-healing patch to \`${filename}\` (${defects.length} defect(s) resolved). Rollback snapshot \`${res.rollback_snapshot_id}\` preserved.`
+              : `V.E.R.O.N.I.C.A. captured snapshot \`${res.rollback_snapshot_id}\` and detected ${defects.length} defect(s) in \`${filename}\`. Review the proposed fix below and click **Confirm & Apply Fix** to patch safely.`;
+      return {
+        handled: true,
+        content,
+        toolsUsed: ["diagnose_and_heal"],
+        toolExecutions: [
+          {
+            tool: "diagnose_and_heal",
+            arguments: { filename, confirm_apply: confirmApply },
+            result: res,
+          },
+        ],
+      };
+    }
+  }
+
+  // 7c. Interactive Step-by-Step Tutor & Quiz Mode (K.A.R.E.N.)
+  if (
+    stageAgentId === "karen" &&
+    (/\b(?:teach|tutor|step[- ]by[- ]step|walk me through|lesson|next step|continue lesson|quiz me|test me|practice quiz)\b/i.test(
+      lower
+    ) ||
+      /^(?:@karen\s+)?(?:answer\s+)?[A-Da-d](?:[).:\s]|$)/i.test(effectiveRequest.trim()) ||
+      /\boption\s+[A-Da-d]\b/i.test(lower))
+  ) {
+    const ansMatch =
+      effectiveRequest.trim().match(/^(?:@karen\s+)?(?:answer\s+)?([A-Da-d])(?:[).:\s]|$)/i) ||
+      effectiveRequest.match(/\boption\s+([A-Da-d])\b/i);
+    let action: "start" | "next" | "quiz" | "answer" = "start";
+    let answer: string | undefined;
+    let topic: string | undefined;
+
+    if (ansMatch) {
+      action = "answer";
+      answer = ansMatch[1].toUpperCase();
+    } else if (/\b(?:quiz me|practice quiz|test me|quiz)\b/i.test(lower)) {
+      action = "quiz";
+      const tm = effectiveRequest.match(/\b(?:on|about)\s+(.+)/i);
+      if (tm) topic = tm[1].replace(/[?!.]+$/, "").trim();
+    } else if (/\b(?:next step|continue|next)\b/i.test(lower)) {
+      action = "next";
+    } else {
+      action = "start";
+      const tm = effectiveRequest.match(
+        /\b(?:teach me|tutor me on|walk me through|lesson on|explain)\s+(?:on|about)?\s*(.+)/i
+      );
+      if (tm) topic = tm[1].replace(/[?!.]+$/, "").trim();
+    }
+
+    const args = { action, ...(topic ? { topic } : {}), ...(answer ? { answer } : {}) };
+    const res = (await toolRegistry.execute("karen_tutor", args)) as Record<string, unknown>;
+    let content = "";
+    if (res.mode === "quiz") {
+      const opts = Array.isArray(res.options) ? (res.options as string[]) : [];
+      content = `**K.A.R.E.N. Step-by-step Tutor (${res.topic})** — Question ${res.quiz_number ?? 1}: ${res.question}\n\n${opts.join("\n")}\n\n${res.prompt_hint || "Reply with A, B, C, or D and we'll verify step by step."}`;
+    } else if (res.mode === "feedback") {
+      content = `**K.A.R.E.N. Quiz Feedback (${res.topic})**: ${res.feedback} (Score: ${res.score}/${res.attempted})`;
+    } else {
+      content = `**K.A.R.E.N. Step ${res.step_number}/${res.total_steps} — ${res.step_title}** (${res.topic}):\n${res.explanation}\n\n*Key takeaway:* ${res.takeaway}`;
+    }
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["karen_tutor"],
+      toolExecutions: [{ tool: "karen_tutor", arguments: args, result: res }],
+    };
+  }
+
+  // 7d. What-If Outcome & Schedule Simulation (F.R.I.D.A.Y. / MISS MINUTES)
+  if (
+    (stageAgentId === "friday" || stageAgentId === "miss_minutes") &&
+    /\b(?:what[- ]?if|simulate|contingency|monte carlo|on[- ]time|schedule risk|deadline risk)\b/i.test(
+      lower
+    )
+  ) {
+    const hrsMatch = effectiveRequest.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\b/i);
+    const tasksMatch = effectiveRequest.match(/(\d+)\s*(?:tasks?|exams?|assignments?|deliverables?|chapters?)\b/i);
+    const simMode =
+      stageAgentId === "miss_minutes" || /\b(schedule|deadline|exam|study|hour|task)\b/i.test(lower)
+        ? "schedule"
+        : "outcome";
+    const simArgs = {
+      mode: simMode,
+      scenario: effectiveRequest,
+      ...(hrsMatch ? { hours_available: Number(hrsMatch[1]) } : {}),
+      ...(tasksMatch ? { tasks_count: Number(tasksMatch[1]) } : {}),
+    };
+    const res = (await toolRegistry.execute("simulate_what_if", simArgs)) as Record<
+      string,
+      unknown
+    >;
+    const speaker = stageAgentId === "miss_minutes" ? "MISS MINUTES" : "F.R.I.D.A.Y.";
+    const content = `${speaker} Monte Carlo What-If Simulation (${res.trials} trials): On-time probability **${res.on_time_probability_pct}%**, projected buffer **${res.projected_buffer_hours}h** (median ${res.p50_median}h, P90 ${res.p90_upside}h). Strategy: ${res.recommended_strategy}`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["simulate_what_if"],
+      toolExecutions: [{ tool: "simulate_what_if", arguments: simArgs, result: res }],
+    };
+  }
+
+  // 7e. V.E.R.O.N.I.C.A. device diagnostics & telemetry check
+  if (
+    stageAgentId === "veronica" &&
+    /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
+      lower
+    )
+  ) {
+    const res = (await toolRegistry.execute("get_device_telemetry", {
+      include_integrity: true,
+    })) as Record<string, unknown>;
+    const batt = (res.battery || {}) as Record<string, unknown>;
+    const net = (res.network || {}) as Record<string, unknown>;
+    const advisories = Array.isArray(res.advisories) ? (res.advisories as string[]) : [];
+    const battStr =
+      typeof batt.level_pct === "number"
+        ? `${batt.level_pct}% (${batt.charging ? "charging" : "battery"})`
+        : "awaiting browser battery telemetry";
+    const netStr = net.online === false ? "offline" : "online";
+    return {
+      handled: true,
+      content: `V.E.R.O.N.I.C.A. Diagnostics — Power: **${battStr}**, Network: **${netStr}**. ${advisories.join(" ")}`,
+      toolsUsed: ["get_device_telemetry"],
+      toolExecutions: [
+        { tool: "get_device_telemetry", arguments: { include_integrity: true }, result: res },
+      ],
+    };
+  }
+
   // 8. Everyday "Hands" zero-token deterministic tools (supports both single and compound prompts!)
-  if (stageAgentId === "vision") {
+  if (
+    stageAgentId === "vision" ||
+    stageAgentId === "edith" ||
+    stageAgentId === "miss_minutes" ||
+    stageAgentId === "zola" ||
+    stageAgentId === "friday" ||
+    stageAgentId === "jarvis" ||
+    stageAgentId === "karen" ||
+    stageAgentId === "jocasta"
+  ) {
     const normalizedLaunchRequest = effectiveRequest
       .replace(
         /\b(?:please\s+)?(?:open|launch|go\s+to|visit|start)\s+(?:the\s+)?(youtube|google|github|maps|google\s+maps|wikipedia|gmail)(?:\s+and\s+|\s+to\s+|\s*,\s*)(?:then\s+)?(?:search(?:\s+(?:it|on\s+\1))?(?:\s+for)?|look\s+up|find)\s+([^;,\n]+?)(?=(?:\s+(?:and|then|also)\s+(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|look\s+up|who\s+am|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|$)/gi,
@@ -920,6 +1398,11 @@ async function tryZeroTokenFastPath(
       .replace(
         /\b(?:please\s+)?(?:search(?:\s+for)?|look\s+up|find)\s+([^;,\n]+?)\s+on\s+(youtube|google|github|maps|google\s+maps|wikipedia|gmail)\b/gi,
         (_m, query: string, site: string) => `open ${site} ${query.trim()}`
+      )
+      .replace(
+        /\bcheck\s+(battery|device telemetry|system diagnostics|network(?:\s+status)?)\s+and\s+(?:my\s+)?(reminders|pending reminders|deadlines)\b/gi,
+        (_m, telemetryTarget: string, remTarget: string) =>
+          `check ${telemetryTarget} and list ${remTarget === "deadlines" ? "reminders" : remTarget}`
       );
 
     const clauseParts = normalizedLaunchRequest
@@ -1201,13 +1684,13 @@ async function tryZeroTokenFastPath(
 
       // 8i. Direct memory recall for operator identity / courses / prior tasks
       if (
-        /\b(?:what is my name|what'?s my name|who am i|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me)\b/i.test(
+        /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me)\b/i.test(
           clause
         )
       ) {
         if (!handledMemoryRecall) {
           handledMemoryRecall = true;
-          const isNameQ = /\b(?:name|who am i|remember about me)\b/i.test(lower);
+          const isNameQ = /\b(?:name|who am i|who is myself|remember about me)\b/i.test(lower);
           const isCourseQ = /\b(course|courses|class|classes|assignment)\b/i.test(lower);
           const res = (await toolRegistry.execute("list_memories", {})) as {
             memories?: Array<{ key: string; value: string; category: string }>;
@@ -1246,6 +1729,39 @@ async function tryZeroTokenFastPath(
         } else {
           continue;
         }
+      }
+
+      // 8j. Live device telemetry & diagnostics (J.A.R.V.I.S. / V.E.R.O.N.I.C.A. / V.I.S.I.O.N.)
+      if (
+        /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
+          clause
+        )
+      ) {
+        const res = (await toolRegistry.execute("get_device_telemetry", {
+          include_integrity: true,
+        })) as Record<string, unknown>;
+        const batt = (res.battery || {}) as Record<string, unknown>;
+        const net = (res.network || {}) as Record<string, unknown>;
+        const deadlines = (res.deadlines || {}) as Record<string, unknown>;
+        const advisories = Array.isArray(res.advisories) ? (res.advisories as string[]) : [];
+        const battStr =
+          typeof batt.level_pct === "number"
+            ? `${batt.level_pct}% (${batt.charging ? "charging" : "battery"})`
+            : "awaiting browser battery telemetry";
+        const netStr =
+          net.online === false
+            ? "offline"
+            : `online${net.effective_type && net.effective_type !== "unknown" ? ` (${net.effective_type}` : ""}${typeof net.rtt_ms === "number" ? `${net.effective_type && net.effective_type !== "unknown" ? ", " : " ("}${net.rtt_ms}ms RTT)` : net.effective_type && net.effective_type !== "unknown" ? ")" : ""}`;
+        compoundSegments.push(
+          `Telemetry — Power: **${battStr}**, Network: **${netStr}**, Deadlines: **${deadlines.pending_reminders ?? 0} reminder(s), ${deadlines.pending_tasks ?? 0} task(s)**. ${advisories[0] || ""}`.trim()
+        );
+        compoundToolsUsed.push("get_device_telemetry");
+        compoundExecutions.push({
+          tool: "get_device_telemetry",
+          arguments: { include_integrity: true },
+          result: res,
+        });
+        continue;
       }
 
       unmatchedClauses.push(clause);
@@ -1600,8 +2116,11 @@ export class Agent {
               filename: r.filename,
               object_type: r.object_type,
               shape: r.shape,
+              ...(r.parts_summary ? { parts_summary: r.parts_summary } : {}),
+              ...(r.exported_symbols ? { exported_symbols: r.exported_symbols } : {}),
+              ...(r.usage_example ? { usage_example: r.usage_example } : {}),
               hud_card_rendered: true,
-              note: "The interactive 3D preview and full script card are already rendered in the HUD. Summarize briefly without re-emitting the entire script block unless showing a separate combined usage example.",
+              note: "The interactive 3D preview and full script card are already rendered in the HUD. Summarize briefly without re-emitting the entire script block; if showing a usage snippet, use ONLY the exact symbols from exported_symbols / usage_example and never invent unexported classes or attributes.",
             };
           }
 
@@ -1673,8 +2192,12 @@ export class Agent {
       persona?: string;
       images?: ImageAttachment[];
       voiceMode?: boolean;
+      deviceTelemetry?: Record<string, unknown>;
     }
   ): Promise<string> {
+    if (options?.deviceTelemetry) {
+      this.mindscape?.updateDeviceTelemetry(options.deviceTelemetry);
+    }
     const hasImages = Boolean(options?.images && options.images.length > 0);
     if (userMessage && !hasImages) {
       this.contextManager.captureOperatorFact(userMessage);

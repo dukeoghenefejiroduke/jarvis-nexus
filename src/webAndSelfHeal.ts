@@ -162,9 +162,16 @@ export interface Generate3dInput {
 
 type ProceduralObjectKind =
   | "vehicle"
+  | "spaceship"
   | "robot"
   | "robot_arm"
   | "helmet"
+  | "creature"
+  | "weapon"
+  | "orbital"
+  | "tree"
+  | "gadget"
+  | "scene"
   | "house"
   | "human"
   | "table_set"
@@ -187,6 +194,15 @@ function toSlug(raw: string, fallback: string): string {
   return cleaned || fallback;
 }
 
+interface UniversalPrimitivePart {
+  name: string;
+  shape: "box" | "cylinder" | "sphere" | "cone" | "torus";
+  dims: number[]; // box:[w,h,d] (threejs) | cyl:[rTop,rBot,h] | sphere:[r] | cone:[rBot,h] | torus:[R,r]
+  pos: [number, number, number]; // [x, y_up, z]
+  rot?: [number, number, number]; // Euler radians [rx, ry, rz]
+  role: "body" | "accent" | "frame" | "glow";
+}
+
 function classify3dObject(text: string): {
   kind: ProceduralObjectKind;
   slug: string;
@@ -195,16 +211,36 @@ function classify3dObject(text: string): {
 } {
   const lower = text.toLowerCase();
 
-  if (/\b(robot arm|manipulator|mechanical arm|arm|articulated arm)\b/.test(lower)) {
-    return { kind: "robot_arm", slug: "robot_arm", chairCount: 0, legCount: 0 };
+  if (
+    /\b(articulated\s+robot\s+arm|robot(?:ic)?\s+arm|mechanical\s+arm|manipulator(?:\s+arm)?|articulated\s+arm)\b/.test(lower) ||
+    (/\barm\b/.test(lower) && /\b(shoulder|elbow|wrist|gripper|base|joint)\b/.test(lower))
+  ) {
+    const slug = lower.includes("articulated") ? "articulated_robot_arm" : "robot_arm";
+    return { kind: "robot_arm", slug, chairCount: 0, legCount: 0 };
   }
-  if (/\b(helmet|mask|visor|faceplate|mk helmet)\b/.test(lower)) {
-    return { kind: "helmet", slug: "mcu_helmet", chairCount: 0, legCount: 0 };
+  if (/\b(helmet|mask|visor|faceplate|mk helmet|iron man helmet|suit helmet)\b/.test(lower)) {
+    return { kind: "helmet", slug: toSlug(text, "mcu_helmet").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
-  // 1. Vehicles (cars, trucks, racers, beast car, buggy, rover) — prioritized over chairs/tables
+  // Spacecraft, rockets & aircraft
   if (
-    /\b(car|vehicle|automobile|truck|rover|hot rod|racer|sedan|coupe|suv|buggy|beast car|sports car|race car)\b/.test(
+    /\b(spaceship|starship|spacecraft|rocket|fighter jet|jet|aircraft|shuttle|x-wing|quinjet|starfighter|airplane|aeroplane|plane|helicopter|chopper)\b/.test(
+      lower
+    )
+  ) {
+    const slug = lower.includes("rocket")
+      ? "orbital_rocket"
+      : lower.includes("quinjet")
+        ? "quinjet_craft"
+        : lower.includes("jet") || lower.includes("fighter")
+          ? "fighter_jet"
+          : "starship_craft";
+    return { kind: "spaceship", slug, chairCount: 0, legCount: 0 };
+  }
+
+  // Vehicles (cars, trucks, racers, beast car, buggy, rover) — prioritized over creatures/chairs/tables
+  if (
+    /\b(car|vehicle|automobile|truck|rover|hot rod|racer|sedan|coupe|suv|buggy|beast car|sports car|race car|motorcycle|motorbike|tank|locomotive|train|submarine)\b/.test(
       lower
     ) ||
     (lower.includes("beast") && lower.includes("car"))
@@ -215,23 +251,70 @@ function classify3dObject(text: string): {
         ? "truck_chassis"
         : lower.includes("rover")
           ? "planetary_rover"
-          : "sports_car";
+          : lower.includes("tank")
+            ? "armored_vehicle"
+            : "sports_car";
     return { kind: "vehicle", slug, chairCount: 0, legCount: 4 };
   }
 
-  // 2. Robots & Humanoids
-  if (/\b(robot|android|mech|mecha|cyborg|humanoid|bipedal)\b/.test(lower)) {
+  // Creatures & organic silhouettes
+  if (
+    /\b(dragon|dinosaur|dino|t-rex|trex|dog|cat|wolf|horse|bird|eagle|falcon|owl|shark|whale|spider|butterfly|creature|animal|phoenix|griffin|lion|tiger|panther)\b/.test(
+      lower
+    )
+  ) {
+    return { kind: "creature", slug: toSlug(text, "bio_creature").slice(0, 40), chairCount: 0, legCount: 4 };
+  }
+
+  // Weapons, shields, gauntlets & sci-fi props
+  if (
+    /\b(sword|lightsaber|katana|blade|shield|hammer|mjolnir|stormbreaker|axe|gauntlet|staff|blaster|bow|spear|trident|repulsor)\b/.test(
+      lower
+    )
+  ) {
+    return { kind: "weapon", slug: toSlug(text, "tactical_prop").slice(0, 40), chairCount: 0, legCount: 0 };
+  }
+
+  // Orbital, satellites, planetary & scientific models
+  if (
+    /\b(satellite|space station|telescope|hubble|james webb|planet|saturn|solar system|atom|molecule|dna|helix|globe|observatory)\b/.test(
+      lower
+    )
+  ) {
+    return { kind: "orbital", slug: toSlug(text, "orbital_system").slice(0, 40), chairCount: 0, legCount: 0 };
+  }
+
+  // Botanical / trees / plants
+  if (/\b(tree|oak|pine|palm|bonsai|forest|cactus|plant|flower|lotus)\b/.test(lower)) {
+    return { kind: "tree", slug: toSlug(text, "botanical_tree").slice(0, 40), chairCount: 0, legCount: 0 };
+  }
+
+  // Robots & Humanoids
+  if (/\b(robot|android|mech|mecha|cyborg|humanoid|bipedal|iron man|suit)\b/.test(lower)) {
     return { kind: "robot", slug: "robot_assembly", chairCount: 0, legCount: 2 };
   }
 
-  // 3. Buildings & Architecture
+  // Scenes, castles, bridges & architecture
+  if (/\b(castle|fortress|citadel|bridge|city|skyline|stadium|temple|pyramid|laboratory|workshop|diorama|colony|lighthouse|observatory)\b/.test(lower)) {
+    return { kind: "scene", slug: toSlug(text, "architectural_scene").slice(0, 40), chairCount: 0, legCount: 4 };
+  }
+
   if (/\b(house|building|cabin|tower|cottage|villa|architecture|structure)\b/.test(lower)) {
     return { kind: "house", slug: "building_structure", chairCount: 0, legCount: 4 };
   }
 
-  // 4. Human / Figures
+  // Human / Figures
   if (/\b(human|person|avatar|figure|character|mannequin)\b/.test(lower)) {
     return { kind: "human", slug: "human_figure", chairCount: 0, legCount: 2 };
+  }
+
+  // Tech gadgets & industrial machines
+  if (
+    /\b(laptop|computer|monitor|display|smartphone|phone|smartwatch|watch|camera|headset|headphones|controller|console|scanner|microphone|speaker|espresso|coffee\s+(?:machine|maker)|printer|router|server\s+rack|gadget)\b/.test(
+      lower
+    )
+  ) {
+    return { kind: "gadget", slug: toSlug(text, "precision_device").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
   const chairCountMatch = lower.match(/\b(\d+)\s+(?:dining\s+|arm)?chairs?\b/);
@@ -298,7 +381,459 @@ function classify3dObject(text: string): {
     return { kind: "reactor_core", slug: toSlug(text, "torus_reactor_core"), chairCount: 0, legCount: 4 };
   }
 
-  return { kind: "custom", slug: toSlug(text, "custom_assembly"), chairCount: 0, legCount: 4 };
+  return { kind: "custom", slug: toSlug(text, "custom_assembly").slice(0, 42), chairCount: 0, legCount: 4 };
+}
+
+function r2(n: number): number {
+  return Number(n.toFixed(2));
+}
+
+function buildUniversalAssemblyParts(
+  kind: ProceduralObjectKind,
+  rawText: string,
+  scale: number,
+  w: number,
+  h: number,
+  d: number
+): { parts: UniversalPrimitivePart[]; summary: string[] } {
+  const s = scale / 10;
+  const lower = rawText.toLowerCase();
+
+  if (kind === "helmet") {
+    const parts: UniversalPrimitivePart[] = [
+      { name: "cranial_shell", shape: "sphere", dims: [r2(2.1 * s)], pos: [0, r2(2.6 * s), 0], role: "body" },
+      { name: "jaw_collar", shape: "cylinder", dims: [r2(1.75 * s), r2(2.0 * s), r2(1.1 * s)], pos: [0, r2(1.0 * s), r2(0.15 * s)], role: "frame" },
+      { name: "faceplate_shield", shape: "box", dims: [r2(2.55 * s), r2(2.45 * s), r2(0.95 * s)], pos: [0, r2(2.25 * s), r2(1.55 * s)], rot: [-0.14, 0, 0], role: "accent" },
+      { name: "left_eye_visor", shape: "box", dims: [r2(0.76 * s), r2(0.24 * s), r2(0.22 * s)], pos: [r2(-0.62 * s), r2(2.68 * s), r2(2.04 * s)], rot: [0, 0.14, -0.1], role: "glow" },
+      { name: "right_eye_visor", shape: "box", dims: [r2(0.76 * s), r2(0.24 * s), r2(0.22 * s)], pos: [r2(0.62 * s), r2(2.68 * s), r2(2.04 * s)], rot: [0, -0.14, 0.1], role: "glow" },
+      { name: "chin_vent_plate", shape: "box", dims: [r2(1.35 * s), r2(0.55 * s), r2(0.55 * s)], pos: [0, r2(1.05 * s), r2(1.78 * s)], role: "frame" },
+      { name: "left_ear_pod", shape: "cylinder", dims: [r2(0.58 * s), r2(0.58 * s), r2(0.45 * s)], pos: [r2(-2.12 * s), r2(2.3 * s), 0], rot: [0, 0, Math.PI / 2], role: "accent" },
+      { name: "right_ear_pod", shape: "cylinder", dims: [r2(0.58 * s), r2(0.58 * s), r2(0.45 * s)], pos: [r2(2.12 * s), r2(2.3 * s), 0], rot: [0, 0, Math.PI / 2], role: "accent" },
+      { name: "crest_ridge", shape: "box", dims: [r2(0.62 * s), r2(0.32 * s), r2(2.6 * s)], pos: [0, r2(4.45 * s), r2(-0.15 * s)], role: "accent" },
+    ];
+    return {
+      parts,
+      summary: ["cranial shell", "jaw collar", "sculpted faceplate", "dual glowing eye optics", "chin vent assembly", "bilateral ear telemetry pods", "dorsal crest ridge"],
+    };
+  }
+
+  if (kind === "spaceship") {
+    const isRocket = /\brocket\b/.test(lower);
+    if (isRocket) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "first_stage_booster", shape: "cylinder", dims: [r2(1.05 * s), r2(1.15 * s), r2(5.0 * s)], pos: [0, r2(3.2 * s), 0], role: "body" },
+        { name: "interstage_ring", shape: "torus", dims: [r2(1.08 * s), r2(0.16 * s)], pos: [0, r2(5.7 * s), 0], rot: [Math.PI / 2, 0, 0], role: "accent" },
+        { name: "upper_stage_hull", shape: "cylinder", dims: [r2(0.92 * s), r2(1.02 * s), r2(2.6 * s)], pos: [0, r2(7.0 * s), 0], role: "frame" },
+        { name: "payload_fairing_cone", shape: "cone", dims: [r2(0.95 * s), r2(2.3 * s)], pos: [0, r2(9.4 * s), 0], role: "accent" },
+        { name: "main_engine_bell", shape: "cone", dims: [r2(0.88 * s), r2(1.1 * s)], pos: [0, r2(0.55 * s), 0], rot: [Math.PI, 0, 0], role: "frame" },
+        { name: "thruster_plume_core", shape: "sphere", dims: [r2(0.52 * s)], pos: [0, r2(0.18 * s), 0], role: "glow" },
+        { name: "stabilizer_fin_a", shape: "box", dims: [r2(1.6 * s), r2(1.5 * s), r2(0.18 * s)], pos: [r2(1.45 * s), r2(1.55 * s), 0], role: "accent" },
+        { name: "stabilizer_fin_b", shape: "box", dims: [r2(1.6 * s), r2(1.5 * s), r2(0.18 * s)], pos: [r2(-1.45 * s), r2(1.55 * s), 0], role: "accent" },
+        { name: "stabilizer_fin_c", shape: "box", dims: [r2(0.18 * s), r2(1.5 * s), r2(1.6 * s)], pos: [0, r2(1.55 * s), r2(1.45 * s)], role: "accent" },
+        { name: "stabilizer_fin_d", shape: "box", dims: [r2(0.18 * s), r2(1.5 * s), r2(1.6 * s)], pos: [0, r2(1.55 * s), r2(-1.45 * s)], role: "accent" },
+      ];
+      return {
+        parts,
+        summary: ["first-stage booster core", "interstage docking collar", "upper stage hull", "nose payload fairing cone", "engine bell & glowing core", "4 radial aerodynamic stabilizer fins"],
+      };
+    }
+
+    const parts: UniversalPrimitivePart[] = [
+      { name: "main_fuselage", shape: "box", dims: [r2(1.9 * s), r2(1.15 * s), r2(7.6 * s)], pos: [0, r2(1.4 * s), 0], role: "body" },
+      { name: "nose_cone", shape: "cone", dims: [r2(0.95 * s), r2(2.6 * s)], pos: [0, r2(1.4 * s), r2(5.1 * s)], rot: [Math.PI / 2, 0, 0], role: "accent" },
+      { name: "cockpit_canopy", shape: "sphere", dims: [r2(0.88 * s)], pos: [0, r2(2.05 * s), r2(1.4 * s)], role: "glow" },
+      { name: "port_swept_wing", shape: "box", dims: [r2(4.4 * s), r2(0.2 * s), r2(2.3 * s)], pos: [r2(-2.9 * s), r2(1.25 * s), r2(-0.6 * s)], rot: [0, 0.34, 0], role: "body" },
+      { name: "starboard_swept_wing", shape: "box", dims: [r2(4.4 * s), r2(0.2 * s), r2(2.3 * s)], pos: [r2(2.9 * s), r2(1.25 * s), r2(-0.6 * s)], rot: [0, -0.34, 0], role: "body" },
+      { name: "dorsal_stabilizer_fin", shape: "box", dims: [r2(0.22 * s), r2(1.7 * s), r2(1.8 * s)], pos: [0, r2(2.55 * s), r2(-2.7 * s)], rot: [-0.35, 0, 0], role: "accent" },
+      { name: "port_ion_thruster", shape: "cylinder", dims: [r2(0.55 * s), r2(0.65 * s), r2(2.2 * s)], pos: [r2(-1.45 * s), r2(1.35 * s), r2(-3.3 * s)], rot: [Math.PI / 2, 0, 0], role: "frame" },
+      { name: "starboard_ion_thruster", shape: "cylinder", dims: [r2(0.55 * s), r2(0.65 * s), r2(2.2 * s)], pos: [r2(1.45 * s), r2(1.35 * s), r2(-3.3 * s)], rot: [Math.PI / 2, 0, 0], role: "frame" },
+      { name: "afterburner_glow_left", shape: "sphere", dims: [r2(0.42 * s)], pos: [r2(-1.45 * s), r2(1.35 * s), r2(-4.45 * s)], role: "glow" },
+      { name: "afterburner_glow_right", shape: "sphere", dims: [r2(0.42 * s)], pos: [r2(1.45 * s), r2(1.35 * s), r2(-4.45 * s)], role: "glow" },
+    ];
+    return {
+      parts,
+      summary: ["central fuselage", "aerodynamic nose cone", "translucent cockpit canopy", "swept port & starboard wings", "dorsal tail stabilizer", "twin ion thrusters with glowing afterburners"],
+    };
+  }
+
+  if (kind === "creature") {
+    const hasWings = /\b(dragon|bird|eagle|falcon|owl|phoenix|griffin|butterfly)\b/.test(lower);
+    const parts: UniversalPrimitivePart[] = [
+      { name: "torso_barrel", shape: "box", dims: [r2(2.1 * s), r2(1.65 * s), r2(3.9 * s)], pos: [0, r2(2.35 * s), 0], role: "body" },
+      { name: "neck_column", shape: "cylinder", dims: [r2(0.48 * s), r2(0.68 * s), r2(1.9 * s)], pos: [0, r2(3.55 * s), r2(2.15 * s)], rot: [0.55, 0, 0], role: "body" },
+      { name: "cranium_head", shape: "box", dims: [r2(1.18 * s), r2(0.95 * s), r2(1.65 * s)], pos: [0, r2(4.45 * s), r2(3.05 * s)], role: "accent" },
+      { name: "eye_optic_left", shape: "sphere", dims: [r2(0.18 * s)], pos: [r2(-0.5 * s), r2(4.6 * s), r2(3.5 * s)], role: "glow" },
+      { name: "eye_optic_right", shape: "sphere", dims: [r2(0.18 * s)], pos: [r2(0.5 * s), r2(4.6 * s), r2(3.5 * s)], role: "glow" },
+      { name: "tail_segment_mid", shape: "cone", dims: [r2(0.65 * s), r2(3.4 * s)], pos: [0, r2(2.1 * s), r2(-3.4 * s)], rot: [-Math.PI / 2 - 0.15, 0, 0], role: "accent" },
+      { name: "front_left_leg", shape: "cylinder", dims: [r2(0.32 * s), r2(0.24 * s), r2(2.0 * s)], pos: [r2(-0.95 * s), r2(1.0 * s), r2(1.35 * s)], role: "frame" },
+      { name: "front_right_leg", shape: "cylinder", dims: [r2(0.32 * s), r2(0.24 * s), r2(2.0 * s)], pos: [r2(0.95 * s), r2(1.0 * s), r2(1.35 * s)], role: "frame" },
+      { name: "rear_left_leg", shape: "cylinder", dims: [r2(0.36 * s), r2(0.26 * s), r2(2.0 * s)], pos: [r2(-0.95 * s), r2(1.0 * s), r2(-1.35 * s)], role: "frame" },
+      { name: "rear_right_leg", shape: "cylinder", dims: [r2(0.36 * s), r2(0.26 * s), r2(2.0 * s)], pos: [r2(0.95 * s), r2(1.0 * s), r2(-1.35 * s)], role: "frame" },
+    ];
+    if (hasWings) {
+      parts.push(
+        { name: "left_wing_span", shape: "box", dims: [r2(4.2 * s), r2(0.16 * s), r2(2.1 * s)], pos: [r2(-2.9 * s), r2(3.45 * s), r2(0.2 * s)], rot: [0.15, 0.2, 0.32], role: "accent" },
+        { name: "right_wing_span", shape: "box", dims: [r2(4.2 * s), r2(0.16 * s), r2(2.1 * s)], pos: [r2(2.9 * s), r2(3.45 * s), r2(0.2 * s)], rot: [0.15, -0.2, -0.32], role: "accent" },
+        { name: "left_horn_spire", shape: "cone", dims: [r2(0.18 * s), r2(0.9 * s)], pos: [r2(-0.42 * s), r2(5.1 * s), r2(2.6 * s)], rot: [-0.45, 0, 0.25], role: "frame" },
+        { name: "right_horn_spire", shape: "cone", dims: [r2(0.18 * s), r2(0.9 * s)], pos: [r2(0.42 * s), r2(5.1 * s), r2(2.6 * s)], rot: [-0.45, 0, -0.25], role: "frame" }
+      );
+    }
+    return {
+      parts,
+      summary: hasWings
+        ? ["sculpted torso", "articulated neck & head", "glowing eyes & cranial horns", "tapered tail", "four-limb stance", "twin articulated wings"]
+        : ["sculpted torso", "articulated neck & head", "glowing eyes", "tapered tail", "four articulated limbs"],
+    };
+  }
+
+  if (kind === "weapon") {
+    const isShield = /\bshield\b/.test(lower);
+    const isHammer = /\b(hammer|mjolnir|stormbreaker)\b/.test(lower);
+    const isGauntlet = /\b(gauntlet|repulsor)\b/.test(lower);
+    if (isShield) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "outer_alloy_ring", shape: "torus", dims: [r2(2.8 * s), r2(0.32 * s)], pos: [0, r2(3.2 * s), 0], role: "accent" },
+        { name: "primary_deflector_disc", shape: "cylinder", dims: [r2(2.65 * s), r2(2.65 * s), r2(0.24 * s)], pos: [0, r2(3.2 * s), 0], rot: [Math.PI / 2, 0, 0], role: "body" },
+        { name: "inner_focus_ring", shape: "torus", dims: [r2(1.55 * s), r2(0.18 * s)], pos: [0, r2(3.2 * s), r2(0.14 * s)], role: "frame" },
+        { name: "center_star_core", shape: "cylinder", dims: [r2(0.68 * s), r2(0.85 * s), r2(0.28 * s)], pos: [0, r2(3.2 * s), r2(0.16 * s)], rot: [Math.PI / 2, 0, 0], role: "glow" },
+        { name: "grip_strap_upper", shape: "box", dims: [r2(1.4 * s), r2(0.25 * s), r2(0.45 * s)], pos: [0, r2(3.75 * s), r2(-0.32 * s)], role: "frame" },
+        { name: "grip_strap_lower", shape: "box", dims: [r2(1.4 * s), r2(0.25 * s), r2(0.45 * s)], pos: [0, r2(2.65 * s), r2(-0.32 * s)], role: "frame" },
+      ];
+      return { parts, summary: ["vibranium outer rim", "concave deflector disc", "concentric crest ring", "central emblem boss", "dual forearm grip mounts"] };
+    }
+    if (isHammer) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "uru_hammer_head", shape: "box", dims: [r2(3.2 * s), r2(1.85 * s), r2(1.95 * s)], pos: [0, r2(5.2 * s), 0], role: "body" },
+        { name: "left_bevel_cap", shape: "box", dims: [r2(0.32 * s), r2(1.55 * s), r2(1.65 * s)], pos: [r2(-1.75 * s), r2(5.2 * s), 0], role: "accent" },
+        { name: "right_bevel_cap", shape: "box", dims: [r2(0.32 * s), r2(1.55 * s), r2(1.65 * s)], pos: [r2(1.75 * s), r2(5.2 * s), 0], role: "accent" },
+        { name: "etched_rune_core", shape: "torus", dims: [r2(0.55 * s), r2(0.1 * s)], pos: [0, r2(5.2 * s), r2(1.0 * s)], role: "glow" },
+        { name: "neck_collar", shape: "cylinder", dims: [r2(0.48 * s), r2(0.58 * s), r2(0.55 * s)], pos: [0, r2(4.05 * s), 0], role: "accent" },
+        { name: "wrapped_haft", shape: "cylinder", dims: [r2(0.34 * s), r2(0.38 * s), r2(3.6 * s)], pos: [0, r2(2.1 * s), 0], role: "frame" },
+        { name: "pommel_endcap", shape: "sphere", dims: [r2(0.48 * s)], pos: [0, r2(0.28 * s), 0], role: "accent" },
+      ];
+      return { parts, summary: ["monolithic hammer block", "chamfered side bevel caps", "glowing insignia core", "reinforced collar", "ribbed handle shaft", "weighted pommel"] };
+    }
+    if (isGauntlet) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "forearm_cuff", shape: "cylinder", dims: [r2(1.15 * s), r2(1.0 * s), r2(2.8 * s)], pos: [0, r2(1.5 * s), 0], role: "body" },
+        { name: "palm_housing", shape: "box", dims: [r2(1.95 * s), r2(1.8 * s), r2(1.15 * s)], pos: [0, r2(3.6 * s), 0], role: "accent" },
+        { name: "repulsor_emitter_ring", shape: "torus", dims: [r2(0.52 * s), r2(0.11 * s)], pos: [0, r2(3.6 * s), r2(0.62 * s)], role: "glow" },
+        { name: "thumb_digit", shape: "cylinder", dims: [r2(0.24 * s), r2(0.28 * s), r2(1.35 * s)], pos: [r2(-1.25 * s), r2(3.75 * s), r2(0.25 * s)], rot: [0, 0, 0.65], role: "frame" },
+        { name: "index_digit", shape: "cylinder", dims: [r2(0.2 * s), r2(0.22 * s), r2(1.55 * s)], pos: [r2(-0.68 * s), r2(5.15 * s), 0], role: "body" },
+        { name: "middle_digit", shape: "cylinder", dims: [r2(0.21 * s), r2(0.23 * s), r2(1.75 * s)], pos: [r2(-0.22 * s), r2(5.25 * s), 0], role: "body" },
+        { name: "ring_digit", shape: "cylinder", dims: [r2(0.2 * s), r2(0.22 * s), r2(1.62 * s)], pos: [r2(0.24 * s), r2(5.18 * s), 0], role: "body" },
+        { name: "pinky_digit", shape: "cylinder", dims: [r2(0.18 * s), r2(0.2 * s), r2(1.35 * s)], pos: [r2(0.68 * s), r2(5.0 * s), 0], role: "body" },
+      ];
+      return { parts, summary: ["armored forearm cuff", "metacarpal chassis", "glowing repulsor/emitter node", "articulated opposable thumb", "four armored finger digits"] };
+    }
+    const parts: UniversalPrimitivePart[] = [
+      { name: "pommel_cap", shape: "sphere", dims: [r2(0.45 * s)], pos: [0, r2(0.35 * s), 0], role: "accent" },
+      { name: "knurled_hilt_grip", shape: "cylinder", dims: [r2(0.28 * s), r2(0.32 * s), r2(1.8 * s)], pos: [0, r2(1.35 * s), 0], role: "frame" },
+      { name: "crossguard_bar", shape: "box", dims: [r2(2.4 * s), r2(0.28 * s), r2(0.55 * s)], pos: [0, r2(2.35 * s), 0], role: "accent" },
+      { name: "emitter_collar", shape: "cylinder", dims: [r2(0.42 * s), r2(0.36 * s), r2(0.45 * s)], pos: [0, r2(2.65 * s), 0], role: "glow" },
+      { name: "primary_blade_core", shape: "box", dims: [r2(0.46 * s), r2(5.2 * s), r2(0.14 * s)], pos: [0, r2(5.45 * s), 0], role: "body" },
+      { name: "blade_tip_spear", shape: "cone", dims: [r2(0.32 * s), r2(1.0 * s)], pos: [0, r2(8.5 * s), 0], role: "glow" },
+    ];
+    return { parts, summary: ["weighted pommel", "knurled hilt", "winged crossguard", "emitter shroud", "tapered blade core", "chamfered spear point"] };
+  }
+
+  if (kind === "orbital") {
+    const isAtom = /\b(atom|molecule|dna|helix|planet|saturn|solar system)\b/.test(lower);
+    if (isAtom) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "central_core_sphere", shape: "sphere", dims: [r2(1.45 * s)], pos: [0, r2(3.2 * s), 0], role: "glow" },
+        { name: "equatorial_ring_alpha", shape: "torus", dims: [r2(3.4 * s), r2(0.14 * s)], pos: [0, r2(3.2 * s), 0], rot: [Math.PI / 2, 0.25, 0], role: "accent" },
+        { name: "inclined_ring_beta", shape: "torus", dims: [r2(3.4 * s), r2(0.14 * s)], pos: [0, r2(3.2 * s), 0], rot: [0.85, 0.6, 0.3], role: "body" },
+        { name: "inclined_ring_gamma", shape: "torus", dims: [r2(3.4 * s), r2(0.14 * s)], pos: [0, r2(3.2 * s), 0], rot: [-0.85, -0.6, 0.3], role: "frame" },
+        { name: "orbital_node_a", shape: "sphere", dims: [r2(0.38 * s)], pos: [r2(3.4 * s), r2(3.2 * s), 0], role: "accent" },
+        { name: "orbital_node_b", shape: "sphere", dims: [r2(0.32 * s)], pos: [r2(-2.1 * s), r2(5.0 * s), r2(1.8 * s)], role: "accent" },
+        { name: "orbital_node_c", shape: "sphere", dims: [r2(0.36 * s)], pos: [r2(-1.8 * s), r2(1.5 * s), r2(-2.2 * s)], role: "glow" },
+      ];
+      return { parts, summary: ["central core sphere", "three multi-axis orbital rings", "three orbiting satellite/electron nodes"] };
+    }
+    const parts: UniversalPrimitivePart[] = [
+      { name: "bus_octagonal_hull", shape: "cylinder", dims: [r2(1.15 * s), r2(1.15 * s), r2(2.6 * s)], pos: [0, r2(2.8 * s), 0], role: "body" },
+      { name: "high_gain_dish", shape: "cone", dims: [r2(1.35 * s), r2(0.55 * s)], pos: [0, r2(4.45 * s), 0], rot: [Math.PI, 0, 0], role: "accent" },
+      { name: "dish_feed_mast", shape: "cylinder", dims: [r2(0.12 * s), r2(0.12 * s), r2(0.95 * s)], pos: [0, r2(4.85 * s), 0], role: "frame" },
+      { name: "optical_sensor_bay", shape: "sphere", dims: [r2(0.45 * s)], pos: [0, r2(2.8 * s), r2(1.22 * s)], role: "glow" },
+      { name: "port_solar_boom", shape: "cylinder", dims: [r2(0.12 * s), r2(0.12 * s), r2(2.2 * s)], pos: [r2(-2.0 * s), r2(2.8 * s), 0], rot: [0, 0, Math.PI / 2], role: "frame" },
+      { name: "port_solar_wing", shape: "box", dims: [r2(3.6 * s), r2(0.12 * s), r2(1.85 * s)], pos: [r2(-3.8 * s), r2(2.8 * s), 0], rot: [0.35, 0, 0], role: "accent" },
+      { name: "starboard_solar_boom", shape: "cylinder", dims: [r2(0.12 * s), r2(0.12 * s), r2(2.2 * s)], pos: [r2(2.0 * s), r2(2.8 * s), 0], rot: [0, 0, Math.PI / 2], role: "frame" },
+      { name: "starboard_solar_wing", shape: "box", dims: [r2(3.6 * s), r2(0.12 * s), r2(1.85 * s)], pos: [r2(3.8 * s), r2(2.8 * s), 0], rot: [-0.35, 0, 0], role: "accent" },
+      { name: "thruster_nozzle", shape: "cone", dims: [r2(0.45 * s), r2(0.65 * s)], pos: [0, r2(1.25 * s), 0], rot: [Math.PI, 0, 0], role: "frame" },
+    ];
+    return { parts, summary: ["central satellite avionics bus", "parabolic high-gain dish & feed mast", "optical star-tracker sensor", "twin articulated solar array booms & wings", "station-keeping thruster nozzle"] };
+  }
+
+  if (kind === "tree") {
+    const parts: UniversalPrimitivePart[] = [
+      { name: "soil_planter_base", shape: "cylinder", dims: [r2(1.9 * s), r2(2.1 * s), r2(0.45 * s)], pos: [0, r2(0.22 * s), 0], role: "frame" },
+      { name: "primary_trunk", shape: "cylinder", dims: [r2(0.48 * s), r2(0.75 * s), r2(3.4 * s)], pos: [0, r2(1.9 * s), 0], role: "body" },
+      { name: "lower_branch_left", shape: "cylinder", dims: [r2(0.2 * s), r2(0.3 * s), r2(1.8 * s)], pos: [r2(-0.8 * s), r2(2.9 * s), 0], rot: [0, 0, 0.72], role: "frame" },
+      { name: "lower_branch_right", shape: "cylinder", dims: [r2(0.2 * s), r2(0.3 * s), r2(1.8 * s)], pos: [r2(0.8 * s), r2(3.1 * s), r2(0.2 * s)], rot: [0, 0, -0.68], role: "frame" },
+      { name: "canopy_crown_center", shape: "sphere", dims: [r2(2.05 * s)], pos: [0, r2(5.1 * s), 0], role: "accent" },
+      { name: "canopy_cluster_left", shape: "sphere", dims: [r2(1.45 * s)], pos: [r2(-1.6 * s), r2(4.2 * s), r2(0.4 * s)], role: "body" },
+      { name: "canopy_cluster_right", shape: "sphere", dims: [r2(1.5 * s)], pos: [r2(1.65 * s), r2(4.35 * s), r2(-0.35 * s)], role: "body" },
+      { name: "canopy_cluster_top", shape: "sphere", dims: [r2(1.3 * s)], pos: [r2(0.2 * s), r2(6.35 * s), r2(0.15 * s)], role: "glow" },
+    ];
+    return { parts, summary: ["root base & collar", "tapered main trunk", "forked structural limbs", "multi-sphere layered foliage canopy"] };
+  }
+
+  if (kind === "gadget") {
+    const isLaptop = /\b(laptop|computer|monitor|display)\b/.test(lower);
+    const isHeadset = /\b(headset|headphones)\b/.test(lower);
+    if (isHeadset) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "arch_headband", shape: "torus", dims: [r2(1.95 * s), r2(0.2 * s)], pos: [0, r2(2.5 * s), 0], role: "frame" },
+        { name: "left_earcup", shape: "cylinder", dims: [r2(0.95 * s), r2(0.95 * s), r2(0.65 * s)], pos: [r2(-1.95 * s), r2(1.9 * s), 0], rot: [0, 0, Math.PI / 2], role: "body" },
+        { name: "right_earcup", shape: "cylinder", dims: [r2(0.95 * s), r2(0.95 * s), r2(0.65 * s)], pos: [r2(1.95 * s), r2(1.9 * s), 0], rot: [0, 0, Math.PI / 2], role: "body" },
+        { name: "left_led_ring", shape: "torus", dims: [r2(0.7 * s), r2(0.08 * s)], pos: [r2(-2.28 * s), r2(1.9 * s), 0], rot: [0, Math.PI / 2, 0], role: "glow" },
+        { name: "right_led_ring", shape: "torus", dims: [r2(0.7 * s), r2(0.08 * s)], pos: [r2(2.28 * s), r2(1.9 * s), 0], rot: [0, Math.PI / 2, 0], role: "glow" },
+        { name: "mic_boom_arm", shape: "cylinder", dims: [r2(0.08 * s), r2(0.08 * s), r2(1.8 * s)], pos: [r2(-1.75 * s), r2(1.4 * s), r2(1.15 * s)], rot: [1.1, 0, 0.25], role: "accent" },
+      ];
+      return { parts, summary: ["padded arch headband", "dual acoustic earcups", "illuminated telemetry rings", "articulated boom mic"] };
+    }
+    if (isLaptop) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "keyboard_base_deck", shape: "box", dims: [r2(5.2 * s), r2(0.28 * s), r2(3.6 * s)], pos: [0, r2(0.14 * s), 0], role: "body" },
+        { name: "trackpad_surface", shape: "box", dims: [r2(1.85 * s), r2(0.06 * s), r2(1.15 * s)], pos: [0, r2(0.31 * s), r2(1.05 * s)], role: "accent" },
+        { name: "keybed_recess", shape: "box", dims: [r2(4.4 * s), r2(0.08 * s), r2(1.7 * s)], pos: [0, r2(0.3 * s), r2(-0.55 * s)], role: "frame" },
+        { name: "display_hinge", shape: "cylinder", dims: [r2(0.16 * s), r2(0.16 * s), r2(4.4 * s)], pos: [0, r2(0.34 * s), r2(-1.78 * s)], rot: [0, 0, Math.PI / 2], role: "frame" },
+        { name: "display_lid", shape: "box", dims: [r2(5.2 * s), r2(3.5 * s), r2(0.18 * s)], pos: [0, r2(1.95 * s), r2(-2.22 * s)], rot: [-0.24, 0, 0], role: "body" },
+        { name: "screen_panel", shape: "box", dims: [r2(4.75 * s), r2(3.05 * s), r2(0.08 * s)], pos: [0, r2(1.95 * s), r2(-2.12 * s)], rot: [-0.24, 0, 0], role: "glow" },
+      ];
+      return { parts, summary: ["anodized unibody keyboard deck", "recessed keybed & glass trackpad", "precision barrel hinge", "angled display housing", "illuminated screen panel"] };
+    }
+    // Generic precision machine / espresso / camera / device
+    const parts: UniversalPrimitivePart[] = [
+      { name: "chassis_plinth", shape: "box", dims: [r2(4.4 * s), r2(0.45 * s), r2(3.6 * s)], pos: [0, r2(0.22 * s), 0], role: "frame" },
+      { name: "main_device_body", shape: "box", dims: [r2(3.9 * s), r2(3.6 * s), r2(2.8 * s)], pos: [0, r2(2.25 * s), r2(-0.25 * s)], role: "body" },
+      { name: "upper_crown_housing", shape: "box", dims: [r2(4.1 * s), r2(0.75 * s), r2(3.2 * s)], pos: [0, r2(4.4 * s), r2(0.05 * s)], role: "accent" },
+      { name: "front_head_module", shape: "cylinder", dims: [r2(0.72 * s), r2(0.72 * s), r2(0.9 * s)], pos: [0, r2(3.85 * s), r2(1.65 * s)], role: "accent" },
+      { name: "handle_arm_lever", shape: "cylinder", dims: [r2(0.14 * s), r2(0.14 * s), r2(1.9 * s)], pos: [r2(0.85 * s), r2(3.4 * s), r2(2.1 * s)], rot: [Math.PI / 2, 0, -0.45], role: "frame" },
+      { name: "pressure_gauge_dial", shape: "cylinder", dims: [r2(0.55 * s), r2(0.55 * s), r2(0.24 * s)], pos: [r2(-1.15 * s), r2(3.4 * s), r2(1.22 * s)], rot: [Math.PI / 2, 0, 0], role: "glow" },
+      { name: "drip_tray_grid", shape: "box", dims: [r2(3.5 * s), r2(0.32 * s), r2(1.4 * s)], pos: [0, r2(0.62 * s), r2(1.35 * s)], role: "frame" },
+      { name: "boiler_dome", shape: "sphere", dims: [r2(0.85 * s)], pos: [r2(1.1 * s), r2(4.85 * s), r2(-0.4 * s)], role: "accent" },
+    ];
+    return { parts, summary: ["heavy base & tray deck", "primary brushed chassis", "overhang crown assembly", "cylindrical group/optics module", "control handle arm", "front telemetry gauge dial", "upper dome tank"] };
+  }
+
+  if (kind === "scene") {
+    const isBridge = /\bbridge\b/.test(lower);
+    if (isBridge) {
+      const parts: UniversalPrimitivePart[] = [
+        { name: "road_deck", shape: "box", dims: [r2(11.0 * s), r2(0.38 * s), r2(2.4 * s)], pos: [0, r2(2.0 * s), 0], role: "body" },
+        { name: "west_tower_pylon", shape: "box", dims: [r2(0.85 * s), r2(5.8 * s), r2(2.8 * s)], pos: [r2(-3.2 * s), r2(2.9 * s), 0], role: "accent" },
+        { name: "east_tower_pylon", shape: "box", dims: [r2(0.85 * s), r2(5.8 * s), r2(2.8 * s)], pos: [r2(3.2 * s), r2(2.9 * s), 0], role: "accent" },
+        { name: "west_spire_left", shape: "cone", dims: [r2(0.45 * s), r2(1.2 * s)], pos: [r2(-3.2 * s), r2(6.3 * s), r2(-0.9 * s)], role: "glow" },
+        { name: "east_spire_right", shape: "cone", dims: [r2(0.45 * s), r2(1.2 * s)], pos: [r2(3.2 * s), r2(6.3 * s), r2(0.9 * s)], role: "glow" },
+        { name: "suspension_cable_front", shape: "torus", dims: [r2(3.3 * s), r2(0.1 * s)], pos: [0, r2(4.6 * s), r2(1.15 * s)], role: "frame" },
+        { name: "suspension_cable_rear", shape: "torus", dims: [r2(3.3 * s), r2(0.1 * s)], pos: [0, r2(4.6 * s), r2(-1.15 * s)], role: "frame" },
+      ];
+      return { parts, summary: ["long-span road deck", "twin suspension pylons", "crown tower spires", "twin main suspension cables"] };
+    }
+    const parts: UniversalPrimitivePart[] = [
+      { name: "terrain_foundation", shape: "box", dims: [r2(8.6 * s), r2(0.45 * s), r2(8.2 * s)], pos: [0, r2(0.22 * s), 0], role: "frame" },
+      { name: "central_keep_citadel", shape: "box", dims: [r2(4.2 * s), r2(3.2 * s), r2(3.8 * s)], pos: [0, r2(2.05 * s), 0], role: "body" },
+      { name: "citadel_dome_spire", shape: "cone", dims: [r2(1.4 * s), r2(2.1 * s)], pos: [0, r2(4.7 * s), 0], role: "accent" },
+      { name: "nw_corner_turret", shape: "cylinder", dims: [r2(0.75 * s), r2(0.82 * s), r2(4.0 * s)], pos: [r2(-2.6 * s), r2(2.45 * s), r2(-2.4 * s)], role: "accent" },
+      { name: "ne_corner_turret", shape: "cylinder", dims: [r2(0.75 * s), r2(0.82 * s), r2(4.0 * s)], pos: [r2(2.6 * s), r2(2.45 * s), r2(-2.4 * s)], role: "accent" },
+      { name: "sw_corner_turret", shape: "cylinder", dims: [r2(0.75 * s), r2(0.82 * s), r2(4.0 * s)], pos: [r2(-2.6 * s), r2(2.45 * s), r2(2.4 * s)], role: "accent" },
+      { name: "se_corner_turret", shape: "cylinder", dims: [r2(0.75 * s), r2(0.82 * s), r2(4.0 * s)], pos: [r2(2.6 * s), r2(2.45 * s), r2(2.4 * s)], role: "accent" },
+      { name: "beacon_crystal", shape: "sphere", dims: [r2(0.48 * s)], pos: [0, r2(5.9 * s), 0], role: "glow" },
+      { name: "gatehouse_portal", shape: "box", dims: [r2(1.5 * s), r2(1.8 * s), r2(1.0 * s)], pos: [0, r2(1.35 * s), r2(2.45 * s)], role: "frame" },
+    ];
+    return { parts, summary: ["terrain plinth", "central keep structure", "pitched citadel spire & beacon", "4 perimeter corner towers", "front gatehouse portal"] };
+  }
+
+  // Universal Prompt-Driven Synthesizer for ANY arbitrary custom subject
+  const mentionedParts: string[] = [];
+  const withMatch = rawText.match(/\b(?:with|featuring|including|having)\s+([^.!?\n]+)/i);
+  if (withMatch) {
+    withMatch[1]
+      .split(/,|and/i)
+      .map((item) => item.replace(/\b(?:a|an|the|dual|two|four|twin)\b/gi, "").trim())
+      .filter((item) => item.length >= 2 && item.length <= 28)
+      .slice(0, 6)
+      .forEach((p) => mentionedParts.push(p));
+  }
+
+  const isTall = /\b(tall|tower|spire|pillar|column|vertical|bottle|vase|trophy|lighthouse|mic|statue)\b/.test(lower);
+  const isRound = /\b(round|sphere|globe|orb|dome|wheel|bowl|ring|dish|compass|clock)\b/.test(lower);
+
+  const bodyW = r2(Math.max(1.8 * s, isTall ? w * 0.42 : w * 0.65));
+  const bodyH = r2(Math.max(2.2 * s, isTall ? h * 1.15 : h * 0.68));
+  const bodyD = r2(Math.max(1.8 * s, isTall ? d * 0.42 : d * 0.62));
+
+  const parts: UniversalPrimitivePart[] = [
+    { name: "stabilizer_foot_pad", shape: "box", dims: [r2(bodyW * 1.18), r2(0.38 * s), r2(bodyD * 1.18)], pos: [0, r2(0.19 * s), 0], role: "frame" },
+    isRound
+      ? { name: "primary_spherical_core", shape: "sphere", dims: [r2(Math.max(bodyW, bodyH) * 0.38)], pos: [0, r2(0.38 * s + bodyH * 0.48), 0], role: "body" }
+      : { name: "primary_structural_chassis", shape: "box", dims: [bodyW, bodyH, bodyD], pos: [0, r2(0.38 * s + bodyH / 2), 0], role: "body" },
+    { name: "structural_collar_ring", shape: "torus", dims: [r2(Math.max(bodyW, bodyD) * 0.42), r2(0.14 * s)], pos: [0, r2(0.38 * s + bodyH * 0.85), 0], rot: [Math.PI / 2, 0, 0], role: "accent" },
+    { name: "sensor_beacon_dome", shape: "sphere", dims: [r2(0.48 * s)], pos: [0, r2(0.55 * s + bodyH), 0], role: "glow" },
+  ];
+
+  // Add side struts/ribs + parsed feature parts in distinct non-overlapping slots
+  const anchorOffsets: Array<{ pos: [number, number, number]; rot?: [number, number, number] }> = [
+    { pos: [r2(-bodyW * 0.65), r2(0.45 * s + bodyH * 0.52), 0] },
+    { pos: [r2(bodyW * 0.65), r2(0.45 * s + bodyH * 0.52), 0] },
+    { pos: [0, r2(0.42 * s + bodyH * 0.58), r2(bodyD * 0.66)] },
+    { pos: [0, r2(0.42 * s + bodyH * 0.58), r2(-bodyD * 0.66)] },
+    { pos: [r2(-bodyW * 0.45), r2(0.75 * s + bodyH * 0.92), r2(bodyD * 0.35)] },
+    { pos: [r2(bodyW * 0.45), r2(0.75 * s + bodyH * 0.92), r2(-bodyD * 0.35)] },
+  ];
+
+  const defaultLabels = ["lateral_flange_left", "lateral_flange_right", "front_interface_module", "rear_manifold_pack"];
+  const featureList = mentionedParts.length > 0 ? mentionedParts : defaultLabels;
+
+  featureList.slice(0, anchorOffsets.length).forEach((rawName, idx) => {
+    const cleanName = toSlug(rawName, `module_${idx + 1}`).slice(0, 28);
+    const slot = anchorOffsets[idx];
+    const nl = rawName.toLowerCase();
+    let shape: UniversalPrimitivePart["shape"] = "box";
+    let dims: number[] = [r2(0.85 * s), r2(0.95 * s), r2(0.75 * s)];
+    let rot: [number, number, number] | undefined = slot.rot;
+    let role: UniversalPrimitivePart["role"] = idx % 2 === 0 ? "accent" : "frame";
+
+    if (/\b(gauge|dial|wheel|gear|drum|tank|boiler|cylinder|pipe|barrel|portafilter|lens|thruster|exhaust|turbine)\b/.test(nl)) {
+      shape = "cylinder";
+      dims = [r2(0.55 * s), r2(0.55 * s), r2(1.05 * s)];
+      rot = slot.pos[2] !== 0 ? [Math.PI / 2, 0, 0] : [0, 0, Math.PI / 2];
+      role = /\b(gauge|dial|lens|core|lamp|beacon)\b/.test(nl) ? "glow" : "accent";
+    } else if (/\b(dome|sphere|orb|bulb|eye|sensor|radar)\b/.test(nl)) {
+      shape = "sphere";
+      dims = [r2(0.58 * s)];
+      role = "glow";
+    } else if (/\b(cone|horn|nozzle|spire|tip|funnel|spout)\b/.test(nl)) {
+      shape = "cone";
+      dims = [r2(0.52 * s), r2(1.15 * s)];
+    } else if (/\b(ring|halo|shroud|collar|coil|torus)\b/.test(nl)) {
+      shape = "torus";
+      dims = [r2(0.65 * s), r2(0.14 * s)];
+      rot = [Math.PI / 2, 0, 0];
+    } else if (/\b(tray|plate|panel|wing|fin|solar|screen|shield)\b/.test(nl)) {
+      shape = "box";
+      dims = [r2(1.55 * s), r2(0.24 * s), r2(1.15 * s)];
+    }
+
+    parts.push({ name: `part_${cleanName}`, shape, dims, pos: slot.pos, ...(rot ? { rot } : {}), role });
+  });
+
+  const summary = parts.map((p) => p.name.replace(/^part_/, "").replace(/_/g, " "));
+  return { parts, summary };
+}
+
+function renderUniversalBuild123dScript(
+  safeSlug: string,
+  fnName: string,
+  parts: UniversalPrimitivePart[]
+): string {
+  const radToDeg = (r: number) => Math.round((r * 180) / Math.PI);
+  const bodyLines = parts
+    .map((p) => {
+      const [x, yUp, z] = p.pos;
+      const pyX = x;
+      const pyY = r2(-z);
+      const pyZ = yUp;
+      const rot = p.rot || [0, 0, 0];
+      const hasRot = Math.abs(rot[0]) > 0.01 || Math.abs(rot[1]) > 0.01 || Math.abs(rot[2]) > 0.01;
+      let primCall = "";
+      if (p.shape === "box") {
+        primCall = `Box(${p.dims[0]}, ${p.dims[2]}, ${p.dims[1]}, mode=Mode.ADD)`;
+      } else if (p.shape === "cylinder") {
+        primCall = `Cylinder(radius=${p.dims[0]}, height=${p.dims[2]}, mode=Mode.ADD)`;
+      } else if (p.shape === "sphere") {
+        primCall = `Sphere(radius=${p.dims[0]}, mode=Mode.ADD)`;
+      } else if (p.shape === "cone") {
+        primCall = `Cone(bottom_radius=${p.dims[0]}, top_radius=${r2(Math.max(0.05, p.dims[0] * 0.14))}, height=${p.dims[1]}, mode=Mode.ADD)`;
+      } else {
+        primCall = `Torus(major_radius=${p.dims[0]}, minor_radius=${p.dims[1]}, mode=Mode.ADD)`;
+      }
+      if (hasRot) {
+        return `        # ${p.name}
+        with Locations((${pyX}, ${pyY}, ${pyZ})):
+            with Rot(${radToDeg(rot[0])}, ${radToDeg(-rot[2])}, ${radToDeg(rot[1])}):
+                ${primCall}`;
+      }
+      return `        # ${p.name}
+        with Locations((${pyX}, ${pyY}, ${pyZ})):
+            ${primCall}`;
+    })
+    .join("\n");
+
+  return `"""Procedural build123d CAD assembly (${safeSlug}: ${parts.length} articulated structural components) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Sphere, Cone, Torus, Locations, Rot, Mode, export_step
+
+def ${fnName}():
+    with BuildPart() as part:
+${bodyLines}
+    return part
+
+part = ${fnName}()
+export_step(part.part, "${safeSlug}.step")
+print("Generated build123d assembly:", "${safeSlug}", "components:", ${parts.length})
+`;
+}
+
+function renderUniversalThreeJsScript(
+  safeSlug: string,
+  parts: UniversalPrimitivePart[]
+): string {
+  const matMap: Record<UniversalPrimitivePart["role"], string> = {
+    body: "bodyMat",
+    accent: "accentMat",
+    frame: "frameMat",
+    glow: "glowMat",
+  };
+  const usedNames = new Set<string>();
+  const meshBlocks = parts
+    .map((p, idx) => {
+      let varName = toSlug(p.name, `part_${idx + 1}`).replace(/[^a-zA-Z0-9_]/g, "_");
+      if (/^\d/.test(varName)) varName = `p_${varName}`;
+      if (usedNames.has(varName)) varName = `${varName}_${idx + 1}`;
+      usedNames.add(varName);
+
+      let geoExpr = "";
+      if (p.shape === "box") {
+        geoExpr = `new THREE.BoxGeometry(${p.dims[0]}, ${p.dims[1]}, ${p.dims[2]}, 2, 2, 2)`;
+      } else if (p.shape === "cylinder") {
+        geoExpr = `new THREE.CylinderGeometry(${p.dims[0]}, ${p.dims[1]}, ${p.dims[2]}, 24)`;
+      } else if (p.shape === "sphere") {
+        geoExpr = `new THREE.SphereGeometry(${p.dims[0]}, 20, 16)`;
+      } else if (p.shape === "cone") {
+        geoExpr = `new THREE.ConeGeometry(${p.dims[0]}, ${p.dims[1]}, 24)`;
+      } else {
+        geoExpr = `new THREE.TorusGeometry(${p.dims[0]}, ${p.dims[1]}, 16, 40)`;
+      }
+
+      const rotLines =
+        p.rot && (Math.abs(p.rot[0]) > 0.001 || Math.abs(p.rot[1]) > 0.001 || Math.abs(p.rot[2]) > 0.001)
+          ? `\n  ${varName}.rotation.set(${r2(p.rot[0])}, ${r2(p.rot[1])}, ${r2(p.rot[2])});`
+          : "";
+
+      return `  const ${varName} = new THREE.Mesh(${geoExpr}, ${matMap[p.role]});
+  ${varName}.name = "${p.name}";
+  ${varName}.position.set(${p.pos[0]}, ${p.pos[1]}, ${p.pos[2]});${rotLines}
+  group.add(${varName});`;
+    })
+    .join("\n\n");
+
+  return `// Procedural Three.js universal assembly (${safeSlug}: ${parts.length} components) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.72, roughness: 0.28 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.8, roughness: 0.22 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.34 });
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0284c7, emissiveIntensity: 0.85, roughness: 0.18 });
+
+${meshBlocks}
+
+  return group;
+}
+`;
 }
 
 export function generate3dScript(
@@ -346,9 +881,54 @@ export function generate3dScript(
       ? providedFilename
       : `${safeSlug}${defaultExt}`;
 
-  let code = "";
+  const DEFAULT_PARTS_SUMMARIES: Partial<Record<ProceduralObjectKind, string[]>> = {
+    vehicle: ["wide-body chassis", "cockpit greenhouse", "roof carbon plate", "4 wheels & alloy rims", "hood scoop", "rear wing spoiler", "headlights & taillights"],
+    table_set: ["tabletop slab", "under-frame rails", `${legCount} table legs`, `${chairCount} matching chairs`],
+    table: ["tabletop slab", "under-frame apron rails", `${legCount} corner legs`],
+    chair: ["seat cushion", "tilted backrest", `${legCount} legs`],
+    enclosure: ["hollow outer shell", "removable lid", "4 corner standoffs", "cooling louvers"],
+    drone: ["central avionics hull", "X-frame carbon arms", "4 brushless motor pods", "rotor shrouds & blades", "landing skids"],
+    bookshelf: ["vertical side panels", "4 tiered shelves", "rear stabilizer panel"],
+    lamp: ["weighted base", "central stem", "conical shade"],
+    bracket: ["mounting base plate", "vertical flange", "reinforcement rib"],
+    gear: ["central gear disc", "axle hub", "16 involute teeth"],
+    reactor_core: ["outer torus containment ring", "central plasma core"],
+    robot: ["pelvis assembly", "chest torso", "head & visor", "dual arms", "dual legs"],
+    human: ["waist pelvis", "torso", "head & visor", "dual arms", "dual legs"],
+    house: ["main exterior walls", "pitched 4-face roof", "front door", "window glazing"],
+    robot_arm: [
+      "pedestal base & rotating turntable",
+      "shoulder joint housing & pivot pin",
+      "angled upper-arm link",
+      "elbow joint housing & pivot cylinder",
+      "forearm link",
+      "wrist collar & gripper palm",
+      "two-finger parallel gripper",
+    ],
+  };
 
-  if (framework === "build123d") {
+  let code = "";
+  let partsSummary: string[] = DEFAULT_PARTS_SUMMARIES[kind] || [];
+  let universalFnName = `build_${toSlug(safeSlug, "assembly").slice(0, 32)}`;
+
+  if (
+    kind === "helmet" ||
+    kind === "spaceship" ||
+    kind === "creature" ||
+    kind === "weapon" ||
+    kind === "orbital" ||
+    kind === "tree" ||
+    kind === "gadget" ||
+    kind === "scene" ||
+    kind === "custom"
+  ) {
+    const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d);
+    partsSummary = universal.summary;
+    code =
+      framework === "build123d"
+        ? renderUniversalBuild123dScript(safeSlug, universalFnName, universal.parts)
+        : renderUniversalThreeJsScript(safeSlug, universal.parts);
+  } else if (framework === "build123d") {
     if (kind === "vehicle") {
       const chassisL = Number((scale * 1.8).toFixed(2));
       const chassisW = Number((scale * 0.95).toFixed(2));
@@ -582,24 +1162,88 @@ with BuildPart() as part:
 export_step(part.part, "${safeSlug}.step")
 print("Generated build123d geometry:", "${safeSlug}")
 `;
-    } else {
-      code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
-from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
+    } else if (kind === "robot_arm") {
+      const s = Number((scale / 10).toFixed(3));
+      const baseR = Number((2.4 * s).toFixed(2));
+      const baseH = Number((0.7 * s).toFixed(2));
+      const turnR = Number((1.7 * s).toFixed(2));
+      const turnH = Number((0.65 * s).toFixed(2));
+      const shZ = Number((1.65 * s).toFixed(2));
+      const upperLen = Number((3.8 * s).toFixed(2));
+      const upperX = Number((-0.55 * s).toFixed(2));
+      const upperZ = Number((3.4 * s).toFixed(2));
+      const elbowX = Number((-1.1 * s).toFixed(2));
+      const elbowZ = Number((5.15 * s).toFixed(2));
+      const foreLen = Number((3.1 * s).toFixed(2));
+      const foreX = Number((0.28 * s).toFixed(2));
+      const foreZ = Number((5.7 * s).toFixed(2));
+      const wristX = Number((1.65 * s).toFixed(2));
+      const wristZ = Number((6.25 * s).toFixed(2));
+      const palmX = Number((2.2 * s).toFixed(2));
+      const jawX = Number((2.85 * s).toFixed(2));
+      const jawGap = Number((0.46 * s).toFixed(2));
+      code = `"""Procedural build123d CAD assembly (${safeSlug}: rotating pedestal base, shoulder joint, angled upper-arm link, elbow joint, forearm link, wrist, and two-finger gripper) generated by V.I.S.I.O.N. Mindscape."""
+from build123d import BuildPart, Box, Cylinder, Locations, Rot, Mode, export_step
 
-# Parametric custom CAD assembly for: ${safeSlug}
-with BuildPart() as part:
-    # Base plinth
-    Cylinder(radius=${Number((scale * 0.55).toFixed(2))}, height=0.6)
-    # Primary structural body
-    with Locations((0, 0, ${Number((h * 0.48).toFixed(2))})):
-        Box(${Number((w * 0.65).toFixed(2))}, ${Number((d * 0.65).toFixed(2))}, ${Number((h * 0.72).toFixed(2))}, mode=Mode.ADD)
-    # Upper crown collar
-    with Locations((0, 0, ${Number((h * 0.92).toFixed(2))})):
-        Cylinder(radius=${Number((scale * 0.28).toFixed(2))}, height=0.8, mode=Mode.ADD)
+base_radius, base_height = ${baseR}, ${baseH}
+turntable_radius, turntable_height = ${turnR}, ${turnH}
+shoulder_z = ${shZ}
+upper_arm_len = ${upperLen}
+elbow_x, elbow_z = ${elbowX}, ${elbowZ}
+forearm_len = ${foreLen}
+wrist_x, wrist_z = ${wristX}, ${wristZ}
 
+def build_robot_arm():
+    with BuildPart() as part:
+        # 1. Stationary base plinth & rotating pedestal turntable
+        with Locations((0, 0, ${Number((0.35 * s).toFixed(2))})):
+            Cylinder(radius=base_radius, height=base_height)
+        with Locations((0, 0, ${Number((1.02 * s).toFixed(2))})):
+            Cylinder(radius=turntable_radius, height=turntable_height, mode=Mode.ADD)
+
+        # 2. Shoulder joint housing & horizontal pivot shaft
+        with Locations((0, 0, shoulder_z)):
+            Box(${Number((1.5 * s).toFixed(2))}, ${Number((1.8 * s).toFixed(2))}, ${Number((1.1 * s).toFixed(2))}, mode=Mode.ADD)
+            with Rot(90, 0, 0):
+                Cylinder(radius=${Number((0.68 * s).toFixed(2))}, height=${Number((2.1 * s).toFixed(2))}, mode=Mode.ADD)
+
+        # 3. Angled upper-arm link
+        with Locations((${upperX}, 0, ${upperZ})):
+            with Rot(0, -18, 0):
+                Box(${Number((0.88 * s).toFixed(2))}, ${Number((0.72 * s).toFixed(2))}, upper_arm_len, mode=Mode.ADD)
+
+        # 4. Elbow joint housing & pivot cylinder
+        with Locations((elbow_x, 0, elbow_z)):
+            Box(${Number((1.15 * s).toFixed(2))}, ${Number((1.35 * s).toFixed(2))}, ${Number((0.95 * s).toFixed(2))}, mode=Mode.ADD)
+            with Rot(90, 0, 0):
+                Cylinder(radius=${Number((0.52 * s).toFixed(2))}, height=${Number((1.65 * s).toFixed(2))}, mode=Mode.ADD)
+
+        # 5. Forearm link extending from elbow to wrist
+        with Locations((${foreX}, 0, ${foreZ})):
+            with Rot(0, 68, 0):
+                Box(${Number((0.68 * s).toFixed(2))}, ${Number((0.58 * s).toFixed(2))}, forearm_len, mode=Mode.ADD)
+
+        # 6. Wrist turret collar & gripper palm
+        with Locations((wrist_x, 0, wrist_z)):
+            with Rot(0, 90, 0):
+                Cylinder(radius=${Number((0.42 * s).toFixed(2))}, height=${Number((0.75 * s).toFixed(2))}, mode=Mode.ADD)
+        with Locations((${palmX}, 0, wrist_z)):
+            Box(${Number((0.62 * s).toFixed(2))}, ${Number((1.32 * s).toFixed(2))}, ${Number((0.42 * s).toFixed(2))}, mode=Mode.ADD)
+
+        # 7. Two-finger parallel gripper jaws
+        with Locations((${jawX}, -${jawGap}, wrist_z), (${jawX}, ${jawGap}, wrist_z)):
+            Box(${Number((0.88 * s).toFixed(2))}, ${Number((0.18 * s).toFixed(2))}, ${Number((0.32 * s).toFixed(2))}, mode=Mode.ADD)
+
+    return part
+
+part = build_robot_arm()
 export_step(part.part, "${safeSlug}.step")
-print("Generated build123d geometry:", "${safeSlug}")
+print("Generated build123d articulated robot arm:", "${safeSlug}")
 `;
+    } else {
+      const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d);
+      partsSummary = universal.summary;
+      code = renderUniversalBuild123dScript(safeSlug, universalFnName, universal.parts);
     }
   } else {
     // Three.js dynamic generator
@@ -1207,38 +1851,126 @@ export function buildProceduralMesh(THREE) {
   return group;
 }
 `;
-    } else {
-      // Dynamic custom assembly matching user's requested object name
-      code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+    } else if (kind === "robot_arm") {
+      const s = Number((scale / 10).toFixed(3));
+      code = `// Procedural Three.js articulated robot arm assembly (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
   group.name = "${safeSlug}";
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.65, roughness: 0.3 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.75, roughness: 0.25 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.78, roughness: 0.26 });
+  const jointMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85, roughness: 0.2 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.35 });
 
-  // Base platform
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(${Number((scale * 0.55).toFixed(2))}, ${Number((scale * 0.62).toFixed(2))}, 0.5, 24), trimMat);
-  base.position.y = 0.25;
-  group.add(base);
+  // 1. Stationary base plinth & rotating pedestal turntable
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(${Number((2.4 * s).toFixed(2))}, ${Number((2.65 * s).toFixed(2))}, ${Number((0.7 * s).toFixed(2))}, 28), frameMat);
+  pedestal.name = "pedestal";
+  pedestal.position.y = ${Number((0.35 * s).toFixed(2))};
+  group.add(pedestal);
 
-  // Main structural volume for ${safeSlug}
-  const mainBody = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 0.6).toFixed(2))}, ${Number((h * 0.68).toFixed(2))}, ${Number((d * 0.6).toFixed(2))}), bodyMat);
-  mainBody.position.y = ${Number((0.5 + h * 0.34).toFixed(2))};
-  group.add(mainBody);
+  const turntable = new THREE.Mesh(new THREE.CylinderGeometry(${Number((1.7 * s).toFixed(2))}, ${Number((1.7 * s).toFixed(2))}, ${Number((0.65 * s).toFixed(2))}, 24), jointMat);
+  turntable.name = "turntable";
+  turntable.position.y = ${Number((1.02 * s).toFixed(2))};
+  group.add(turntable);
 
-  // Upper crown assembly
-  const crown = new THREE.Mesh(new THREE.CylinderGeometry(${Number((scale * 0.22).toFixed(2))}, ${Number((scale * 0.32).toFixed(2))}, 0.8, 16), trimMat);
-  crown.position.y = ${Number((0.9 + h * 0.68).toFixed(2))};
-  group.add(crown);
+  // 2. Shoulder yoke housing & pivot shaft
+  const shoulderYoke = new THREE.Mesh(new THREE.BoxGeometry(${Number((1.5 * s).toFixed(2))}, ${Number((1.1 * s).toFixed(2))}, ${Number((1.8 * s).toFixed(2))}), frameMat);
+  shoulderYoke.name = "shoulderJoint";
+  shoulderYoke.position.set(0, ${Number((1.65 * s).toFixed(2))}, 0);
+  group.add(shoulderYoke);
+
+  const shoulderPin = new THREE.Mesh(new THREE.CylinderGeometry(${Number((0.68 * s).toFixed(2))}, ${Number((0.68 * s).toFixed(2))}, ${Number((2.1 * s).toFixed(2))}, 20), jointMat);
+  shoulderPin.rotation.x = Math.PI / 2;
+  shoulderPin.position.set(0, ${Number((1.65 * s).toFixed(2))}, 0);
+  group.add(shoulderPin);
+
+  // 3. Angled upper-arm link
+  const upperArm = new THREE.Mesh(new THREE.BoxGeometry(${Number((0.88 * s).toFixed(2))}, ${Number((3.8 * s).toFixed(2))}, ${Number((0.72 * s).toFixed(2))}), metalMat);
+  upperArm.name = "upperArm";
+  upperArm.position.set(${Number((-0.55 * s).toFixed(2))}, ${Number((3.4 * s).toFixed(2))}, 0);
+  upperArm.rotation.z = (18 * Math.PI) / 180;
+  group.add(upperArm);
+
+  // 4. Elbow joint housing & pivot cylinder
+  const elbowHousing = new THREE.Mesh(new THREE.BoxGeometry(${Number((1.15 * s).toFixed(2))}, ${Number((0.95 * s).toFixed(2))}, ${Number((1.35 * s).toFixed(2))}), frameMat);
+  elbowHousing.name = "elbowJoint";
+  elbowHousing.position.set(${Number((-1.1 * s).toFixed(2))}, ${Number((5.15 * s).toFixed(2))}, 0);
+  group.add(elbowHousing);
+
+  const elbowPin = new THREE.Mesh(new THREE.CylinderGeometry(${Number((0.52 * s).toFixed(2))}, ${Number((0.52 * s).toFixed(2))}, ${Number((1.65 * s).toFixed(2))}, 18), jointMat);
+  elbowPin.rotation.x = Math.PI / 2;
+  elbowPin.position.set(${Number((-1.1 * s).toFixed(2))}, ${Number((5.15 * s).toFixed(2))}, 0);
+  group.add(elbowPin);
+
+  // 5. Forearm link extending forward to wrist
+  const forearm = new THREE.Mesh(new THREE.BoxGeometry(${Number((0.68 * s).toFixed(2))}, ${Number((3.1 * s).toFixed(2))}, ${Number((0.58 * s).toFixed(2))}), metalMat);
+  forearm.name = "forearm";
+  forearm.position.set(${Number((0.28 * s).toFixed(2))}, ${Number((5.7 * s).toFixed(2))}, 0);
+  forearm.rotation.z = (-68 * Math.PI) / 180;
+  group.add(forearm);
+
+  // 6. Wrist turret collar & end-effector palm
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(${Number((0.42 * s).toFixed(2))}, ${Number((0.42 * s).toFixed(2))}, ${Number((0.75 * s).toFixed(2))}, 16), jointMat);
+  wrist.name = "wrist";
+  wrist.rotation.z = Math.PI / 2;
+  wrist.position.set(${Number((1.65 * s).toFixed(2))}, ${Number((6.25 * s).toFixed(2))}, 0);
+  group.add(wrist);
+
+  const gripperPalm = new THREE.Mesh(new THREE.BoxGeometry(${Number((0.62 * s).toFixed(2))}, ${Number((0.42 * s).toFixed(2))}, ${Number((1.32 * s).toFixed(2))}), frameMat);
+  gripperPalm.name = "gripperPalm";
+  gripperPalm.position.set(${Number((2.2 * s).toFixed(2))}, ${Number((6.25 * s).toFixed(2))}, 0);
+  group.add(gripperPalm);
+
+  // 7. Two-finger parallel gripper jaws
+  const fingerGeo = new THREE.BoxGeometry(${Number((0.88 * s).toFixed(2))}, ${Number((0.32 * s).toFixed(2))}, ${Number((0.18 * s).toFixed(2))});
+  const leftFinger = new THREE.Mesh(fingerGeo, jointMat);
+  leftFinger.name = "leftFinger";
+  leftFinger.position.set(${Number((2.85 * s).toFixed(2))}, ${Number((6.25 * s).toFixed(2))}, ${Number((-0.46 * s).toFixed(2))});
+  group.add(leftFinger);
+
+  const rightFinger = new THREE.Mesh(fingerGeo, jointMat);
+  rightFinger.name = "rightFinger";
+  rightFinger.position.set(${Number((2.85 * s).toFixed(2))}, ${Number((6.25 * s).toFixed(2))}, ${Number((0.46 * s).toFixed(2))});
+  group.add(rightFinger);
 
   return group;
 }
 `;
+    } else {
+      const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d);
+      partsSummary = universal.summary;
+      code = renderUniversalThreeJsScript(safeSlug, universal.parts);
     }
   }
 
   fileManager.writeFile(filename, code);
+
+  const pyModule = filename.replace(/\.py$/i, "").replace(/[^a-zA-Z0-9_]/g, "_");
+  const isUniversalBuildFn =
+    framework === "build123d" &&
+    (kind === "robot_arm" ||
+      kind === "helmet" ||
+      kind === "spaceship" ||
+      kind === "creature" ||
+      kind === "weapon" ||
+      kind === "orbital" ||
+      kind === "tree" ||
+      kind === "gadget" ||
+      kind === "scene" ||
+      kind === "custom");
+  const buildFnExport = kind === "robot_arm" ? "build_robot_arm" : universalFnName;
+  const exportedSymbols =
+    framework === "build123d"
+      ? isUniversalBuildFn
+        ? [buildFnExport, "part"]
+        : ["part"]
+      : ["buildProceduralMesh"];
+  const usageExample =
+    framework === "build123d"
+      ? isUniversalBuildFn
+        ? `from ${pyModule} import ${buildFnExport}, part\nfrom build123d import export_step\n\nasm = ${buildFnExport}()\nexport_step(asm.part, "${safeSlug}.step")`
+        : `from ${pyModule} import part\nfrom build123d import export_step\n\nexport_step(part.part, "${safeSlug}.step")`
+      : `import { buildProceduralMesh } from "./${filename}";\n\nconst meshGroup = buildProceduralMesh(THREE);\nscene.add(meshGroup);`;
 
   return {
     status: "success",
@@ -1247,6 +1979,9 @@ export function buildProceduralMesh(THREE) {
     object_type: kind,
     ...(kind === "table_set" || kind === "table" ? { leg_count: legCount } : {}),
     ...(kind === "table_set" || kind === "chair" ? { chair_count: chairCount } : {}),
+    ...(partsSummary.length > 0 ? { parts_summary: partsSummary } : {}),
+    exported_symbols: exportedSymbols,
+    usage_example: usageExample,
     filename,
     code,
   };
@@ -1333,6 +2068,235 @@ export function selfHealScript(
     snapshot_id: snapshot.snapshot_id,
     initial_error: stderr,
     verification_error: verifyRun.stderr,
+  };
+}
+
+export function diagnoseAndHealFile(
+  mindscape: MindscapeService,
+  fileManager: FileManager,
+  input: { filename: string; confirm_apply?: boolean }
+): Record<string, unknown> {
+  const filename = String(input.filename || "").trim();
+  if (!filename) {
+    return {
+      status: "error",
+      applied: false,
+      message: "Target workspace filename is required.",
+    };
+  }
+
+  const readRes = fileManager.readFile(filename, 5000);
+  if (readRes.status !== "success" || typeof readRes.content !== "string") {
+    return {
+      status: "error",
+      applied: false,
+      filename,
+      message: String(readRes.message || `Unable to read '${filename}'.`),
+    };
+  }
+
+  const originalCode = readRes.content;
+  const snapshot = mindscape.createSnapshot(`pre_diagnose_${filename}`);
+  const rollbackSnapshotId = String(snapshot.snapshot_id || "");
+  const lowerName = filename.toLowerCase();
+  const defectsFound: Array<{
+    type: string;
+    severity: "critical" | "high" | "medium" | "low";
+    issue: string;
+    fix_hint: string;
+  }> = [];
+
+  let proposedCode = originalCode;
+
+  if (lowerName.endsWith(".json")) {
+    try {
+      JSON.parse(originalCode);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      defectsFound.push({
+        type: "json_syntax",
+        severity: "high",
+        issue: `Malformed JSON: ${errMsg}`,
+        fix_hint: "Strip trailing commas and normalize single quotes/unquoted keys.",
+      });
+      const candidate = originalCode
+        .replace(/,\s*([}\]])/g, "$1")
+        .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, "\"$1\"");
+      try {
+        const parsed = JSON.parse(candidate);
+        proposedCode = JSON.stringify(parsed, null, 2) + "\n";
+      } catch {
+        proposedCode = candidate;
+      }
+    }
+  } else {
+    // Check security sinks first across JS/TS/PY/HTML
+    if (/(?:\.innerHTML|\.outerHTML)\s*=/.test(proposedCode)) {
+      defectsFound.push({
+        type: "dom_xss_sink",
+        severity: "medium",
+        issue: "Unsanitized innerHTML/outerHTML assignment detected.",
+        fix_hint: "Replace with `.textContent =` to neutralize DOM XSS.",
+      });
+      proposedCode = proposedCode.replace(
+        /(\.(?:innerHTML|outerHTML))\s*=/g,
+        ".textContent ="
+      );
+    }
+    if (/\beval\s*\(/.test(proposedCode)) {
+      defectsFound.push({
+        type: "dynamic_eval",
+        severity: "high",
+        issue: "Dynamic `eval()` execution detected.",
+        fix_hint: "Replace dynamic eval with JSON.parse or safe sandboxed evaluation.",
+      });
+    }
+
+    if (lowerName.endsWith(".js") || lowerName.endsWith(".mjs")) {
+      const initialRun = mindscape.sandboxExecute(proposedCode);
+      if (initialRun.status !== "success") {
+        const stderr = String(initialRun.stderr || "Runtime or syntax error");
+        const undefMatch = stderr.match(/([a-zA-Z_$][\w$]*) is not defined/);
+        if (undefMatch) {
+          const missingVar = undefMatch[1];
+          defectsFound.push({
+            type: "undefined_identifier",
+            severity: "high",
+            issue: `ReferenceError: '${missingVar}' is not defined.`,
+            fix_hint: `Initialize '${missingVar}' with a safe default before use.`,
+          });
+          proposedCode = `const ${missingVar} = 0;\n${proposedCode}`;
+        } else {
+          defectsFound.push({
+            type: stderr.includes("SyntaxError") ? "syntax_error" : "runtime_error",
+            severity: "high",
+            issue: stderr.split("\n")[0],
+            fix_hint: "Wrap failing runtime block with structured error recovery.",
+          });
+          proposedCode = `try {\n${proposedCode}\n} catch (err) {\n  return { recovered: true, error: String(err) };\n}`;
+        }
+      }
+    }
+  }
+
+  // Also check secret leaks on this file
+  const secretCheck = mindscape.scanSecrets(filename, false);
+  const secretFindings = Array.isArray(secretCheck.findings)
+    ? (secretCheck.findings as Array<{ file: string; line: number; type: string }>)
+    : [];
+  for (const sf of secretFindings) {
+    if (sf.file.toLowerCase().includes(filename.toLowerCase())) {
+      defectsFound.push({
+        type: "secret_exposure",
+        severity: "critical",
+        issue: `Exposed ${sf.type} on line ${sf.line}.`,
+        fix_hint: "Move credential to environment variable / J.A.R.V.I.S. vault.",
+      });
+    }
+  }
+
+  if (defectsFound.length === 0) {
+    return {
+      status: "healthy",
+      applied: false,
+      filename,
+      rollback_snapshot_id: rollbackSnapshotId,
+      defects_found: [],
+      proposed_code: originalCode,
+      diff_preview: "No syntax, runtime, or security defects detected.",
+      verification: { status: "healthy" },
+      pipeline: ["veronica_snapshot", "veronica_diagnose"],
+    };
+  }
+
+  const diffPreview =
+    proposedCode === originalCode
+      ? "Manual remediation advised for flagged dynamic eval/secret pattern."
+      : `--- ${filename} (before)\n+++ ${filename} (proposed)\n- ${originalCode.split(/\r?\n/).slice(0, 6).join("\n- ")}\n+ ${proposedCode.split(/\r?\n/).slice(0, 6).join("\n+ ")}`;
+
+  if (input.confirm_apply !== true) {
+    return {
+      status: "proposal_ready",
+      applied: false,
+      requires_confirmation: true,
+      filename,
+      rollback_snapshot_id: rollbackSnapshotId,
+      defects_found: defectsFound,
+      proposed_code: proposedCode,
+      diff_preview: diffPreview,
+      pipeline: ["veronica_snapshot", "veronica_diagnose", "veronica_proposal"],
+    };
+  }
+
+  if (proposedCode === originalCode) {
+    return {
+      status: "manual_review_required",
+      applied: false,
+      filename,
+      rollback_snapshot_id: rollbackSnapshotId,
+      defects_found: defectsFound,
+      proposed_code: proposedCode,
+      diff_preview: diffPreview,
+      message: "Flagged issues require manual review or secret rotation rather than blind rewrite.",
+    };
+  }
+
+  const writeOk = fileManager.writeFile(filename, proposedCode);
+  if (!writeOk) {
+    mindscape.rollbackSnapshot(rollbackSnapshotId);
+    return {
+      status: "rolled_back",
+      applied: false,
+      filename,
+      rollback_snapshot_id: rollbackSnapshotId,
+      defects_found: defectsFound,
+      message: "Failed writing patch; rolled back safely.",
+    };
+  }
+
+  // Post-patch verification
+  let verifyOk = true;
+  let verifyDetail = "Patched file verified cleanly.";
+  if (lowerName.endsWith(".json")) {
+    try {
+      JSON.parse(proposedCode);
+    } catch (err) {
+      verifyOk = false;
+      verifyDetail = err instanceof Error ? err.message : String(err);
+    }
+  } else if (lowerName.endsWith(".js") || lowerName.endsWith(".mjs")) {
+    const verifyRun = mindscape.sandboxExecute(proposedCode);
+    verifyOk = verifyRun.status === "success";
+    verifyDetail = verifyOk
+      ? "Post-patch sandbox execution succeeded."
+      : String(verifyRun.stderr || "Post-patch sandbox execution failed.");
+  }
+
+  if (!verifyOk) {
+    mindscape.rollbackSnapshot(rollbackSnapshotId);
+    return {
+      status: "rolled_back",
+      applied: false,
+      filename,
+      rollback_snapshot_id: rollbackSnapshotId,
+      defects_found: defectsFound,
+      proposed_code: proposedCode,
+      diff_preview: diffPreview,
+      verification: { status: "failed", detail: verifyDetail },
+      message: `Post-patch verification failed (${verifyDetail}); rolled back to snapshot ${rollbackSnapshotId}.`,
+    };
+  }
+
+  return {
+    status: "healed",
+    applied: true,
+    filename,
+    rollback_snapshot_id: rollbackSnapshotId,
+    defects_found: defectsFound,
+    proposed_code: proposedCode,
+    diff_preview: diffPreview,
+    verification: { status: "verified", detail: verifyDetail },
+    pipeline: ["veronica_snapshot", "veronica_diagnose", "veronica_apply_fix", "veronica_verify"],
   };
 }
 

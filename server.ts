@@ -365,6 +365,11 @@ export function createMindscapeApp(options?: {
       groq_status: groqConfigured ? "Groq: active" : "Groq: missing",
       groq_model: Config.GROQ_MODEL,
       groq_models: Config.GROQ_MODELS,
+      model_cascade: Config.GROQ_MODELS.map((model, idx) => ({
+        model,
+        priority: idx + 1,
+        status: groqConfigured ? "ready" : "standby",
+      })),
       mistral_configured: mistralConfigured,
       mistral_status: mistralConfigured ? "Mistral: active" : "Mistral: missing",
       mistral_model: Config.MISTRAL_MODEL,
@@ -673,6 +678,14 @@ export function createMindscapeApp(options?: {
     const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
     const voiceMode = Boolean(req.body?.voice_mode);
     const rawImage = req.body?.image_data ? String(req.body.image_data) : "";
+    const deviceTelemetry =
+      req.body?.device_telemetry && typeof req.body.device_telemetry === "object"
+        ? (req.body.device_telemetry as Record<string, unknown>)
+        : undefined;
+
+    if (deviceTelemetry) {
+      mindscape.updateDeviceTelemetry(deviceTelemetry);
+    }
 
     const images: ImageAttachment[] = [];
     if (rawImage) {
@@ -697,6 +710,7 @@ export function createMindscapeApp(options?: {
         persona,
         images,
         voiceMode,
+        deviceTelemetry,
       }
     );
     const toolExecutions = agent.getLastToolExecutions();
@@ -777,19 +791,22 @@ export function createMindscapeApp(options?: {
   app.post("/api/vision/analyze", async (req: Request, res: Response) => {
     const prompt = String(
       req.body?.prompt ||
-        "Inspect this image/screen capture for components, UI defects, and readable code."
+        "Inspect this image/screen capture for equations, code, circuits, diagrams, UI defects, and next-step guidance."
     );
     const imageData = String(req.body?.image_data || "");
     const label = String(req.body?.label || "hud_frame");
+    const mode = req.body?.mode === "inspect" ? "inspect" : "scan";
+
+    const structuralScaffold = mindscape.analyzeVisualMediaOffline({
+      prompt,
+      label,
+      image_data: imageData,
+      mode,
+    });
 
     const parsed = imageData ? parseDataUrlImage(imageData) : null;
     if (!parsed) {
-      const offline = mindscape.analyzeVisualMediaOffline({
-        prompt,
-        label,
-        image_data: imageData,
-      });
-      res.json(offline);
+      res.json(structuralScaffold);
       return;
     }
 
@@ -803,34 +820,32 @@ export function createMindscapeApp(options?: {
             images: [{ ...parsed, label }],
           },
         ],
-        `${MINDSCAPE_AGENTS.u.personaPrompt} Coordinate with ${MINDSCAPE_AGENTS.karen.codename} to deliver a crisp visual inspection.`
+        `${MINDSCAPE_AGENTS.friday.personaPrompt} Coordinate with ${MINDSCAPE_AGENTS.karen.codename} to deliver a crisp tactical scan (key equations/code/components, defects, and step-by-step guidance).`
       );
       mindscape.watchdog.recordSuccess("vision_router");
       const sizeKb = Math.round((parsed.base64Data.length * 3) / 4 / 1024);
       auditManager.recordEvent(
         "vision",
         prompt,
-        { label, mime: parsed.mimeType, size_kb: sizeKb },
+        { label, mime: parsed.mimeType, size_kb: sizeKb, mode },
         "success"
       );
       res.json({
         status: "success",
-        analyzer: "U. & K.A.R.E.N. Multimodal Vision",
+        analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Multimodal Vision",
+        mode,
+        category: structuralScaffold.category,
         mime_type: parsed.mimeType,
         approx_size_kb: sizeKb,
         provider_mode: modelRes.provider_mode,
         analysis: modelRes.content,
+        callouts: structuralScaffold.callouts,
+        guidance_steps: structuralScaffold.guidance_steps,
       });
     } catch (err) {
       const msg = safeExceptionMessage(err);
       mindscape.watchdog.recordFailure("vision_router", msg);
-      res.json(
-        mindscape.analyzeVisualMediaOffline({
-          prompt,
-          label,
-          image_data: imageData,
-        })
-      );
+      res.json(structuralScaffold);
     }
   });
 

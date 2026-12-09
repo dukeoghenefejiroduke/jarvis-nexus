@@ -314,6 +314,114 @@
             border-color: var(--accent);
         }
 
+        /* Stark Holographic 3D Inspector Overlay */
+        #holoInspectorModal {
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            display: none;
+            flex-direction: column;
+            background: radial-gradient(circle at 50% 42%, #0a162c 0%, #040814 72%, #02040a 100%);
+            color: var(--text-primary);
+        }
+
+        #holoInspectorModal.open {
+            display: flex;
+        }
+
+        .holo-inspector-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 12px 18px;
+            border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+            background: rgba(6, 12, 24, 0.92);
+        }
+
+        .holo-inspector-title-wrap {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .holo-inspector-title {
+            font-weight: 700;
+            font-size: 0.92rem;
+            letter-spacing: 0.04em;
+            color: #e2e8f0;
+        }
+
+        .holo-inspector-meta {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: #38bdf8;
+        }
+
+        .holo-inspector-stage {
+            flex: 1;
+            position: relative;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        #holoInspectorCanvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            cursor: grab;
+        }
+
+        #holoInspectorCanvas:active {
+            cursor: grabbing;
+        }
+
+        .holo-inspector-reticle {
+            position: absolute;
+            width: 22px;
+            height: 22px;
+            pointer-events: none;
+            border-color: rgba(56, 189, 248, 0.45);
+            border-style: solid;
+        }
+
+        .holo-reticle-tl { top: 14px; left: 14px; border-width: 2px 0 0 2px; }
+        .holo-reticle-tr { top: 14px; right: 14px; border-width: 2px 2px 0 0; }
+        .holo-reticle-bl { bottom: 14px; left: 14px; border-width: 0 0 2px 2px; }
+        .holo-reticle-br { bottom: 14px; right: 14px; border-width: 0 2px 2px 0; }
+
+        .holo-inspector-dock {
+            position: absolute;
+            left: 50%;
+            bottom: 16px;
+            transform: translateX(-50%);
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            padding: 8px 14px;
+            border-radius: 10px;
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            background: rgba(6, 12, 24, 0.92);
+            max-width: calc(100vw - 24px);
+            z-index: 10;
+        }
+
+        .holo-inspector-hint {
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            color: var(--text-muted);
+            padding-left: 6px;
+            border-left: 1px solid rgba(148, 163, 184, 0.25);
+        }
+
+        @media (max-width: 720px) {
+            .holo-inspector-hint { display: none; }
+        }
+
         #holoCoreSvg {
             width: 100%;
             height: 100%;
@@ -535,16 +643,131 @@
         .media-strip.visible { display: flex; }
 
         .media-preview-box {
+            position: relative;
             display: flex;
             gap: 8px;
             align-items: center;
+            flex-wrap: wrap;
         }
 
         .media-preview-box video, .media-preview-box img {
-            max-height: 76px;
+            max-height: 92px;
             border-radius: 6px;
             border: 1px solid var(--border);
             background: #000;
+        }
+
+        .vision-overlay-callouts {
+            display: none;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+            max-width: 520px;
+        }
+
+        .vision-overlay-callouts.visible {
+            display: flex;
+        }
+
+        .vision-callout-badge {
+            background: rgba(2, 6, 23, 0.88);
+            border: 1px solid var(--accent-border);
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 0.7rem;
+            line-height: 1.3;
+            color: var(--text-primary);
+        }
+
+        .vision-callout-tag {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            color: var(--accent);
+            margin-right: 4px;
+        }
+
+        .device-telemetry-pills {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+        }
+
+        .telemetry-pill {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 6px 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .telemetry-pill .telemetry-val {
+            text-align: left;
+            font-size: 0.7rem;
+        }
+
+        .wake-summon-banner {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            border-left: 3px solid var(--accent);
+            border-radius: 8px;
+            padding: 8px 12px;
+            margin-bottom: 10px;
+        }
+
+        .wake-summon-banner.visible {
+            display: flex;
+        }
+
+        .wake-summon-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 1;
+            min-width: 200px;
+        }
+
+        .wake-summon-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 8px var(--accent);
+            flex-shrink: 0;
+        }
+
+        .wake-summon-text {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        .wake-summon-actions {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+
+        .tutor-options-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 6px;
+            margin-top: 8px;
+        }
+
+        .tutor-opt-btn {
+            text-align: left;
+            white-space: normal;
+            height: auto;
+            padding: 7px 10px;
+            line-height: 1.35;
         }
 
         .messages {
@@ -582,15 +805,20 @@
 
         .speech-segment {
             border-radius: 4px;
-            transition: background-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
-            scroll-margin-top: 24px;
+            transition: background-color 0.22s ease, text-shadow 0.22s ease, color 0.22s ease;
+            scroll-margin-top: 28px;
         }
 
-        .speech-segment.speech-active {
-            background: var(--accent-soft, rgba(234, 179, 8, 0.16));
-            box-shadow: -3px 0 0 var(--accent, #eab308), 0 0 0 1px var(--accent-border, rgba(234, 179, 8, 0.42));
-            color: var(--text-primary);
-            padding: 1px 4px;
+        .speech-segment.speech-active,
+        [data-speech-index].speech-active {
+            background: rgba(56, 189, 248, 0.12);
+            box-shadow: 0 0 14px rgba(56, 189, 248, 0.14);
+            color: #f8fafc;
+            text-shadow: 0 0 10px rgba(186, 230, 253, 0.26);
+            text-decoration: underline;
+            text-decoration-color: rgba(56, 189, 248, 0.48);
+            text-underline-offset: 3px;
+            text-decoration-thickness: 1.5px;
         }
 
         .message .meta {
@@ -1147,6 +1375,25 @@
                     </div>
                 </div>
 
+                <div id="liveDeviceTelemetryPills" class="device-telemetry-pills" aria-label="Live Device Telemetry">
+                    <div class="telemetry-pill">
+                        <span class="telemetry-label">Battery</span>
+                        <span class="telemetry-val" id="pillBatteryVal">AC / --</span>
+                    </div>
+                    <div class="telemetry-pill">
+                        <span class="telemetry-label">Network</span>
+                        <span class="telemetry-val" id="pillNetworkVal">Online</span>
+                    </div>
+                    <div class="telemetry-pill">
+                        <span class="telemetry-label">Cascade</span>
+                        <span class="telemetry-val" id="pillCascadeVal">120b&rarr;20b&rarr;27b</span>
+                    </div>
+                    <div class="telemetry-pill">
+                        <span class="telemetry-label">Deadlines</span>
+                        <span class="telemetry-val" id="pillDeadlinesVal">0 due</span>
+                    </div>
+                </div>
+
                 <div class="sidebar-section" aria-label="Core Capabilities">
                     <div class="sidebar-section-title">Quick Capabilities</div>
                     <div class="feature-grid">
@@ -1179,8 +1426,20 @@
                             <div id="vadFill" class="vad-fill"></div>
                         </div>
                         <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
+                        <button id="wakeStandbyBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWakeStandby()" aria-pressed="false" title="Listen quietly until you say Vision, Jarvis, or Friday">Wake Standby</button>
                         <span id="wakeLockIndicator" class="mono" style="display:none; font-size:0.68rem; color:var(--success);">Screen Awake</span>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
+                    </div>
+                </div>
+
+                <div id="wakeSummonBanner" class="wake-summon-banner" role="status" aria-live="polite">
+                    <div class="wake-summon-left">
+                        <span class="wake-summon-dot" aria-hidden="true"></span>
+                        <span id="wakeSummonText" class="wake-summon-text">Wake summon ready.</span>
+                    </div>
+                    <div class="wake-summon-actions">
+                        <button id="wakeActivateMicBtn" type="button" class="btn btn-sm" style="display:none;" onclick="resumeDuplexFromWakeBanner()">Activate Duplex Mic</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissWakeSummonBanner()">Dismiss</button>
                     </div>
                 </div>
 
@@ -1188,11 +1447,12 @@
                     <div class="media-preview-box">
                         <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
                         <img id="capturedImagePreview" alt="Attached Frame" style="display:none;">
+                        <div id="visionOverlayCallouts" class="vision-overlay-callouts" aria-live="polite"></div>
                     </div>
                     <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                         <span id="mediaStatusText" style="font-size:0.76rem; color:var(--text-secondary);">Visual feed ready</span>
                         <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Capture Frame</button>
-                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Inspect</button>
+                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Scan &amp; Analyze</button>
                         <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Clear</button>
                     </div>
                 </div>
@@ -1458,9 +1718,12 @@
             { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store defragging, trace inspection, integrity verification, and frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.0, voiceRate: 1.0 },
             { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Process crash watchdog, circuit breakers, and 2-link virtual kinematics.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.88, voiceRate: 0.96 },
             { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Adversarial red-team auditor hunting race conditions and exposure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.78, voiceRate: 0.95 },
-            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive Matrix', role: 'User-preference and cognitive-load calibration without losing rigor.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.05, voiceRate: 0.96 },
-            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Contextual file/frame reader generating immediate TL;DRs and next actions.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.12, voiceRate: 1.05 },
-            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, one-click rollback, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 }
+            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive & Archive Matrix', role: 'Backup memory & archive coordinator for saving/restoring chats, notes, and context.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.05, voiceRate: 0.96 },
+            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Patient step-by-step tutor for school/engineering/coding concepts & quizzes, plus HUD TL;DRs.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.12, voiceRate: 1.05 },
+            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback recovery, workspace integrity, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 },
+            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: 'Inventor & builder core for ideation, blueprints, code architecture, and universal 3D prototyping.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.99, voiceRate: 1.01 },
+            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, class/exam scheduling, and deadline reminder specialist.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.15, voiceRate: 1.03 },
+            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term persistent memory archivist recalling identity, coursework, preferences, and past sessions.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.86, voiceRate: 0.97 }
         ];
 
         let mindscapeAgents = {};
@@ -1603,6 +1866,41 @@
                             <rect x="38" y="38" width="44" height="44" rx="6" stroke="currentColor" stroke-width="1.5" transform="rotate(45 60 60)"/>
                         </g>
                         <circle cx="60" cy="60" r="8" stroke="currentColor" stroke-width="1.8"/>
+                    `;
+                    break;
+                case 'blueprint':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,18 96,39 96,81 60,102 24,81 24,39" stroke="currentColor" stroke-width="1.6" stroke-dasharray="10 4"/>
+                        </g>
+                        <rect x="40" y="40" width="40" height="40" rx="2" stroke="currentColor" stroke-opacity="0.7" stroke-width="1.3"/>
+                        <line x1="28" y1="60" x2="92" y2="60" stroke="currentColor" stroke-opacity="0.5" stroke-width="1"/>
+                        <line x1="60" y1="28" x2="60" y2="92" stroke="currentColor" stroke-opacity="0.5" stroke-width="1"/>
+                        <polygon points="60,45 73,68 47,68" stroke="currentColor" stroke-width="1.5" fill="none"/>
+                    `;
+                    break;
+                case 'clock':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="1.8" stroke-dasharray="6 4"/>
+                        </g>
+                        <circle cx="60" cy="60" r="32" stroke="currentColor" stroke-opacity="0.7" stroke-width="1.4"/>
+                        <line x1="60" y1="60" x2="60" y2="36" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                        <line x1="60" y1="60" x2="78" y2="68" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/>
+                        <circle cx="60" cy="60" r="4.5" fill="currentColor"/>
+                    `;
+                    break;
+                case 'archive':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="40" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.4" stroke-dasharray="14 6"/>
+                        </g>
+                        <rect x="34" y="34" width="52" height="14" rx="3" stroke="currentColor" stroke-width="1.4"/>
+                        <rect x="34" y="53" width="52" height="14" rx="3" stroke="currentColor" stroke-width="1.4"/>
+                        <rect x="34" y="72" width="52" height="14" rx="3" stroke="currentColor" stroke-width="1.4"/>
+                        <circle cx="43" cy="41" r="2.2" fill="currentColor"/>
+                        <circle cx="43" cy="60" r="2.2" fill="currentColor"/>
+                        <circle cx="43" cy="79" r="2.2" fill="currentColor"/>
                     `;
                     break;
                 case 'solar':
@@ -1986,7 +2284,186 @@
             }
         }
 
+        let wakeStandbyActive = false;
+        let wakeStandbyRecognition = null;
+        let wakeStandbyRestartTimer = null;
+
+        function playHudActivationChime() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const now = ctx.currentTime;
+                const tones = [
+                    { freq: 587.33, start: 0, dur: 0.14 },
+                    { freq: 880.0, start: 0.11, dur: 0.22 }
+                ];
+                tones.forEach(t => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(t.freq, now + t.start);
+                    gain.gain.setValueAtTime(0.001, now + t.start);
+                    gain.gain.exponentialRampToValueAtTime(0.09, now + t.start + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + t.start + t.dur);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + t.start);
+                    osc.stop(now + t.start + t.dur + 0.02);
+                });
+                setTimeout(() => { try { ctx.close(); } catch {} }, 500);
+            } catch {}
+        }
+
+        function dismissWakeSummonBanner() {
+            const banner = document.getElementById('wakeSummonBanner');
+            if (banner) banner.classList.remove('visible');
+        }
+
+        async function resumeDuplexFromWakeBanner() {
+            const micBtn = document.getElementById('wakeActivateMicBtn');
+            if (!duplexActive) await toggleDuplexVoice();
+            if (duplexActive && micBtn) micBtn.style.display = 'none';
+        }
+
+        function stopWakeStandby() {
+            wakeStandbyActive = false;
+            if (wakeStandbyRestartTimer) {
+                clearTimeout(wakeStandbyRestartTimer);
+                wakeStandbyRestartTimer = null;
+            }
+            if (wakeStandbyRecognition) {
+                try { wakeStandbyRecognition.abort(); } catch {}
+                wakeStandbyRecognition = null;
+            }
+            const btn = document.getElementById('wakeStandbyBtn');
+            if (btn) {
+                btn.textContent = 'Wake Standby';
+                btn.classList.remove('btn-danger');
+                btn.setAttribute('aria-pressed', 'false');
+            }
+        }
+
+        function startWakeStandbyRecognition() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition || !wakeStandbyActive || duplexActive) return;
+            try {
+                if (wakeStandbyRecognition) {
+                    try { wakeStandbyRecognition.abort(); } catch {}
+                }
+                wakeStandbyRecognition = new SpeechRecognition();
+                wakeStandbyRecognition.lang = 'en-US';
+                wakeStandbyRecognition.continuous = true;
+                wakeStandbyRecognition.interimResults = true;
+                wakeStandbyRecognition.onresult = function(event) {
+                    if (!wakeStandbyActive) return;
+                    const res = event.results[event.results.length - 1];
+                    const transcript = (res && res[0] && res[0].transcript ? res[0].transcript : '').trim();
+                    if (!transcript) return;
+                    const m = transcript.match(/\b(?:hey\s+)?(vision|jarvis|friday)\b[\s,.:;-]*(.*)$/i);
+                    if (m) {
+                        const agentKey = m[1].toLowerCase();
+                        const trailing = (m[2] || '').trim();
+                        if (!res.isFinal && trailing.length > 0) {
+                            // Wait briefly for final if trailing command is still being spoken
+                            return;
+                        }
+                        stopWakeStandby();
+                        summonHudFromWake(agentKey, trailing, 'wake_word');
+                    }
+                };
+                wakeStandbyRecognition.onerror = function() {};
+                wakeStandbyRecognition.onend = function() {
+                    if (wakeStandbyActive && !duplexActive) {
+                        if (wakeStandbyRestartTimer) clearTimeout(wakeStandbyRestartTimer);
+                        wakeStandbyRestartTimer = setTimeout(() => {
+                            if (wakeStandbyActive && !duplexActive) startWakeStandbyRecognition();
+                        }, 280);
+                    }
+                };
+                wakeStandbyRecognition.start();
+            } catch {
+                stopWakeStandby();
+                showToast('Wake Standby unavailable in this browser.');
+            }
+        }
+
+        function toggleWakeStandby() {
+            if (wakeStandbyActive) {
+                stopWakeStandby();
+                showToast('Wake-Word Standby disabled.');
+                return;
+            }
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                showToast('SpeechRecognition unavailable in this browser.');
+                return;
+            }
+            if (duplexActive) {
+                stopDuplexVoice();
+            }
+            wakeStandbyActive = true;
+            const btn = document.getElementById('wakeStandbyBtn');
+            if (btn) {
+                btn.textContent = 'Wake Armed';
+                btn.classList.add('btn-danger');
+                btn.setAttribute('aria-pressed', 'true');
+            }
+            showToast('Wake Standby armed — say "Vision", "Jarvis", or "Friday".');
+            startWakeStandbyRecognition();
+        }
+
+        async function summonHudFromWake(agentKey, trailingCommand, source) {
+            const validKey = (agentKey === 'jarvis' || agentKey === 'friday' || agentKey === 'vision') ? agentKey : 'vision';
+            const greetings = {
+                jarvis: 'Yes, Sir. J.A.R.V.I.S. active — live Duplex HUD ready.',
+                friday: "Hey boss! F.R.I.D.A.Y. summoned and locked in.",
+                vision: 'V.I.S.I.O.N. holographic interface summoned and ready.'
+            };
+            const greetingText = greetings[validKey];
+            playHudActivationChime();
+            applyMcuTheme(validKey);
+
+            const banner = document.getElementById('wakeSummonBanner');
+            const bannerText = document.getElementById('wakeSummonText');
+            const micBtn = document.getElementById('wakeActivateMicBtn');
+            if (bannerText) {
+                bannerText.textContent = `${greetingText}${trailingCommand ? ` ("${trailingCommand}")` : ''}`;
+            }
+            if (banner) banner.classList.add('visible');
+
+            if (!duplexActive) {
+                await toggleDuplexVoice();
+            }
+            if (micBtn) {
+                micBtn.style.display = duplexActive ? 'none' : 'inline-block';
+            }
+
+            if (trailingCommand) {
+                const prefixedCmd = (validKey !== 'vision' && !trailingCommand.toLowerCase().includes(validKey))
+                    ? `@${validKey} ${trailingCommand}`
+                    : trailingCommand;
+                const input = document.getElementById('chatInput');
+                if (input) {
+                    input.value = prefixedCmd;
+                    sendChat({ fromVoice: true, voiceSource: source || 'wake_word' });
+                }
+            } else {
+                const msgEl = appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: ${escapeHtml((mindscapeAgents[validKey] && mindscapeAgents[validKey].accentColor) || '#eab308')};"><div class="meta"><span class="meta-codename">${escapeHtml((mindscapeAgents[validKey] && mindscapeAgents[validKey].codename) || 'V.I.S.I.O.N.')}</span><span class="meta-sep">&middot;</span><span>Wake Summon</span></div>${escapeHtml(greetingText)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                speakText(greetingText, mindscapeAgents[validKey] || mindscapeAgents.vision, {
+                    messageEl: msgEl,
+                    onComplete: () => {
+                        if (duplexActive) resumeDuplexRecognitionAfterSpeech(200);
+                    }
+                });
+            }
+        }
+
         async function toggleDuplexVoice() {
+            stopWakeStandby();
             const btn = document.getElementById('duplexVoiceBtn');
             if (duplexActive) {
                 stopDuplexVoice();
@@ -2240,12 +2717,17 @@
             const img = document.getElementById('capturedImagePreview');
             const strip = document.getElementById('mediaStrip');
             const inspectBtn = document.getElementById('analyzeFrameBtn');
+            const calloutsEl = document.getElementById('visionOverlayCallouts');
+            if (calloutsEl) {
+                calloutsEl.innerHTML = '';
+                calloutsEl.classList.remove('visible');
+            }
             if (img && strip) {
                 img.src = dataUrl;
                 img.style.display = 'block';
                 strip.classList.add('visible');
                 if (inspectBtn) inspectBtn.style.display = 'inline-block';
-                document.getElementById('mediaStatusText').textContent = label + ' ready.';
+                document.getElementById('mediaStatusText').textContent = label + ' ready — click Scan & Analyze.';
             }
         }
 
@@ -2271,6 +2753,11 @@
                 img.src = '';
                 img.style.display = 'none';
             }
+            const calloutsEl = document.getElementById('visionOverlayCallouts');
+            if (calloutsEl) {
+                calloutsEl.innerHTML = '';
+                calloutsEl.classList.remove('visible');
+            }
             const inspectBtn = document.getElementById('analyzeFrameBtn');
             if (inspectBtn) inspectBtn.style.display = 'none';
             const strip = document.getElementById('mediaStrip');
@@ -2278,10 +2765,22 @@
         }
 
         window.__pendingThreeInits = window.__pendingThreeInits || [];
+        window.__threePreviewConfigs = window.__threePreviewConfigs || {};
 
-        function queueThreePreview(canvasId, shapeType, objectKind, chairCount, codeText) {
+        function queueThreePreview(canvasId, shapeType, objectKind, chairCount, codeText, meta) {
+            const cfg = {
+                canvasId,
+                shapeType,
+                objectKind,
+                chairCount,
+                codeText,
+                filename: (meta && meta.filename) || '',
+                partsSummary: (meta && meta.partsSummary) || []
+            };
+            window.__threePreviewConfigs = window.__threePreviewConfigs || {};
+            window.__threePreviewConfigs[canvasId] = cfg;
             window.__pendingThreeInits = window.__pendingThreeInits || [];
-            window.__pendingThreeInits.push({ canvasId, shapeType, objectKind, chairCount, codeText });
+            window.__pendingThreeInits.push(cfg);
         }
 
         function flushPendingThreePreviews() {
@@ -2456,28 +2955,57 @@
         async function analyzeAttachedVisual() {
             if (!attachedImageData) return showToast('Capture or upload an image first.');
             const promptInput = document.getElementById('chatInput');
-            const prompt = (promptInput && promptInput.value.trim()) || 'Identify parts, UI layout bugs, or readable code in this frame.';
+            const prompt = (promptInput && promptInput.value.trim()) || 'Scan this frame for equations, code, circuits, diagrams, or objects and provide step-by-step tactical guidance.';
             appendChatHtml(
-                `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Visual Capture</div>${escapeHtml(prompt)}</div>`,
+                `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Scan &amp; Analyze</div>${escapeHtml(prompt)}</div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
             );
-            applyMcuTheme('u');
+            applyMcuTheme('karen');
             const panel = document.getElementById('holoCorePanel');
             if (panel) panel.setAttribute('data-thinking', 'true');
             try {
                 const data = await apiJson('/api/vision/analyze', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture' })
+                    body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture', mode: 'scan' })
                 });
+                const callouts = Array.isArray(data.callouts) ? data.callouts : [];
+                const guidance = Array.isArray(data.guidance_steps) ? data.guidance_steps : [];
+                const calloutsEl = document.getElementById('visionOverlayCallouts');
+                if (calloutsEl) {
+                    if (callouts.length > 0) {
+                        calloutsEl.innerHTML = callouts.map(c =>
+                            `<div class="vision-callout-badge"><span class="vision-callout-tag">${escapeHtml(c.classification || 'CALLOUT')}</span><span>${escapeHtml(c.region ? c.region + ': ' : '')}${escapeHtml(c.detail || '')}</span></div>`
+                        ).join('');
+                        calloutsEl.classList.add('visible');
+                    } else {
+                        calloutsEl.innerHTML = '';
+                        calloutsEl.classList.remove('visible');
+                    }
+                }
+                const statusEl = document.getElementById('mediaStatusText');
+                if (statusEl) {
+                    statusEl.textContent = `Scanned (${String(data.category || 'visual').toUpperCase()}) · ${callouts.length} callout(s) mapped`;
+                }
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
+                const calloutCardHtml = callouts.length > 0
+                    ? `<div class="hud-card" style="margin:6px 0 8px 0;">
+                        <div class="hud-card-header"><div class="hud-card-title"><span class="hud-badge hud-badge-info">VISION SCAN</span><span>${escapeHtml(String(data.category || 'object').toUpperCase())} &middot; ${callouts.length} Callout(s)</span></div></div>
+                        <div class="hud-card-body">
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:${guidance.length ? '8px' : '0'};">
+                                ${callouts.map(c => `<div class="vision-callout-badge"><span class="vision-callout-tag">${escapeHtml(c.classification || 'TARGET')}</span>${escapeHtml(c.region ? c.region + ': ' : '')}${escapeHtml(c.detail || '')}</div>`).join('')}
+                            </div>
+                            ${guidance.length ? `<div class="mono" style="font-size:0.74rem; color:var(--text-secondary);"><strong>Guidance:</strong><ol style="margin:4px 0 0 18px; padding:0;">${guidance.map(g => `<li>${escapeHtml(g)}</li>`).join('')}</ol></div>` : ''}
+                        </div>
+                    </div>`
+                    : '';
                 const msgEl = appendChatHtml(
-                    `<div class="message assistant" style="--msg-accent: #06b6d4;"><div class="meta"><span class="meta-codename">U. + K.A.R.E.N.</span><span class="meta-sep">&middot;</span><span>Diagnostic Telemetry Grid</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${renderMarkdown(text)}</div>`,
+                    `<div class="message assistant" style="--msg-accent: #fb7185;"><div class="meta"><span class="meta-codename">K.A.R.E.N. + F.R.I.D.A.Y.</span><span class="meta-sep">&middot;</span><span>Tactical Vision Scan</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${calloutCardHtml}${renderMarkdown(text)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
                 );
-                speakText(text, mindscapeAgents.u, { messageEl: msgEl });
+                speakText(text, mindscapeAgents.karen || mindscapeAgents.u, { messageEl: msgEl });
             } catch (err) {
-                showToast('Vision inspection failed: ' + err.message);
+                showToast('Vision scan failed: ' + err.message);
             } finally {
                 if (panel) panel.setAttribute('data-thinking', 'false');
             }
@@ -2553,7 +3081,8 @@
                 persona: 'default',
                 agent: 'auto',
                 voice_mode: isVoiceTurn,
-                image_data: attachedImageData || undefined
+                image_data: attachedImageData || undefined,
+                device_telemetry: window.__liveDeviceTelemetry || undefined
             };
             if (attachedImageData) {
                 attachedImageData = '';
@@ -2825,6 +3354,14 @@
                         [offsetX - 0.75, 0.15, -0.68, 0.44, 0.44, 0.25, '#0ea5e9'],
                         [offsetX + 0.75, 0.15, -0.68, 0.44, 0.44, 0.25, '#0ea5e9']
                     ];
+                    if (k === 'robot_arm') return [
+                        [offsetX, 0.15, 0, 1.3, 0.26, 1.3, '#f59e0b'],
+                        [offsetX, 0.46, 0, 0.85, 0.24, 0.85, '#38bdf8'],
+                        [offsetX - 0.18, 1.05, 0, 0.34, 1.0, 0.3, '#38bdf8'],
+                        [offsetX + 0.28, 1.62, 0, 0.95, 0.26, 0.26, '#0ea5e9'],
+                        [offsetX + 0.92, 1.66, -0.18, 0.38, 0.12, 0.1, '#f59e0b'],
+                        [offsetX + 0.92, 1.66, 0.18, 0.38, 0.12, 0.1, '#f59e0b']
+                    ];
                     if (k === 'humanoid' || k === 'robot') return [
                         [offsetX, 0.9, 0, 0.95, 1.0, 0.52, '#38bdf8'],
                         [offsetX, 1.75, 0, 0.48, 0.52, 0.48, '#f59e0b'],
@@ -2850,6 +3387,47 @@
                         [offsetX, 0.45, 0, 0.85, 0.26, 0.6, '#f59e0b'],
                         [offsetX, 0.45, 0, 2.4, 0.08, 0.16, '#38bdf8'],
                         [offsetX, 0.45, 0, 0.16, 0.08, 2.4, '#38bdf8']
+                    ];
+                    if (k === 'helmet') return [
+                        [offsetX, 0.9, 0, 1.05, 1.25, 1.18, '#ef4444'],
+                        [offsetX, 0.92, 0.56, 0.78, 0.95, 0.22, '#eab308'],
+                        [offsetX, 1.05, 0.65, 0.62, 0.14, 0.12, '#38bdf8']
+                    ];
+                    if (k === 'spaceship') return [
+                        [offsetX, 0.6, 0, 2.6, 0.42, 0.65, '#38bdf8'],
+                        [offsetX - 0.1, 0.6, 0, 0.95, 0.14, 2.4, '#f59e0b'],
+                        [offsetX + 0.5, 0.86, 0, 0.75, 0.3, 0.45, '#0ea5e9']
+                    ];
+                    if (k === 'creature') return [
+                        [offsetX, 0.85, 0, 1.5, 0.62, 0.72, '#f59e0b'],
+                        [offsetX + 0.85, 1.45, 0, 0.52, 0.46, 0.46, '#38bdf8'],
+                        [offsetX - 0.2, 1.25, -0.75, 0.8, 0.12, 1.1, '#0ea5e9'],
+                        [offsetX - 0.2, 1.25, 0.75, 0.8, 0.12, 1.1, '#0ea5e9']
+                    ];
+                    if (k === 'weapon') return [
+                        [offsetX, 0.65, 0, 0.18, 1.6, 0.18, '#0ea5e9'],
+                        [offsetX, 1.25, 0, 0.85, 0.48, 0.48, '#f59e0b'],
+                        [offsetX, 0.22, 0, 0.45, 0.14, 0.28, '#38bdf8']
+                    ];
+                    if (k === 'orbital') return [
+                        [offsetX, 0.8, 0, 0.9, 0.9, 0.9, '#f59e0b'],
+                        [offsetX - 1.25, 0.8, 0, 1.05, 0.08, 0.65, '#38bdf8'],
+                        [offsetX + 1.25, 0.8, 0, 1.05, 0.08, 0.65, '#38bdf8']
+                    ];
+                    if (k === 'tree') return [
+                        [offsetX, 0.5, 0, 0.34, 1.1, 0.34, '#fb923c'],
+                        [offsetX, 1.25, 0, 1.4, 0.65, 1.4, '#10b981'],
+                        [offsetX, 1.75, 0, 1.0, 0.55, 1.0, '#38bdf8']
+                    ];
+                    if (k === 'scene') return [
+                        [offsetX, 0.12, 0, 2.5, 0.24, 1.9, '#0ea5e9'],
+                        [offsetX, 0.72, 0, 1.25, 0.95, 1.05, '#38bdf8'],
+                        [offsetX - 0.85, 0.95, 0.58, 0.42, 1.45, 0.42, '#f59e0b'],
+                        [offsetX + 0.85, 0.95, 0.58, 0.42, 1.45, 0.42, '#f59e0b']
+                    ];
+                    if (k === 'gadget') return [
+                        [offsetX, 0.28, 0, 1.5, 0.22, 1.05, '#38bdf8'],
+                        [offsetX, 0.88, -0.46, 1.45, 0.95, 0.12, '#f59e0b']
                     ];
                     return [
                         [offsetX, 0.2, 0, 1.4, 0.25, 1.4, '#f59e0b'],
@@ -3018,7 +3596,10 @@
             if (/\b(buildFourLeggedRover|four[-_\s]?legged|4[-_\s]?legged|quadruped)\b/i.test(scanSource) || (/\brover\b/i.test(scanLower) && /\b(leg|legs|legged|hip|knee|foot|quadruped)\b/i.test(scanLower))) {
                 addKind('quadruped_rover');
             }
-            if (/\b(buildRobot|robot|mech|android)\b/i.test(scanLower) && !found.includes('humanoid') && !found.includes('quadruped_rover')) {
+            if (/\b(articulated[\s_]?robot[\s_]?arm|robot(?:ic)?[\s_]?arm|mechanical[\s_]?arm|manipulator(?:[\s_]?arm)?|upper_arm_len|forearm_len|gripperPalm|elbowJoint|shoulderJoint)\b/i.test(scanLower)) {
+                addKind('robot_arm');
+            }
+            if (/\b(buildRobot|robot|mech|android)\b/i.test(scanLower) && !found.includes('humanoid') && !found.includes('quadruped_rover') && !found.includes('robot_arm')) {
                 addKind('robot');
             }
             if (/\b(buildDiningTableSet|table_set|dining_table_set)\b/i.test(scanLower) || (/\b(table|desk)\b/i.test(scanLower) && /\b(chair|chairs)\b/i.test(scanLower) && uniqueBuilders.length <= 1)) {
@@ -3054,13 +3635,37 @@
             if (/\b(buildReactor|arc_core|reactor|torus)\b/i.test(scanLower)) {
                 addKind('reactor_core');
             }
+            if (/\b(helmet|faceplate|mask|visor_shell)\b/i.test(scanLower)) {
+                addKind('helmet');
+            }
+            if (/\b(spaceship|starship|spacecraft|rocket|shuttle|x[-\s]?wing|fighter|thruster)\b/i.test(scanLower)) {
+                addKind('spaceship');
+            }
+            if (/\b(dragon|creature|dinosaur|phoenix|wyvern|snout|wing_span)\b/i.test(scanLower)) {
+                addKind('creature');
+            }
+            if (/\b(sword|blade|shield|hammer|mjolnir|gauntlet|crossguard|pommel)\b/i.test(scanLower)) {
+                addKind('weapon');
+            }
+            if (/\b(satellite|space_station|solar_wing|orbital|planet|atom|molecule)\b/i.test(scanLower)) {
+                addKind('orbital');
+            }
+            if (/\b(tree|oak|pine|bonsai|palm|canopy|trunk|forest)\b/i.test(scanLower)) {
+                addKind('tree');
+            }
+            if (/\b(castle|fortress|bridge|tower|skyline|city|courtyard|battlement|cathedral)\b/i.test(scanLower)) {
+                addKind('scene');
+            }
+            if (/\b(laptop|headset|headphones|espresso|camera|watch|telescope|keyboard|phone|gadget|earcup)\b/i.test(scanLower)) {
+                addKind('gadget');
+            }
 
             // If canonical single object_type came from generate_3d_script and we didn't hit multiple buildXxx() imports, prefer it
             const canonical = String(objectKind || '').trim().toLowerCase();
             if (canonical && canonical.length < 32 && !/\s/.test(canonical) && uniqueBuilders.length <= 1) {
                 if (['human', 'humanoid'].includes(canonical)) return ['humanoid'];
                 if (['quadruped', 'quadruped_rover'].includes(canonical)) return ['quadruped_rover'];
-                if (['vehicle', 'table_set', 'table', 'chair', 'enclosure', 'drone', 'bookshelf', 'lamp', 'bracket', 'gear', 'reactor_core', 'robot', 'house'].includes(canonical)) {
+                if (['vehicle', 'table_set', 'table', 'chair', 'enclosure', 'drone', 'bookshelf', 'lamp', 'bracket', 'gear', 'reactor_core', 'robot_arm', 'robot', 'house', 'helmet', 'spaceship', 'creature', 'weapon', 'orbital', 'tree', 'gadget', 'scene'].includes(canonical)) {
                     return [canonical];
                 }
             }
@@ -3144,6 +3749,61 @@
                     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.08, 10), accentMat);
                     foot.position.set(x + (x > 0 ? 0.12 : -0.12), 0.02, z + (z > 0 ? 0.14 : -0.14));
                     sub.add(foot);
+                });
+                return sub;
+            }
+
+            if (kind === 'robot_arm') {
+                const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.04, 0.28, 22), frameMat);
+                pedestal.position.y = -0.92;
+                sub.add(pedestal);
+
+                const turntable = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.26, 20), accentMat);
+                turntable.position.y = -0.65;
+                sub.add(turntable);
+
+                const shoulderYoke = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.44, 0.72), frameMat);
+                shoulderYoke.position.set(0, -0.38, 0);
+                sub.add(shoulderYoke);
+
+                const shoulderPin = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.84, 16), accentMat);
+                shoulderPin.rotation.x = Math.PI / 2;
+                shoulderPin.position.set(0, -0.38, 0);
+                sub.add(shoulderPin);
+
+                const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.5, 0.28, 2, 3, 2), wireMat);
+                upperArm.position.set(-0.22, 0.3, 0);
+                upperArm.rotation.z = (18 * Math.PI) / 180;
+                sub.add(upperArm);
+
+                const elbowHousing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.54), frameMat);
+                elbowHousing.position.set(-0.44, 1.0, 0);
+                sub.add(elbowHousing);
+
+                const elbowPin = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.66, 14), accentMat);
+                elbowPin.rotation.x = Math.PI / 2;
+                elbowPin.position.set(-0.44, 1.0, 0);
+                sub.add(elbowPin);
+
+                const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.24, 0.24, 2, 3, 2), wireMat);
+                forearm.position.set(0.11, 1.22, 0);
+                forearm.rotation.z = (-68 * Math.PI) / 180;
+                sub.add(forearm);
+
+                const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.3, 14), accentMat);
+                wrist.rotation.z = Math.PI / 2;
+                wrist.position.set(0.66, 1.44, 0);
+                sub.add(wrist);
+
+                const palm = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.54), frameMat);
+                palm.position.set(0.88, 1.44, 0);
+                sub.add(palm);
+
+                const fingerGeo = new THREE.BoxGeometry(0.36, 0.13, 0.08);
+                [-0.19, 0.19].forEach((fz) => {
+                    const jaw = new THREE.Mesh(fingerGeo, accentMat);
+                    jaw.position.set(1.14, 1.44, fz);
+                    sub.add(jaw);
                 });
                 return sub;
             }
@@ -3388,6 +4048,166 @@
                 return sub;
             }
 
+            if (kind === 'helmet') {
+                const dome = new THREE.Mesh(new THREE.SphereGeometry(0.9, 18, 14), wireMat);
+                dome.scale.set(0.94, 1.08, 1.06);
+                dome.position.y = 0.28;
+                sub.add(dome);
+                const jaw = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.52, 0.92), wireMat);
+                jaw.position.set(0, -0.34, 0.14);
+                sub.add(jaw);
+                const faceplate = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.08, 0.18), accentMat);
+                faceplate.position.set(0, 0.12, 0.84);
+                sub.add(faceplate);
+                [-0.24, 0.24].forEach((ex) => {
+                    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.12), frameMat);
+                    eye.position.set(ex, 0.36, 0.94);
+                    sub.add(eye);
+                });
+                const crest = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 1.08), accentMat);
+                crest.position.set(0, 1.12, 0);
+                sub.add(crest);
+                return sub;
+            }
+
+            if (kind === 'spaceship') {
+                const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 2.5, 16), wireMat);
+                fuse.rotation.x = Math.PI / 2;
+                sub.add(fuse);
+                const nose = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.9, 16), accentMat);
+                nose.rotation.x = Math.PI / 2;
+                nose.position.z = 1.65;
+                sub.add(nose);
+                const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.28, 0.9), frameMat);
+                canopy.position.set(0, 0.38, 0.35);
+                sub.add(canopy);
+                [-1, 1].forEach((s) => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.08, 0.95), accentMat);
+                    wing.position.set(s * 0.92, -0.02, -0.2);
+                    wing.rotation.z = s * -0.14;
+                    sub.add(wing);
+                    const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.72, 12), frameMat);
+                    eng.rotation.x = Math.PI / 2;
+                    eng.position.set(s * 0.62, 0.06, -1.1);
+                    sub.add(eng);
+                });
+                const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.55), accentMat);
+                fin.position.set(0, 0.5, -0.95);
+                sub.add(fin);
+                return sub;
+            }
+
+            if (kind === 'creature') {
+                const body = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.76, 1.65, 2, 2, 3), wireMat);
+                body.position.y = 0.55;
+                sub.add(body);
+                const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 0.9, 12), wireMat);
+                neck.rotation.x = 0.45;
+                neck.position.set(0, 1.08, 0.92);
+                sub.add(neck);
+                const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.44, 0.76), accentMat);
+                head.position.set(0, 1.44, 1.32);
+                sub.add(head);
+                [-1, 1].forEach((s) => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.92), accentMat);
+                    wing.position.set(s * 1.06, 1.05, 0.05);
+                    wing.rotation.z = s * 0.36;
+                    sub.add(wing);
+                    [-0.45, 0.45].forEach((lz) => {
+                        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.68, 10), frameMat);
+                        leg.position.set(s * 0.35, 0.1, lz);
+                        sub.add(leg);
+                    });
+                });
+                const tail = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.3, 12), wireMat);
+                tail.rotation.x = -Math.PI / 2;
+                tail.position.set(0, 0.48, -1.42);
+                sub.add(tail);
+                return sub;
+            }
+
+            if (kind === 'weapon') {
+                const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 1.45, 14), frameMat);
+                grip.position.y = -0.3;
+                sub.add(grip);
+                const guard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.16, 0.28), accentMat);
+                guard.position.y = 0.45;
+                sub.add(guard);
+                const head = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.62, 0.62, 3, 2, 2), wireMat);
+                head.position.y = 0.96;
+                sub.add(head);
+                const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), accentMat);
+                pommel.position.y = -1.06;
+                sub.add(pommel);
+                return sub;
+            }
+
+            if (kind === 'orbital') {
+                const bus = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.88, 0.95, 2, 2, 2), wireMat);
+                sub.add(bus);
+                const dish = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.3, 18), accentMat);
+                dish.rotation.x = Math.PI / 2;
+                dish.position.z = 0.65;
+                sub.add(dish);
+                [-1, 1].forEach((s) => {
+                    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.65, 8), frameMat);
+                    boom.rotation.z = Math.PI / 2;
+                    boom.position.x = s * 0.72;
+                    sub.add(boom);
+                    const array = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.06, 0.78, 3, 1, 2), accentMat);
+                    array.position.x = s * 1.42;
+                    sub.add(array);
+                });
+                const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.05, 10, 28), frameMat);
+                ring.rotation.x = Math.PI / 3;
+                sub.add(ring);
+                return sub;
+            }
+
+            if (kind === 'tree') {
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 1.35, 12), frameMat);
+                trunk.position.y = -0.3;
+                sub.add(trunk);
+                [[0, 0.7, 0, 0.85], [-0.45, 0.55, 0.25, 0.55], [0.45, 0.58, -0.22, 0.52], [0, 1.18, 0, 0.58]].forEach(([x, y, z, r], i) => {
+                    const crown = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), i % 2 === 0 ? wireMat : accentMat);
+                    crown.position.set(x, y, z);
+                    sub.add(crown);
+                });
+                return sub;
+            }
+
+            if (kind === 'gadget') {
+                const base = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.2, 1.22, 3, 1, 2), wireMat);
+                base.position.y = -0.28;
+                sub.add(base);
+                const lid = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.05, 0.1, 3, 2, 1), accentMat);
+                lid.position.set(0, 0.24, -0.58);
+                lid.rotation.x = -0.2;
+                sub.add(lid);
+                const moduleTop = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.18, 14), frameMat);
+                moduleTop.position.set(0.45, -0.1, 0.25);
+                sub.add(moduleTop);
+                return sub;
+            }
+
+            if (kind === 'scene') {
+                const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.22, 2.1, 4, 1, 3), frameMat);
+                plinth.position.y = -0.78;
+                sub.add(plinth);
+                const keep = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.12, 0.95, 3, 2, 2), wireMat);
+                keep.position.y = -0.12;
+                sub.add(keep);
+                [[-1.02, 0.65], [1.02, 0.65], [-1.02, -0.65], [1.02, -0.65]].forEach(([x, z]) => {
+                    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 1.38, 12), wireMat);
+                    tower.position.set(x, -0.02, z);
+                    sub.add(tower);
+                    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.55, 12), accentMat);
+                    spire.position.set(x, 0.92, z);
+                    sub.add(spire);
+                });
+                return sub;
+            }
+
             // Custom fallback: reflect Three.js primitives mentioned in rawCode if any
             if (/SphereGeometry/i.test(rawCode || '') && /CylinderGeometry/i.test(rawCode || '')) {
                 const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.9, 0.3, 16), frameMat);
@@ -3399,14 +4219,14 @@
                 return sub;
             }
 
-            const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.25, 18), accentMat);
-            base.position.y = -0.75;
+            const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 1.2, 3, 1, 2), accentMat);
+            base.position.y = -0.68;
             sub.add(base);
-            const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.2, 3, 3, 3), wireMat);
-            body.position.y = -0.05;
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 0.95, 3, 2, 2), wireMat);
+            body.position.y = -0.08;
             sub.add(body);
-            const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.4, 14), frameMat);
-            crown.position.y = 0.72;
+            const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 0.38, 14), frameMat);
+            crown.position.y = 0.58;
             sub.add(crown);
             return sub;
         }
@@ -3714,7 +4534,7 @@
                             z: pz,
                             rx: (activeRot[0] * Math.PI) / 180,
                             ry: ((activeRot[2] * Math.PI) / 180) + (yaw || 0),
-                            rz: (activeRot[1] * Math.PI) / 180,
+                            rz: (-activeRot[1] * Math.PI) / 180,
                             dims,
                             isSubtract: call.isSubtract,
                         });
@@ -3768,9 +4588,480 @@
             return sub;
         }
 
+        function parseThreeJsPrimitives(codeText) {
+            const lines = String(codeText || '').split(/\r?\n/);
+            const numVars = { PI: Math.PI };
+            const geoDefs = {};
+            const meshes = {};
+            const order = [];
+
+            const parseJsNum = (expr) => {
+                const clean = String(expr || '').trim().replace(/Math\.PI/g, String(Math.PI));
+                return evalPyNum(clean, numVars);
+            };
+
+            const createMeshRecord = (varName, type, dims, role) => {
+                const rec = {
+                    name: varName,
+                    type,
+                    dims,
+                    role: role || 'wire',
+                    px: 0, py: 0, pz: 0,
+                    rx: 0, ry: 0, rz: 0,
+                    label: varName
+                };
+                if (!meshes[varName]) order.push(varName);
+                meshes[varName] = rec;
+                return rec;
+            };
+
+            const geoRegex = /new\s+THREE\.(Box|Cylinder|Sphere|Cone|Torus)Geometry\s*\(([^)]+)\)/;
+
+            for (const raw of lines) {
+                const stripped = raw.replace(/\/\/.*$/, '').trim();
+                if (!stripped) continue;
+
+                // const/let numeric variable
+                const numAssign = stripped.match(/^(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*([^;]+);?$/);
+                if (numAssign && !/new\s+THREE\./.test(numAssign[2])) {
+                    const val = parseJsNum(numAssign[2]);
+                    if (Number.isFinite(val)) numVars[numAssign[1]] = val;
+                }
+
+                // Geometry variable assignment: const geo = new THREE.BoxGeometry(...)
+                const geoAssign = stripped.match(/^(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*new\s+THREE\.(Box|Cylinder|Sphere|Cone|Torus)Geometry\s*\(([^)]+)\)/);
+                if (geoAssign) {
+                    const parts = splitPyArgs(geoAssign[3]).map(parseJsNum).filter(Number.isFinite);
+                    geoDefs[geoAssign[1]] = { type: geoAssign[2].toLowerCase(), dims: parts };
+                }
+
+                // Mesh inline creation: const m = new THREE.Mesh(new THREE.*Geometry(...), mat)
+                const meshInline = stripped.match(/^(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*new\s+THREE\.Mesh\s*\(\s*new\s+THREE\.(Box|Cylinder|Sphere|Cone|Torus)Geometry\s*\(([^)]+)\)\s*,\s*([^)]+)\)/);
+                if (meshInline) {
+                    const varName = meshInline[1];
+                    const type = meshInline[2].toLowerCase();
+                    const dims = splitPyArgs(meshInline[3]).map(parseJsNum).filter(Number.isFinite);
+                    const matExpr = meshInline[4].toLowerCase();
+                    const role = matExpr.includes('accent') ? 'accent' : (matExpr.includes('frame') ? 'frame' : 'wire');
+                    createMeshRecord(varName, type, dims, role);
+                    continue;
+                }
+
+                // Mesh referencing geo var: const m = new THREE.Mesh(geoVar, mat)
+                const meshRef = stripped.match(/^(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*new\s+THREE\.Mesh\s*\(\s*([A-Za-z_]\w*)\s*,\s*([^)]+)\)/);
+                if (meshRef && geoDefs[meshRef[2]]) {
+                    const varName = meshRef[1];
+                    const def = geoDefs[meshRef[2]];
+                    const matExpr = meshRef[3].toLowerCase();
+                    const role = matExpr.includes('accent') ? 'accent' : (matExpr.includes('frame') ? 'frame' : 'wire');
+                    createMeshRecord(varName, def.type, def.dims.slice(), role);
+                    continue;
+                }
+
+                // Property mutations on created meshes
+                const posSet = stripped.match(/^([A-Za-z_]\w*)\.position\.set\s*\(([^)]+)\)/);
+                if (posSet && meshes[posSet[1]]) {
+                    const vals = splitPyArgs(posSet[2]).map(parseJsNum);
+                    if (Number.isFinite(vals[0])) meshes[posSet[1]].px = vals[0];
+                    if (Number.isFinite(vals[1])) meshes[posSet[1]].py = vals[1];
+                    if (Number.isFinite(vals[2])) meshes[posSet[1]].pz = vals[2];
+                }
+                const posAxis = stripped.match(/^([A-Za-z_]\w*)\.position\.([xyz])\s*=\s*([^;]+);?$/);
+                if (posAxis && meshes[posAxis[1]]) {
+                    const v = parseJsNum(posAxis[3]);
+                    if (Number.isFinite(v)) meshes[posAxis[1]]['p' + posAxis[2]] = v;
+                }
+                const rotSet = stripped.match(/^([A-Za-z_]\w*)\.rotation\.set\s*\(([^)]+)\)/);
+                if (rotSet && meshes[rotSet[1]]) {
+                    const vals = splitPyArgs(rotSet[2]).map(parseJsNum);
+                    if (Number.isFinite(vals[0])) meshes[rotSet[1]].rx = vals[0];
+                    if (Number.isFinite(vals[1])) meshes[rotSet[1]].ry = vals[1];
+                    if (Number.isFinite(vals[2])) meshes[rotSet[1]].rz = vals[2];
+                }
+                const rotAxis = stripped.match(/^([A-Za-z_]\w*)\.rotation\.([xyz])\s*=\s*([^;]+);?$/);
+                if (rotAxis && meshes[rotAxis[1]]) {
+                    const v = parseJsNum(rotAxis[3]);
+                    if (Number.isFinite(v)) meshes[rotAxis[1]]['r' + rotAxis[2]] = v;
+                }
+                const nameAssign = stripped.match(/^([A-Za-z_]\w*)\.name\s*=\s*['"`]([^'"`]+)['"`]/);
+                if (nameAssign && meshes[nameAssign[1]]) {
+                    meshes[nameAssign[1]].label = nameAssign[2];
+                }
+                // Detect geometry-only group.add(new THREE.Mesh(...)) inline
+                const directAdd = stripped.match(/\.add\s*\(\s*new\s+THREE\.Mesh\s*\(\s*new\s+THREE\.(Box|Cylinder|Sphere|Cone|Torus)Geometry\s*\(([^)]+)\)\s*,\s*([^)]+)\)\s*\)/);
+                if (directAdd && !geoRegex.test('')) {
+                    const uid = 'inline_' + order.length;
+                    const dims = splitPyArgs(directAdd[2]).map(parseJsNum).filter(Number.isFinite);
+                    const matExpr = directAdd[3].toLowerCase();
+                    const role = matExpr.includes('accent') ? 'accent' : (matExpr.includes('frame') ? 'frame' : 'wire');
+                    createMeshRecord(uid, directAdd[1].toLowerCase(), dims, role);
+                }
+            }
+
+            return order.map(k => meshes[k]);
+        }
+
+        function buildThreeFromThreeJsCode(codeText, materials) {
+            const { wireMat, accentMat, frameMat } = materials;
+            const parsed = parseThreeJsPrimitives(codeText);
+            if (!parsed || parsed.length < 2) return null;
+
+            const sub = new THREE.Group();
+            parsed.forEach((p, idx) => {
+                const mat = p.role === 'accent' ? accentMat : (p.role === 'frame' ? frameMat : (idx % 2 === 1 ? accentMat : wireMat));
+                let geo = null;
+                if (p.type === 'box') {
+                    geo = new THREE.BoxGeometry(Math.max(0.04, p.dims[0] || 0.5), Math.max(0.04, p.dims[1] || 0.5), Math.max(0.04, p.dims[2] || 0.5), 2, 2, 2);
+                } else if (p.type === 'cylinder') {
+                    geo = new THREE.CylinderGeometry(Math.max(0.02, p.dims[0] || 0.2), Math.max(0.02, p.dims[1] ?? p.dims[0] ?? 0.2), Math.max(0.04, p.dims[2] || 0.6), 16);
+                } else if (p.type === 'sphere') {
+                    geo = new THREE.SphereGeometry(Math.max(0.04, p.dims[0] || 0.4), 16, 12);
+                } else if (p.type === 'cone') {
+                    geo = new THREE.CylinderGeometry(0.01, Math.max(0.04, p.dims[0] || 0.35), Math.max(0.04, p.dims[1] || 0.6), 16);
+                } else if (p.type === 'torus') {
+                    geo = new THREE.TorusGeometry(Math.max(0.06, p.dims[0] || 0.6), Math.max(0.02, p.dims[1] || 0.14), 12, 28);
+                }
+                if (!geo) return;
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.name = p.label || p.name || `part_${idx + 1}`;
+                mesh.position.set(p.px, p.py, p.pz);
+                mesh.rotation.set(p.rx, p.ry, p.rz);
+                sub.add(mesh);
+            });
+
+            if (sub.children.length < 2) return null;
+            return sub;
+        }
+
+        function composeSceneGroupForConfig(cfg, materials) {
+            const group = new THREE.Group();
+            const codeText = String(cfg.codeText || '');
+            const objectKind = cfg.objectKind || '';
+            const shapeType = cfg.shapeType || '';
+            const chairCount = cfg.chairCount || 2;
+
+            const parsedBuild123d = isBuild123dScript(codeText)
+                ? buildThreeFromBuild123dCode(codeText, materials)
+                : null;
+            const parsedThreeJs = (!parsedBuild123d && !isBuild123dScript(codeText))
+                ? buildThreeFromThreeJsCode(codeText, materials)
+                : null;
+
+            if (parsedBuild123d) {
+                group.add(parsedBuild123d);
+            } else if (parsedThreeJs) {
+                group.add(parsedThreeJs);
+            } else {
+                const kinds = detectAll3dKindsFromCode(codeText || (typeof objectKind === 'string' && objectKind.length > 40 ? objectKind : ''), objectKind, shapeType);
+                const subGroups = kinds.map((k) =>
+                    buildThreeSubgroupByKind(k, materials, chairCount, codeText)
+                );
+
+                if (subGroups.length === 1) {
+                    group.add(subGroups[0]);
+                } else {
+                    const spacing = 3.1;
+                    const startX = -((subGroups.length - 1) * spacing) / 2;
+                    subGroups.forEach((sg, idx) => {
+                        const sb = new THREE.Box3().setFromObject(sg);
+                        const sgMinY = Number.isFinite(sb.min.y) ? sb.min.y : 0;
+                        sg.position.set(startX + idx * spacing, -sgMinY, 0);
+                        group.add(sg);
+                    });
+                }
+            }
+            return group;
+        }
+
+        let activeHoloInspectorCleanup = null;
+
+        function closeHoloInspector() {
+            if (activeHoloInspectorCleanup) {
+                try { activeHoloInspectorCleanup(); } catch {}
+                activeHoloInspectorCleanup = null;
+            }
+            const modal = document.getElementById('holoInspectorModal');
+            if (modal) modal.classList.remove('open');
+        }
+
+        function openHoloInspector(canvasId) {
+            const modal = document.getElementById('holoInspectorModal');
+            const canvas = document.getElementById('holoInspectorCanvas');
+            if (!modal || !canvas) return;
+            const cfg = (window.__threePreviewConfigs && window.__threePreviewConfigs[canvasId]) || {
+                canvasId,
+                shapeType: 'custom',
+                objectKind: 'custom',
+                chairCount: 2,
+                codeText: '',
+                filename: 'procedural_mesh.js',
+                partsSummary: []
+            };
+
+            if (typeof THREE === 'undefined') {
+                showToast('WebGL 3D Inspector unavailable without Three.js.');
+                return;
+            }
+
+            closeHoloInspector();
+            modal.classList.add('open');
+
+            const titleEl = document.getElementById('holoInspectorTitle');
+            const metaEl = document.getElementById('holoInspectorMeta');
+            if (titleEl) {
+                titleEl.textContent = cfg.filename || cfg.objectKind || cfg.shapeType || 'Holographic 3D Assembly';
+            }
+
+            try {
+                const rect = canvas.parentElement.getBoundingClientRect();
+                const width = Math.max(320, rect.width || window.innerWidth);
+                const height = Math.max(260, rect.height || window.innerHeight - 80);
+
+                const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+                renderer.setSize(width, height, false);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+                const scene = new THREE.Scene();
+                const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 500);
+
+                const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
+                const accentMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
+                const frameMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, wireframe: true });
+
+                const group = composeSceneGroupForConfig(cfg, { wireMat, accentMat, frameMat });
+                scene.add(group);
+
+                const box = new THREE.Box3().setFromObject(group);
+                const size = new THREE.Vector3();
+                const center = new THREE.Vector3();
+                box.getSize(size);
+                box.getCenter(center);
+                group.position.sub(center);
+                scene.updateMatrixWorld(true);
+
+                // Record per-mesh rest positions & radial explosion vectors for Exploded View
+                const explodeTargets = [];
+                group.traverse((obj) => {
+                    if (obj.isMesh) {
+                        const worldPos = new THREE.Vector3();
+                        obj.getWorldPosition(worldPos);
+                        const dir = worldPos.clone();
+                        if (dir.lengthSq() < 0.002) dir.set(0, 1, 0);
+                        else dir.normalize();
+                        explodeTargets.push({
+                            mesh: obj,
+                            origPos: obj.position.clone(),
+                            dir,
+                            dist: Math.max(size.x, size.y, size.z, 1.5) * 0.55
+                        });
+                    }
+                });
+
+                const partCount = explodeTargets.length;
+                if (metaEl) {
+                    metaEl.textContent = `${partCount} mesh part${partCount === 1 ? '' : 's'} · Interactive Wireframe`;
+                }
+
+                const maxDim = Math.max(size.x, size.y, size.z, 1.5);
+                camera.near = Math.max(0.05, maxDim * 0.005);
+                camera.far = Math.max(250, maxDim * 30);
+                camera.updateProjectionMatrix();
+
+                const grid = new THREE.GridHelper(Math.max(8, Math.ceil(maxDim * 2.5)), 16, 0x1e3a5f, 0x0f172a);
+                grid.position.y = -(size.y / 2) - 0.18;
+                scene.add(grid);
+
+                let targetYaw = 0.55, curYaw = 0.55;
+                let targetPitch = 0.34, curPitch = 0.34;
+                let targetDist = maxDim * 1.95, curDist = maxDim * 1.95;
+                let targetPanX = 0, targetPanY = 0, curPanX = 0, curPanY = 0;
+
+                let isAutoRotating = true;
+                let isWireframe = true;
+                let isExploded = false;
+                let curExplode = 0;
+
+                let dragMode = null;
+                let lx = 0, ly = 0;
+                const raycaster = new THREE.Raycaster();
+                const pointerNdc = new THREE.Vector2();
+
+                const onPointerDown = (e) => {
+                    e.preventDefault();
+                    dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+                    lx = e.clientX;
+                    ly = e.clientY;
+                    try { canvas.setPointerCapture(e.pointerId); } catch {}
+                };
+                const onPointerUp = () => { dragMode = null; };
+                const onPointerMove = (e) => {
+                    const r = canvas.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) {
+                        pointerNdc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+                        pointerNdc.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+                    }
+                    if (!dragMode) {
+                        raycaster.setFromCamera(pointerNdc, camera);
+                        const hits = raycaster.intersectObjects(explodeTargets.map(t => t.mesh), false);
+                        if (metaEl) {
+                            const hitName = hits[0] && hits[0].object && hits[0].object.name ? hits[0].object.name : '';
+                            metaEl.textContent = hitName
+                                ? `${partCount} parts · Focus: ${hitName}`
+                                : `${partCount} mesh part${partCount === 1 ? '' : 's'} · ${isExploded ? 'Exploded' : 'Assembled'}`;
+                        }
+                        return;
+                    }
+                    const dx = e.clientX - lx;
+                    const dy = e.clientY - ly;
+                    lx = e.clientX;
+                    ly = e.clientY;
+                    if (dragMode === 'orbit') {
+                        targetYaw -= dx * 0.0085;
+                        targetPitch = Math.max(-1.35, Math.min(1.35, targetPitch + dy * 0.0085));
+                    } else {
+                        const panScale = curDist * 0.0018;
+                        targetPanX -= dx * panScale;
+                        targetPanY += dy * panScale;
+                    }
+                };
+                const onContextMenu = (e) => { e.preventDefault(); };
+                const onWheel = (e) => {
+                    e.preventDefault();
+                    targetDist = Math.min(maxDim * 6, Math.max(maxDim * 0.65, targetDist * (1 + e.deltaY * 0.0011)));
+                };
+                const onResize = () => {
+                    if (!canvas.parentElement) return;
+                    const cr = canvas.parentElement.getBoundingClientRect();
+                    if (cr.width > 40 && cr.height > 40) {
+                        renderer.setSize(cr.width, cr.height, false);
+                        camera.aspect = cr.width / cr.height;
+                        camera.updateProjectionMatrix();
+                    }
+                };
+                const onKeyDown = (e) => {
+                    if (e.key === 'Escape') closeHoloInspector();
+                };
+
+                canvas.addEventListener('pointerdown', onPointerDown);
+                window.addEventListener('pointerup', onPointerUp);
+                canvas.addEventListener('pointermove', onPointerMove);
+                canvas.addEventListener('contextmenu', onContextMenu);
+                canvas.addEventListener('wheel', onWheel, { passive: false });
+                window.addEventListener('resize', onResize);
+                window.addEventListener('keydown', onKeyDown);
+
+                const rotBtn = modal.querySelector('[data-holo-act="rotate"]');
+                const wireBtn = modal.querySelector('[data-holo-act="wireframe"]');
+                const expBtn = modal.querySelector('[data-holo-act="explode"]');
+                const resetBtn = modal.querySelector('[data-holo-act="reset"]');
+
+                const syncBtns = () => {
+                    if (rotBtn) rotBtn.classList.toggle('active', isAutoRotating);
+                    if (wireBtn) wireBtn.classList.toggle('active', isWireframe);
+                    if (expBtn) expBtn.classList.toggle('active', isExploded);
+                };
+                syncBtns();
+
+                if (rotBtn) rotBtn.onclick = () => { isAutoRotating = !isAutoRotating; syncBtns(); };
+                if (wireBtn) wireBtn.onclick = () => {
+                    isWireframe = !isWireframe;
+                    wireMat.wireframe = isWireframe;
+                    accentMat.wireframe = isWireframe;
+                    frameMat.wireframe = isWireframe;
+                    syncBtns();
+                };
+                if (expBtn) expBtn.onclick = () => {
+                    isExploded = !isExploded;
+                    syncBtns();
+                    if (metaEl) metaEl.textContent = `${partCount} parts · ${isExploded ? 'Exploded View' : 'Assembled View'}`;
+                };
+                if (resetBtn) resetBtn.onclick = () => {
+                    targetYaw = 0.55;
+                    targetPitch = 0.34;
+                    targetDist = maxDim * 1.95;
+                    targetPanX = 0;
+                    targetPanY = 0;
+                    isExploded = false;
+                    syncBtns();
+                };
+
+                let disposed = false;
+                let frameId = null;
+                let lastT = performance.now();
+
+                const animate = (now) => {
+                    if (disposed) return;
+                    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+                    lastT = now;
+                    const damp = 1 - Math.exp(-9 * dt);
+
+                    if (isAutoRotating && !dragMode) targetYaw += 0.45 * dt;
+                    curYaw += (targetYaw - curYaw) * damp;
+                    curPitch += (targetPitch - curPitch) * damp;
+                    curDist += (targetDist - curDist) * damp;
+                    curPanX += (targetPanX - curPanX) * damp;
+                    curPanY += (targetPanY - curPanY) * damp;
+
+                    const targetExp = isExploded ? 1 : 0;
+                    curExplode += (targetExp - curExplode) * damp;
+                    explodeTargets.forEach((t) => {
+                        t.mesh.position.copy(t.origPos).addScaledVector(t.dir, t.dist * curExplode);
+                    });
+
+                    const cp = Math.cos(curPitch);
+                    camera.position.set(
+                        curPanX + curDist * cp * Math.sin(curYaw),
+                        curPanY + curDist * Math.sin(curPitch),
+                        curDist * cp * Math.cos(curYaw)
+                    );
+                    camera.lookAt(curPanX, curPanY, 0);
+
+                    renderer.render(scene, camera);
+                    frameId = requestAnimationFrame(animate);
+                };
+                frameId = requestAnimationFrame(animate);
+
+                activeHoloInspectorCleanup = () => {
+                    if (disposed) return;
+                    disposed = true;
+                    if (frameId) cancelAnimationFrame(frameId);
+                    canvas.removeEventListener('pointerdown', onPointerDown);
+                    window.removeEventListener('pointerup', onPointerUp);
+                    canvas.removeEventListener('pointermove', onPointerMove);
+                    canvas.removeEventListener('contextmenu', onContextMenu);
+                    canvas.removeEventListener('wheel', onWheel);
+                    window.removeEventListener('resize', onResize);
+                    window.removeEventListener('keydown', onKeyDown);
+                    const disposedGeos = new Set();
+                    group.traverse((obj) => {
+                        if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+                            disposedGeos.add(obj.geometry);
+                            obj.geometry.dispose();
+                        }
+                    });
+                    if (grid.geometry) grid.geometry.dispose();
+                    if (grid.material) {
+                        if (Array.isArray(grid.material)) grid.material.forEach(m => m.dispose());
+                        else grid.material.dispose();
+                    }
+                    wireMat.dispose();
+                    accentMat.dispose();
+                    frameMat.dispose();
+                    renderer.dispose();
+                };
+            } catch {
+                closeHoloInspector();
+                showToast('Unable to initialize Holographic 3D Inspector.');
+            }
+        }
+
         function initThreePreview(canvasId, shapeType, objectKind, chairCount, codeText) {
             const canvas = document.getElementById(canvasId);
             if (!canvas) return;
+            window.__threePreviewConfigs = window.__threePreviewConfigs || {};
+            if (!window.__threePreviewConfigs[canvasId]) {
+                window.__threePreviewConfigs[canvasId] = { canvasId, shapeType, objectKind, chairCount, codeText };
+            }
             if (typeof THREE === 'undefined') {
                 draw2dWireframeFallback(canvas, objectKind || shapeType, codeText, shapeType, objectKind);
                 return;
@@ -3796,36 +5087,11 @@
                 const scene = new THREE.Scene();
                 const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 500);
 
-                const group = new THREE.Group();
                 const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
                 const accentMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
                 const frameMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, wireframe: true });
 
-                const parsedBuild123dGroup = isBuild123dScript(codeText)
-                    ? buildThreeFromBuild123dCode(codeText, { wireMat, accentMat, frameMat })
-                    : null;
-
-                if (parsedBuild123dGroup) {
-                    group.add(parsedBuild123dGroup);
-                } else {
-                    const kinds = detectAll3dKindsFromCode(codeText || (typeof objectKind === 'string' && objectKind.length > 40 ? objectKind : ''), objectKind, shapeType);
-                    const subGroups = kinds.map((k) =>
-                        buildThreeSubgroupByKind(k, { wireMat, accentMat, frameMat }, chairCount, codeText)
-                    );
-
-                    if (subGroups.length === 1) {
-                        group.add(subGroups[0]);
-                    } else {
-                        const spacing = 3.1;
-                        const startX = -((subGroups.length - 1) * spacing) / 2;
-                        subGroups.forEach((sg, idx) => {
-                            const sb = new THREE.Box3().setFromObject(sg);
-                            const sgMinY = Number.isFinite(sb.min.y) ? sb.min.y : 0;
-                            sg.position.set(startX + idx * spacing, -sgMinY, 0);
-                            group.add(sg);
-                        });
-                    }
-                }
+                const group = composeSceneGroupForConfig({ shapeType, objectKind, chairCount, codeText }, { wireMat, accentMat, frameMat });
 
                 // Auto-frame camera based on mesh bounding box
                 const box = new THREE.Box3().setFromObject(group);
@@ -3860,6 +5126,8 @@
                 let isDragging = false;
                 let prevPointerX = 0;
                 let prevPointerY = 0;
+                let downX = 0;
+                let downY = 0;
                 let disposed = false;
                 let frameId = null;
 
@@ -3867,9 +5135,17 @@
                     isDragging = true;
                     prevPointerX = e.clientX;
                     prevPointerY = e.clientY;
+                    downX = e.clientX;
+                    downY = e.clientY;
                     try { canvas.setPointerCapture(e.pointerId); } catch {}
                 };
-                const onPointerUp = () => { isDragging = false; };
+                const onPointerUp = (e) => {
+                    const wasClick = isDragging && Math.hypot(e.clientX - downX, e.clientY - downY) < 5 && e.target === canvas;
+                    isDragging = false;
+                    if (wasClick) {
+                        openHoloInspector(canvasId);
+                    }
+                };
                 const onPointerMove = (e) => {
                     if (!isDragging) return;
                     const dx = e.clientX - prevPointerX;
@@ -3896,6 +5172,7 @@
                     const rotBtn = wrap.querySelector('[data-three-act="rotate"]');
                     const wireBtn = wrap.querySelector('[data-three-act="wireframe"]');
                     const resetBtn = wrap.querySelector('[data-three-act="reset"]');
+                    const inspectBtn = wrap.querySelector('[data-three-act="inspect"]');
 
                     if (rotBtn) {
                         rotBtn.classList.toggle('active', isAutoRotating);
@@ -3921,6 +5198,12 @@
                             e.stopPropagation();
                             group.rotation.set(0, 0, 0);
                             setDefaultCamera();
+                        });
+                    }
+                    if (inspectBtn) {
+                        inspectBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            openHoloInspector(canvasId);
                         });
                     }
                 }
@@ -4028,8 +5311,15 @@
                 return `solve_payoff_matrix:${JSON.stringify((args && args.matrix) || (res && res.matrix) || '')}`;
             }
             if (name === 'simulate_what_if') {
-                return `simulate_what_if:${String(res?.base_value ?? args?.base_value ?? '')}:${String(res?.trials ?? args?.trials ?? '')}`;
+                return `simulate_what_if:${String(res?.mode || args?.mode || 'financial')}:${String(res?.base_value ?? args?.base_value ?? '')}:${String(res?.trials ?? args?.trials ?? '')}`;
             }
+            if (name === 'diagnose_and_heal') {
+                return `diagnose_and_heal:${String(res?.filename || args?.filename || '')}:${String(res?.applied)}:${String(res?.rollback_snapshot_id || '')}`;
+            }
+            if (name === 'karen_tutor') {
+                return `karen_tutor:${String(res?.topic || '')}:${String(res?.mode || '')}:${String(res?.step_number ?? '')}:${String(res?.quiz_number ?? '')}:${String(res?.attempted ?? '')}`;
+            }
+            if (name === 'get_device_telemetry') return 'get_device_telemetry';
             if (name === 'simulate_kinematics') {
                 return `simulate_kinematics:${String(res?.target?.x ?? args?.target_x ?? '')},${String(res?.target?.y ?? args?.target_y ?? '')}`;
             }
@@ -4113,7 +5403,10 @@
                     const has3dPreview = isThree || isPyCad;
                     const canvasId = 'three_' + uid;
                     if (has3dPreview) {
-                        queueThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, String(res.code || ''));
+                        queueThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, String(res.code || ''), {
+                            filename,
+                            partsSummary: res.parts_summary || []
+                        });
                     }
 
                     cards.push(`<div class="hud-card">
@@ -4130,11 +5423,12 @@
                         <div class="hud-card-body">
                             <pre class="hud-code-pre">${escapeHtml(res.code)}</pre>
                             ${has3dPreview ? `<div class="three-canvas-wrap">
-                                <canvas id="${canvasId}" class="three-preview-canvas"></canvas>
+                                <canvas id="${canvasId}" class="three-preview-canvas" title="Click or use Inspect for Full Holographic 3D View"></canvas>
                                 <div class="three-controls-bar">
                                     <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
                                     <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
                                     <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
+                                    <button type="button" class="three-btn" data-three-act="inspect" title="Open Full Holographic 3D Inspector">Inspect</button>
                                 </div>
                             </div>` : ''}
                         </div>
@@ -4398,23 +5692,113 @@
                         </div>
                     </div>`);
                 } else if (name === 'simulate_what_if' && res && res.status === 'success') {
+                    const isSchedule = res.mode === 'schedule' || res.mode === 'outcome';
                     const meanVal = res.expected_value ?? res.mean_outcome ?? '--';
                     const lossPct = res.loss_probability_pct ?? (typeof res.probability_of_loss === 'number' ? Math.round(res.probability_of_loss * 1000) / 10 : '--');
                     cards.push(`<div class="hud-card">
                         <div class="hud-card-header">
                             <div class="hud-card-title">
-                                <span class="hud-badge hud-badge-info">MONTE CARLO</span>
-                                <span>${res.trials || 1000} Trials &middot; ${res.horizon_steps || 12} Steps</span>
+                                <span class="hud-badge hud-badge-info">${isSchedule ? 'WHAT-IF SCHEDULE SIM' : 'MONTE CARLO'}</span>
+                                <span>${res.trials || 1000} Trials &middot; ${isSchedule ? `${escapeHtml(res.workload_items ?? '--')} Tasks / ${escapeHtml(res.available_hours ?? '--')}h` : `${res.horizon_steps || 12} Steps`}</span>
                             </div>
                         </div>
                         <div class="hud-card-body">
-                            <div class="health-strip" style="margin-bottom:0;">
-                                <div class="health-cell"><div class="health-cell-label">Mean</div><div class="health-cell-val">${escapeHtml(meanVal)}</div></div>
-                                <div class="health-cell"><div class="health-cell-label">P10 Bear</div><div class="health-cell-val">${escapeHtml(res.p10_downside ?? '--')}</div></div>
-                                <div class="health-cell"><div class="health-cell-label">P50 Median</div><div class="health-cell-val">${escapeHtml(res.p50_median ?? '--')}</div></div>
-                                <div class="health-cell"><div class="health-cell-label">P90 Bull</div><div class="health-cell-val">${escapeHtml(res.p90_upside ?? '--')}</div></div>
-                                <div class="health-cell"><div class="health-cell-label">Loss Risk</div><div class="health-cell-val">${escapeHtml(lossPct)}%</div></div>
+                            <div class="health-strip" style="margin-bottom:${res.recommended_strategy ? '8px' : '0'};">
+                                ${isSchedule ? `
+                                    <div class="health-cell"><div class="health-cell-label">On-Time %</div><div class="health-cell-val">${escapeHtml(res.on_time_probability_pct ?? '--')}%</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">Buffer Hrs</div><div class="health-cell-val">${escapeHtml(res.projected_buffer_hours ?? '--')}h</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">Median Hrs</div><div class="health-cell-val">${escapeHtml(res.p50_median ?? '--')}h</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">P90 Hrs</div><div class="health-cell-val">${escapeHtml(res.p90_upside ?? '--')}h</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">Crunch Risk</div><div class="health-cell-val">${escapeHtml(lossPct)}%</div></div>
+                                ` : `
+                                    <div class="health-cell"><div class="health-cell-label">Mean</div><div class="health-cell-val">${escapeHtml(meanVal)}</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">P10 Bear</div><div class="health-cell-val">${escapeHtml(res.p10_downside ?? '--')}</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">P50 Median</div><div class="health-cell-val">${escapeHtml(res.p50_median ?? '--')}</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">P90 Bull</div><div class="health-cell-val">${escapeHtml(res.p90_upside ?? '--')}</div></div>
+                                    <div class="health-cell"><div class="health-cell-label">Loss Risk</div><div class="health-cell-val">${escapeHtml(lossPct)}%</div></div>
+                                `}
                             </div>
+                            ${res.recommended_strategy ? `<div class="mono" style="font-size:0.73rem; color:var(--text-secondary);">Strategy: <strong style="color:var(--text-primary);">${escapeHtml(res.recommended_strategy)}</strong></div>` : ''}
+                        </div>
+                    </div>`);
+                } else if (name === 'diagnose_and_heal' && res && res.status) {
+                    const defects = Array.isArray(res.defects_found) ? res.defects_found : [];
+                    const snapId = res.rollback_snapshot_id ? String(res.rollback_snapshot_id) : '';
+                    const fname = String(res.filename || args.filename || 'file');
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge ${res.applied ? 'hud-badge-info' : (defects.length ? 'hud-badge-warn' : 'hud-badge-info')}">V.E.R.O.N.I.C.A. HEAL</span>
+                                <span>${escapeHtml(fname)} &middot; ${escapeHtml(res.status)}</span>
+                            </div>
+                            <div class="hud-card-actions">
+                                ${(!res.applied && res.requires_confirmation) ? `<button class="btn btn-sm" onclick="setPrompt('@veronica Confirm heal ${escapeJsString(fname)}'); sendChat();">Confirm &amp; Apply Fix</button>` : ''}
+                                ${snapId ? `<button class="btn btn-danger btn-sm" onclick="rollbackMindscapeSnapshot('${encodeURIComponent(snapId)}')">Rollback</button>` : ''}
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            ${defects.length ? `<div style="margin-bottom:6px;">${defects.map(d => `<div style="font-size:0.76rem; color:var(--text-secondary); padding:3px 6px; border-left:2px solid var(--warning); margin-bottom:3px; background:var(--bg-inset);"><strong class="mono">${escapeHtml(String(d.severity || 'warn').toUpperCase())}</strong> ${escapeHtml(d.issue || '')}</div>`).join('')}</div>` : '<div style="font-size:0.76rem; color:var(--success);">No defects detected.</div>'}
+                            ${res.diff_preview ? `<pre class="hud-code-pre">${escapeHtml(res.diff_preview)}</pre>` : ''}
+                            ${res.verification ? `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin-top:5px;">Verification: <strong>${escapeHtml(res.verification.status || 'ok')}</strong>${snapId ? ` &middot; Rollback ID: <code>${escapeHtml(snapId)}</code>` : ''}</div>` : ''}
+                        </div>
+                    </div>`);
+                } else if (name === 'karen_tutor' && res && res.status === 'success') {
+                    const isQuiz = res.mode === 'quiz';
+                    const isFeedback = res.mode === 'feedback';
+                    const opts = Array.isArray(res.options) ? res.options : [];
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">K.A.R.E.N. TUTOR</span>
+                                <span>${escapeHtml(res.topic || 'Tutor')} &middot; Step ${escapeHtml(res.step_number ?? 1)}/${escapeHtml(res.total_steps ?? 3)} (Score: ${escapeHtml(res.score ?? 0)}/${escapeHtml(res.attempted ?? 0)})</span>
+                            </div>
+                            <div class="hud-card-actions">
+                                <button class="btn btn-secondary btn-sm" onclick="setPrompt('@karen next step'); sendChat();">Next Step</button>
+                                <button class="btn btn-sm" onclick="setPrompt('@karen quiz me'); sendChat();">Quiz Me</button>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            ${isQuiz ? `
+                                <div style="font-size:0.84rem; font-weight:600; color:var(--text-primary); margin-bottom:6px;">Question ${escapeHtml(res.quiz_number ?? 1)}: ${escapeHtml(res.question || '')}</div>
+                                <div class="tutor-options-grid">
+                                    ${opts.map((opt, idx) => {
+                                        const letter = String.fromCharCode(65 + idx);
+                                        return `<button type="button" class="btn btn-secondary btn-sm tutor-opt-btn" onclick="setPrompt('@karen answer ${letter}'); sendChat();">${escapeHtml(opt)}</button>`;
+                                    }).join('')}
+                                </div>
+                            ` : isFeedback ? `
+                                <div style="font-size:0.82rem; color:${res.correct ? 'var(--success)' : 'var(--warning)'}; font-weight:600; margin-bottom:4px;">${res.correct ? 'Correct' : 'Review Recommended'} &middot; Submitted: ${escapeHtml(res.submitted_answer || '')}</div>
+                                <div style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(res.feedback || '')}</div>
+                            ` : `
+                                <div style="font-size:0.84rem; font-weight:600; color:var(--text-primary); margin-bottom:4px;">${escapeHtml(res.step_title || '')}</div>
+                                <div style="font-size:0.79rem; color:var(--text-secondary); margin-bottom:5px;">${escapeHtml(res.explanation || '')}</div>
+                                ${res.takeaway ? `<div class="mono" style="font-size:0.72rem; color:var(--accent);">Takeaway: ${escapeHtml(res.takeaway)}</div>` : ''}
+                            `}
+                        </div>
+                    </div>`);
+                } else if (name === 'get_device_telemetry' && res && res.status === 'success') {
+                    const batt = res.battery || {};
+                    const net = res.network || {};
+                    const deadlines = res.deadlines || {};
+                    const cascade = Array.isArray(res.model_cascade) ? res.model_cascade : [];
+                    const advisories = Array.isArray(res.advisories) ? res.advisories : [];
+                    const battLabel = typeof batt.level_pct === 'number' ? `${batt.level_pct}%${batt.charging ? ' ⚡' : ''}` : 'AC / Unknown';
+                    const netLabel = net.online === false ? 'Offline' : `${net.effective_type || 'Online'}${typeof net.rtt_ms === 'number' ? ` (${net.rtt_ms}ms)` : ''}`;
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">DEVICE TELEMETRY</span>
+                                <span>J.A.R.V.I.S. &amp; V.E.R.O.N.I.C.A. Diagnostics</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            <div class="health-strip" style="margin-bottom:8px;">
+                                <div class="health-cell"><div class="health-cell-label">Battery</div><div class="health-cell-val">${escapeHtml(battLabel)}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">Network</div><div class="health-cell-val">${escapeHtml(netLabel)}</div></div>
+                                <div class="health-cell"><div class="health-cell-label">Cascade</div><div class="health-cell-val">${escapeHtml(cascade.length || 3)} models</div></div>
+                                <div class="health-cell"><div class="health-cell-label">Deadlines</div><div class="health-cell-val">${escapeHtml(deadlines.pending_reminders ?? 0)} due</div></div>
+                            </div>
+                            ${advisories.length ? advisories.map(a => `<div class="mono" style="font-size:0.72rem; color:var(--text-secondary);">&bull; ${escapeHtml(a)}</div>`).join('') : ''}
                         </div>
                     </div>`);
                 } else if (name === 'simulate_kinematics' && res && res.status) {
@@ -5172,11 +6556,101 @@
             loadFiles();
         }
 
+        window.__liveDeviceTelemetry = window.__liveDeviceTelemetry || {
+            battery: { level_pct: null, charging: null },
+            network: { online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true, effective_type: 'unknown', rtt_ms: null },
+            cascade: [],
+            deadlines_count: 0
+        };
+
+        function renderDeviceTelemetryPills() {
+            const dev = window.__liveDeviceTelemetry;
+            const battEl = document.getElementById('pillBatteryVal');
+            const netEl = document.getElementById('pillNetworkVal');
+            const casEl = document.getElementById('pillCascadeVal');
+            const deadEl = document.getElementById('pillDeadlinesVal');
+
+            if (battEl) {
+                if (typeof dev.battery.level_pct === 'number') {
+                    battEl.textContent = `${dev.battery.level_pct}%${dev.battery.charging ? ' (AC)' : ''}`;
+                    battEl.style.color = (!dev.battery.charging && dev.battery.level_pct <= 20) ? 'var(--warning)' : 'var(--text-primary)';
+                } else {
+                    battEl.textContent = 'AC / Nominal';
+                }
+            }
+            if (netEl) {
+                if (dev.network.online === false) {
+                    netEl.textContent = 'Offline';
+                    netEl.style.color = 'var(--danger)';
+                } else {
+                    const tag = dev.network.effective_type && dev.network.effective_type !== 'unknown'
+                        ? dev.network.effective_type.toUpperCase()
+                        : 'Online';
+                    const rtt = typeof dev.network.rtt_ms === 'number' ? ` ${dev.network.rtt_ms}ms` : '';
+                    netEl.textContent = tag + rtt;
+                    netEl.style.color = 'var(--success)';
+                }
+            }
+            if (casEl && Array.isArray(dev.cascade) && dev.cascade.length > 0) {
+                casEl.textContent = dev.cascade
+                    .map(m => String(m.model || m).split('/').pop().replace('gpt-oss-', '').replace('qwen3.8-', 'qwen'))
+                    .join('→');
+            }
+            if (deadEl) {
+                const count = Number(dev.deadlines_count || 0);
+                deadEl.textContent = count > 0 ? `${count} due` : '0 due';
+                deadEl.style.color = count > 0 ? 'var(--warning)' : 'var(--text-primary)';
+            }
+        }
+
+        function refreshNetworkTelemetry() {
+            const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+            window.__liveDeviceTelemetry.network = {
+                online: navigator.onLine !== false,
+                effective_type: conn && conn.effectiveType ? conn.effectiveType : 'unknown',
+                rtt_ms: conn && typeof conn.rtt === 'number' ? conn.rtt : null
+            };
+            renderDeviceTelemetryPills();
+        }
+
+        async function initLiveDeviceTelemetry() {
+            refreshNetworkTelemetry();
+            window.addEventListener('online', refreshNetworkTelemetry);
+            window.addEventListener('offline', refreshNetworkTelemetry);
+            const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+            if (conn && typeof conn.addEventListener === 'function') {
+                conn.addEventListener('change', refreshNetworkTelemetry);
+            }
+            if (navigator && typeof navigator.getBattery === 'function') {
+                try {
+                    const batt = await navigator.getBattery();
+                    const syncBatt = () => {
+                        window.__liveDeviceTelemetry.battery = {
+                            level_pct: Math.round((batt.level || 0) * 100),
+                            charging: Boolean(batt.charging)
+                        };
+                        renderDeviceTelemetryPills();
+                    };
+                    syncBatt();
+                    batt.addEventListener('levelchange', syncBatt);
+                    batt.addEventListener('chargingchange', syncBatt);
+                } catch {}
+            }
+            renderDeviceTelemetryPills();
+        }
+
         async function loadStatus() {
             try {
                 const res = await fetch('/api/status');
                 if (!res.ok) return;
                 const data = await res.json();
+                if (Array.isArray(data.model_cascade)) {
+                    window.__liveDeviceTelemetry.cascade = data.model_cascade;
+                    renderDeviceTelemetryPills();
+                } else if (Array.isArray(data.groq_models)) {
+                    window.__liveDeviceTelemetry.cascade = data.groq_models.map((m, i) => ({ model: m, priority: i + 1 }));
+                    renderDeviceTelemetryPills();
+                }
                 const badge = document.getElementById('providerBadge');
                 if (badge) {
                     badge.title = data.provider_mode || '';
@@ -5224,6 +6698,8 @@
             if (!banner || !textEl) return;
             try {
                 const data = await fetch('/api/mindscape/nudges').then(r => r.json());
+                window.__liveDeviceTelemetry.deadlines_count = Number((data && data.nudge_count) || 0);
+                renderDeviceTelemetryPills();
                 if (data && Number(data.nudge_count) > 0 && data.summary) {
                     textEl.textContent = data.summary;
                     banner.classList.add('visible');
@@ -5425,9 +6901,10 @@
             }
 
             const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
+            const mdFilename = isPyCad ? 'cad_model.py' : 'procedural_mesh.js';
             window.__hudCodeStore = window.__hudCodeStore || {};
-            window.__hudCodeStore[uid] = { code: fullCode, filename: isPyCad ? 'cad_model.py' : 'procedural_mesh.js' };
-            queueThreePreview(uid, 'custom', '', 2, fullCode);
+            window.__hudCodeStore[uid] = { code: fullCode, filename: mdFilename };
+            queueThreePreview(uid, 'custom', '', 2, fullCode, { filename: mdFilename });
 
             return `<div class="hud-card" style="margin: 10px 0;">
                 <div class="hud-card-header">
@@ -5443,11 +6920,12 @@
                 <div class="hud-card-body">
                     <pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>
                     <div class="three-canvas-wrap">
-                        <canvas id="${uid}" class="three-preview-canvas"></canvas>
+                        <canvas id="${uid}" class="three-preview-canvas" title="Click or use Inspect for Full Holographic 3D View"></canvas>
                         <div class="three-controls-bar">
                             <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
                             <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
                             <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
+                            <button type="button" class="three-btn" data-three-act="inspect" title="Open Full Holographic 3D Inspector">Inspect</button>
                         </div>
                     </div>
                 </div>
@@ -5579,11 +7057,33 @@
             }).catch(() => {});
         };
 
-        document.addEventListener('DOMContentLoaded', () => {
+        let duplexShouldResume = false;
+        function resumeDuplexVoiceAfterReturn() {
+            duplexShouldResume = false;
+            const banner = document.getElementById('resumeDuplexBanner');
+            if (banner) banner.style.display = 'none';
+            try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
+            duplexSpeakingNow = false;
+            duplexChatInFlight = false;
+            requestScreenWakeLock();
+            setTimeout(() => { if (!duplexActive) toggleDuplexVoice(); }, 250);
+            setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 800);
+            setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 1800);
+        }
+
+        document.addEventListener('DOMContentLoaded', async () => {
             applyMcuTheme('vision');
-            loadMindscapeAgents();
+            await loadMindscapeAgents();
             loadStatus();
             loadProactiveNudges();
+            initLiveDeviceTelemetry();
+
+            const urlParams = new URLSearchParams(window.location.search || '');
+            const wakeParam = (urlParams.get('wake') || '').trim().toLowerCase();
+            if (wakeParam === '1' || wakeParam === 'true' || wakeParam === 'vision' || wakeParam === 'jarvis' || wakeParam === 'friday') {
+                const targetCore = (wakeParam === 'jarvis' || wakeParam === 'friday') ? wakeParam : 'vision';
+                summonHudFromWake(targetCore, '', 'url_param');
+            }
 
             const sendBtn = document.getElementById('sendBtn');
             if (sendBtn) sendBtn.addEventListener('click', sendChat);
@@ -5617,19 +7117,6 @@
                     markManualScroll();
                 }
             });
-            let duplexShouldResume = false;
-            function resumeDuplexVoiceAfterReturn() {
-                duplexShouldResume = false;
-                const banner = document.getElementById('resumeDuplexBanner');
-                if (banner) banner.style.display = 'none';
-                try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
-                duplexSpeakingNow = false;
-                duplexChatInFlight = false;
-                requestScreenWakeLock();
-                setTimeout(() => { if (!duplexActive) toggleDuplexVoice(); }, 250);
-                setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 800);
-                setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 1800);
-            }
 
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
@@ -5656,6 +7143,30 @@
             });
         });
     </script>
+    <div id="holoInspectorModal" role="dialog" aria-modal="true" aria-label="Holographic 3D Inspector">
+        <div class="holo-inspector-header">
+            <div class="holo-inspector-title-wrap">
+                <span class="hud-badge hud-badge-info">STARK HOLOGRAPHIC INSPECTOR</span>
+                <span id="holoInspectorTitle" class="holo-inspector-title">3D Assembly Schematic</span>
+                <span id="holoInspectorMeta" class="holo-inspector-meta">Interactive Wireframe</span>
+            </div>
+            <button type="button" id="holoInspectorCloseBtn" class="btn btn-secondary btn-sm" onclick="closeHoloInspector()">Close (Esc)</button>
+        </div>
+        <div class="holo-inspector-stage">
+            <canvas id="holoInspectorCanvas"></canvas>
+            <div class="holo-inspector-reticle holo-reticle-tl"></div>
+            <div class="holo-inspector-reticle holo-reticle-tr"></div>
+            <div class="holo-inspector-reticle holo-reticle-bl"></div>
+            <div class="holo-inspector-reticle holo-reticle-br"></div>
+            <div class="holo-inspector-dock">
+                <button type="button" class="three-btn active" data-holo-act="rotate">Auto-Rotate</button>
+                <button type="button" class="three-btn active" data-holo-act="wireframe">Wireframe</button>
+                <button type="button" class="three-btn" data-holo-act="explode">Exploded View</button>
+                <button type="button" class="three-btn" data-holo-act="reset">Reset View</button>
+                <span class="holo-inspector-hint">Drag: Orbit &middot; Right/Shift+Drag: Pan &middot; Scroll: Zoom &middot; Esc: Close</span>
+            </div>
+        </div>
+    </div>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>
 </body>
 </html>
