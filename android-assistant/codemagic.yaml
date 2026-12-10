@@ -1,0 +1,14 @@
+workflows:
+  vision-assistant-android:
+    name: V.I.S.I.O.N. Mindscape Android Assistant APK
+    instance_type: linux_x2
+    max_build_duration: 30
+    environment:
+      java: 17
+    working_directory: android-assistant
+    scripts:
+      - name: Build Debug APK
+        script: |
+          gradle assembleDebug --no-daemon --stacktrace
+    artifacts:
+      - android-assistant/app/build/outputs/apk/debug/app-debug.apk

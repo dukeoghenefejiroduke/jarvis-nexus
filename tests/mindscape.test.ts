@@ -3828,6 +3828,181 @@ test("Living Holographic Core Visualizer, natural spoken cadence, ambient launch
   }
 });
 
+test("MCU voice signatures, protocol presets, low-power cascade priority, PWA shortcuts & Android companion", async () => {
+  // 1. All 15 cores have distinct pitch/rate pairings + non-empty voiceHint
+  const agentList = Object.values(MINDSCAPE_AGENTS);
+  assert.equal(agentList.length, 15);
+  const voicePairs = new Set(
+    agentList.map((a) => `${a.voicePitch.toFixed(2)}:${a.voiceRate.toFixed(2)}`)
+  );
+  assert.equal(voicePairs.size, 15, "Every AI core must have a unique pitch/rate signature");
+  for (const a of agentList) {
+    assert.ok(a.voiceHint && a.voiceHint.length > 3, `${a.id} must define voiceHint`);
+  }
+  assert.ok(MINDSCAPE_AGENTS.jarvis.voicePitch < MINDSCAPE_AGENTS.friday.voicePitch);
+  assert.ok(MINDSCAPE_AGENTS.ultron.voicePitch < MINDSCAPE_AGENTS.karen.voicePitch);
+
+  // 2. GroqProvider prefers llama-3.1-8b-instant when preferFastLiteModel is true
+  const groq = new GroqProvider({ apiKey: "gsk_test_stealth_cascade_123456" });
+  assert.equal(groq.getOrderedCandidateModels(false)[0], "openai/gpt-oss-120b");
+  assert.equal(groq.getOrderedCandidateModels(true)[0], "llama-3.1-8b-instant");
+
+  // 3. ProtocolEngine supports all 4 MCU protocol presets + White Vision voice override & low_power_mode in /api/chat
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+  const srv = ctx.app.listen(0);
+  const port = (srv.address() as { port: number }).port;
+  try {
+    ctx.reminderStore.createReminder("Submit AI Lab Report", "18:00", "high", "study");
+    const studyProto = (await ctx.protocolEngine.executeProtocol("study_exam_prep")) as Record<string, unknown>;
+    assert.equal(studyProto.status, "success");
+    assert.deepEqual(studyProto.pipeline, ["K.A.R.E.N.", "MISS MINUTES"]);
+    assert.ok(Number(studyProto.pending_reminders_count) >= 1);
+
+    const workshopProto = (await ctx.protocolEngine.executeProtocol("workshop_build")) as {
+      status: string;
+      pipeline: string[];
+      snapshot: { snapshot_id: string };
+    };
+    assert.equal(workshopProto.status, "success");
+    assert.ok(typeof workshopProto.snapshot?.snapshot_id === "string" && workshopProto.snapshot.snapshot_id.length > 0);
+    assert.deepEqual(workshopProto.pipeline, ["G.R.I.O.T.", "D.U.M.-E.", "V.E.R.O.N.I.C.A."]);
+
+    const stealthProto = await fetch(`http://127.0.0.1:${port}/api/protocols`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ protocol: "low_power_stealth" }),
+    }).then((r) => r.json() as Promise<Record<string, unknown>>);
+    assert.equal(stealthProto.status, "success");
+    assert.equal(stealthProto.preferred_model, "llama-3.1-8b-instant");
+    assert.equal(stealthProto.white_vision_mode, true);
+    assert.equal(stealthProto.low_power_mode, true);
+
+    const diagProto = (await ctx.protocolEngine.executeProtocol("full_diagnostics")) as {
+      status: string;
+      vitals: { pending_reminders_count: number };
+    };
+    assert.equal(diagProto.status, "success");
+    assert.ok(diagProto.vitals.pending_reminders_count >= 1);
+
+    // White Vision analytical tone & low_power_mode over HTTP /api/chat
+    const chatRes = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "Summarize our logic synthesis",
+        preferred_agent: "vision",
+        white_vision_mode: true,
+        low_power_mode: true,
+      }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatJson = (await chatRes.json()) as {
+      active_agent: string;
+      voice_pitch: number;
+      voice_rate: number;
+      voice_hint: string;
+      white_vision_mode: boolean;
+      low_power_mode: boolean;
+    };
+    assert.equal(chatJson.active_agent, "vision");
+    assert.equal(chatJson.white_vision_mode, true);
+    assert.equal(chatJson.low_power_mode, true);
+    assert.equal(chatJson.voice_pitch, 0.8);
+    assert.equal(chatJson.voice_rate, 1.04);
+    assert.ok(typeof chatJson.voice_hint === "string" && chatJson.voice_hint.includes("en-"));
+
+    const fridayRes = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "@friday tactical sweep" }),
+    }).then((r) => r.json() as Promise<{ active_agent: string; voice_pitch: number; voice_rate: number }>);
+    assert.equal(fridayRes.active_agent, "friday");
+    assert.equal(fridayRes.voice_pitch, 1.12);
+    assert.equal(fridayRes.voice_rate, 1.1);
+  } finally {
+    srv.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+
+  // 4. HUD HTML & PWA manifest shortcuts check
+  const publicDir = path.join(process.cwd(), "public");
+  const html = fs.readFileSync(path.join(publicDir, "index.html"), "utf-8");
+  assert.match(html, /class="protocol-strip"/);
+  assert.match(html, /id="protoBtnStudy"/);
+  assert.match(html, /id="protoBtnWorkshop"/);
+  assert.match(html, /id="protoBtnStealth"/);
+  assert.match(html, /id="protoBtnDiagnostics"/);
+  assert.match(html, /function activateMcuProtocol\(/);
+  assert.match(html, /function selectPreferredEnglishVoice\(/);
+  assert.match(html, /data-low-power/);
+  assert.match(html, /urlParams\.get\('cmd'\)/);
+  assert.match(html, /urlParams\.get\('protocol'\)/);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(publicDir, "manifest.json"), "utf-8")) as {
+    shortcuts: Array<{ name: string; url: string }>;
+  };
+  assert.equal(manifest.shortcuts.length, 3);
+  assert.deepEqual(
+    manifest.shortcuts.map((s) => s.name),
+    ["Summon V.I.S.I.O.N.", "3D Hologram Lab", "Diagnostics"]
+  );
+  assert.equal(manifest.shortcuts[0].url, "/?wake=1");
+  assert.equal(manifest.shortcuts[1].url, "/?wake=1&protocol=workshop_build");
+  assert.equal(manifest.shortcuts[2].url, "/?wake=1&protocol=full_diagnostics");
+
+  // 5. Android Unlocked-Screen Companion project completeness & security checks
+  const androidRoot = path.join(process.cwd(), "android-assistant");
+  const gradleProps = fs.readFileSync(path.join(androidRoot, "gradle.properties"), "utf-8");
+  assert.match(
+    gradleProps,
+    /VISION_HUD_URL=https:\/\/ais-pre-lnvekkvybdbrztj6qnavrh-661265825211\.europe-west3\.run\.app/
+  );
+  const appGradle = fs.readFileSync(path.join(androidRoot, "app", "build.gradle.kts"), "utf-8");
+  assert.match(appGradle, /minSdk = 28/);
+  assert.match(appGradle, /targetSdk = 34/);
+  assert.match(appGradle, /buildConfigField\("String", "HUD_BASE_URL"/);
+
+  const manifestXml = fs.readFileSync(
+    path.join(androidRoot, "app", "src", "main", "AndroidManifest.xml"),
+    "utf-8"
+  );
+  assert.match(manifestXml, /android\.intent\.action\.ASSIST/);
+  assert.match(manifestXml, /android:foregroundServiceType="microphone"/);
+
+  const ktDir = path.join(
+    androidRoot,
+    "app",
+    "src",
+    "main",
+    "java",
+    "com",
+    "vision",
+    "mindscape",
+    "assistant"
+  );
+  const receiverKt = fs.readFileSync(path.join(ktDir, "ScreenStateReceiver.kt"), "utf-8");
+  assert.match(receiverKt, /ACTION_USER_PRESENT/);
+  assert.match(receiverKt, /ACTION_SCREEN_OFF/);
+  assert.match(receiverKt, /isKeyguardLocked/);
+
+  const serviceKt = fs.readFileSync(path.join(ktDir, "WakeWordService.kt"), "utf-8");
+  assert.match(serviceKt, /SpeechRecognizer\.createSpeechRecognizer/);
+  assert.match(serviceKt, /EXTRA_PREFER_OFFLINE/);
+  assert.match(serviceKt, /releaseSpeechRecognizer\(\)/);
+  assert.match(serviceKt, /RECEIVER_NOT_EXPORTED/);
+
+  const activityKt = fs.readFileSync(path.join(ktDir, "HudOverlayActivity.kt"), "utf-8");
+  assert.match(activityKt, /onPermissionRequest/);
+  assert.match(activityKt, /sameTrustedOrigin/);
+  assert.match(activityKt, /ACTION_PAUSE_FOR_HUD/);
+  assert.match(activityKt, /ACTION_RESUME_AFTER_HUD/);
+  assert.ok(fs.existsSync(path.join(androidRoot, "README.md")));
+});
+
+
 
 
 

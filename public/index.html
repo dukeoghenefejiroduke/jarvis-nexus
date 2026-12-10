@@ -1341,11 +1341,47 @@
             font-variant-numeric: tabular-nums;
         }
 
+        .protocol-strip {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            align-items: center;
+            margin: 4px 0 6px 0;
+        }
+
+        .protocol-label {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+            margin-right: 2px;
+        }
+
+        .protocol-pill.active {
+            background: var(--accent-soft);
+            color: var(--accent);
+            border-color: var(--accent);
+            font-weight: 600;
+        }
+
+        body[data-low-power="true"] .holo-spin-slow,
+        body[data-low-power="true"] .holo-spin-reverse,
+        body[data-low-power="true"] .live-core-breath-ring,
+        body[data-low-power="true"] .live-core-radar,
+        body[data-low-power="true"] .live-core-orbit {
+            animation: none !important;
+        }
+
+        body[data-low-power="true"] .live-core-hud {
+            box-shadow: none !important;
+        }
+
         .quick-prompts {
             display: flex;
             gap: 6px;
             flex-wrap: wrap;
-            margin: 8px 0;
+            margin: 6px 0 8px 0;
         }
 
         .chat-input-area {
@@ -1772,6 +1808,14 @@
                     </div>
                 </div>
 
+                <div class="protocol-strip" role="region" aria-label="MCU Protocol Presets">
+                    <span class="protocol-label">Protocols</span>
+                    <button type="button" id="protoBtnStudy" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('study_exam_prep')">Study / Exam Prep</button>
+                    <button type="button" id="protoBtnWorkshop" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('workshop_build')">Workshop / Build</button>
+                    <button type="button" id="protoBtnStealth" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('low_power_stealth')">Low Power / Stealth</button>
+                    <button type="button" id="protoBtnDiagnostics" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('full_diagnostics')">Full Diagnostics</button>
+                </div>
+
                 <div class="quick-prompts">
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
                     <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
@@ -2012,27 +2056,28 @@
 
     <script>
         const DEFAULT_AGENTS = [
-            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Automatically classifies intent and coordinates across Mindscape intelligences.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.92, voiceRate: 0.98 },
-            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'AES-256-GCM encryption, secret leak auditing, and structured briefings.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.94, voiceRate: 1.0 },
-            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Tactical execution planning and live task situational awareness.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.08, voiceRate: 1.06 },
-            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Game-theory Nash solver, Monte Carlo risk curves, and defensive hardening.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.04, voiceRate: 1.02 },
-            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store defragging, trace inspection, integrity verification, and frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.0, voiceRate: 1.0 },
-            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Process crash watchdog, circuit breakers, and 2-link virtual kinematics.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.88, voiceRate: 0.96 },
-            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Adversarial red-team auditor hunting race conditions and exposure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.78, voiceRate: 0.95 },
-            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive & Archive Matrix', role: 'Backup memory & archive coordinator for saving/restoring chats, notes, and context.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.05, voiceRate: 0.96 },
-            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Patient step-by-step tutor for school/engineering/coding concepts & quizzes, plus HUD TL;DRs.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.12, voiceRate: 1.05 },
-            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback recovery, workspace integrity, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 },
-            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: 'Inventor & builder core for ideation, blueprints, code architecture, and universal 3D prototyping.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.99, voiceRate: 1.01 },
-            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, class/exam scheduling, and deadline reminder specialist.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.15, voiceRate: 1.03 },
-            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term persistent memory archivist recalling identity, coursework, preferences, and past sessions.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.86, voiceRate: 0.97 },
-            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Warm lab co-pilot combining encouragement with rapid 3D holographic suit & CAD prototyping.', accentColor: '#ec4899', signatureShape: 'ironheart', voicePitch: 1.1, voiceRate: 1.04 },
-            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Framework Simulation Grid', role: 'Framework Sandbox Specialist restricted strictly to isolated sandbox & verification runs.', accentColor: '#2dd4bf', signatureShape: 'framework', voicePitch: 0.97, voiceRate: 0.99 }
+            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Automatically classifies intent and coordinates across Mindscape intelligences.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
+            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'AES-256-GCM encryption, secret leak auditing, and structured briefings.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
+            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Tactical execution planning and live task situational awareness.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.12, voiceRate: 1.1, voiceHint: 'en-ie,irish,moira,emily,samantha,female' },
+            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Game-theory Nash solver, Monte Carlo risk curves, and defensive hardening.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.03, voiceRate: 1.06, voiceHint: 'en-us,ava,libby,aria,female' },
+            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store defragging, trace inspection, integrity verification, and frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.01, voiceRate: 1.03, voiceHint: 'en-us,en-gb,eric,andrew,neutral' },
+            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Process crash watchdog, circuit breakers, and 2-link virtual kinematics.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.85, voiceRate: 1.05, voiceHint: 'en-us,guy,tom,steffan,male' },
+            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Adversarial red-team auditor hunting race conditions and exposure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.68, voiceRate: 0.88, voiceHint: 'en-us,david,mark,christopher,male' },
+            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive & Archive Matrix', role: 'Backup memory & archive coordinator for saving/restoring chats, notes, and context.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.08, voiceRate: 0.93, voiceHint: 'en-gb,hazel,serena,sonia,female' },
+            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Patient step-by-step tutor for school/engineering/coding concepts & quizzes, plus HUD TL;DRs.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.18, voiceRate: 1.04, voiceHint: 'en-us,samantha,jenny,allison,ava,female' },
+            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback recovery, workspace integrity, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.89, voiceRate: 0.99, voiceHint: 'en-gb,sonia,libby,samantha,female' },
+            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: 'Inventor & builder core for ideation, blueprints, code architecture, and universal 3D prototyping.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.96, voiceRate: 1.01, voiceHint: 'en-za,en-ng,en-ke,en-gb,male' },
+            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, class/exam scheduling, and deadline reminder specialist.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.24, voiceRate: 1.12, voiceHint: 'en-us,zoe,victoria,kathy,female' },
+            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term persistent memory archivist recalling identity, coursework, preferences, and past sessions.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.76, voiceRate: 0.91, voiceHint: 'en-us,mark,hans,david,male' },
+            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Warm lab co-pilot combining encouragement with rapid 3D holographic suit & CAD prototyping.', accentColor: '#ec4899', signatureShape: 'ironheart', voicePitch: 1.14, voiceRate: 1.07, voiceHint: 'en-us,maya,aria,samantha,female' },
+            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Framework Simulation Grid', role: 'Framework Sandbox Specialist restricted strictly to isolated sandbox & verification runs.', accentColor: '#2dd4bf', signatureShape: 'framework', voicePitch: 0.98, voiceRate: 0.96, voiceHint: 'en-us,claire,victoria,female' }
         ];
 
         let mindscapeAgents = {};
         DEFAULT_AGENTS.forEach(a => { mindscapeAgents[a.id] = a; });
 
         let whiteVisionMode = false;
+        let lowPowerStealthMode = false;
         let speechRecErrorCount = 0;
         let whisperFallbackRecording = false;
 
@@ -2386,8 +2431,24 @@
             renderHoloCoreSvg(shape);
         }
 
-        function toggleWhiteVisionMode() {
-            whiteVisionMode = !whiteVisionMode;
+        function getEffectiveVoiceProfile(agentId, overrides) {
+            const base = mindscapeAgents[agentId] || mindscapeAgents.vision || { voicePitch: 0.91, voiceRate: 0.97, voiceHint: 'en-gb,en-us,male' };
+            if (whiteVisionMode && agentId === 'vision') {
+                return {
+                    voicePitch: 0.80,
+                    voiceRate: 1.04,
+                    voiceHint: base.voiceHint || 'en-us,male'
+                };
+            }
+            return {
+                voicePitch: (overrides && overrides.voicePitch) || base.voicePitch,
+                voiceRate: (overrides && overrides.voiceRate) || base.voiceRate,
+                voiceHint: (overrides && overrides.voiceHint) || base.voiceHint
+            };
+        }
+
+        function setWhiteVisionState(enabled) {
+            whiteVisionMode = Boolean(enabled);
             const btn = document.getElementById('whiteVisionBtn');
             if (btn) {
                 btn.setAttribute('aria-pressed', whiteVisionMode ? 'true' : 'false');
@@ -2395,7 +2456,169 @@
                 btn.textContent = whiteVisionMode ? 'White Vision: ON' : 'White Vision';
             }
             applyMcuTheme('vision');
+        }
+
+        function toggleWhiteVisionMode() {
+            setWhiteVisionState(!whiteVisionMode);
             showToast(whiteVisionMode ? 'White Vision Analytical Mode active.' : 'Standard Synthezoid V.I.S.I.O.N. Mode restored.');
+        }
+
+        function setLowPowerStealthState(enabled) {
+            lowPowerStealthMode = Boolean(enabled);
+            document.body.setAttribute('data-low-power', lowPowerStealthMode ? 'true' : 'false');
+            const stealthBtn = document.getElementById('protoBtnStealth');
+            if (stealthBtn) {
+                stealthBtn.classList.toggle('active', lowPowerStealthMode);
+                stealthBtn.textContent = lowPowerStealthMode ? 'Stealth: ON' : 'Low Power / Stealth';
+            }
+            const cascadePill = document.getElementById('pillCascadeVal');
+            if (cascadePill) {
+                cascadePill.textContent = lowPowerStealthMode ? '8b-instant->fast-path' : '120b->20b->27b->8b';
+            }
+            if (lowPowerStealthMode) {
+                setWhiteVisionState(true);
+                const engineEl = document.getElementById('telemetryEngine');
+                if (engineEl) engineEl.textContent = 'Stealth // Fast-Path + 8b';
+            }
+        }
+
+        async function activateMcuProtocol(presetKey, options) {
+            const opts = options || {};
+            const key = String(presetKey || '').toLowerCase().trim();
+            playHudConfirmPing();
+
+            // Clear non-persistent active indicators for one-shot presets while preserving Stealth state
+            ['protoBtnStudy', 'protoBtnWorkshop', 'protoBtnDiagnostics'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.remove('active');
+            });
+
+            if (key === 'low_power_stealth' || key === 'stealth') {
+                const nextState = typeof opts.forceState === 'boolean' ? opts.forceState : !lowPowerStealthMode;
+                setLowPowerStealthState(nextState);
+                if (!nextState) {
+                    setWhiteVisionState(false);
+                    const restoreMsg = 'Low Power / Stealth protocol disengaged. Standard holographic fidelity and full 120b cascade restored.';
+                    const msgEl = appendChatHtml(
+                        `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Protocol Restored</span></div>${escapeHtml(restoreMsg)}</div>`,
+                        { scrollToStart: true, resetManualScroll: true }
+                    );
+                    speakText(restoreMsg, getEffectiveVoiceProfile('vision'), {
+                        messageEl: msgEl,
+                        codename: 'V.I.S.I.O.N.',
+                        onComplete: () => { if (duplexActive) resumeDuplexRecognitionAfterSpeech(200); }
+                    });
+                    return;
+                }
+                const protoData = await apiJson('/api/protocols', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ protocol: 'low_power_stealth' })
+                }).catch(() => ({ message: 'Low Power / Stealth protocol engaged.' }));
+                const msg = protoData.message || 'Low Power / Stealth active: White Vision concise mode, reduced animations, and llama-3.1-8b-instant prioritized.';
+                const msgEl = appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #e2e8f0;"><div class="meta"><span class="meta-codename">WHITE V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Protocol: Low Power / Stealth</span></div>${escapeHtml(msg)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                speakText(msg, getEffectiveVoiceProfile('vision'), {
+                    messageEl: msgEl,
+                    codename: 'WHITE V.I.S.I.O.N.',
+                    onComplete: () => { if (duplexActive) resumeDuplexRecognitionAfterSpeech(200); }
+                });
+                return;
+            }
+
+            if (key === 'study_exam_prep' || key === 'study_prep') {
+                const btn = document.getElementById('protoBtnStudy');
+                if (btn) btn.classList.add('active');
+                applyMcuTheme('karen');
+                const [protoData, remData] = await Promise.all([
+                    apiJson('/api/protocols', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ protocol: 'study_exam_prep' })
+                    }).catch(() => ({})),
+                    fetch('/api/reminders?status=pending').then(r => r.json()).catch(() => ({ reminders: [] }))
+                ]);
+                const reminders = Array.isArray(remData.reminders) ? remData.reminders : [];
+                const deadlineLine = reminders.length > 0
+                    ? `Upcoming deadlines (${reminders.length}): ${reminders.slice(0, 3).map(r => `${r.title}${r.due_at ? ' (' + r.due_at + ')' : ''}`).join('; ')}.`
+                    : 'No urgent reminders in queue right now.';
+                let wakeArmedNote = 'Say "Vision", "Jarvis", or "Friday" anytime.';
+                if (!duplexActive && !wakeStandbyActive && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
+                    toggleWakeStandby();
+                    wakeArmedNote = 'Wake-Word Standby armed quietly for study focus.';
+                }
+                const summary = `Protocol Study and Exam Prep engaged with K.A.R.E.N. and MISS MINUTES. ${deadlineLine} ${wakeArmedNote}`;
+                const msgEl = appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #14b8a6;"><div class="meta"><span class="meta-codename">K.A.R.E.N. &rarr; MISS MINUTES</span><span class="meta-sep">&middot;</span><span>Protocol: Study / Exam Prep</span></div>${escapeHtml(summary)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                speakText(summary, getEffectiveVoiceProfile('karen'), {
+                    messageEl: msgEl,
+                    codename: 'K.A.R.E.N.',
+                    onComplete: () => { if (duplexActive) resumeDuplexRecognitionAfterSpeech(200); }
+                });
+                return;
+            }
+
+            if (key === 'workshop_build' || key === 'workshop') {
+                const btn = document.getElementById('protoBtnWorkshop');
+                if (btn) btn.classList.add('active');
+                applyMcuTheme('griot');
+                const protoData = await apiJson('/api/protocols', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ protocol: 'workshop_build' })
+                }).catch(() => ({}));
+                const snapId = (protoData && protoData.snapshot && protoData.snapshot.snapshot_id) || 'locked';
+                const chatInput = document.getElementById('chatInput');
+                if (chatInput && !chatInput.value.trim()) {
+                    chatInput.placeholder = 'Describe a 3D prototype or robotics assembly (G.R.I.O.T. + D.U.M.-E. ready)...';
+                }
+                const summary = `Protocol Workshop and Build engaged with G.R.I.O.T. and D.U.M.-E. V.E.R.O.N.I.C.A. locked safety snapshot ${snapId}, and 3D Holographic CAD prototyping is ready.`;
+                const msgEl = appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #10b981;"><div class="meta"><span class="meta-codename">G.R.I.O.T. &rarr; D.U.M.-E.</span><span class="meta-sep">&middot;</span><span>Protocol: Workshop / Build</span></div>${escapeHtml(summary)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                speakText(summary, getEffectiveVoiceProfile('griot'), {
+                    messageEl: msgEl,
+                    codename: 'G.R.I.O.T.',
+                    onComplete: () => { if (duplexActive) resumeDuplexRecognitionAfterSpeech(200); }
+                });
+                return;
+            }
+
+            if (key === 'full_diagnostics') {
+                const btn = document.getElementById('protoBtnDiagnostics');
+                if (btn) btn.classList.add('active');
+                applyMcuTheme('jarvis');
+                await initLiveDeviceTelemetry();
+                const protoData = await apiJson('/api/protocols', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ protocol: 'full_diagnostics' })
+                }).catch(() => ({}));
+                const batt = window.__liveDeviceTelemetry && window.__liveDeviceTelemetry.battery;
+                const net = window.__liveDeviceTelemetry && window.__liveDeviceTelemetry.network;
+                const battStr = batt && typeof batt.level_pct === 'number'
+                    ? `${batt.level_pct}%${batt.charging ? ' (charging)' : ''}`
+                    : 'AC / telemetry ready';
+                const netStr = net && net.online === false ? 'Offline' : `Online (${(net && net.effective_type) || 'standard'})`;
+                const vitals = (protoData && protoData.vitals) || {};
+                const integ = (vitals.workspace_integrity && vitals.workspace_integrity.status) || 'verified';
+                const remCount = Number(vitals.pending_reminders_count || 0);
+                const summary = `Protocol Full Diagnostics complete. Battery: ${battStr}. Network: ${netStr}. Workspace integrity: ${integ}. Pending reminders: ${remCount}. Cascade active across Groq, Gemini, and OpenRouter fallbacks.`;
+                const msgEl = appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #38bdf8;"><div class="meta"><span class="meta-codename">J.A.R.V.I.S.</span><span class="meta-sep">&middot;</span><span>Protocol: Full Diagnostics</span></div>${escapeHtml(summary)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                speakText(summary, getEffectiveVoiceProfile('jarvis'), {
+                    messageEl: msgEl,
+                    codename: 'J.A.R.V.I.S.',
+                    onComplete: () => { if (duplexActive) resumeDuplexRecognitionAfterSpeech(200); }
+                });
+            }
         }
 
         async function loadMindscapeAgents() {
@@ -2753,6 +2976,28 @@
                         onComplete: () => resumeDuplexRecognitionAfterSpeech(220)
                     });
                 }
+                return true;
+            }
+
+            // Voice-triggered MCU Protocol Presets
+            if (/^(?:please\s+)?(?:activate|engage|run|start|switch\s+to)?\s*(?:protocol[:\s]*)?(?:study|exam\s+prep|study\s*(?:and|&|\/)?\s*exam\s*prep)(?:\s+(?:protocol|mode))?[.!?\s]*$/i.test(clean)) {
+                await activateMcuProtocol('study_exam_prep', { fromVoice: true });
+                return true;
+            }
+            if (/^(?:please\s+)?(?:activate|engage|run|start|switch\s+to)?\s*(?:protocol[:\s]*)?(?:workshop|workshop\s*(?:and|&|\/)?\s*build)(?:\s+(?:protocol|mode))?[.!?\s]*$/i.test(clean)) {
+                await activateMcuProtocol('workshop_build', { fromVoice: true });
+                return true;
+            }
+            if (/^(?:please\s+)?(?:activate|engage|run|start|switch\s+to)?\s*(?:protocol[:\s]*)?(?:low\s+power(?:\s*\/?\s*stealth)?|stealth)(?:\s+(?:protocol|mode))?[.!?\s]*$/i.test(clean)) {
+                await activateMcuProtocol('low_power_stealth', { fromVoice: true, forceState: true });
+                return true;
+            }
+            if (/^(?:please\s+)?(?:exit|disable|turn\s+off|stop)\s+(?:low\s+power|stealth)(?:\s+(?:protocol|mode))?[.!?\s]*$/i.test(clean)) {
+                await activateMcuProtocol('low_power_stealth', { fromVoice: true, forceState: false });
+                return true;
+            }
+            if (/^(?:please\s+)?(?:activate|engage|run|start)?\s*(?:protocol[:\s]*)?(?:full\s+diagnostics|system\s+diagnostics)(?:\s+protocol)?[.!?\s]*$/i.test(clean)) {
+                await activateMcuProtocol('full_diagnostics', { fromVoice: true });
                 return true;
             }
 
@@ -3946,6 +4191,7 @@
                 agent: 'auto',
                 voice_mode: isVoiceTurn,
                 white_vision_mode: whiteVisionMode,
+                low_power_mode: lowPowerStealthMode,
                 image_data: outgoingImageData || undefined,
                 device_telemetry: window.__liveDeviceTelemetry || undefined
             };
@@ -4128,7 +4374,8 @@
 
             speakText(data.response || 'No response', {
                 voicePitch: data.voice_pitch,
-                voiceRate: data.voice_rate
+                voiceRate: data.voice_rate,
+                voiceHint: data.voice_hint || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceHint)
             }, {
                 messageEl: renderedMsgEl,
                 codename,
@@ -7679,6 +7926,42 @@
         }
 
         let activeSpeechSessionId = 0;
+        let cachedEnglishVoices = [];
+
+        function refreshEnglishVoiceCache() {
+            if (!('speechSynthesis' in window) || typeof window.speechSynthesis.getVoices !== 'function') return [];
+            try {
+                const all = window.speechSynthesis.getVoices() || [];
+                cachedEnglishVoices = all.filter(v => v && String(v.lang || '').toLowerCase().startsWith('en'));
+                return cachedEnglishVoices;
+            } catch {
+                return [];
+            }
+        }
+
+        if ('speechSynthesis' in window) {
+            refreshEnglishVoiceCache();
+            if ('onvoiceschanged' in window.speechSynthesis) {
+                window.speechSynthesis.onvoiceschanged = refreshEnglishVoiceCache;
+            }
+        }
+
+        function selectPreferredEnglishVoice(voiceProfile) {
+            const voices = cachedEnglishVoices.length ? cachedEnglishVoices : refreshEnglishVoiceCache();
+            if (!voices || voices.length === 0) return null;
+            const hintStr = String((voiceProfile && voiceProfile.voiceHint) || '').toLowerCase();
+            if (hintStr) {
+                const tokens = hintStr.split(',').map(s => s.trim()).filter(Boolean);
+                for (const token of tokens) {
+                    const match = voices.find(v =>
+                        String(v.name || '').toLowerCase().includes(token) ||
+                        String(v.lang || '').toLowerCase().includes(token)
+                    );
+                    if (match) return match;
+                }
+            }
+            return voices.find(v => v.default) || voices[0];
+        }
 
         function speakText(text, voiceProfile, options) {
             const opts = options || {};
@@ -7751,6 +8034,8 @@
                 if (onComplete) onComplete();
             };
 
+            const preferredVoice = selectPreferredEnglishVoice(voiceProfile);
+
             const speakNext = (idx) => {
                 if (sessionId !== activeSpeechSessionId) return;
                 if (idx >= queueItems.length) {
@@ -7770,6 +8055,7 @@
                 activateSegment();
 
                 const utterance = new SpeechSynthesisUtterance(item.text);
+                if (preferredVoice) utterance.voice = preferredVoice;
                 utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
                 utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
 
@@ -8201,9 +8487,26 @@
 
             const urlParams = new URLSearchParams(window.location.search || '');
             const wakeParam = (urlParams.get('wake') || '').trim().toLowerCase();
+            const rawCmdParam = (urlParams.get('cmd') || '').trim();
+            const cmdParam = rawCmdParam.length > 2000 ? rawCmdParam.slice(0, 2000) : rawCmdParam;
+            const protocolParam = (urlParams.get('protocol') || '').trim().toLowerCase();
+
             if (wakeParam === '1' || wakeParam === 'true' || wakeParam === 'vision' || wakeParam === 'jarvis' || wakeParam === 'friday') {
                 const targetCore = (wakeParam === 'jarvis' || wakeParam === 'friday') ? wakeParam : 'vision';
-                summonHudFromWake(targetCore, '', 'url_param');
+                if (!cmdParam && protocolParam) {
+                    await summonHudFromWake(targetCore, '', 'url_param_protocol');
+                    await activateMcuProtocol(protocolParam, { fromDeepLink: true });
+                } else {
+                    await summonHudFromWake(targetCore, cmdParam, 'url_param');
+                }
+            } else if (cmdParam) {
+                const input = document.getElementById('chatInput');
+                if (input) {
+                    input.value = cmdParam;
+                    sendChat({ fromVoice: false, voiceSource: 'url_cmd' });
+                }
+            } else if (protocolParam) {
+                await activateMcuProtocol(protocolParam, { fromDeepLink: true });
             } else {
                 deliverProactiveLaunchCheckIn({ source: 'launch', targetCore: 'vision', speak: false });
             }

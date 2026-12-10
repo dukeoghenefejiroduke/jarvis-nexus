@@ -371,12 +371,16 @@ export class GroqProvider implements BaseModelProvider {
     return this.models.length > 0 && this.models.every((m) => (this.modelCooldowns.get(m) ?? 0) > now);
   }
 
-  getOrderedCandidateModels(): string[] {
+  getOrderedCandidateModels(preferFastLiteModel?: boolean): string[] {
     const now = Date.now();
+    const orderedSource = preferFastLiteModel && this.models.includes("llama-3.1-8b-instant")
+      ? ["llama-3.1-8b-instant", ...this.models.filter((m) => m !== "llama-3.1-8b-instant")]
+      : this.models;
+
     const available: string[] = [];
     const coolingDown: string[] = [];
 
-    for (const m of this.models) {
+    for (const m of orderedSource) {
       const cooldownUntil = this.modelCooldowns.get(m) ?? 0;
       if (cooldownUntil > now) {
         coolingDown.push(m);
@@ -385,7 +389,7 @@ export class GroqProvider implements BaseModelProvider {
       }
     }
 
-    return available.length > 0 ? [...available, ...coolingDown] : [...this.models];
+    return available.length > 0 ? [...available, ...coolingDown] : [...orderedSource];
   }
 
   isConfigured(): boolean {
@@ -973,13 +977,14 @@ export class GroqProvider implements BaseModelProvider {
   async generate(
     messages: ChatMessage[],
     systemPrompt: string,
-    tools?: ToolDefinition[]
+    tools?: ToolDefinition[],
+    options?: { preferFastLiteModel?: boolean }
   ): Promise<ModelResponse> {
     if (!this.isConfigured()) {
       throw new Error(`${this.providerName} API key is missing or unconfigured.`);
     }
 
-    const candidates = this.getOrderedCandidateModels();
+    const candidates = this.getOrderedCandidateModels(options?.preferFastLiteModel);
     let lastError: Error | null = null;
 
     for (let i = 0; i < candidates.length; i++) {

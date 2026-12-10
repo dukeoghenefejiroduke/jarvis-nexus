@@ -784,6 +784,7 @@ export function createMindscapeApp(options?: {
     const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
     const voiceMode = Boolean(req.body?.voice_mode);
     const whiteVisionMode = Boolean(req.body?.white_vision_mode);
+    const lowPowerMode = Boolean(req.body?.low_power_mode);
     const rawImage = req.body?.image_data ? String(req.body.image_data) : "";
     const deviceTelemetry =
       req.body?.device_telemetry && typeof req.body.device_telemetry === "object"
@@ -818,6 +819,7 @@ export function createMindscapeApp(options?: {
         images,
         voiceMode,
         whiteVisionMode,
+        lowPowerMode,
         deviceTelemetry,
         useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && msg.length > 350),
       }
@@ -867,17 +869,24 @@ export function createMindscapeApp(options?: {
         has_image: images.length > 0,
         voice_mode: voiceMode,
         white_vision_mode: whiteVisionMode,
+        low_power_mode: lowPowerMode,
         latency_ms: latencyMs,
         tools_used: toolActivity.map((t) => t.tool),
       },
       "success"
     );
 
+    const effectiveVoicePitch =
+      whiteVisionMode && activeAgent === "vision" ? 0.8 : agentMeta.voicePitch;
+    const effectiveVoiceRate =
+      whiteVisionMode && activeAgent === "vision" ? 1.04 : agentMeta.voiceRate;
+
     res.json({
       response: responseText,
       tool_activity: toolActivity,
       voice_mode: voiceMode,
       white_vision_mode: whiteVisionMode,
+      low_power_mode: lowPowerMode,
       all_providers_limited: rateLimitMeta.rate_limited,
       ...(rateLimitMeta.rate_limited && rateLimitMeta.retry_after_seconds
         ? { retry_after_seconds: rateLimitMeta.retry_after_seconds }
@@ -888,8 +897,9 @@ export function createMindscapeApp(options?: {
       agent_designation: agentMeta.designation,
       accent_color: agentMeta.accentColor,
       signature_shape: agentMeta.signatureShape,
-      voice_pitch: agentMeta.voicePitch,
-      voice_rate: agentMeta.voiceRate,
+      voice_pitch: effectiveVoicePitch,
+      voice_rate: effectiveVoiceRate,
+      voice_hint: agentMeta.voiceHint,
       agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
       pipeline: pipeline.map((id) => ({
         id,

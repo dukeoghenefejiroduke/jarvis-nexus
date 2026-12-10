@@ -2038,7 +2038,8 @@ export class Agent {
     images?: ImageAttachment[],
     maxStageIters?: number,
     voiceMode?: boolean,
-    whiteVisionMode?: boolean
+    whiteVisionMode?: boolean,
+    lowPowerMode?: boolean
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
@@ -2048,8 +2049,8 @@ export class Agent {
       this.modelProvider instanceof GeminiProvider ||
       this.modelProvider instanceof RouterModelProvider;
 
-    // Zero-token deterministic local fast-path check for cloud providers
-    if (!hasStageImages && isCloudProvider && !(whiteVisionMode && stageAgentId === "vision")) {
+    // Zero-token deterministic local fast-path check for cloud providers (prioritized in lowPowerMode)
+    if (!hasStageImages && (isCloudProvider || lowPowerMode) && (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode)) {
       const fastPath = await tryZeroTokenFastPath(
         this.toolRegistry,
         stageAgentId,
@@ -2133,7 +2134,8 @@ export class Agent {
       const response = await this.modelProvider.generate(
         activeMessages,
         effectiveSystemPrompt || this.systemPrompt,
-        toolsForCall
+        toolsForCall,
+        lowPowerMode ? { preferFastLiteModel: true } : undefined
       );
       this.lastProviderMode = response.provider_mode || this.lastProviderMode;
       if (response.rate_limited) {
@@ -2388,6 +2390,7 @@ export class Agent {
       images?: ImageAttachment[];
       voiceMode?: boolean;
       whiteVisionMode?: boolean;
+      lowPowerMode?: boolean;
       deviceTelemetry?: Record<string, unknown>;
       useRemoteGuard?: boolean;
     }
@@ -2479,7 +2482,8 @@ export class Agent {
           options?.images,
           this.maxIterations,
           options?.voiceMode,
-          options?.whiteVisionMode
+          options?.whiteVisionMode,
+          options?.lowPowerMode
         );
         const stageLatency = Date.now() - stageStart;
         const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
@@ -2522,7 +2526,8 @@ export class Agent {
           idx === 0 ? options?.images : undefined,
           Math.min(this.maxIterations, 5),
           options?.voiceMode,
-          options?.whiteVisionMode
+          options?.whiteVisionMode,
+          options?.lowPowerMode
         );
         const stageLatency = Date.now() - stageStart;
         priorSummary = stageRes.content;

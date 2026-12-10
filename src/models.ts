@@ -45,7 +45,8 @@ export interface BaseModelProvider {
   generate(
     messages: ChatMessage[],
     systemPrompt: string,
-    tools?: ToolDefinition[]
+    tools?: ToolDefinition[],
+    options?: { preferFastLiteModel?: boolean }
   ): Promise<ModelResponse>;
 }
 
@@ -2653,7 +2654,8 @@ export class RouterModelProvider implements BaseModelProvider {
   async generate(
     messages: ChatMessage[],
     systemPrompt: string,
-    tools?: ToolDefinition[]
+    tools?: ToolDefinition[],
+    options?: { preferFastLiteModel?: boolean }
   ): Promise<ModelResponse> {
     const mode = Config.MODEL_PROVIDER;
 
@@ -2758,7 +2760,7 @@ export class RouterModelProvider implements BaseModelProvider {
 
     // Explicit single provider mode selection
     if (mode === "groq" && this.groq.isConfigured()) {
-      return this.groq.generate(messages, systemPrompt, tools);
+      return this.groq.generate(messages, systemPrompt, tools, options);
     }
     if (mode === "mistral" && this.mistral.isConfigured()) {
       return this.mistral.generate(messages, systemPrompt, tools);
@@ -2795,7 +2797,7 @@ export class RouterModelProvider implements BaseModelProvider {
         }
       }
       try {
-        return await cand.provider.generate(messages, systemPrompt, tools);
+        return await cand.provider.generate(messages, systemPrompt, tools, options);
       } catch (err) {
         recordTierFailure(cand.name, err);
       }

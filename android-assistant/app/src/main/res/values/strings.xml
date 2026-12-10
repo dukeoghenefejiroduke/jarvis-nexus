@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">V.I.S.I.O.N. Mindscape</string>
+    <string name="wake_channel_name">V.I.S.I.O.N. Unlocked Wake Standby</string>
+    <string name="wake_channel_desc">Listens for Vision, Jarvis, or Friday only while the phone screen is ON and unlocked.</string>
+    <string name="wake_notif_listening">Standby Armed (Unlocked) — Say \"Vision\", \"Jarvis\", or \"Friday\"</string>
+    <string name="wake_notif_paused_locked">Standby Paused — Screen Locked</string>
+    <string name="wake_notif_paused_hud">Standby Paused — HUD Active</string>
+    <string name="action_summon_now">Summon HUD</string>
+    <string name="action_pause_resume">Pause / Resume</string>
+    <string name="action_stop_service">Stop Standby</string>
+    <string name="standby_on_label">Wake Standby: ON</string>
+    <string name="standby_off_label">Wake Standby: OFF</string>
+</resources>

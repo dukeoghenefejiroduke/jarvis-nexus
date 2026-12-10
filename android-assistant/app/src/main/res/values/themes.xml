@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VisionMindscape" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:colorBackground">#040914</item>
+        <item name="android:windowBackground">#040914</item>
+        <item name="android:statusBarColor">#040914</item>
+        <item name="android:navigationBarColor">#040914</item>
+    </style>
+
+    <style name="Theme.VisionMindscape.Fullscreen" parent="Theme.VisionMindscape">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+</resources>

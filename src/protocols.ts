@@ -367,10 +367,95 @@ export class ProtocolEngine {
       };
     }
 
+    if (name === "study_exam_prep" || name === "study_prep") {
+      const pendingTasks = this.taskStore.listTasks("pending");
+      const pendingReminders = this.mindscape.reminderStore.listReminders("pending");
+      const karenBrief = this.mindscape.karenHudBrief();
+      this.memoryStore.saveMemory(
+        "last_protocol",
+        "Study / Exam Prep Protocol active (K.A.R.E.N. + MISS MINUTES)",
+        "system"
+      );
+      return {
+        protocol: "Study / Exam Prep",
+        status: "success",
+        pipeline: ["K.A.R.E.N.", "MISS MINUTES"],
+        pending_tasks_count: pendingTasks.length,
+        pending_reminders_count: pendingReminders.length,
+        upcoming_reminders: pendingReminders.slice(0, 5),
+        hud_brief: karenBrief,
+        message: `Study & Exam Prep protocol engaged with K.A.R.E.N. and MISS MINUTES. Found ${pendingReminders.length} pending reminder(s) and ${pendingTasks.length} pending task(s).`,
+      };
+    }
+
+    if (name === "workshop_build" || name === "workshop") {
+      const snap = this.mindscape.createSnapshot("workshop_build_protocol");
+      const watchdog = this.mindscape.watchdog.getStatus();
+      const files = this.fileManager.listFiles();
+      this.memoryStore.saveMemory(
+        "last_protocol",
+        `Workshop / Build Protocol active (snapshot ${snap.snapshot_id})`,
+        "system"
+      );
+      return {
+        protocol: "Workshop / Build",
+        status: "success",
+        pipeline: ["G.R.I.O.T.", "D.U.M.-E.", "V.E.R.O.N.I.C.A."],
+        snapshot: snap,
+        watchdog,
+        file_count: files.length,
+        message: `Workshop & Build protocol locked in with G.R.I.O.T. and D.U.M.-E. Safety snapshot ${snap.snapshot_id} created and 3D Holographic CAD inspector ready.`,
+      };
+    }
+
+    if (name === "low_power_stealth" || name === "stealth") {
+      this.memoryStore.saveMemory(
+        "last_protocol",
+        "Low Power / Stealth Protocol active (White Vision + llama-3.1-8b-instant)",
+        "system"
+      );
+      return {
+        protocol: "Low Power / Stealth",
+        status: "success",
+        pipeline: ["WHITE V.I.S.I.O.N."],
+        preferred_model: "llama-3.1-8b-instant",
+        white_vision_mode: true,
+        low_power_mode: true,
+        message:
+          "Low Power / Stealth protocol active: White Vision concise mode enabled, heavy HUD animations reduced, and zero-token fast-path plus llama-3.1-8b-instant prioritized.",
+      };
+    }
+
+    if (name === "full_diagnostics") {
+      const mems = this.memoryStore.listMemories();
+      const tasks = this.taskStore.listTasks();
+      const pendingReminders = this.mindscape.reminderStore.listReminders("pending");
+      const integrity = this.mindscape.checkWorkspaceIntegrity();
+      const watchdog = this.mindscape.watchdog.getStatus();
+      this.memoryStore.saveMemory(
+        "last_protocol",
+        "Full Diagnostics executed",
+        "system"
+      );
+      return {
+        protocol: "Full Diagnostics",
+        status: "success",
+        vitals: {
+          memory_count: mems.length,
+          task_count: tasks.length,
+          pending_reminders_count: pendingReminders.length,
+          workspace_integrity: integrity,
+          watchdog,
+        },
+        upcoming_reminders: pendingReminders.slice(0, 5),
+        message: `Full Diagnostics complete: workspace integrity ${integrity.status}, ${pendingReminders.length} active reminder(s), ${tasks.length} task(s), ${mems.length} saved memories.`,
+      };
+    }
+
     return {
       protocol: protocolName,
       status: "error",
-      message: `Unknown protocol '${protocolName}'. Available: reset_session, workspace_audit, system_diagnostics, morning_briefing, analyze_project, full_mindscape_audit, veronica_quarantine_drill, edith_wargame, u_defrag_maintenance.`,
+      message: `Unknown protocol '${protocolName}'. Available: reset_session, workspace_audit, system_diagnostics, morning_briefing, analyze_project, full_mindscape_audit, veronica_quarantine_drill, edith_wargame, u_defrag_maintenance, study_exam_prep, workshop_build, low_power_stealth, full_diagnostics.`,
     };
   }
 }
