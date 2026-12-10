@@ -1,6 +1,7 @@
 import { Config } from "./config.js";
 import { ContextManager } from "./context.js";
 import { FileManager } from "./fileManager.js";
+import { analyzeVisualFrameWithCloud } from "./groqProvider.js";
 import { MindscapeService, UserProfile } from "./mindscape.js";
 import { ToolDefinition } from "./models.js";
 import {
@@ -1105,15 +1106,40 @@ export class ToolRegistry {
         },
         required: [],
       },
-      (args) =>
-        this.mindscape.analyzeVisualMediaOffline({
+      async (args) => {
+        const scaffold = this.mindscape.analyzeVisualMediaOffline({
           prompt: args.prompt ? String(args.prompt) : undefined,
           mime_type: args.mime_type ? String(args.mime_type) : undefined,
           size_kb: args.size_kb !== undefined ? Number(args.size_kb) : undefined,
           label: args.label ? String(args.label) : undefined,
           image_data: args.image_data ? String(args.image_data) : undefined,
           mode: args.mode === "inspect" ? "inspect" : "scan",
-        })
+        });
+
+        if (args.image_data) {
+          const cloudRes = await analyzeVisualFrameWithCloud({
+            image_data: String(args.image_data),
+            prompt: args.prompt ? String(args.prompt) : undefined,
+            label: args.label ? String(args.label) : undefined,
+          });
+          if (cloudRes.ok && cloudRes.analysis) {
+            return {
+              ...scaffold,
+              provider_mode: cloudRes.provider_mode,
+              analysis: cloudRes.analysis,
+              observation: cloudRes.analysis,
+            };
+          }
+          if (cloudRes.rate_limited) {
+            return {
+              ...scaffold,
+              rate_limited: true,
+              retry_after_seconds: cloudRes.retry_after_seconds,
+            };
+          }
+        }
+        return scaffold;
+      }
     );
 
     // ---- D.U.M.-E. Watchdog & Virtual Kinematics ----

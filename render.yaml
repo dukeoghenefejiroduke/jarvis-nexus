@@ -9,21 +9,9 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: MODEL_PROVIDER
-        value: auto
-      - key: GROQ_BASE_URL
-        value: https://api.groq.com/openai/v1
-      - key: GROQ_MODEL
-        value: openai/gpt-oss-20b
-      - key: GEMINI_MODEL
-        value: gemini-4-hydrogen
       - key: JARVIS_TRUST_PROXY
         value: "true"
       - key: GROQ_API_KEY
         sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: QLOO_API_KEY
-        sync: false
-      - key: NEBIUS_API_KEY
+      - key: OPENROUTER_API_KEY
         sync: false

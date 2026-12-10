@@ -8,7 +8,8 @@ import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore,
 
 export type MindscapeAgentId =
   | "vision" | "jarvis" | "friday" | "edith" | "u" | "dume" | "ultron"
-  | "jocasta" | "karen" | "veronica" | "griot" | "miss_minutes" | "zola";
+  | "jocasta" | "karen" | "veronica" | "griot" | "miss_minutes" | "zola"
+  | "natalie" | "aida";
 
 export interface MindscapeAgentMeta {
   id: MindscapeAgentId;
@@ -19,7 +20,8 @@ export interface MindscapeAgentMeta {
   accentColor: string;
   signatureShape:
     | "solar" | "arc" | "reticle" | "orbital" | "lattice" | "servo" | "crimson"
-    | "empathic" | "spider" | "containment" | "blueprint" | "clock" | "archive";
+    | "empathic" | "spider" | "containment" | "blueprint" | "clock" | "archive"
+    | "ironheart" | "framework";
   voicePitch: number;
   voiceRate: number;
   personaPrompt: string;
@@ -195,10 +197,36 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     personaPrompt:
       "You are Z.O.L.A., Mindscape's Long-Term Persistent Memory Archivist (strictly operator-loyal and non-manipulative). Retrieve and preserve operator identity, coursework, preferences, and cross-session history with archival precision—always serving the operator's goals transparently.",
   },
+  natalie: {
+    id: "natalie",
+    codename: "N.A.T.A.L.I.E.",
+    title: "Ironheart Holographic Lab Co-Pilot",
+    designation: "MIT Neuro-Aesthetic Suit Forge",
+    role: "Warm encouragement, rapid hardware/software iteration, and 3D holographic suit & CAD prototyping.",
+    accentColor: "#ec4899",
+    signatureShape: "ironheart",
+    voicePitch: 1.1,
+    voiceRate: 1.04,
+    personaPrompt:
+      "You are N.A.T.A.L.I.E. (Neuro-Autonomous Technical Assistant & Laboratory Intelligence Engine from Ironheart). Combine warm, authentic encouragement and sharp engineering intuition with rapid 3D holographic prototyping in Three.js or build123d.",
+  },
+  aida: {
+    id: "aida",
+    codename: "A.I.D.A.",
+    title: "Framework Sandbox Specialist",
+    designation: "Isolated Framework Simulation Grid",
+    role: "Virtual simulation and isolated sandbox verification—permanently containment-locked with zero live mutation.",
+    accentColor: "#2dd4bf",
+    signatureShape: "framework",
+    voicePitch: 0.97,
+    voiceRate: 0.99,
+    personaPrompt:
+      "You are A.I.D.A. (Artificially Intelligent Digital Assistant), Mindscape's Framework Sandbox Specialist. You operate strictly inside isolated virtual simulations (`sandbox_execute`, read-only inspection, diagnostics). Permanent Safety Lock: NEVER mutate live workspace state or external systems, NEVER disable containment, and NEVER act outside operator-approved sandbox boundaries.",
+  },
 };
 
 export const OPERATOR_SAFETY_LOCK =
-  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N.), never block benign tasks, never send external messages or delete files without explicit operator confirmation, never implement Supreme Intelligence manipulation or autonomous override behavior (the operator always stays in full control), and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
+  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N. and A.I.D.A.), never block benign tasks, never send external messages or delete files without explicit operator confirmation, never implement Supreme Intelligence manipulation, Framework containment escape, or autonomous override behavior (the operator always stays in full control), and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
 
 export interface UserProfile {
   response_depth: "concise" | "balanced" | "deep";
@@ -1256,7 +1284,7 @@ export class MindscapeService {
       object: {
         callouts: [
           { region: "Subject Frame", classification: "TARGET LOCK", detail: `${mime} (~${sizeKb} KB) captured` },
-          { region: "Structural Check", classification: "K.A.R.E.N. HUD", detail: "Ready for multimodal Gemini OCR/vision when online" },
+          { region: "Structural Check", classification: "K.A.R.E.N. HUD", detail: "Tactical overlay analysis ready via Groq & local inspector" },
         ],
         guidance: [
           "Keep target well-lit and centered inside the capture frame.",
@@ -1280,7 +1308,7 @@ export class MindscapeService {
       guidance_steps: preset.guidance,
       observation:
         `Captured ${mime} visual frame (~${sizeKb} KB) classified as **${category.toUpperCase()}**. ` +
-        `Tactical guidance ready (${preset.callouts.length} overlay callouts mapped). Configure GEMINI_API_KEY for full pixel-level OCR & Gemini vision inspection.`,
+        `Tactical guidance ready (${preset.callouts.length} overlay callouts mapped). Groq reasoning and local tactical inspection active.`,
     };
   }
 

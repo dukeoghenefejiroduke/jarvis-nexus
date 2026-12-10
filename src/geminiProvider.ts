@@ -1,5 +1,5 @@
 import { GoogleGenAI, type FunctionDeclaration, type Part } from "@google/genai";
-import { Config, isValidSecretKey } from "./config.js";
+import { Config, GEMINI_FLASH_MODELS, isValidSecretKey } from "./config.js";
 import type {
   BaseModelProvider,
   ChatMessage,
@@ -29,6 +29,8 @@ export function parseDataUrlImage(dataUrl: string): ImageAttachment | null {
 export class GeminiProvider implements BaseModelProvider {
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly models: string[];
+  private readonly modelCooldowns = new Map<string, number>();
   private readonly clientOverride?: {
     models: {
       generateContent: (params: Record<string, unknown>) => Promise<{
@@ -45,6 +47,7 @@ export class GeminiProvider implements BaseModelProvider {
   constructor(options?: {
     apiKey?: string;
     model?: string;
+    models?: string[];
     client?: {
       models: {
         generateContent: (params: Record<string, unknown>) => Promise<{
@@ -60,11 +63,41 @@ export class GeminiProvider implements BaseModelProvider {
   }) {
     this.apiKey = options?.apiKey ?? Config.GEMINI_API_KEY;
     this.model = options?.model ?? Config.GEMINI_MODEL;
+    if (options?.models && options.models.length > 0) {
+      this.models = [...options.models];
+    } else if (options?.model) {
+      this.models = [
+        options.model,
+        ...GEMINI_FLASH_MODELS.filter((m) => m !== options.model),
+      ];
+    } else {
+      this.models = [
+        this.model,
+        ...GEMINI_FLASH_MODELS.filter((m) => m !== this.model),
+      ];
+    }
     this.clientOverride = options?.client;
   }
 
   isConfigured(): boolean {
     return isValidSecretKey(this.apiKey);
+  }
+
+  getModels(): string[] {
+    return [...this.models];
+  }
+
+  getRemainingCooldownSeconds(): number {
+    const now = Date.now();
+    let minRem = 0;
+    for (const m of this.models) {
+      const until = this.modelCooldowns.get(m) ?? 0;
+      if (until > now) {
+        const sec = Math.ceil((until - now) / 1000);
+        if (minRem === 0 || sec < minRem) minRem = sec;
+      }
+    }
+    return minRem;
   }
 
   async generate(
@@ -129,29 +162,54 @@ export class GeminiProvider implements BaseModelProvider {
       config.tools = [{ functionDeclarations: declarations }];
     }
 
-    const response = await ai.models.generateContent({
-      model: this.model,
-      contents: { parts },
-      config,
-    });
+    const now = Date.now();
+    const available = this.models.filter((m) => (this.modelCooldowns.get(m) ?? 0) <= now);
+    const candidates = available.length > 0 ? available : [this.models[0]];
+    let lastErr: Error | null = null;
 
-    const toolCalls: ToolCall[] = [];
-    if (Array.isArray(response.functionCalls)) {
-      response.functionCalls.forEach((fc, idx) => {
-        if (fc.name) {
-          toolCalls.push({
-            id: fc.id || `call_gemini_${idx + 1}`,
-            name: fc.name,
-            arguments: (fc.args as Record<string, unknown>) || {},
+    for (const candidateModel of candidates) {
+      try {
+        const response = await ai.models.generateContent({
+          model: candidateModel,
+          contents: { parts },
+          config,
+        });
+
+        const toolCalls: ToolCall[] = [];
+        if (Array.isArray(response.functionCalls)) {
+          response.functionCalls.forEach((fc, idx) => {
+            if (fc.name) {
+              toolCalls.push({
+                id: fc.id || `call_gemini_${idx + 1}`,
+                name: fc.name,
+                arguments: (fc.args as Record<string, unknown>) || {},
+              });
+            }
           });
         }
-      });
+
+        return {
+          content: response.text ?? null,
+          tool_calls: toolCalls,
+          provider_mode: `Active (Google Gemini / ${candidateModel})`,
+        };
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        lastErr = error;
+        const isRateLimit = /429|quota|rate limit|resource_exhausted/i.test(error.message);
+        const isModelNotFound = /404|not found|unsupported/i.test(error.message);
+        if (isRateLimit) {
+          this.modelCooldowns.set(candidateModel, Date.now() + 60_000);
+          (error as Error & { isRateLimit?: boolean; retryAfterSeconds?: number }).isRateLimit = true;
+          (error as Error & { retryAfterSeconds?: number }).retryAfterSeconds = 60;
+        }
+        if ((isRateLimit || isModelNotFound) && !this.clientOverride) {
+          continue;
+        }
+        throw error;
+      }
     }
 
-    return {
-      content: response.text ?? null,
-      tool_calls: toolCalls,
-      provider_mode: `Active (Google Gemini / ${this.model})`,
-    };
+    throw lastErr ?? new Error("Google Gemini failed to generate a response.");
   }
 }

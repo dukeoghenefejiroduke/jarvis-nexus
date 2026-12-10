@@ -4,7 +4,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Agent } from "./src/agent.js";
-import { Config, isValidSecretKey } from "./src/config.js";
+import {
+  Config,
+  GEMINI_FLASH_MODELS,
+  getActiveOptionalProviders,
+  GROQ_GUARD_MODELS,
+  GROQ_VISION_MODEL,
+  GROQ_WHISPER_MODELS,
+  isValidSecretKey,
+  OPENROUTER_FREE_MODELS,
+  OPENROUTER_VISION_FREE_MODELS,
+} from "./src/config.js";
 import { ContextManager } from "./src/context.js";
 import { FileManager } from "./src/fileManager.js";
 import {
@@ -12,7 +22,11 @@ import {
   type ImageAttachment,
   parseDataUrlImage,
 } from "./src/geminiProvider.js";
-import { GroqProvider } from "./src/groqProvider.js";
+import {
+  GroqProvider,
+  transcribeAudioWithGroq,
+  type GroqFetchFn,
+} from "./src/groqProvider.js";
 import {
   MINDSCAPE_AGENTS,
   MindscapeService,
@@ -104,7 +118,6 @@ export function getProviderMode(): string {
   const mistralOk = isValidSecretKey(Config.MISTRAL_API_KEY);
   const cerebrasOk = isValidSecretKey(Config.CEREBRAS_API_KEY);
   const openrouterOk = isValidSecretKey(Config.OPENROUTER_API_KEY);
-  const geminiOk = isValidSecretKey(Config.GEMINI_API_KEY);
   const nebiusConfigured = isValidSecretKey(Config.NEBIUS_API_KEY);
 
   if (Config.MODEL_PROVIDER === "mock") {
@@ -113,7 +126,7 @@ export function getProviderMode(): string {
   if (Config.MODEL_PROVIDER === "groq") {
     return groqOk
       ? `Groq: active (${Config.GROQ_MODEL})`
-      : "Offline Fallback (Missing GROQ_API_KEY)";
+      : "Groq Vision / Local Fallback Active";
   }
   if (Config.MODEL_PROVIDER === "mistral") {
     return mistralOk
@@ -130,11 +143,6 @@ export function getProviderMode(): string {
       ? `OpenRouter: active (${Config.OPENROUTER_MODEL})`
       : "Offline Fallback (Missing OPENROUTER_API_KEY)";
   }
-  if (Config.MODEL_PROVIDER === "gemini") {
-    return geminiOk
-      ? `Gemini: active (${Config.GEMINI_MODEL})`
-      : "Offline Fallback (Missing GEMINI_API_KEY)";
-  }
   if (Config.MODEL_PROVIDER === "nebius") {
     return nebiusConfigured
       ? "Active (Nebius Token Factory / NVIDIA Nemotron)"
@@ -144,16 +152,16 @@ export function getProviderMode(): string {
   // Auto-router summary
   const activeProviders: string[] = [];
   if (groqOk) activeProviders.push(`Groq: active (${Config.GROQ_MODEL})`);
+  if (isValidSecretKey(Config.GEMINI_API_KEY)) activeProviders.push(`Gemini: active (${Config.GEMINI_MODEL})`);
+  if (openrouterOk) activeProviders.push(`OpenRouter: active (${Config.OPENROUTER_MODEL})`);
   if (mistralOk) activeProviders.push(`Mistral: active (${Config.MISTRAL_MODEL})`);
   if (cerebrasOk) activeProviders.push(`Cerebras: active (${Config.CEREBRAS_MODEL})`);
-  if (openrouterOk) activeProviders.push(`OpenRouter: active (${Config.OPENROUTER_MODEL})`);
-  if (geminiOk) activeProviders.push(`Gemini: active (${Config.GEMINI_MODEL})`);
   if (nebiusConfigured) activeProviders.push("Nebius: active");
 
   if (activeProviders.length > 0) {
     return activeProviders.join(" · ");
   }
-  return "Offline Mock Fallback";
+  return groqOk ? `Groq: active (${Config.GROQ_MODEL})` : "Groq Vision / Local Tactical Fallback Active";
 }
 
 export interface ServerContext {
@@ -176,6 +184,8 @@ export function createMindscapeApp(options?: {
   workspaceDir?: string;
   stateDir?: string;
   seedWorkspace?: boolean;
+  whisperFetchFn?: GroqFetchFn;
+  visionRouter?: RouterModelProvider;
 }): ServerContext {
   const rateLimiter = new RateLimiter(40, 60);
 
@@ -305,6 +315,10 @@ export function createMindscapeApp(options?: {
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     if (req.method === "OPTIONS") {
       res.status(200).end();
       return;
@@ -349,12 +363,12 @@ export function createMindscapeApp(options?: {
     const geminiConfigured = isValidSecretKey(Config.GEMINI_API_KEY);
     const qlooConfigured = isValidSecretKey(Config.QLOO_API_KEY);
 
-    const activeList: string[] = [];
-    if (groqConfigured) activeList.push("Groq: active");
-    if (mistralConfigured) activeList.push("Mistral: active");
-    if (cerebrasConfigured) activeList.push("Cerebras: active");
-    if (openrouterConfigured) activeList.push("OpenRouter: active");
-    if (geminiConfigured) activeList.push("Gemini: active");
+    const activeSummaryList: string[] = [];
+    if (groqConfigured) activeSummaryList.push("Groq: active");
+    if (openrouterConfigured) activeSummaryList.push("OpenRouter: active");
+    if (geminiConfigured) activeSummaryList.push("Gemini: active");
+    if (mistralConfigured) activeSummaryList.push("Mistral: active");
+    if (cerebrasConfigured) activeSummaryList.push("Cerebras: active");
 
     res.json({
       status: "online",
@@ -365,31 +379,41 @@ export function createMindscapeApp(options?: {
       groq_status: groqConfigured ? "Groq: active" : "Groq: missing",
       groq_model: Config.GROQ_MODEL,
       groq_models: Config.GROQ_MODELS,
+      vision_model: GROQ_VISION_MODEL,
+      whisper_models: GROQ_WHISPER_MODELS,
+      whisper_ready: groqConfigured,
+      guard_models: GROQ_GUARD_MODELS,
       model_cascade: Config.GROQ_MODELS.map((model, idx) => ({
         model,
         priority: idx + 1,
         status: groqConfigured ? "ready" : "standby",
       })),
+      active_optional_providers: getActiveOptionalProviders(),
       mistral_configured: mistralConfigured,
-      mistral_status: mistralConfigured ? "Mistral: active" : "Mistral: missing",
+      mistral_status: mistralConfigured ? "Mistral: active" : "Mistral: optional (inactive)",
       mistral_model: Config.MISTRAL_MODEL,
       cerebras_configured: cerebrasConfigured,
-      cerebras_status: cerebrasConfigured ? "Cerebras: active" : "Cerebras: missing",
+      cerebras_status: cerebrasConfigured ? "Cerebras: active" : "Cerebras: optional (inactive)",
       cerebras_model: Config.CEREBRAS_MODEL,
       openrouter_configured: openrouterConfigured,
-      openrouter_status: openrouterConfigured ? "OpenRouter: active" : "OpenRouter: missing",
+      openrouter_status: openrouterConfigured ? "OpenRouter: active" : "OpenRouter: optional (inactive)",
       openrouter_model: Config.OPENROUTER_MODEL,
+      openrouter_free_models: OPENROUTER_FREE_MODELS,
+      openrouter_vision_free_models: OPENROUTER_VISION_FREE_MODELS,
       gemini_configured: geminiConfigured,
-      gemini_status: geminiConfigured ? "Gemini: active" : "Gemini: missing",
+      gemini_status: geminiConfigured ? "Gemini: active" : "Gemini: optional (inactive)",
       gemini_model: Config.GEMINI_MODEL,
+      gemini_flash_models: GEMINI_FLASH_MODELS,
       live_providers_summary:
         Config.MODEL_PROVIDER === "mock"
           ? "Offline Mock Fallback"
-          : `Groq: ${groqConfigured ? "active" : "missing"} · Gemini: ${geminiConfigured ? "active" : "missing"}`,
+          : activeSummaryList.length > 0
+            ? activeSummaryList.join(" · ")
+            : "Local Tactical Mode",
       qloo_configured: qlooConfigured,
       qloo_mode: qlooConfigured
         ? "Live Qloo API Active"
-        : "Unconfigured (Missing API Key)",
+        : "Inactive (optional)",
       memories: memoryStore.listMemories().length,
       tasks: taskStore.listTasks().length,
       files: fileManager.listFiles().length,
@@ -398,6 +422,81 @@ export function createMindscapeApp(options?: {
       ...getDeploymentInfo(),
     });
   });
+
+  app.post(
+    "/api/transcribe",
+    express.raw({
+      type: ["audio/*", "application/octet-stream"],
+      limit: "8mb",
+    }),
+    async (req: Request, res: Response) => {
+      try {
+        let audioBuffer: Buffer | null = null;
+        let mimeType = "audio/webm";
+        let filename = "voice_capture.webm";
+        let language: string | undefined;
+
+        if (Buffer.isBuffer(req.body) && req.body.length > 0) {
+          audioBuffer = req.body;
+          mimeType = String(req.headers["content-type"] || "audio/webm");
+          if (typeof req.query.filename === "string" && req.query.filename) {
+            filename = req.query.filename;
+          }
+          if (typeof req.query.language === "string" && req.query.language) {
+            language = req.query.language;
+          }
+        } else if (req.body && typeof req.body === "object") {
+          const b = req.body as {
+            audio_base64?: string;
+            mime_type?: string;
+            filename?: string;
+            language?: string;
+          };
+          const rawB64 = String(b.audio_base64 || "").trim();
+          const cleanedB64 = rawB64.replace(/^data:[^;]+;base64,/i, "");
+          if (cleanedB64) {
+            audioBuffer = Buffer.from(cleanedB64, "base64");
+          }
+          if (b.mime_type) mimeType = String(b.mime_type);
+          if (b.filename) filename = String(b.filename);
+          if (b.language) language = String(b.language);
+        }
+
+        if (!audioBuffer || audioBuffer.length === 0) {
+          res.status(400).json({
+            ok: false,
+            text: "",
+            error: "No audio payload provided.",
+          });
+          return;
+        }
+
+        const result = await transcribeAudioWithGroq({
+          audioBuffer,
+          mimeType,
+          filename,
+          language,
+          fetchFn: options?.whisperFetchFn,
+        });
+
+        if (result.rate_limited) {
+          res.status(429).json(result);
+          return;
+        }
+        if (!result.ok) {
+          res.status(isValidSecretKey(Config.GROQ_API_KEY) ? 502 : 503).json(result);
+          return;
+        }
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({
+          ok: false,
+          text: "",
+          error: safeExceptionMessage(err),
+        });
+      }
+    }
+  );
 
   app.get("/api/telemetry", (_req: Request, res: Response) => {
     res.json(telemetryManager.getTelemetry());
@@ -677,6 +776,7 @@ export function createMindscapeApp(options?: {
     const persona = String(req.body?.persona || "default");
     const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
     const voiceMode = Boolean(req.body?.voice_mode);
+    const whiteVisionMode = Boolean(req.body?.white_vision_mode);
     const rawImage = req.body?.image_data ? String(req.body.image_data) : "";
     const deviceTelemetry =
       req.body?.device_telemetry && typeof req.body.device_telemetry === "object"
@@ -710,7 +810,9 @@ export function createMindscapeApp(options?: {
         persona,
         images,
         voiceMode,
+        whiteVisionMode,
         deviceTelemetry,
+        useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && msg.length > 350),
       }
     );
     const toolExecutions = agent.getLastToolExecutions();
@@ -728,6 +830,7 @@ export function createMindscapeApp(options?: {
     const handoffs = agent.getLastHandoffs();
     const latencyMs = agent.getLastInferenceLatencyMs();
     const turnProviderMode = agent.getLastProviderMode();
+    const rateLimitMeta = agent.getLastRateLimitMeta();
     const autoLaunchActions = (
       toolActivity as Array<{ tool: string; arguments?: Record<string, unknown>; result?: Record<string, unknown> }>
     )
@@ -756,6 +859,7 @@ export function createMindscapeApp(options?: {
         handoff_count: handoffs.length,
         has_image: images.length > 0,
         voice_mode: voiceMode,
+        white_vision_mode: whiteVisionMode,
         latency_ms: latencyMs,
         tools_used: toolActivity.map((t) => t.tool),
       },
@@ -766,6 +870,11 @@ export function createMindscapeApp(options?: {
       response: responseText,
       tool_activity: toolActivity,
       voice_mode: voiceMode,
+      white_vision_mode: whiteVisionMode,
+      all_providers_limited: rateLimitMeta.rate_limited,
+      ...(rateLimitMeta.rate_limited && rateLimitMeta.retry_after_seconds
+        ? { retry_after_seconds: rateLimitMeta.retry_after_seconds }
+        : {}),
       auto_launch_actions: autoLaunchActions,
       active_agent: activeAgent,
       agent_codename: agentMeta.codename,
@@ -810,7 +919,7 @@ export function createMindscapeApp(options?: {
       return;
     }
 
-    const router = new RouterModelProvider();
+    const router = options?.visionRouter ?? new RouterModelProvider();
     try {
       const modelRes = await router.generate(
         [
@@ -839,6 +948,10 @@ export function createMindscapeApp(options?: {
         approx_size_kb: sizeKb,
         provider_mode: modelRes.provider_mode,
         analysis: modelRes.content,
+        all_providers_limited: Boolean(modelRes.rate_limited),
+        ...(modelRes.rate_limited && modelRes.retry_after_seconds
+          ? { retry_after_seconds: modelRes.retry_after_seconds }
+          : {}),
         callouts: structuralScaffold.callouts,
         guidance_steps: structuralScaffold.guidance_steps,
       });
@@ -1113,7 +1226,23 @@ const isEntrypoint =
 if (isEntrypoint && process.env.START_SERVER !== "false") {
   const { app } = createMindscapeApp();
   const port = Number(process.env.PORT) || 3000;
-  app.listen(port, "0.0.0.0", () => {
+  const httpServer = app.listen(port, "0.0.0.0", () => {
     console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
   });
+
+  httpServer.on("error", (err) => {
+    console.error(`[SERVER ERROR] Failed to bind port ${port}:`, err);
+    process.exit(1);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down V.I.S.I.O.N. Mindscape Server...`);
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }

@@ -1342,6 +1342,7 @@
 
         <div class="status-zone">
             <span class="provider-readout" id="providerBadge">Auto Router</span>
+            <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; margin-left:6px; border-color:rgba(245,158,11,0.55); color:#fbbf24;" onclick="retryQueuedRequestsNow()" title="Click to retry queued turns">Queued: 0</span>
         </div>
     </header>
 
@@ -1386,7 +1387,7 @@
                     </div>
                     <div class="telemetry-pill">
                         <span class="telemetry-label">Cascade</span>
-                        <span class="telemetry-val" id="pillCascadeVal">120b&rarr;20b&rarr;27b</span>
+                        <span class="telemetry-val" id="pillCascadeVal">120b&rarr;20b&rarr;27b&rarr;8b</span>
                     </div>
                     <div class="telemetry-pill">
                         <span class="telemetry-label">Deadlines</span>
@@ -1427,6 +1428,7 @@
                         </div>
                         <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
                         <button id="wakeStandbyBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWakeStandby()" aria-pressed="false" title="Listen quietly until you say Vision, Jarvis, or Friday">Wake Standby</button>
+                        <button id="whiteVisionBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWhiteVisionMode()" aria-pressed="false" title="Toggle White Vision ultra-concise analytical mode">White Vision</button>
                         <span id="wakeLockIndicator" class="mono" style="display:none; font-size:0.68rem; color:var(--success);">Screen Awake</span>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
                     </div>
@@ -1486,6 +1488,11 @@
                 <div id="resumeDuplexBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(234,179,8,0.18); border:1px solid var(--accent); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
                     <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Duplex voice paused after switching tabs or launching link.</span>
                     <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume Duplex Voice</button>
+                </div>
+
+                <div id="rateLimitQueueBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
+                    <span id="rateLimitQueueText" style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Daily limit reached, try again in 45s.</span>
+                    <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry Queued Now</button>
                 </div>
 
                 <div class="chat-input-area">
@@ -1723,11 +1730,17 @@
             { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback recovery, workspace integrity, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.95, voiceRate: 1.01 },
             { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: 'Inventor & builder core for ideation, blueprints, code architecture, and universal 3D prototyping.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.99, voiceRate: 1.01 },
             { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, class/exam scheduling, and deadline reminder specialist.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.15, voiceRate: 1.03 },
-            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term persistent memory archivist recalling identity, coursework, preferences, and past sessions.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.86, voiceRate: 0.97 }
+            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term persistent memory archivist recalling identity, coursework, preferences, and past sessions.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.86, voiceRate: 0.97 },
+            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Warm lab co-pilot combining encouragement with rapid 3D holographic suit & CAD prototyping.', accentColor: '#ec4899', signatureShape: 'ironheart', voicePitch: 1.1, voiceRate: 1.04 },
+            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Framework Simulation Grid', role: 'Framework Sandbox Specialist restricted strictly to isolated sandbox & verification runs.', accentColor: '#2dd4bf', signatureShape: 'framework', voicePitch: 0.97, voiceRate: 0.99 }
         ];
 
         let mindscapeAgents = {};
         DEFAULT_AGENTS.forEach(a => { mindscapeAgents[a.id] = a; });
+
+        let whiteVisionMode = false;
+        let speechRecErrorCount = 0;
+        let whisperFallbackRecording = false;
 
         let activeChatAbortController = null;
         let attachedImageData = '';
@@ -1903,6 +1916,26 @@
                         <circle cx="43" cy="79" r="2.2" fill="currentColor"/>
                     `;
                     break;
+                case 'ironheart':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,18 94,42 82,92 38,92 26,42" stroke="currentColor" stroke-width="1.5" stroke-dasharray="12 5"/>
+                        </g>
+                        <path d="M44 48 L60 36 L76 48 L70 76 L60 84 L50 76 Z" stroke="currentColor" stroke-width="1.6" fill="currentColor" fill-opacity="0.18"/>
+                        <circle cx="60" cy="58" r="6" fill="currentColor"/>
+                    `;
+                    break;
+                case 'framework':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <rect x="24" y="24" width="72" height="72" rx="12" stroke="currentColor" stroke-width="1.4" stroke-dasharray="10 6"/>
+                        </g>
+                        <g class="holo-spin-reverse">
+                            <polygon points="60,30 86,60 60,90 34,60" stroke="currentColor" stroke-width="1.5"/>
+                        </g>
+                        <rect x="52" y="52" width="16" height="16" rx="2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5"/>
+                    `;
+                    break;
                 case 'solar':
                 default:
                     inner = `
@@ -1924,10 +1957,11 @@
             const meta = mindscapeAgents[agentId] || mindscapeAgents.vision;
             if (!meta) return;
 
-            const accent = (overrides && overrides.accentColor) || meta.accentColor || '#eab308';
+            const isWhiteOverlay = whiteVisionMode && agentId === 'vision';
+            const accent = isWhiteOverlay ? '#e2e8f0' : ((overrides && overrides.accentColor) || meta.accentColor || '#eab308');
             const shape = (overrides && overrides.signatureShape) || meta.signatureShape || 'solar';
-            const designation = (overrides && overrides.designation) || meta.designation || '';
-            const codename = (overrides && overrides.codename) || meta.codename || 'V.I.S.I.O.N.';
+            const designation = isWhiteOverlay ? 'White Vision // Analytical Matrix' : ((overrides && overrides.designation) || meta.designation || '');
+            const codename = isWhiteOverlay ? 'WHITE V.I.S.I.O.N.' : ((overrides && overrides.codename) || meta.codename || 'V.I.S.I.O.N.');
 
             const root = document.documentElement;
             root.style.setProperty('--accent', accent);
@@ -1942,6 +1976,18 @@
             if (roleEl) roleEl.textContent = meta.role;
 
             renderHoloCoreSvg(shape);
+        }
+
+        function toggleWhiteVisionMode() {
+            whiteVisionMode = !whiteVisionMode;
+            const btn = document.getElementById('whiteVisionBtn');
+            if (btn) {
+                btn.setAttribute('aria-pressed', whiteVisionMode ? 'true' : 'false');
+                btn.classList.toggle('btn-active', whiteVisionMode);
+                btn.textContent = whiteVisionMode ? 'White Vision: ON' : 'White Vision';
+            }
+            applyMcuTheme('vision');
+            showToast(whiteVisionMode ? 'White Vision Analytical Mode active.' : 'Standard Synthezoid V.I.S.I.O.N. Mode restored.');
         }
 
         async function loadMindscapeAgents() {
@@ -1974,14 +2020,79 @@
             }
         }
 
+        async function startWhisperMediaFallback(mode) {
+            if (whisperFallbackRecording) return;
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+                showToast('Voice recording & SpeechRecognition unavailable in this browser.');
+                return;
+            }
+            whisperFallbackRecording = true;
+            const btn = document.getElementById('voiceInBtn');
+            if (mode === 'voice_in' && btn) {
+                btn.textContent = 'Recording (Whisper)...';
+                btn.classList.add('btn-danger');
+                btn.setAttribute('aria-pressed', 'true');
+            }
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const mimeType = MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm')
+                    ? 'audio/webm'
+                    : '';
+                const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+                const chunks = [];
+                recorder.ondataavailable = (ev) => {
+                    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+                };
+                recorder.onstop = async () => {
+                    whisperFallbackRecording = false;
+                    stream.getTracks().forEach(t => t.stop());
+                    if (mode === 'voice_in' && btn) {
+                        btn.textContent = 'Voice In';
+                        btn.classList.remove('btn-danger');
+                        btn.setAttribute('aria-pressed', 'false');
+                    }
+                    const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+                    if (blob.size < 250) return;
+                    try {
+                        const res = await fetch('/api/transcribe', {
+                            method: 'POST',
+                            headers: { 'Content-Type': blob.type || 'audio/webm' },
+                            body: blob
+                        });
+                        const tr = await res.json();
+                        if (tr && tr.ok && tr.text) {
+                            speechRecErrorCount = 0;
+                            handleVoiceTranscript(tr.text.trim(), mode);
+                        } else if (tr && tr.error) {
+                            showToast('Whisper fallback: ' + tr.error);
+                        }
+                    } catch {
+                        showToast('Could not reach /api/transcribe.');
+                    }
+                };
+                recorder.start();
+                setTimeout(() => {
+                    if (recorder.state === 'recording') recorder.stop();
+                }, 4800);
+            } catch {
+                whisperFallbackRecording = false;
+                if (mode === 'voice_in' && btn) {
+                    btn.textContent = 'Voice In';
+                    btn.classList.remove('btn-danger');
+                    btn.setAttribute('aria-pressed', 'false');
+                }
+                showToast('Microphone access required for Whisper fallback.');
+            }
+        }
+
         function toggleVoiceInput() {
             if (voiceInputActive) {
                 stopVoiceInput();
                 return;
             }
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition) {
-                showToast('Speech recognition unavailable in this browser; please type or use Chrome/Edge/Safari.');
+            if (!SpeechRecognition || speechRecErrorCount >= 3) {
+                startWhisperMediaFallback('voice_in');
                 return;
             }
             bargeInInterrupt('voice_input');
@@ -2004,6 +2115,7 @@
                 };
 
                 voiceInputRecognition.onresult = function(event) {
+                    speechRecErrorCount = 0;
                     let interim = '';
                     for (let i = event.resultIndex; i < event.results.length; i++) {
                         const res = event.results[i];
@@ -2021,11 +2133,20 @@
 
                 voiceInputRecognition.onerror = function(event) {
                     stopVoiceInput();
-                    if (event && event.error && event.error !== 'aborted' && event.error !== 'no-speech') {
-                        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                    const errCode = event && event.error;
+                    if (errCode === 'no-speech' || errCode === 'network') {
+                        speechRecErrorCount += 1;
+                        if (speechRecErrorCount >= 3) {
+                            showToast('Switching to Groq Whisper transcription fallback.');
+                            startWhisperMediaFallback('voice_in');
+                            return;
+                        }
+                    }
+                    if (errCode && errCode !== 'aborted' && errCode !== 'no-speech') {
+                        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
                             showToast('Microphone permission denied. Allow mic access in browser settings.');
                         } else {
-                            showToast('Voice input error: ' + event.error);
+                            showToast('Voice input error: ' + errCode);
                         }
                     }
                 };
@@ -2041,7 +2162,7 @@
                 voiceInputRecognition.start();
             } catch (err) {
                 stopVoiceInput();
-                showToast('Could not start voice input.');
+                startWhisperMediaFallback('voice_in');
             }
         }
 
@@ -2231,6 +2352,11 @@
         async function handleVoiceTranscript(transcript, source) {
             const clean = String(transcript || '').trim();
             if (!clean) return;
+            const lowerClean = clean.toLowerCase();
+            const isNoise = /^(?:conversation|that'?s|it'?s|the|a|an|um|uh|so|oh|yes|ok|hm|hmm|yeah|right|cool)$/i.test(lowerClean);
+            if (isNoise && !isHandsFreeStopCommand(clean)) {
+                return;
+            }
             const now = Date.now();
             if (clean.toLowerCase() === lastVoiceTranscript.toLowerCase() && now - lastVoiceTimestamp < 4000) {
                 return;
@@ -2598,7 +2724,11 @@
 
         function startContinuousSpeechRecognition() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition || !duplexActive || duplexSpeakingNow || duplexChatInFlight || duplexRecognitionRunning) return;
+            if (!duplexActive || duplexSpeakingNow || duplexChatInFlight || duplexRecognitionRunning) return;
+            if (!SpeechRecognition || speechRecErrorCount >= 3) {
+                startWhisperMediaFallback('duplex');
+                return;
+            }
             try {
                 if (duplexRecognition) {
                     try { duplexRecognition.abort(); } catch {}
@@ -2611,6 +2741,7 @@
                     duplexRecognitionRunning = true;
                 };
                 duplexRecognition.onresult = function(event) {
+                    speechRecErrorCount = 0;
                     if (duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking)) {
                         return;
                     }
@@ -2623,8 +2754,12 @@
                         }
                     }
                 };
-                duplexRecognition.onerror = function() {
+                duplexRecognition.onerror = function(ev) {
                     duplexRecognitionRunning = false;
+                    const errCode = ev && ev.error;
+                    if (errCode === 'no-speech' || errCode === 'network') {
+                        speechRecErrorCount += 1;
+                    }
                 };
                 duplexRecognition.onend = function() {
                     duplexRecognitionRunning = false;
@@ -2635,6 +2770,7 @@
                 duplexRecognition.start();
             } catch {
                 duplexRecognitionRunning = false;
+                startWhisperMediaFallback('duplex');
             }
         }
 
@@ -2684,6 +2820,43 @@
             }
         }
 
+        function compressImageDataUrl(dataUrl, maxDim = 1024, quality = 0.78) {
+            return new Promise((resolve) => {
+                if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+                    resolve(dataUrl || '');
+                    return;
+                }
+                const img = new Image();
+                img.onload = function() {
+                    const w = img.naturalWidth || img.width || 0;
+                    const h = img.naturalHeight || img.height || 0;
+                    if (!w || !h) {
+                        resolve(dataUrl);
+                        return;
+                    }
+                    const scale = Math.min(1, maxDim / Math.max(w, h));
+                    const targetW = Math.max(1, Math.round(w * scale));
+                    const targetH = Math.max(1, Math.round(h * scale));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        resolve(dataUrl);
+                        return;
+                    }
+                    ctx.drawImage(img, 0, 0, targetW, targetH);
+                    try {
+                        resolve(canvas.toDataURL('image/jpeg', quality));
+                    } catch {
+                        resolve(dataUrl);
+                    }
+                };
+                img.onerror = function() { resolve(dataUrl); };
+                img.src = dataUrl;
+            });
+        }
+
         function captureLiveFrame() {
             const video = document.getElementById('liveVideoPreview');
             if (!video || !video.videoWidth) {
@@ -2691,20 +2864,22 @@
                 return;
             }
             const canvas = document.createElement('canvas');
-            const scale = Math.min(1, 960 / video.videoWidth);
-            canvas.width = Math.round(video.videoWidth * scale);
-            canvas.height = Math.round(video.videoHeight * scale);
+            const scale = Math.min(1, 1024 / Math.max(video.videoWidth, video.videoHeight || video.videoWidth));
+            canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+            canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
             const ctx = canvas.getContext('2d');
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            setAttachedImage(canvas.toDataURL('image/jpeg', 0.82), 'Captured frame');
+            setAttachedImage(canvas.toDataURL('image/jpeg', 0.78), 'Captured frame (1024px JPEG)');
         }
 
         function handleVisionFileUpload(event) {
             const file = event.target.files && event.target.files[0];
             if (!file) return;
             const reader = new FileReader();
-            reader.onload = function(e) {
-                setAttachedImage(String(e.target.result || ''), `Uploaded ${file.name}`);
+            reader.onload = async function(e) {
+                const rawUrl = String(e.target.result || '');
+                const compressed = await compressImageDataUrl(rawUrl, 1024, 0.78);
+                setAttachedImage(compressed, `Uploaded ${file.name} (compressed)`);
             };
             reader.readAsDataURL(file);
         }
@@ -2949,10 +3124,222 @@
             return appendedEl;
         }
 
+        const RATE_LIMIT_QUEUE_KEY = 'vision_mindscape_rate_limit_queue_v1';
+        let rateLimitCountdownTimer = null;
+        let rateLimitRetryInFlight = false;
+
+        function openQueueIndexedDb() {
+            return new Promise((resolve) => {
+                if (typeof indexedDB === 'undefined') return resolve(null);
+                try {
+                    const req = indexedDB.open('mindscape_offline_queue_db', 1);
+                    req.onupgradeneeded = () => {
+                        const db = req.result;
+                        if (!db.objectStoreNames.contains('queued_turns')) {
+                            db.createObjectStore('queued_turns', { keyPath: 'id' });
+                        }
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => resolve(null);
+                } catch {
+                    resolve(null);
+                }
+            });
+        }
+
+        function readQueuedTurnsLocal() {
+            try {
+                const raw = localStorage.getItem(RATE_LIMIT_QUEUE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch {
+                return [];
+            }
+        }
+
+        async function saveQueuedTurnsAll(list) {
+            const safeList = Array.isArray(list) ? list.slice(-15) : [];
+            try { localStorage.setItem(RATE_LIMIT_QUEUE_KEY, JSON.stringify(safeList)); } catch {}
+            const db = await openQueueIndexedDb();
+            if (db) {
+                try {
+                    await new Promise((resolve) => {
+                        const tx = db.transaction('queued_turns', 'readwrite');
+                        const store = tx.objectStore('queued_turns');
+                        store.clear();
+                        for (const item of safeList) {
+                            store.put(item);
+                        }
+                        tx.oncomplete = () => resolve(true);
+                        tx.onerror = () => resolve(false);
+                    });
+                } catch {}
+                try { db.close(); } catch {}
+            }
+        }
+
+        async function loadQueuedTurnsAll() {
+            const localList = readQueuedTurnsLocal();
+            const db = await openQueueIndexedDb();
+            if (!db) return localList;
+            try {
+                const idbItems = await new Promise((resolve) => {
+                    const tx = db.transaction('queued_turns', 'readonly');
+                    const store = tx.objectStore('queued_turns');
+                    const req = store.getAll();
+                    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                    req.onerror = () => resolve([]);
+                });
+                try { db.close(); } catch {}
+                if (idbItems.length >= localList.length) return idbItems;
+            } catch {
+                try { db.close(); } catch {}
+            }
+            return localList;
+        }
+
+        async function refreshQueueBadges(remainingSeconds) {
+            const list = await loadQueuedTurnsAll();
+            const count = list.length;
+            const pill = document.getElementById('queuedPill');
+            const banner = document.getElementById('rateLimitQueueBanner');
+            const textEl = document.getElementById('rateLimitQueueText');
+            if (pill) {
+                pill.textContent = `Queued: ${count}`;
+                pill.style.display = count > 0 ? 'inline-flex' : 'none';
+            }
+            if (banner) {
+                banner.style.display = count > 0 ? 'flex' : 'none';
+            }
+            if (textEl && count > 0) {
+                const secs = typeof remainingSeconds === 'number' && remainingSeconds > 0
+                    ? Math.ceil(remainingSeconds)
+                    : Math.max(5, Math.ceil(((list[0].retryAt || Date.now() + 30000) - Date.now()) / 1000));
+                textEl.textContent = `Daily/provider limit reached (${count} queued). Auto-retry in ${secs}s or click Retry Queued Now.`;
+            }
+        }
+
+        function startRateLimitAutoRetryTimer(delaySeconds) {
+            if (rateLimitCountdownTimer) {
+                clearInterval(rateLimitCountdownTimer);
+                rateLimitCountdownTimer = null;
+            }
+            let remaining = Math.max(5, Math.min(180, Number(delaySeconds) || 45));
+            refreshQueueBadges(remaining);
+            rateLimitCountdownTimer = setInterval(async () => {
+                remaining -= 1;
+                if (remaining <= 0) {
+                    clearInterval(rateLimitCountdownTimer);
+                    rateLimitCountdownTimer = null;
+                    await retryQueuedRequestsNow();
+                } else {
+                    await refreshQueueBadges(remaining);
+                }
+            }, 1000);
+        }
+
+        async function enqueueRateLimitedTurn(entry) {
+            const list = await loadQueuedTurnsAll();
+            const delaySec = Math.max(5, Math.min(180, Number(entry.retry_after_seconds) || 45));
+            list.push({
+                id: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                mode: entry.mode || 'chat',
+                message: entry.message || '',
+                prompt: entry.prompt || '',
+                image_data: entry.image_data || undefined,
+                voice_mode: Boolean(entry.voice_mode),
+                white_vision_mode: Boolean(entry.white_vision_mode),
+                retryAt: Date.now() + delaySec * 1000,
+                createdAt: Date.now()
+            });
+            await saveQueuedTurnsAll(list);
+            startRateLimitAutoRetryTimer(delaySec);
+            showToast(`All cloud tiers rate-limited. Request queued for auto-retry in ${delaySec}s.`);
+        }
+
+        async function retryQueuedRequestsNow() {
+            if (rateLimitRetryInFlight) return;
+            const list = await loadQueuedTurnsAll();
+            if (!list.length) {
+                await refreshQueueBadges(0);
+                return;
+            }
+            rateLimitRetryInFlight = true;
+            const remaining = [];
+            try {
+                for (let i = 0; i < list.length; i++) {
+                    const item = list[i];
+                    try {
+                        if (item.mode === 'vision' && item.image_data) {
+                            const data = await apiJson('/api/vision/analyze', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    prompt: item.prompt || 'Scan this frame and provide tactical guidance.',
+                                    image_data: item.image_data,
+                                    label: 'hud_capture_retry',
+                                    mode: 'scan'
+                                })
+                            });
+                            if (data && data.all_providers_limited) {
+                                remaining.push({ ...item, retryAt: Date.now() + (Number(data.retry_after_seconds) || 45) * 1000 });
+                                continue;
+                            }
+                            const text = data.analysis || data.observation || 'Vision retry completed.';
+                            appendChatHtml(
+                                `<div class="message assistant" style="--msg-accent: #fb7185;"><div class="meta"><span class="meta-codename">K.A.R.E.N. + F.R.I.D.A.Y.</span><span class="meta-sep">&middot;</span><span>Queued Vision Retry</span></div>${renderMarkdown(text)}</div>`,
+                                { scrollToStart: true, resetManualScroll: true }
+                            );
+                        } else {
+                            const data = await apiJson('/api/chat', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    message: item.message,
+                                    persona: 'default',
+                                    agent: 'auto',
+                                    voice_mode: Boolean(item.voice_mode),
+                                    white_vision_mode: Boolean(item.white_vision_mode),
+                                    image_data: item.image_data || undefined,
+                                    device_telemetry: window.__liveDeviceTelemetry || undefined
+                                })
+                            });
+                            if (data && data.all_providers_limited) {
+                                remaining.push({ ...item, retryAt: Date.now() + (Number(data.retry_after_seconds) || 45) * 1000 });
+                                continue;
+                            }
+                            const codename = data.agent_codename || 'V.I.S.I.O.N.';
+                            const accent = data.accent_color || '#eab308';
+                            appendChatHtml(
+                                `<div class="message assistant" style="--msg-accent: ${escapeHtml(accent)};"><div class="meta"><span class="meta-codename">${escapeHtml(codename)}</span><span class="meta-sep">&middot;</span><span>Queued Auto-Retry</span></div>${renderMarkdown(data.response || 'Completed.')}</div>`,
+                                { scrollToStart: true, resetManualScroll: true }
+                            );
+                        }
+                    } catch {
+                        remaining.push({ ...item, retryAt: Date.now() + 45000 });
+                    }
+                }
+                await saveQueuedTurnsAll(remaining);
+                if (remaining.length > 0) {
+                    startRateLimitAutoRetryTimer(Math.ceil((remaining[0].retryAt - Date.now()) / 1000));
+                } else {
+                    if (rateLimitCountdownTimer) {
+                        clearInterval(rateLimitCountdownTimer);
+                        rateLimitCountdownTimer = null;
+                    }
+                    await refreshQueueBadges(0);
+                    showToast('Queued request(s) processed successfully.');
+                }
+            } finally {
+                rateLimitRetryInFlight = false;
+            }
+        }
+
         async function analyzeAttachedVisual() {
             if (!attachedImageData) return showToast('Capture or upload an image first.');
             const promptInput = document.getElementById('chatInput');
             const prompt = (promptInput && promptInput.value.trim()) || 'Scan this frame for equations, code, circuits, diagrams, or objects and provide step-by-step tactical guidance.';
+            const compressedImage = await compressImageDataUrl(attachedImageData, 1024, 0.78);
             appendChatHtml(
                 `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Scan &amp; Analyze</div>${escapeHtml(prompt)}</div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
@@ -2964,8 +3351,16 @@
                 const data = await apiJson('/api/vision/analyze', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ prompt, image_data: attachedImageData, label: 'hud_capture', mode: 'scan' })
+                    body: JSON.stringify({ prompt, image_data: compressedImage, label: 'hud_capture', mode: 'scan' })
                 });
+                if (data && data.all_providers_limited) {
+                    await enqueueRateLimitedTurn({
+                        mode: 'vision',
+                        prompt,
+                        image_data: compressedImage,
+                        retry_after_seconds: data.retry_after_seconds || 45
+                    });
+                }
                 const callouts = Array.isArray(data.callouts) ? data.callouts : [];
                 const guidance = Array.isArray(data.guidance_steps) ? data.guidance_steps : [];
                 const calloutsEl = document.getElementById('visionOverlayCallouts');
@@ -3002,6 +3397,14 @@
                 );
                 speakText(text, mindscapeAgents.karen || mindscapeAgents.u, { messageEl: msgEl });
             } catch (err) {
+                if (/429|rate limit/i.test(err.message || '')) {
+                    await enqueueRateLimitedTurn({
+                        mode: 'vision',
+                        prompt,
+                        image_data: compressedImage,
+                        retry_after_seconds: 45
+                    });
+                }
                 showToast('Vision scan failed: ' + err.message);
             } finally {
                 if (panel) panel.setAttribute('data-thinking', 'false');
@@ -3073,12 +3476,16 @@
                 { scrollToStart: false }
             );
 
+            const outgoingImageData = attachedImageData
+                ? await compressImageDataUrl(attachedImageData, 1024, 0.78)
+                : '';
             const payload = {
                 message: msg,
                 persona: 'default',
                 agent: 'auto',
                 voice_mode: isVoiceTurn,
-                image_data: attachedImageData || undefined,
+                white_vision_mode: whiteVisionMode,
+                image_data: outgoingImageData || undefined,
                 device_telemetry: window.__liveDeviceTelemetry || undefined
             };
             if (attachedImageData) {
@@ -3156,10 +3563,31 @@
                     appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`);
                 } else {
                     const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit). Check network connectivity.';
+                    if (/429|rate limit/i.test(errDetail)) {
+                        await enqueueRateLimitedTurn({
+                            mode: 'chat',
+                            message: msg,
+                            image_data: outgoingImageData,
+                            voice_mode: isVoiceTurn,
+                            white_vision_mode: whiteVisionMode,
+                            retry_after_seconds: 45
+                        });
+                    }
                     appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(errDetail)}</div>`);
                 }
                 if (duplexActive) resumeDuplexRecognitionAfterSpeech(240);
                 return;
+            }
+
+            if (data.all_providers_limited) {
+                await enqueueRateLimitedTurn({
+                    mode: 'chat',
+                    message: msg,
+                    image_data: outgoingImageData,
+                    voice_mode: isVoiceTurn,
+                    white_vision_mode: whiteVisionMode,
+                    retry_after_seconds: data.retry_after_seconds || 45
+                });
             }
 
             const activeAgentId = data.active_agent || 'vision';
@@ -6654,13 +7082,23 @@
                     if (data.provider === 'mock') {
                         badge.innerHTML = `<span class="provider-chip">Offline Mock</span>`;
                     } else {
-                        const chips = [
-                            `<span class="provider-chip ${data.groq_configured ? 'provider-chip-live' : 'provider-chip-muted'}">Groq: ${data.groq_configured ? 'active' : 'missing'}</span>`,
-                            `<span class="provider-chip ${data.gemini_configured ? 'provider-chip-live' : 'provider-chip-muted'}">Gemini: ${data.gemini_configured ? 'active' : 'missing'}</span>`
-                        ];
+                        const chips = [];
+                        if (data.groq_configured) {
+                            chips.push(`<span class="provider-chip provider-chip-live">Groq: active${data.whisper_ready ? ' · Whisper+Vision' : ''}</span>`);
+                        }
+                        if (data.gemini_configured) {
+                            chips.push(`<span class="provider-chip provider-chip-live">Gemini: active</span>`);
+                        }
+                        if (data.openrouter_configured) {
+                            chips.push(`<span class="provider-chip provider-chip-live">OpenRouter: active</span>`);
+                        }
+                        if (chips.length === 0) {
+                            chips.push(`<span class="provider-chip">Local Tactical Mode</span>`);
+                        }
                         badge.innerHTML = chips.join('<span class="meta-sep">&middot;</span>');
                     }
                 }
+                refreshQueueBadges();
             } catch {}
         }
         setInterval(loadStatus, 5000);
@@ -7063,9 +7501,26 @@
             duplexSpeakingNow = false;
             duplexChatInFlight = false;
             requestScreenWakeLock();
-            setTimeout(() => { if (!duplexActive) toggleDuplexVoice(); }, 250);
-            setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 800);
-            setTimeout(() => { if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition(); }, 1800);
+            setTimeout(async () => {
+                if (!duplexActive) {
+                    try {
+                        await toggleDuplexVoice();
+                    } catch {
+                        if (banner) banner.style.display = 'flex';
+                    }
+                }
+            }, 250);
+            setTimeout(() => {
+                if (!duplexRecognitionRunning && duplexActive) startContinuousSpeechRecognition();
+            }, 800);
+            setTimeout(() => {
+                if (!duplexRecognitionRunning && duplexActive) {
+                    startContinuousSpeechRecognition();
+                    if (!duplexRecognitionRunning && banner) banner.style.display = 'flex';
+                } else if (!duplexActive && banner) {
+                    banner.style.display = 'flex';
+                }
+            }, 1800);
         }
 
         document.addEventListener('DOMContentLoaded', async () => {
@@ -7074,6 +7529,7 @@
             loadStatus();
             loadProactiveNudges();
             initLiveDeviceTelemetry();
+            refreshQueueBadges();
 
             const urlParams = new URLSearchParams(window.location.search || '');
             const wakeParam = (urlParams.get('wake') || '').trim().toLowerCase();
@@ -7120,22 +7576,19 @@
                     if (duplexActive) {
                         requestScreenWakeLock();
                     }
-                    if (duplexShouldResume && !duplexActive) {
-                        const banner = document.getElementById('resumeDuplexBanner');
-                        if (banner) banner.style.display = 'flex';
+                    if (duplexShouldResume) {
+                        resumeDuplexVoiceAfterReturn();
                     }
                 }
             });
             window.addEventListener('focus', () => {
-                if (duplexShouldResume && !duplexActive) {
-                    const banner = document.getElementById('resumeDuplexBanner');
-                    if (banner) banner.style.display = 'flex';
+                if (duplexShouldResume) {
+                    resumeDuplexVoiceAfterReturn();
                 }
             });
             window.addEventListener('pageshow', () => {
-                if (duplexShouldResume && !duplexActive) {
-                    const banner = document.getElementById('resumeDuplexBanner');
-                    if (banner) banner.style.display = 'flex';
+                if (duplexShouldResume) {
+                    resumeDuplexVoiceAfterReturn();
                 }
             });
         });
