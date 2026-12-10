@@ -8122,10 +8122,14 @@
                 return `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin:6px 0;">[3D CAD script already rendered in card above: <code>${escapeHtml(dupEntry.filename || 'procedural_mesh.js')}</code>]</div>`;
             }
 
+            const trimmed = String(fullCode || '').trim();
+            const lineCount = trimmed.split('\n').length;
+            const isShortSnippet = lineCount < 8 && !/\b(BuildPart|buildProceduralMesh|export_step)\b/i.test(trimmed);
+
             const isPyCad = isBuild123dScript(fullCode);
-            const is3dCode = isPyCad
-                || /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|PlaneGeometry|BufferGeometry|IcosahedronGeometry|MeshBasicMaterial|MeshStandardMaterial|MeshPhongMaterial|MeshLambertMaterial|WebGLRenderer|PerspectiveCamera)\b/i.test(fullCode)
-                || /\bfrom\s+build123d\b/i.test(fullCode);
+            const is3dCode = !isShortSnippet && (isPyCad
+                || /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|PlaneGeometry|BufferGeometry|IcosahedronGeometry|MeshBasicMaterial|MeshStandardMaterial|MeshPhongMaterial|MeshLambertMaterial|WebGLRenderer|PerspectiveCamera)\b/i.test(trimmed)
+                || /\bfrom\s+build123d\b/i.test(trimmed));
             if (!is3dCode) {
                 return `<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`;
             }

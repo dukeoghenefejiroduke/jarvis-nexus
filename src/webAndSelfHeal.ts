@@ -666,12 +666,11 @@ function buildUniversalAssemblyParts(
   const bodyD = r2(Math.max(1.8 * s, isTall ? d * 0.42 : d * 0.62));
 
   const parts: UniversalPrimitivePart[] = [
-    { name: "stabilizer_foot_pad", shape: "box", dims: [r2(bodyW * 1.18), r2(0.38 * s), r2(bodyD * 1.18)], pos: [0, r2(0.19 * s), 0], role: "frame" },
+    { name: "foundation_plinth", shape: "box", dims: [r2(bodyW * 1.15), r2(0.32 * s), r2(bodyD * 1.15)], pos: [0, r2(0.16 * s), 0], role: "frame" },
     isRound
-      ? { name: "primary_spherical_core", shape: "sphere", dims: [r2(Math.max(bodyW, bodyH) * 0.38)], pos: [0, r2(0.38 * s + bodyH * 0.48), 0], role: "body" }
-      : { name: "primary_structural_chassis", shape: "box", dims: [bodyW, bodyH, bodyD], pos: [0, r2(0.38 * s + bodyH / 2), 0], role: "body" },
-    { name: "structural_collar_ring", shape: "torus", dims: [r2(Math.max(bodyW, bodyD) * 0.42), r2(0.14 * s)], pos: [0, r2(0.38 * s + bodyH * 0.85), 0], rot: [Math.PI / 2, 0, 0], role: "accent" },
-    { name: "sensor_beacon_dome", shape: "sphere", dims: [r2(0.48 * s)], pos: [0, r2(0.55 * s + bodyH), 0], role: "glow" },
+      ? { name: "primary_spherical_core", shape: "sphere", dims: [r2(Math.max(bodyW, bodyH) * 0.42)], pos: [0, r2(0.32 * s + bodyH * 0.48), 0], role: "body" }
+      : { name: "main_structural_body", shape: "box", dims: [bodyW, bodyH, bodyD], pos: [0, r2(0.32 * s + bodyH / 2), 0], role: "body" },
+    { name: "upper_assembly_crown", shape: "box", dims: [r2(bodyW * 0.85), r2(0.45 * s), r2(bodyD * 0.85)], pos: [0, r2(0.32 * s + bodyH + 0.225), 0], role: "accent" },
   ];
 
   // Add side struts/ribs + parsed feature parts in distinct non-overlapping slots
