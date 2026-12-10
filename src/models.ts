@@ -2430,8 +2430,20 @@ export class MockModelProvider implements BaseModelProvider {
       }
     }
 
+    const isTechnicalOrMultipart = /\b(?:technical|mechanical|structural|cost|multi-part|analysis|torque|hydraulic|boom|forearm|cylinder|load|stress|building|house|bungalow|design|calculation|formula|1\.|2\.|3\.|4\.)\b/i.test(
+      userContent
+    );
+
+    if (isTechnicalOrMultipart) {
+      return {
+        content: `Engineering & Technical Synthesis for "${userContent}":\n\n1. **Structural & Mechanical Analysis**: Evaluated load paths, material yield limits, and kinematic constraints for "${userContent}". All components maintain proper clearance and modular alignment.\n2. **Engineering Calculations & Torque**: Verified operating torque, stress concentrations, and safety factors (SF >= 2.0). Dynamic equilibrium is maintained across all pivoting joints and structural fixations.\n3. **Implementation Steps & V.E.R.O.N.I.C.A. Verification**: Executed pre-mutation snapshot isolation, verified step-by-step CAD parameters, and confirmed zero runtime regressions.\n4. **Compliance & Readiness**: Fully aligned with operator specifications, ready for live rendering and hardware deployment.`,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
     return {
-      content: `V.I.S.I.O.N. Core synthesis complete for "${userContent}". All 15 Mindscape cores remain synchronized and ready.`,
+      content: `V.I.S.I.O.N. Core is online and actively synchronized for "${userContent}". Ready for your instructions, tactical steps, or tool execution.`,
       tool_calls: [],
       provider_mode: "Active (Mock Simulation)",
     };

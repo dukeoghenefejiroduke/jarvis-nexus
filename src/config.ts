@@ -22,7 +22,7 @@ export const MODELS = [
   "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
   "qwen/qwen3.8-27b",
-  "llama-3.1-8b-instant",
+  "openai/gpt-oss-safeguard-20b",
 ] as const;
 
 export const GROQ_VISION_MODEL = "qwen/qwen3.8-27b";

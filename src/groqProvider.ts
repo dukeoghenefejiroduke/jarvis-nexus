@@ -373,8 +373,8 @@ export class GroqProvider implements BaseModelProvider {
 
   getOrderedCandidateModels(preferFastLiteModel?: boolean): string[] {
     const now = Date.now();
-    const orderedSource = preferFastLiteModel && this.models.includes("llama-3.1-8b-instant")
-      ? ["llama-3.1-8b-instant", ...this.models.filter((m) => m !== "llama-3.1-8b-instant")]
+    const orderedSource = preferFastLiteModel && this.models.includes("openai/gpt-oss-safeguard-20b")
+      ? ["openai/gpt-oss-safeguard-20b", ...this.models.filter((m) => m !== "openai/gpt-oss-safeguard-20b")]
       : this.models;
 
     const available: string[] = [];

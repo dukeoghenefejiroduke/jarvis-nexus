@@ -2599,7 +2599,7 @@ test("Automatic model switching across ordered MODELS list (120b -> 20b -> qwen)
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b",
-    "llama-3.1-8b-instant",
+    "openai/gpt-oss-safeguard-20b",
   ]);
   assert.equal(Config.GROQ_MODEL, "openai/gpt-oss-120b");
   assert.deepEqual(Config.GROQ_MODELS, MODELS);
@@ -2611,7 +2611,7 @@ test("Automatic model switching across ordered MODELS list (120b -> 20b -> qwen)
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b",
-    "llama-3.1-8b-instant",
+    "openai/gpt-oss-safeguard-20b",
   ]);
   assert.equal(defaultGroq.getActiveModel(), "openai/gpt-oss-120b");
 
@@ -3142,7 +3142,7 @@ test("Wake Standby (?wake=1), Vision Frame Scan, Live Device Telemetry, V.E.R.O.
       };
       assert.deepEqual(
         statusRes.model_cascade.map((m) => m.model),
-        ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "llama-3.1-8b-instant"]
+        ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-safeguard-20b"]
       );
       assert.deepEqual(
         statusRes.model_cascade.map((m) => m.priority),
@@ -3372,7 +3372,7 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
   });
   assert.equal(parseRateLimitResetMs(hGroqReset), 75_000);
 
-  // 2. 4-model Groq cascade reaching llama-3.1-8b-instant and propagating 429 retryAfterSeconds
+  // 2. 4-model Groq cascade reaching openai/gpt-oss-safeguard-20b and propagating 429 retryAfterSeconds
   const attempted4Models: string[] = [];
   const fourModelGroq = new GroqProvider({
     apiKey: "gsk_test_mock_key_1234567890",
@@ -3381,7 +3381,7 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
       const body = JSON.parse(String(init?.body || "{}")) as { model?: string };
       const m = body.model || "";
       attempted4Models.push(m);
-      if (m !== "llama-3.1-8b-instant") {
+      if (m !== "openai/gpt-oss-safeguard-20b") {
         return new Response(
           JSON.stringify({ error: { message: `429 TPM on ${m}` } }),
           { status: 429, headers: { "Content-Type": "application/json", "retry-after": "28" } }
@@ -3389,7 +3389,7 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
       }
       return new Response(
         JSON.stringify({
-          choices: [{ message: { content: "High-RPD llama-3.1-8b-instant responder active." } }],
+          choices: [{ message: { content: "High-RPD openai/gpt-oss-safeguard-20b responder active." } }],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
@@ -3397,13 +3397,13 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
   });
 
   const fastRes = await fourModelGroq.generate([{ role: "user", content: "Quick status check" }], "sys");
-  assert.equal(fastRes.content, "High-RPD llama-3.1-8b-instant responder active.");
-  assert.equal(fastRes.provider_mode, "Active (Groq / llama-3.1-8b-instant)");
+  assert.equal(fastRes.content, "High-RPD openai/gpt-oss-safeguard-20b responder active.");
+  assert.equal(fastRes.provider_mode, "Active (Groq / openai/gpt-oss-safeguard-20b)");
   assert.deepEqual(attempted4Models, [
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b",
-    "llama-3.1-8b-instant",
+    "openai/gpt-oss-safeguard-20b",
   ]);
   assert.ok(fourModelGroq.getRemainingCooldownSeconds("openai/gpt-oss-120b") >= 20);
 
@@ -3842,10 +3842,10 @@ test("MCU voice signatures, protocol presets, low-power cascade priority, PWA sh
   assert.ok(MINDSCAPE_AGENTS.jarvis.voicePitch < MINDSCAPE_AGENTS.friday.voicePitch);
   assert.ok(MINDSCAPE_AGENTS.ultron.voicePitch < MINDSCAPE_AGENTS.karen.voicePitch);
 
-  // 2. GroqProvider prefers llama-3.1-8b-instant when preferFastLiteModel is true
+  // 2. GroqProvider prefers openai/gpt-oss-safeguard-20b when preferFastLiteModel is true
   const groq = new GroqProvider({ apiKey: "gsk_test_stealth_cascade_123456" });
   assert.equal(groq.getOrderedCandidateModels(false)[0], "openai/gpt-oss-120b");
-  assert.equal(groq.getOrderedCandidateModels(true)[0], "llama-3.1-8b-instant");
+  assert.equal(groq.getOrderedCandidateModels(true)[0], "openai/gpt-oss-safeguard-20b");
 
   // 3. ProtocolEngine supports all 4 MCU protocol presets + White Vision voice override & low_power_mode in /api/chat
   const ws = makeTempWorkspace();
@@ -3875,7 +3875,7 @@ test("MCU voice signatures, protocol presets, low-power cascade priority, PWA sh
       body: JSON.stringify({ protocol: "low_power_stealth" }),
     }).then((r) => r.json() as Promise<Record<string, unknown>>);
     assert.equal(stealthProto.status, "success");
-    assert.equal(stealthProto.preferred_model, "llama-3.1-8b-instant");
+    assert.equal(stealthProto.preferred_model, "openai/gpt-oss-safeguard-20b");
     assert.equal(stealthProto.white_vision_mode, true);
     assert.equal(stealthProto.low_power_mode, true);
 

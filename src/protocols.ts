@@ -411,18 +411,18 @@ export class ProtocolEngine {
     if (name === "low_power_stealth" || name === "stealth") {
       this.memoryStore.saveMemory(
         "last_protocol",
-        "Low Power / Stealth Protocol active (White Vision + llama-3.1-8b-instant)",
+        "Low Power / Stealth Protocol active (White Vision + openai/gpt-oss-safeguard-20b)",
         "system"
       );
       return {
         protocol: "Low Power / Stealth",
         status: "success",
         pipeline: ["WHITE V.I.S.I.O.N."],
-        preferred_model: "llama-3.1-8b-instant",
+        preferred_model: "openai/gpt-oss-safeguard-20b",
         white_vision_mode: true,
         low_power_mode: true,
         message:
-          "Low Power / Stealth protocol active: White Vision concise mode enabled, heavy HUD animations reduced, and zero-token fast-path plus llama-3.1-8b-instant prioritized.",
+          "Low Power / Stealth protocol active: White Vision concise mode enabled, heavy HUD animations reduced, and zero-token fast-path plus openai/gpt-oss-safeguard-20b prioritized.",
       };
     }
 

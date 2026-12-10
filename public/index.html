@@ -2516,7 +2516,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ protocol: 'low_power_stealth' })
                 }).catch(() => ({ message: 'Low Power / Stealth protocol engaged.' }));
-                const msg = protoData.message || 'Low Power / Stealth active: White Vision concise mode, reduced animations, and llama-3.1-8b-instant prioritized.';
+                const msg = protoData.message || 'Low Power / Stealth active: White Vision concise mode, reduced animations, and openai/gpt-oss-safeguard-20b prioritized.';
                 const msgEl = appendChatHtml(
                     `<div class="message assistant" style="--msg-accent: #e2e8f0;"><div class="meta"><span class="meta-codename">WHITE V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Protocol: Low Power / Stealth</span></div>${escapeHtml(msg)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
