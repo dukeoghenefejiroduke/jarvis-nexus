@@ -3739,6 +3739,96 @@ test("Code-level PROVIDER_DEFAULTS, optional env overrides, minimal .env.example
   }
 });
 
+test("Living Holographic Core Visualizer, natural spoken cadence, ambient launch check-in, HUD SFX, and PWA readiness", async () => {
+  const vm = await import("node:vm");
+  const publicDir = path.join(process.cwd(), "public");
+  const html = fs.readFileSync(path.join(publicDir, "index.html"), "utf-8");
+
+  // 1. Verify Living Holographic Core Visualizer & 5-state engine
+  assert.match(html, /id="liveCoreVisualizer"/);
+  assert.match(html, /function setHudCoreState\(/);
+  assert.match(html, /setHudAudioLevel\(/);
+  assert.match(html, /data-state="wake_armed"/);
+  assert.match(html, /data-state="listening"/);
+  assert.match(html, /data-state="thinking"/);
+  assert.match(html, /data-state="speaking"/);
+  assert.match(html, /--audio-level/);
+  assert.match(html, /setHudAudioLevel\(Math\.min\(1,\s*rms/);
+
+  // 2. Extract and run formatSpeechNaturally() in node:vm to verify real markdown/path/code stripping
+  const fnMatch = html.match(/function formatSpeechNaturally\(rawText,\s*options\)\s*\{[\s\S]*?\n        \}/);
+  assert.ok(fnMatch, "Expected formatSpeechNaturally function in public/index.html");
+  const sandbox: Record<string, unknown> = {};
+  vm.createContext(sandbox);
+  vm.runInContext(`${fnMatch[0]}\nthis.__fmt = formatSpeechNaturally;`, sandbox);
+  const fmt = sandbox.__fmt as (t: string, o?: { maxChars?: number }) => string;
+
+  const sampleMarkdown = [
+    "### Tactical Status for **V.I.S.I.O.N.**",
+    "- Inspected `src/webAndSelfHeal.ts` and `/api/chat`.",
+    "- Visit [Docs](https://example.com/docs) or https://example.com/status.",
+    "| Metric | Value |",
+    "| --- | --- |",
+    "| Latency | 120ms |",
+    "```javascript",
+    "const mesh = new THREE.BoxGeometry(1, 1, 1);",
+    "```",
+  ].join("\n");
+  const spoken = fmt(sampleMarkdown);
+  assert.doesNotMatch(spoken, /[#*`|]/);
+  assert.doesNotMatch(spoken, /src\/webAndSelfHeal\.ts/);
+  assert.doesNotMatch(spoken, /https?:\/\//);
+  assert.match(spoken, /Vision/);
+  assert.match(spoken, /3D holographic model is rendered/i);
+
+  // 3. Proactive ambient check-in & HUD Web Audio SFX + mute toggle
+  assert.match(html, /async function deliverProactiveLaunchCheckIn\(/);
+  assert.match(html, /navigator\.getBattery/);
+  assert.match(html, /id="sfxMuteBtn"/);
+  assert.match(html, /function playHudActivationChime\(/);
+  assert.match(html, /function playHudConfirmPing\(/);
+  assert.match(html, /function playHudStandbyTone\(/);
+  assert.match(html, /vision_hud_sfx_muted/);
+
+  // 4. PWA manifest, icons, service worker & head metadata
+  assert.match(html, /<link rel="manifest" href="\/manifest\.json">/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/);
+  assert.match(html, /name="apple-mobile-web-app-capable" content="yes"/);
+  assert.match(html, /id="pwaInstallBtn"/);
+  assert.match(html, /navigator\.serviceWorker\.register\('\/sw\.js'/);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(publicDir, "manifest.json"), "utf-8"));
+  assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.start_url, "/?wake=1");
+  assert.equal(manifest.scope, "/");
+  assert.ok(String(manifest.short_name).length <= 12);
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 3);
+
+  for (const pngName of ["pwa-192x192.png", "pwa-512x512.png", "pwa-maskable-512x512.png", "apple-touch-icon.png"]) {
+    const buf = fs.readFileSync(path.join(publicDir, pngName));
+    assert.equal(buf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", `${pngName} must be valid PNG`);
+  }
+  assert.ok(fs.existsSync(path.join(publicDir, "sw.js")));
+
+  // 5. HTTP integration check for served PWA static assets
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+  const srv = ctx.app.listen(0);
+  const port = (srv.address() as { port: number }).port;
+  try {
+    for (const assetPath of ["/manifest.json", "/sw.js", "/icon.svg", "/pwa-192x192.png", "/apple-touch-icon.png"]) {
+      const res = await fetch(`http://127.0.0.1:${port}${assetPath}`);
+      assert.equal(res.status, 200, `${assetPath} should return HTTP 200`);
+    }
+  } finally {
+    srv.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

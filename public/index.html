@@ -2,11 +2,19 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>V.I.S.I.O.N. Mindscape</title>
-    <meta name="description" content="Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta name="description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
     <meta property="og:title" content="V.I.S.I.O.N. Mindscape">
-    <meta property="og:description" content="Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta property="og:description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta name="theme-color" content="#070b14">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="V.I.S.I.O.N.">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -458,8 +466,261 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .holo-spin-slow, .holo-spin-reverse {
+            .holo-spin-slow, .holo-spin-reverse,
+            .live-core-breath-ring, .live-core-radar, .live-core-orbit, .live-core-wave-ring {
                 animation: none !important;
+            }
+        }
+
+        /* Living Holographic Core Visualizer (Voice-Reactive Orb / Arc HUD) */
+        .live-core-hud {
+            --audio-level: 0;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 14px;
+            margin-bottom: 10px;
+            border-radius: 10px;
+            background: radial-gradient(circle at 38px 50%, var(--accent-soft), rgba(9, 14, 26, 0.92) 55%);
+            border: 1px solid var(--accent-border);
+            overflow: hidden;
+            flex-shrink: 0;
+            transition: border-color 0.25s ease, box-shadow 0.25s ease;
+        }
+
+        .live-core-hud[data-state="wake_armed"] {
+            border-color: rgba(56, 189, 248, 0.55);
+            box-shadow: 0 0 18px rgba(56, 189, 248, 0.14);
+        }
+
+        .live-core-hud[data-state="listening"] {
+            border-color: rgba(34, 197, 94, 0.65);
+            box-shadow: 0 0 20px rgba(34, 197, 94, 0.18);
+        }
+
+        .live-core-hud[data-state="thinking"] {
+            border-color: var(--accent);
+            box-shadow: 0 0 22px var(--accent-soft);
+        }
+
+        .live-core-hud[data-state="speaking"] {
+            border-color: var(--accent);
+            box-shadow: 0 0 24px rgba(56, 189, 248, 0.22);
+        }
+
+        .live-core-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+            flex: 1;
+        }
+
+        .live-core-orb-btn {
+            position: relative;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background: rgba(7, 11, 20, 0.92);
+            border: 1px solid var(--accent-border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            flex-shrink: 0;
+            padding: 0;
+            color: var(--accent);
+            outline: none;
+        }
+
+        .live-core-orb-btn:focus-visible {
+            box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent);
+        }
+
+        .live-core-breath-ring,
+        .live-core-radar,
+        .live-core-orbit,
+        .live-core-wave-ring {
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            pointer-events: none;
+        }
+
+        .live-core-breath-ring {
+            border: 1px solid var(--accent);
+            opacity: 0.45;
+            animation: holoCoreBreathe 4.2s ease-in-out infinite;
+        }
+
+        .live-core-radar {
+            inset: -5px;
+            opacity: 0;
+            background: conic-gradient(from 0deg, rgba(56, 189, 248, 0.52) 0deg, rgba(56, 189, 248, 0.0) 78deg, transparent 360deg);
+            -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 8px), #000 calc(100% - 7px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 8px), #000 calc(100% - 7px));
+            transition: opacity 0.25s ease;
+        }
+
+        .live-core-hud[data-state="wake_armed"] .live-core-radar {
+            opacity: 1;
+            animation: holoSpin 2.6s linear infinite;
+        }
+
+        .live-core-orbit {
+            inset: -3px;
+            border: 2px dashed transparent;
+            border-top-color: var(--accent);
+            border-right-color: rgba(56, 189, 248, 0.75);
+            opacity: 0;
+            transition: opacity 0.2s ease;
+        }
+
+        .live-core-hud[data-state="thinking"] .live-core-orbit {
+            opacity: 1;
+            animation: holoSpin 0.9s linear infinite;
+        }
+
+        .live-core-wave-ring {
+            inset: -4px;
+            border: 2px solid var(--accent);
+            opacity: calc(0.18 + var(--audio-level, 0) * 0.72);
+            transform: scale(calc(0.96 + var(--audio-level, 0) * 0.28));
+            transition: transform 0.08s ease-out, opacity 0.1s ease-out;
+        }
+
+        .live-core-hud[data-state="listening"] .live-core-wave-ring {
+            border-color: var(--success);
+        }
+
+        .live-core-hud[data-state="speaking"] .live-core-wave-ring {
+            border-color: #38bdf8;
+        }
+
+        #liveCoreSvg {
+            width: 38px;
+            height: 38px;
+            color: var(--accent);
+            z-index: 2;
+            transition: transform 0.15s ease;
+        }
+
+        .live-core-hud[data-state="thinking"] #liveCoreSvg .holo-spin-slow {
+            animation-duration: 1.8s;
+        }
+
+        .live-core-hud[data-state="speaking"] #liveCoreSvg {
+            transform: scale(calc(0.98 + var(--audio-level, 0) * 0.14));
+        }
+
+        @keyframes holoCoreBreathe {
+            0%, 100% { transform: scale(0.95); opacity: 0.35; }
+            50% { transform: scale(1.06); opacity: 0.72; }
+        }
+
+        .live-core-readout {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .live-core-toprow {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .live-core-codename {
+            font-size: 0.84rem;
+            font-weight: 700;
+            letter-spacing: 0.07em;
+            color: var(--accent);
+        }
+
+        .live-core-state-badge {
+            font-family: var(--font-mono);
+            font-size: 0.66rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            padding: 2px 7px;
+            border-radius: 4px;
+            border: 1px solid var(--border-strong);
+            background: rgba(7, 11, 20, 0.7);
+            color: var(--text-secondary);
+        }
+
+        .live-core-hud[data-state="wake_armed"] .live-core-state-badge {
+            color: #38bdf8;
+            border-color: rgba(56, 189, 248, 0.5);
+        }
+
+        .live-core-hud[data-state="listening"] .live-core-state-badge {
+            color: var(--success);
+            border-color: rgba(34, 197, 94, 0.5);
+        }
+
+        .live-core-hud[data-state="thinking"] .live-core-state-badge {
+            color: var(--accent);
+            border-color: var(--accent-border);
+        }
+
+        .live-core-hud[data-state="speaking"] .live-core-state-badge {
+            color: #7dd3fc;
+            border-color: rgba(125, 211, 252, 0.55);
+        }
+
+        .live-core-detail {
+            font-size: 0.74rem;
+            color: var(--text-secondary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .live-core-spectrum {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            height: 30px;
+            padding: 0 4px;
+            flex-shrink: 0;
+        }
+
+        .live-core-bar {
+            width: 3px;
+            height: 24px;
+            border-radius: 2px;
+            background: var(--accent);
+            opacity: calc(0.28 + var(--audio-level, 0) * 0.72);
+            transform-origin: center center;
+            transform: scaleY(calc(0.18 + var(--audio-level, 0) * var(--bar-mult, 0.75)));
+            transition: transform 0.07s linear, background-color 0.2s ease;
+        }
+
+        .live-core-hud[data-state="listening"] .live-core-bar {
+            background: var(--success);
+        }
+
+        .live-core-hud[data-state="speaking"] .live-core-bar {
+            background: #38bdf8;
+        }
+
+        .live-core-hud[data-state="wake_armed"] .live-core-bar {
+            background: #38bdf8;
+        }
+
+        @media (max-width: 600px) {
+            .live-core-spectrum {
+                gap: 2px;
+            }
+            .live-core-detail {
+                white-space: normal;
+                line-height: 1.3;
             }
         }
 
@@ -1343,6 +1604,7 @@
         <div class="status-zone">
             <span class="provider-readout" id="providerBadge">Auto Router</span>
             <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; margin-left:6px; border-color:rgba(245,158,11,0.55); color:#fbbf24;" onclick="retryQueuedRequestsNow()" title="Click to retry queued turns">Queued: 0</span>
+            <button id="pwaInstallBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. Mindscape as a standalone app">Install App</button>
         </div>
     </header>
 
@@ -1410,6 +1672,37 @@
 
             <!-- Right Conversation & Multimodal Stage -->
             <main class="chat-stage">
+                <section id="liveCoreVisualizer" class="live-core-hud" data-state="idle" role="region" aria-label="Living Holographic Core Visualizer" style="--audio-level: 0;">
+                    <div class="live-core-left">
+                        <button type="button" id="liveCoreOrbBtn" class="live-core-orb-btn" onclick="handleLiveCoreOrbTap()" title="Tap orb to toggle Duplex Voice or summon Wake Standby" aria-label="Toggle live voice orb">
+                            <span class="live-core-breath-ring" aria-hidden="true"></span>
+                            <span class="live-core-radar" aria-hidden="true"></span>
+                            <span class="live-core-orbit" aria-hidden="true"></span>
+                            <span class="live-core-wave-ring" aria-hidden="true"></span>
+                            <svg id="liveCoreSvg" viewBox="0 0 120 120" fill="none" aria-hidden="true"></svg>
+                        </button>
+                        <div class="live-core-readout">
+                            <div class="live-core-toprow">
+                                <span class="live-core-codename" id="liveCoreCodename">V.I.S.I.O.N.</span>
+                                <span class="live-core-state-badge" id="liveCoreStateBadge">IDLE // STANDBY</span>
+                            </div>
+                            <div class="live-core-detail" id="liveCoreDetail">Breathing standby · Tap orb or say "Vision", "Jarvis", or "Friday".</div>
+                        </div>
+                    </div>
+                    <div class="live-core-spectrum" aria-hidden="true">
+                        <span class="live-core-bar" style="--bar-mult: 0.35;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.62;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.88;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.54;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.98;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.72;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.94;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.66;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.82;"></span>
+                        <span class="live-core-bar" style="--bar-mult: 0.44;"></span>
+                    </div>
+                </section>
+
                 <div class="control-strip">
                     <div class="control-group">
                         <button class="btn btn-secondary btn-sm" onclick="startCameraFeed()">Camera</button>
@@ -1422,6 +1715,7 @@
                         <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
                             <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Out
                         </label>
+                        <button id="sfxMuteBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHudSfxMute()" aria-pressed="false" title="Toggle HUD Sound Effects">SFX: On</button>
                         <button id="voiceInBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleVoiceInput()" aria-pressed="false" title="Speak directly into chat (Web Speech Recognition)">Voice In</button>
                         <div class="vad-meter" id="vadMeter" title="Voice Activity Detection">
                             <div id="vadFill" class="vad-fill"></div>
@@ -1775,7 +2069,8 @@
 
         function renderHoloCoreSvg(shape) {
             const svg = document.getElementById('holoCoreSvg');
-            if (!svg) return;
+            const liveSvg = document.getElementById('liveCoreSvg');
+            if (!svg && !liveSvg) return;
             const commonOuter = `<circle cx="60" cy="60" r="52" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 5"/>`;
             let inner = '';
             switch (shape) {
@@ -1950,7 +2245,118 @@
                     `;
                     break;
             }
-            svg.innerHTML = commonOuter + inner;
+            const markup = commonOuter + inner;
+            if (svg) svg.innerHTML = markup;
+            if (liveSvg) liveSvg.innerHTML = markup;
+        }
+
+        let hudCoreState = 'idle';
+        let syntheticAudioPulseTimer = null;
+        let syntheticPulsePhase = 0;
+
+        function setHudAudioLevel(level01) {
+            const clamped = Math.max(0, Math.min(1, Number(level01) || 0));
+            const viz = document.getElementById('liveCoreVisualizer');
+            if (viz) {
+                viz.style.setProperty('--audio-level', clamped.toFixed(3));
+            }
+        }
+
+        function stopSyntheticAudioPulse() {
+            if (syntheticAudioPulseTimer) {
+                clearInterval(syntheticAudioPulseTimer);
+                syntheticAudioPulseTimer = null;
+            }
+            if (!duplexActive) {
+                setHudAudioLevel(0);
+            }
+        }
+
+        function startSyntheticAudioPulse(mode) {
+            if (syntheticAudioPulseTimer) clearInterval(syntheticAudioPulseTimer);
+            syntheticAudioPulseTimer = setInterval(() => {
+                if (mode === 'speaking' && !duplexSpeakingNow) {
+                    stopSyntheticAudioPulse();
+                    return;
+                }
+                if (mode === 'listening' && !voiceInputActive && !whisperFallbackRecording && !duplexActive) {
+                    stopSyntheticAudioPulse();
+                    return;
+                }
+                syntheticPulsePhase += mode === 'speaking' ? 0.55 : 0.38;
+                const base = mode === 'speaking' ? 0.42 : 0.28;
+                const amp = mode === 'speaking' ? 0.48 : 0.34;
+                const val = base + Math.abs(Math.sin(syntheticPulsePhase) * Math.cos(syntheticPulsePhase * 0.47)) * amp;
+                setHudAudioLevel(val);
+            }, 90);
+        }
+
+        function syncIdleOrStandbyCoreState() {
+            if (duplexSpeakingNow) {
+                setHudCoreState('speaking');
+            } else if (activeChatAbortController) {
+                setHudCoreState('thinking');
+            } else if (duplexActive || voiceInputActive || whisperFallbackRecording) {
+                setHudCoreState('listening');
+            } else if (wakeStandbyActive) {
+                setHudCoreState('wake_armed');
+            } else {
+                setHudCoreState('idle');
+            }
+        }
+
+        function setHudCoreState(nextState, customDetail) {
+            const allowed = new Set(['idle', 'wake_armed', 'listening', 'thinking', 'speaking']);
+            const state = allowed.has(nextState) ? nextState : 'idle';
+            hudCoreState = state;
+            const viz = document.getElementById('liveCoreVisualizer');
+            const badge = document.getElementById('liveCoreStateBadge');
+            const detail = document.getElementById('liveCoreDetail');
+            const panel = document.getElementById('holoCorePanel');
+
+            const labels = {
+                idle: 'IDLE // STANDBY',
+                wake_armed: 'WAKE ARMED',
+                listening: 'LISTENING',
+                thinking: 'THINKING // ROUTING',
+                speaking: 'SPEAKING'
+            };
+            const defaults = {
+                idle: 'Breathing standby · Tap orb or say "Vision", "Jarvis", or "Friday".',
+                wake_armed: 'Radar active · Listening quietly for "Vision", "Jarvis", or "Friday"...',
+                listening: 'Live microphone stream · Speak naturally or barge in anytime.',
+                thinking: 'Synthesizing telemetry and routing specialist core...',
+                speaking: 'Voice cadence active · Interrupt anytime to barge in.'
+            };
+
+            if (viz) viz.setAttribute('data-state', state);
+            if (panel) {
+                panel.setAttribute('data-state', state);
+                panel.setAttribute('data-thinking', state === 'thinking' ? 'true' : 'false');
+            }
+            if (badge) badge.textContent = labels[state] || 'IDLE // STANDBY';
+            if (detail) detail.textContent = customDetail || defaults[state] || defaults.idle;
+
+            if (state === 'idle' || state === 'wake_armed' || state === 'thinking') {
+                if (!duplexActive && !voiceInputActive && !duplexSpeakingNow) {
+                    stopSyntheticAudioPulse();
+                }
+                if (state === 'wake_armed') setHudAudioLevel(0.18);
+                else if (state === 'idle') setHudAudioLevel(0.06);
+                else if (state === 'thinking') setHudAudioLevel(0.32);
+            }
+        }
+
+        function handleLiveCoreOrbTap() {
+            if (duplexSpeakingNow) {
+                bargeInInterrupt('manual_stop');
+                return;
+            }
+            if (duplexActive) {
+                stopDuplexVoice();
+                return;
+            }
+            toggleDuplexVoice();
         }
 
         function applyMcuTheme(agentId, overrides) {
@@ -1971,7 +2377,9 @@
             const codenameEl = document.getElementById('coreCodename');
             const desigEl = document.getElementById('coreDesignation');
             const roleEl = document.getElementById('coreRole');
+            const liveCodenameEl = document.getElementById('liveCoreCodename');
             if (codenameEl) codenameEl.textContent = codename;
+            if (liveCodenameEl) liveCodenameEl.textContent = codename;
             if (desigEl) desigEl.textContent = designation;
             if (roleEl) roleEl.textContent = meta.role;
 
@@ -2018,6 +2426,8 @@
                 btn.classList.remove('btn-danger');
                 btn.setAttribute('aria-pressed', 'false');
             }
+            stopSyntheticAudioPulse();
+            syncIdleOrStandbyCoreState();
         }
 
         async function startWhisperMediaFallback(mode) {
@@ -2111,6 +2521,8 @@
                         btn.classList.add('btn-danger');
                         btn.setAttribute('aria-pressed', 'true');
                     }
+                    setHudCoreState('listening', 'Voice input active · Speak your request...');
+                    startSyntheticAudioPulse('listening');
                     showToast('Listening for your voice...');
                 };
 
@@ -2382,6 +2794,7 @@
             cancelScheduledChatScroll();
             activeSpeechSessionId++;
             duplexSpeakingNow = false;
+            stopSyntheticAudioPulse();
             clearSpeechHighlights();
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
@@ -2398,10 +2811,12 @@
             }
             const panel = document.getElementById('holoCorePanel');
             if (panel) panel.setAttribute('data-thinking', 'false');
+            syncIdleOrStandbyCoreState();
             if (reason === 'vad_barge_in') {
                 showToast('Barge-In: interrupted speech output, listening...');
                 resumeDuplexRecognitionAfterSpeech(120);
             } else if (reason === 'manual_stop') {
+                playHudStandbyTone();
                 showToast('Voice / stream halted.');
                 if (duplexActive) resumeDuplexRecognitionAfterSpeech(200);
             }
@@ -2411,31 +2826,69 @@
         let wakeStandbyRecognition = null;
         let wakeStandbyRestartTimer = null;
 
-        function playHudActivationChime() {
+        let hudSfxMuted = false;
+        try {
+            hudSfxMuted = localStorage.getItem('vision_hud_sfx_muted') === 'true';
+        } catch {}
+
+        function updateHudSfxButton() {
+            const btn = document.getElementById('sfxMuteBtn');
+            if (!btn) return;
+            btn.textContent = hudSfxMuted ? 'SFX: Muted' : 'SFX: On';
+            btn.setAttribute('aria-pressed', hudSfxMuted ? 'true' : 'false');
+        }
+
+        function toggleHudSfxMute() {
+            hudSfxMuted = !hudSfxMuted;
+            try { localStorage.setItem('vision_hud_sfx_muted', hudSfxMuted ? 'true' : 'false'); } catch {}
+            updateHudSfxButton();
+            if (!hudSfxMuted) playHudConfirmPing();
+            showToast(hudSfxMuted ? 'HUD sound effects muted.' : 'HUD sound effects enabled.');
+        }
+
+        function playHudToneSequence(tones, waveType) {
+            if (hudSfxMuted) return;
             try {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtx) return;
                 const ctx = new AudioCtx();
                 const now = ctx.currentTime;
-                const tones = [
-                    { freq: 587.33, start: 0, dur: 0.14 },
-                    { freq: 880.0, start: 0.11, dur: 0.22 }
-                ];
                 tones.forEach(t => {
                     const osc = ctx.createOscillator();
                     const gain = ctx.createGain();
-                    osc.type = 'sine';
+                    osc.type = waveType || 'sine';
                     osc.frequency.setValueAtTime(t.freq, now + t.start);
                     gain.gain.setValueAtTime(0.001, now + t.start);
-                    gain.gain.exponentialRampToValueAtTime(0.09, now + t.start + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(t.gain || 0.06, now + t.start + 0.015);
                     gain.gain.exponentialRampToValueAtTime(0.0001, now + t.start + t.dur);
                     osc.connect(gain);
                     gain.connect(ctx.destination);
                     osc.start(now + t.start);
                     osc.stop(now + t.start + t.dur + 0.02);
                 });
-                setTimeout(() => { try { ctx.close(); } catch {} }, 500);
+                setTimeout(() => { try { ctx.close(); } catch {} }, 550);
             } catch {}
+        }
+
+        function playHudActivationChime() {
+            playHudToneSequence([
+                { freq: 587.33, start: 0, dur: 0.14, gain: 0.07 },
+                { freq: 880.0, start: 0.1, dur: 0.22, gain: 0.075 }
+            ], 'sine');
+        }
+
+        function playHudConfirmPing() {
+            playHudToneSequence([
+                { freq: 783.99, start: 0, dur: 0.09, gain: 0.045 },
+                { freq: 1046.5, start: 0.07, dur: 0.12, gain: 0.04 }
+            ], 'triangle');
+        }
+
+        function playHudStandbyTone() {
+            playHudToneSequence([
+                { freq: 659.25, start: 0, dur: 0.09, gain: 0.04 },
+                { freq: 440.0, start: 0.08, dur: 0.16, gain: 0.04 }
+            ], 'sine');
         }
 
         function dismissWakeSummonBanner() {
@@ -2465,6 +2918,7 @@
                 btn.classList.remove('btn-danger');
                 btn.setAttribute('aria-pressed', 'false');
             }
+            syncIdleOrStandbyCoreState();
         }
 
         function startWakeStandbyRecognition() {
@@ -2514,6 +2968,7 @@
         function toggleWakeStandby() {
             if (wakeStandbyActive) {
                 stopWakeStandby();
+                playHudStandbyTone();
                 showToast('Wake-Word Standby disabled.');
                 return;
             }
@@ -2532,6 +2987,8 @@
                 btn.classList.add('btn-danger');
                 btn.setAttribute('aria-pressed', 'true');
             }
+            playHudStandbyTone();
+            setHudCoreState('wake_armed');
             showToast('Wake Standby armed — say "Vision", "Jarvis", or "Friday".');
             startWakeStandbyRecognition();
         }
@@ -2539,8 +2996,8 @@
         async function summonHudFromWake(agentKey, trailingCommand, source) {
             const validKey = (agentKey === 'jarvis' || agentKey === 'friday' || agentKey === 'vision') ? agentKey : 'vision';
             const greetings = {
-                jarvis: 'Yes, Sir. J.A.R.V.I.S. active — live Duplex HUD ready.',
-                friday: "Hey boss! F.R.I.D.A.Y. summoned and locked in.",
+                jarvis: 'J.A.R.V.I.S. active — live Duplex HUD ready.',
+                friday: 'F.R.I.D.A.Y. summoned and locked in.',
                 vision: 'V.I.S.I.O.N. holographic interface summoned and ready.'
             };
             const greetingText = greetings[validKey];
@@ -2572,15 +3029,11 @@
                     sendChat({ fromVoice: true, voiceSource: source || 'wake_word' });
                 }
             } else {
-                const msgEl = appendChatHtml(
-                    `<div class="message assistant" style="--msg-accent: ${escapeHtml((mindscapeAgents[validKey] && mindscapeAgents[validKey].accentColor) || '#eab308')};"><div class="meta"><span class="meta-codename">${escapeHtml((mindscapeAgents[validKey] && mindscapeAgents[validKey].codename) || 'V.I.S.I.O.N.')}</span><span class="meta-sep">&middot;</span><span>Wake Summon</span></div>${escapeHtml(greetingText)}</div>`,
-                    { scrollToStart: true, resetManualScroll: true }
-                );
-                speakText(greetingText, mindscapeAgents[validKey] || mindscapeAgents.vision, {
-                    messageEl: msgEl,
-                    onComplete: () => {
-                        if (duplexActive) resumeDuplexRecognitionAfterSpeech(200);
-                    }
+                await deliverProactiveLaunchCheckIn({
+                    source: source || 'wake_summon',
+                    targetCore: validKey,
+                    speak: true,
+                    force: true
                 });
             }
         }
@@ -2628,6 +3081,7 @@
                     btn.textContent = 'Duplex Live';
                     btn.classList.add('btn-danger');
                 }
+                setHudCoreState('listening');
                 await requestScreenWakeLock();
                 showToast('Hands-free Duplex Voice + Wake Lock enabled. Say "stop listening" to end.');
                 runVadLoop();
@@ -2659,6 +3113,7 @@
             duplexStoppingAfterSpeech = false;
             duplexSpeakingNow = false;
             activeSpeechSessionId++;
+            stopSyntheticAudioPulse();
             clearSpeechHighlights();
             if (duplexRearmTimer) {
                 clearTimeout(duplexRearmTimer);
@@ -2696,6 +3151,8 @@
                 btn.textContent = 'Duplex Voice';
                 btn.classList.remove('btn-danger');
             }
+            setHudAudioLevel(0);
+            syncIdleOrStandbyCoreState();
         }
 
         function runVadLoop() {
@@ -2707,6 +3164,9 @@
                 sumSq += norm * norm;
             }
             const rms = Math.sqrt(sumSq / vadDataArray.length);
+            if (!duplexSpeakingNow && !activeChatAbortController) {
+                setHudAudioLevel(Math.min(1, rms * 6.0));
+            }
             const fill = document.getElementById('vadFill');
             if (fill) {
                 fill.style.width = Math.min(100, Math.round(rms * 420)) + '%';
@@ -3469,6 +3929,7 @@
 
             const corePanel = document.getElementById('holoCorePanel');
             if (corePanel) corePanel.setAttribute('data-thinking', 'true');
+            setHudCoreState('thinking', 'Analyzing intent and dispatching core...');
 
             const loadingId = 'loading_' + Math.random().toString(36).substring(2);
             appendChatHtml(
@@ -3559,6 +4020,7 @@
             if (loadingEl) loadingEl.remove();
 
             if (!data) {
+                syncIdleOrStandbyCoreState();
                 if (lastError && (lastError.name === 'AbortError' || String(lastError).includes('abort'))) {
                     appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`);
                 } else {
@@ -3662,12 +4124,15 @@
             }
 
             loadProactiveNudges({ speakIfDue: false });
+            playHudConfirmPing();
 
             speakText(data.response || 'No response', {
                 voicePitch: data.voice_pitch,
                 voiceRate: data.voice_rate
             }, {
                 messageEl: renderedMsgEl,
+                codename,
+                has3dCad: generated3dEntries.length > 0,
                 onComplete: () => {
                     if (duplexActive && !duplexStoppingAfterSpeech) {
                         resumeDuplexRecognitionAfterSpeech(240);
@@ -7161,12 +7626,28 @@
             } catch {}
         }
 
-        function formatSpeechNaturally(rawText) {
-            return String(rawText || '')
-                .replace(/```[\s\S]*?```/g, ' Code snippet omitted. ')
+        function formatSpeechNaturally(rawText, options) {
+            const opts = options || {};
+            let text = String(rawText || '');
+
+            // Replace fenced code blocks with concise conversational context (never read raw code syntax aloud)
+            text = text.replace(/```([\s\S]*?)```/g, (_m, inner) => {
+                if (/\b(THREE\.|build123d|buildProceduralMesh|BoxGeometry|CylinderGeometry|BuildPart)\b/i.test(inner)) {
+                    return ' The 3D holographic model is rendered in the viewer. ';
+                }
+                return ' The code block is shown on screen. ';
+            });
+
+            // Remove markdown tables & inline JSON blobs cleanly
+            text = text
                 .replace(/\|[^\n]*\|/g, ' ')
+                .replace(/\{[^{}]*"[a-zA-Z0-9_-]+"[^{}]*\}/g, ' ')
                 .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, '$1')
-                .replace(/https?:\/\/\S+/gi, ' link available in panel ')
+                .replace(/https?:\/\/\S+/gi, ' link shared on screen ')
+                // Strip Unix/Windows file paths & source filenames cleanly while keeping meaningful words
+                .replace(/(?:^|\s)(?:\.{0,2}\/|~\/|[a-zA-Z]:\\)(?:[\w.\-]+\/)*([\w.\-]+(?:\.[a-zA-Z0-9]{1,5})?)/g, ' ')
+                .replace(/\b[a-zA-Z0-9_-]+\.(?:ts|tsx|js|jsx|py|json|md|html|css|csv|yml|yaml|env|txt)\b/gi, ' ')
+                // Natural spoken names for Mindscape AI cores
                 .replace(/\bV\.I\.S\.I\.O\.N\.?/g, 'Vision')
                 .replace(/\bJ\.A\.R\.V\.I\.S\.?/g, 'Jarvis')
                 .replace(/\bF\.R\.I\.D\.A\.Y\.?/g, 'Friday')
@@ -7175,11 +7656,26 @@
                 .replace(/\bU\.L\.T\.R\.O\.N\.?/g, 'Ultron')
                 .replace(/\bJ\.O\.C\.A\.S\.T\.A\.?/g, 'Jocasta')
                 .replace(/\bK\.A\.R\.E\.N\.?/g, 'Karen')
+                .replace(/\bN\.A\.T\.A\.L\.I\.E\.?/g, 'Natalie')
+                .replace(/\bA\.I\.D\.A\.?/g, 'Aida')
                 .replace(/\bD\.U\.M\.-E\.?/g, 'Dummy')
                 .replace(/\b(?:As an AI(?: language model)?|I am an AI(?: assistant)?|I don't have feelings or consciousness)[,.:\s]*/gi, '')
-                .replace(/[#*`~_>|]/g, ' ')
+                // Strip headings, list prefixes, inline code backticks, emphasis, LaTeX delimiters & bracket noise
+                .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+                .replace(/^\s*[-*•]\s+/gm, '')
+                .replace(/^\s*\d+\.\s+/gm, '')
+                .replace(/\$\$([\s\S]*?)\$\$|\$([^$]+)\$/g, '$1$2')
+                .replace(/([a-zA-Z0-9])_([a-zA-Z0-9])/g, '$1 $2')
+                .replace(/[#*`~_>|[\]{}\\]/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
+
+            if (opts.maxChars && text.length > opts.maxChars) {
+                const sliced = text.slice(0, opts.maxChars);
+                const lastStop = Math.max(sliced.lastIndexOf('. '), sliced.lastIndexOf('! '), sliced.lastIndexOf('? '));
+                text = (lastStop > 90 ? sliced.slice(0, lastStop + 1) : sliced.trim() + '.');
+            }
+            return text;
         }
 
         let activeSpeechSessionId = 0;
@@ -7190,7 +7686,9 @@
             const ttsToggle = document.getElementById('ttsToggle');
             if (!ttsToggle || !ttsToggle.checked || !('speechSynthesis' in window)) {
                 duplexSpeakingNow = false;
+                stopSyntheticAudioPulse();
                 clearSpeechHighlights();
+                syncIdleOrStandbyCoreState();
                 if (onComplete) onComplete();
                 return;
             }
@@ -7215,9 +7713,11 @@
             }
 
             if (queueItems.length === 0) {
-                const naturalFull = formatSpeechNaturally(text);
+                const naturalFull = formatSpeechNaturally(text, { maxChars: 680 });
                 if (!naturalFull) {
                     duplexSpeakingNow = false;
+                    stopSyntheticAudioPulse();
+                    syncIdleOrStandbyCoreState();
                     if (onComplete) onComplete();
                     return;
                 }
@@ -7230,17 +7730,24 @@
 
             if (queueItems.length === 0) {
                 duplexSpeakingNow = false;
+                stopSyntheticAudioPulse();
+                syncIdleOrStandbyCoreState();
                 if (onComplete) onComplete();
                 return;
             }
 
             duplexSpeakingNow = true;
             pauseDuplexRecognitionForSpeech();
+            const speakerLabel = opts.codename ? `${opts.codename} speaking...` : 'Voice cadence active...';
+            setHudCoreState('speaking', speakerLabel);
+            startSyntheticAudioPulse('speaking');
 
             const finishSession = () => {
                 if (sessionId !== activeSpeechSessionId) return;
                 clearSpeechHighlights();
                 duplexSpeakingNow = false;
+                stopSyntheticAudioPulse();
+                syncIdleOrStandbyCoreState();
                 if (onComplete) onComplete();
             };
 
@@ -7253,6 +7760,7 @@
                 const item = queueItems[idx];
                 const activateSegment = () => {
                     if (sessionId !== activeSpeechSessionId) return;
+                    setHudAudioLevel(0.62 + Math.random() * 0.32);
                     clearSpeechHighlights();
                     if (item.el) {
                         item.el.classList.add('speech-active');
@@ -7523,12 +8031,172 @@
             }, 1800);
         }
 
+        let ambientCheckInDelivered = false;
+        let deferredPwaPrompt = null;
+
+        function isStandalonePwaMode() {
+            return Boolean(
+                (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+                window.navigator.standalone === true
+            );
+        }
+
+        function updatePwaInstallButtonVisibility() {
+            const btn = document.getElementById('pwaInstallBtn');
+            if (!btn) return;
+            if (isStandalonePwaMode()) {
+                btn.style.display = 'none';
+                return;
+            }
+            const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+            if (deferredPwaPrompt || isIos) {
+                btn.style.display = 'inline-flex';
+            }
+        }
+
+        async function handlePwaInstallClick() {
+            if (deferredPwaPrompt) {
+                try {
+                    deferredPwaPrompt.prompt();
+                    const choice = await deferredPwaPrompt.userChoice;
+                    if (choice && choice.outcome === 'accepted') {
+                        showToast('Installing V.I.S.I.O.N. Mindscape...');
+                    }
+                    deferredPwaPrompt = null;
+                    updatePwaInstallButtonVisibility();
+                } catch {}
+                return;
+            }
+            const modal = document.getElementById('iosInstallGuideModal');
+            if (modal) {
+                modal.style.display = 'flex';
+            } else {
+                showToast('Tap Share -> Add to Home Screen in Safari to install.');
+            }
+        }
+
+        function closeIosInstallModal() {
+            const modal = document.getElementById('iosInstallGuideModal');
+            if (modal) modal.style.display = 'none';
+        }
+
+        async function registerMindscapeServiceWorker() {
+            if ('serviceWorker' in navigator) {
+                try {
+                    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+                } catch {}
+            }
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                deferredPwaPrompt = e;
+                updatePwaInstallButtonVisibility();
+            });
+            window.addEventListener('appinstalled', () => {
+                deferredPwaPrompt = null;
+                updatePwaInstallButtonVisibility();
+                showToast('V.I.S.I.O.N. Mindscape installed cleanly.');
+            });
+            updatePwaInstallButtonVisibility();
+        }
+
+        async function deliverProactiveLaunchCheckIn(options) {
+            const opts = options || {};
+            if (ambientCheckInDelivered && !opts.force) return;
+            ambientCheckInDelivered = true;
+
+            const validKey = (opts.targetCore === 'jarvis' || opts.targetCore === 'friday' || opts.targetCore === 'vision')
+                ? opts.targetCore
+                : 'vision';
+            const agentMeta = mindscapeAgents[validKey] || mindscapeAgents.vision || {
+                codename: 'V.I.S.I.O.N.',
+                accentColor: '#eab308'
+            };
+
+            const hour = new Date().getHours();
+            const todGreeting = hour < 12 ? 'Good morning' : (hour < 17 ? 'Good afternoon' : 'Good evening');
+
+            let batt = window.__liveDeviceTelemetry && window.__liveDeviceTelemetry.battery;
+            if ((!batt || batt.level_pct === null) && navigator && typeof navigator.getBattery === 'function') {
+                try {
+                    const b = await Promise.race([
+                        navigator.getBattery(),
+                        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 350))
+                    ]);
+                    batt = { level_pct: Math.round((b.level || 0) * 100), charging: Boolean(b.charging) };
+                    window.__liveDeviceTelemetry.battery = batt;
+                    renderDeviceTelemetryPills();
+                } catch {}
+            }
+
+            let dueSoonReminders = [];
+            try {
+                const remRes = await fetch('/api/reminders?status=pending').then(r => r.json()).catch(() => ({ reminders: [] }));
+                const list = Array.isArray(remRes.reminders) ? remRes.reminders : [];
+                const nowMs = Date.now();
+                const horizonMs = nowMs + 60 * 60 * 1000;
+                dueSoonReminders = list.filter((r) => {
+                    if (!r || !r.due_at) return false;
+                    const ts = Date.parse(r.due_at);
+                    return Number.isFinite(ts) && ts <= horizonMs;
+                });
+            } catch {}
+
+            const parts = [];
+            if (validKey === 'jarvis') {
+                parts.push(`${todGreeting}, Sir. J.A.R.V.I.S. live HUD systems are online.`);
+            } else if (validKey === 'friday') {
+                parts.push(`${todGreeting}, boss. F.R.I.D.A.Y. is locked in and monitoring telemetry.`);
+            } else {
+                parts.push(`${todGreeting}. V.I.S.I.O.N. holographic lattice is online.`);
+            }
+
+            if (batt && typeof batt.level_pct === 'number' && batt.level_pct < 25 && !batt.charging) {
+                parts.push(`Heads up: battery is low at ${batt.level_pct}% and unplugged.`);
+            }
+
+            if (dueSoonReminders.length > 0) {
+                const titles = dueSoonReminders.slice(0, 2).map(r => r.title).join(', ');
+                parts.push(`You have ${dueSoonReminders.length} reminder${dueSoonReminders.length === 1 ? '' : 's'} due within the hour: ${titles}.`);
+            }
+
+            const checkInText = parts.join(' ');
+            const hasAlert = (batt && typeof batt.level_pct === 'number' && batt.level_pct < 25 && !batt.charging) || dueSoonReminders.length > 0;
+            if (!opts.force && !hasAlert) {
+                // Keep initial non-wake greeting crisp without spamming passive loads
+                const banner = document.getElementById('proactiveNudgeBanner');
+                const textEl = document.getElementById('proactiveNudgeText');
+                if (banner && textEl && !textEl.textContent.trim()) {
+                    textEl.textContent = checkInText;
+                    banner.classList.add('visible');
+                }
+                return;
+            }
+
+            const msgEl = appendChatHtml(
+                `<div class="message assistant" style="--msg-accent: ${escapeHtml(agentMeta.accentColor || '#eab308')};"><div class="meta"><span class="meta-codename">${escapeHtml(agentMeta.codename || 'V.I.S.I.O.N.')}</span><span class="meta-sep">&middot;</span><span>${opts.force ? 'Wake Check-In' : 'Ambient Check-In'}</span></div>${escapeHtml(checkInText)}</div>`,
+                { scrollToStart: true, resetManualScroll: true }
+            );
+
+            if (opts.speak) {
+                speakText(checkInText, agentMeta, {
+                    messageEl: msgEl,
+                    codename: agentMeta.codename,
+                    onComplete: () => {
+                        if (duplexActive) resumeDuplexRecognitionAfterSpeech(200);
+                    }
+                });
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', async () => {
+            updateHudSfxButton();
+            registerMindscapeServiceWorker();
             applyMcuTheme('vision');
+            setHudCoreState('idle');
             await loadMindscapeAgents();
             loadStatus();
-            loadProactiveNudges();
-            initLiveDeviceTelemetry();
+            await loadProactiveNudges();
+            await initLiveDeviceTelemetry();
             refreshQueueBadges();
 
             const urlParams = new URLSearchParams(window.location.search || '');
@@ -7536,6 +8204,8 @@
             if (wakeParam === '1' || wakeParam === 'true' || wakeParam === 'vision' || wakeParam === 'jarvis' || wakeParam === 'friday') {
                 const targetCore = (wakeParam === 'jarvis' || wakeParam === 'friday') ? wakeParam : 'vision';
                 summonHudFromWake(targetCore, '', 'url_param');
+            } else {
+                deliverProactiveLaunchCheckIn({ source: 'launch', targetCore: 'vision', speak: false });
             }
 
             const sendBtn = document.getElementById('sendBtn');
@@ -7615,6 +8285,19 @@
                 <button type="button" class="three-btn" data-holo-act="reset">Reset View</button>
                 <span class="holo-inspector-hint">Drag: Orbit &middot; Right/Shift+Drag: Pan &middot; Scroll: Zoom &middot; Esc: Close</span>
             </div>
+        </div>
+    </div>
+    <div id="iosInstallGuideModal" role="dialog" aria-modal="true" aria-label="Install App Guide" style="position:fixed; inset:0; background:rgba(2,6,23,0.78); z-index:2100; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:380px; width:100%; margin:0; border-color:var(--accent-border);">
+            <h2>Install V.I.S.I.O.N. Mindscape</h2>
+            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:12px;">
+                Add Mindscape to your Home Screen to launch straight into Voice Summon (<code class="mono">/?wake=1</code>):
+            </p>
+            <ol style="font-size:0.82rem; color:var(--text-primary); padding-left:18px; margin-bottom:14px; line-height:1.6;">
+                <li>Tap your browser&apos;s <strong>Share</strong> or <strong>Menu</strong> button.</li>
+                <li>Choose <strong>Add to Home Screen</strong> (iOS Safari) or <strong>Install App</strong>.</li>
+            </ol>
+            <button type="button" class="btn btn-sm" onclick="closeIosInstallModal()">Got It</button>
         </div>
     </div>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>

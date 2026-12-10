@@ -347,6 +347,13 @@ export function createMindscapeApp(options?: {
     res.sendFile(indexPath);
   });
 
+  app.get("/manifest.json", (_req: Request, res: Response) => {
+    res.type("application/manifest+json");
+    res.sendFile(path.join(publicDir, "manifest.json"));
+  });
+
+  app.use(express.static(publicDir, { index: false }));
+
   app.get("/health", (_req: Request, res: Response) => {
     res.json({
       status: "healthy",

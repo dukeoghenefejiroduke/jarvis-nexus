@@ -1,0 +1,61 @@
+{
+  "id": "/",
+  "name": "V.I.S.I.O.N. Mindscape",
+  "short_name": "V.I.S.I.O.N.",
+  "description": "Voice-first autonomous multi-agent HUD with live holographic core, Wake Standby, and pure-software simulations.",
+  "start_url": "/?wake=1",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#070b14",
+  "background_color": "#070b14",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Summon V.I.S.I.O.N.",
+      "short_name": "Vision",
+      "description": "Open Mindscape in live Voice Summon mode",
+      "url": "/?wake=1",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Summon J.A.R.V.I.S.",
+      "short_name": "Jarvis",
+      "description": "Summon J.A.R.V.I.S. tactical voice HUD",
+      "url": "/?wake=jarvis",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Summon F.R.I.D.A.Y.",
+      "short_name": "Friday",
+      "description": "Summon F.R.I.D.A.Y. tactical engineering HUD",
+      "url": "/?wake=friday",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
