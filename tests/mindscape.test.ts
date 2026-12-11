@@ -8,6 +8,7 @@ import { createMindscapeApp } from "../server.js";
 import {
   Agent,
   compactToolResultForModel,
+  completeBrokenMarkdown,
   isDestructiveOrExfiltrativeRequest,
   resolveMindscapeRoute,
 } from "../src/agent.js";
@@ -2933,7 +2934,7 @@ test("Universal 3D assembly generator, Holographic Inspector UI, complete 13-cor
     }
 
     // 2. Complete 13-core Mindscape personas + G.R.I.O.T., MISS MINUTES, Z.O.L.A., Butterfingers, K.A.R.E.N., J.A.R.V.I.S.
-    const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+    const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false, modelProvider: "mock" });
 
     const griotReply = await ctx.agent.chat("@griot design a modular blueprint for a 3D orbital rover");
     assert.match(griotReply, /G\.R\.I\.O\.T\.|blueprint|buildProceduralMesh|orbital/i);
@@ -4000,6 +4001,132 @@ test("MCU voice signatures, protocol presets, low-power cascade priority, PWA sh
   assert.match(activityKt, /ACTION_PAUSE_FOR_HUD/);
   assert.match(activityKt, /ACTION_RESUME_AFTER_HUD/);
   assert.ok(fs.existsSync(path.join(androidRoot, "README.md")));
+});
+
+test("Transparent Offline Mode banner, exact trigger reasons, and actionable next steps", async () => {
+  // 1. Missing API Key trigger
+  const unconfiguredRouter = new RouterModelProvider({
+    groq: new GroqProvider({ apiKey: "" }),
+    gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+    mock: new MockModelProvider(),
+  });
+  const missingKeyRes = await unconfiguredRouter.generate([{ role: "user", content: "Calculate orbital trajectory" }], "sys");
+  assert.match(missingKeyRes.content || "", /OFFLINE MODE ACTIVE/);
+  assert.match(missingKeyRes.content || "", /Missing or invalid API key/);
+  assert.match(missingKeyRes.content || "", /GROQ_API_KEY/);
+  assert.match(missingKeyRes.provider_mode, /Offline Fallback \(OFFLINE MODE ACTIVE - Missing API Key\)/);
+  assert.ok(!/Engineering & Technical Synthesis/i.test(missingKeyRes.content || ""));
+
+  // 2. 429 Rate Limit trigger
+  const rateLimitedGroq = {
+    isConfigured: () => true,
+    generate: async () => {
+      throw { isRateLimit: true, retryAfterSeconds: 32, message: "429 Rate limit exceeded" };
+    },
+  } as unknown as GroqProvider;
+  const rateLimitRouter = new RouterModelProvider({
+    groq: rateLimitedGroq,
+    gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+    mock: new MockModelProvider(),
+  });
+  const rateLimitRes = await rateLimitRouter.generate([{ role: "user", content: "Status report" }], "sys");
+  assert.match(rateLimitRes.content || "", /OFFLINE MODE ACTIVE/);
+  assert.match(rateLimitRes.content || "", /Rate limit \/ quota exhausted across active cloud models/);
+  assert.match(rateLimitRes.content || "", /Wait for the rate-limit cooldown/);
+  assert.match(rateLimitRes.provider_mode, /Rate Limited Fallback \(OFFLINE MODE ACTIVE - 429 Rate Limit/);
+  assert.equal(rateLimitRes.rate_limited, true);
+  assert.equal(rateLimitRes.retry_after_seconds, 32);
+
+  // 3. Network Failure trigger
+  const networkFailGroq = {
+    isConfigured: () => true,
+    generate: async () => {
+      throw new Error("ENOTFOUND api.groq.com connection timed out");
+    },
+  } as unknown as GroqProvider;
+  const networkRouter = new RouterModelProvider({
+    groq: networkFailGroq,
+    gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+    mock: new MockModelProvider(),
+  });
+  const networkRes = await networkRouter.generate([{ role: "user", content: "Diagnose connection" }], "sys");
+  assert.match(networkRes.content || "", /OFFLINE MODE ACTIVE/);
+  assert.match(networkRes.content || "", /Network or connection failure/);
+  assert.match(networkRes.content || "", /Check device network connectivity/);
+  assert.match(networkRes.provider_mode, /Offline Fallback \(OFFLINE MODE ACTIVE - Network Failure\)/);
+
+  // 4. Voice formatting sanitizes OFFLINE MODE ACTIVE banner naturally
+  const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+  assert.match(html, /\.replace\(\/\\bOFFLINE MODE ACTIVE\\b\/g,\s*'Offline mode active\.'\)/);
+  assert.match(html, /\.replace\(\/\\bat\\s\+\[a-zA-Z0-9_\$\.<>-\]\+\\s\+\\\(\[\^\)\]\+\\\)\/g,\s*' '\)/);
+});
+
+test("47. Clean 3D architecture without stray side boxes, snippet preview suppression, and markdown completion", async () => {
+  const ws = makeTempWorkspace();
+  const fm = new FileManager(ws);
+
+  // 1. Bungalow generation has no stray Box(0.85, 0.75, 0.95) and no part_block_walls
+  const bungalowPy = generate3dScript(fm, {
+    framework: "build123d",
+    shape: "bungalow",
+    prompt: "3D modern bungalow with block walls and pitched roof",
+  }) as { object_type: string; code: string; parts_summary: string[] };
+
+  assert.equal(bungalowPy.object_type, "house");
+  assert.ok(!bungalowPy.code.includes("Box(0.85, 0.75, 0.95)"), "Should not contain stray Box(0.85, 0.75, 0.95)");
+  assert.ok(!bungalowPy.code.includes("part_block_walls"), "Should not invent part_block_walls");
+  assert.ok(!bungalowPy.code.includes("part_part"), "Should not invent part_part");
+  assert.match(bungalowPy.code, /ground_floor_walls/);
+  assert.match(bungalowPy.code, /foundation_plinth/);
+  assert.match(bungalowPy.code, /roof_structure/);
+  assert.match(bungalowPy.code, /entrance_door/);
+
+  // 2. 2-Storey bungalow generation includes intermediate floor slab and upper walls
+  const twoStoreyPy = generate3dScript(fm, {
+    framework: "build123d",
+    shape: "2-storey bungalow",
+    prompt: "3D 2-storey bungalow residence with intermediate floor slab and upper windows",
+  }) as { object_type: string; code: string; parts_summary: string[] };
+
+  assert.equal(twoStoreyPy.object_type, "house");
+  assert.match(twoStoreyPy.code, /intermediate_floor_slab/);
+  assert.match(twoStoreyPy.code, /upper_storey_walls/);
+  assert.ok(!twoStoreyPy.code.includes("Box(0.85, 0.75, 0.95)"));
+
+  // 3. Three.js bungalow generation matches architectural parts cleanly
+  const bungalowJs = generate3dScript(fm, {
+    framework: "threejs",
+    shape: "bungalow",
+    prompt: "3D modern bungalow with block walls and pitched roof",
+  }) as { object_type: string; code: string; parts_summary: string[] };
+
+  assert.equal(bungalowJs.object_type, "house");
+  assert.match(bungalowJs.code, /ground_floor_walls/);
+  assert.match(bungalowJs.code, /roof_structure/);
+  assert.ok(!bungalowJs.code.includes("part_block_walls"));
+
+  // 4. completeBrokenMarkdown repairs unclosed code fences, cut-off tables, backticks, and bold
+  const unclosedFence = "```python\nfrom build123d import export_step\nexport_step(part.part, 'model.step')";
+  const repairedFence = completeBrokenMarkdown(unclosedFence);
+  assert.ok(repairedFence.endsWith("```"), "Should close unclosed code fence");
+
+  const cutOffTable = "| Component | Quantity | Estimated Cost\n|---|---|---\n| Concrete plinth | 1 | $3,500\n| Timber roof | 1 | $5,200";
+  const repairedTable = completeBrokenMarkdown(cutOffTable);
+  assert.ok(repairedTable.endsWith("|"), "Should complete cut-off table row with pipe");
+
+  const unclosedTick = "The total estimated cost is `14,250";
+  const repairedTick = completeBrokenMarkdown(unclosedTick);
+  assert.ok(repairedTick.endsWith("`"), "Should close unclosed inline backtick");
+
+  const unclosedBold = "**Total Estimated Budget: $24,500";
+  const repairedBold = completeBrokenMarkdown(unclosedBold);
+  assert.ok(repairedBold.endsWith("**"), "Should close unclosed bold tag");
+
+  // 5. public/index.html includes isActual3dGeometryScript and suppress duplicate 3D previews
+  const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+  assert.match(html, /function isActual3dGeometryScript\(code\)/);
+  assert.match(html, /function findDuplicate3dEntry\(fullCode, mdOptions\)/);
+  assert.match(html, /\[3D CAD script already rendered in card above/);
 });
 
 

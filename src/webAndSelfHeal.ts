@@ -299,8 +299,8 @@ function classify3dObject(text: string): {
     return { kind: "scene", slug: toSlug(text, "architectural_scene").slice(0, 40), chairCount: 0, legCount: 4 };
   }
 
-  if (/\b(house|building|cabin|tower|cottage|villa|architecture|structure)\b/.test(lower)) {
-    return { kind: "house", slug: "building_structure", chairCount: 0, legCount: 4 };
+  if (/\b(house|building|cabin|tower|cottage|villa|architecture|structure|bungalow|mansion|shed|garage|barn|duplex|apartment|shelter|residence|home)\b/.test(lower)) {
+    return { kind: "house", slug: lower.includes("bungalow") ? "bungalow_residence" : "building_structure", chairCount: 0, legCount: 4 };
   }
 
   // Human / Figures
@@ -646,6 +646,135 @@ function buildUniversalAssemblyParts(
     return { parts, summary: ["terrain plinth", "central keep structure", "pitched citadel spire & beacon", "4 perimeter corner towers", "front gatehouse portal"] };
   }
 
+  if (kind === "house") {
+    const isMultiStorey = /\b(2[\s-]*stor(?:ey|y)|two[\s-]*stor(?:ey|y)|multi[\s-]*stor(?:ey|y)|second\s+floor|upper\s+floor|2\s+floor)\b/i.test(lower);
+    const hasPorch = /\b(porch|veranda|deck|patio|balcony)\b/i.test(lower);
+    const hasGarage = /\b(garage|carport)\b/i.test(lower);
+
+    const bW = r2(Math.max(6.0 * s, w * 0.9));
+    const bD = r2(Math.max(5.0 * s, d * 0.85));
+    const groundH = r2(Math.max(2.6 * s, h * 0.45));
+    const slabH = r2(0.3 * s);
+
+    const parts: UniversalPrimitivePart[] = [
+      // 1. Structural concrete foundation plinth
+      { name: "foundation_plinth", shape: "box", dims: [r2(bW * 1.08), slabH, r2(bD * 1.08)], pos: [0, r2(slabH / 2), 0], role: "frame" },
+      // 2. Ground floor load-bearing walls
+      { name: "ground_floor_walls", shape: "box", dims: [bW, groundH, bD], pos: [0, r2(slabH + groundH / 2), 0], role: "body" },
+    ];
+
+    let currentRoofBaseY = r2(slabH + groundH);
+
+    if (isMultiStorey) {
+      // 3. Intermediate floor slab
+      parts.push({
+        name: "intermediate_floor_slab",
+        shape: "box",
+        dims: [r2(bW * 1.04), slabH, r2(bD * 1.04)],
+        pos: [0, r2(currentRoofBaseY + slabH / 2), 0],
+        role: "frame",
+      });
+      currentRoofBaseY = r2(currentRoofBaseY + slabH);
+
+      // 4. Upper storey residential level walls
+      const upperH = r2(groundH * 0.92);
+      parts.push({
+        name: "upper_storey_walls",
+        shape: "box",
+        dims: [r2(bW * 0.96), upperH, r2(bD * 0.96)],
+        pos: [0, r2(currentRoofBaseY + upperH / 2), 0],
+        role: "body",
+      });
+      currentRoofBaseY = r2(currentRoofBaseY + upperH);
+    }
+
+    // 5. Pitched roof structure spanning over the walls
+    const roofH = r2(2.1 * s);
+    parts.push({
+      name: "roof_structure",
+      shape: "cone",
+      dims: [r2(Math.max(bW, bD) * 0.74), roofH],
+      pos: [0, r2(currentRoofBaseY + roofH / 2), 0],
+      rot: [0, Math.PI / 4, 0],
+      role: "accent",
+    });
+
+    // 6. Front entrance door - flush on front wall surface (z = bD / 2)
+    const doorH = r2(groundH * 0.72);
+    const doorW = r2(bW * 0.18);
+    parts.push({
+      name: "entrance_door",
+      shape: "box",
+      dims: [doorW, doorH, r2(0.18 * s)],
+      pos: [0, r2(slabH + doorH / 2), r2(bD / 2 + 0.09 * s)],
+      role: "accent",
+    });
+
+    // 7. Ground floor perimeter illuminated windows
+    const winH = r2(groundH * 0.4);
+    const winW = r2(bW * 0.2);
+    [-r2(bW * 0.28), r2(bW * 0.28)].forEach((wx, idx) => {
+      parts.push({
+        name: `ground_window_${idx === 0 ? "left" : "right"}`,
+        shape: "box",
+        dims: [winW, winH, r2(0.14 * s)],
+        pos: [wx, r2(slabH + groundH * 0.58), r2(bD / 2 + 0.07 * s)],
+        role: "glow",
+      });
+    });
+
+    // 8. Upper storey windows if multi-storey
+    if (isMultiStorey) {
+      const upperWinH = r2(winH * 0.9);
+      const upperWinW = r2(winW * 0.9);
+      [-r2(bW * 0.26), r2(bW * 0.26)].forEach((wx, idx) => {
+        parts.push({
+          name: `upper_window_${idx === 0 ? "left" : "right"}`,
+          shape: "box",
+          dims: [upperWinW, upperWinH, r2(0.14 * s)],
+          pos: [wx, r2(currentRoofBaseY - groundH * 0.42), r2(bD * 0.96 / 2 + 0.07 * s)],
+          role: "glow",
+        });
+      });
+    }
+
+    if (hasPorch) {
+      const porchD = r2(1.6 * s);
+      const porchW = r2(bW * 0.44);
+      parts.push({
+        name: "front_porch_veranda",
+        shape: "box",
+        dims: [porchW, r2(0.2 * s), porchD],
+        pos: [0, r2(0.1 * s), r2(bD / 2 + porchD / 2)],
+        role: "frame",
+      });
+    }
+
+    if (hasGarage) {
+      const gW = r2(bW * 0.5);
+      const gD = r2(bD * 0.9);
+      const gH = r2(groundH * 0.85);
+      parts.push({
+        name: "attached_garage_wing",
+        shape: "box",
+        dims: [gW, gH, gD],
+        pos: [r2(bW / 2 + gW / 2), r2(slabH + gH / 2), 0],
+        role: "body",
+      });
+    }
+
+    const summary = [
+      "concrete foundation plinth",
+      isMultiStorey ? "ground floor & upper storey walls with intermediate floor slab" : "ground floor load-bearing walls",
+      "pitched protective roof assembly",
+      "front entrance door portal",
+      "illuminated perimeter window openings",
+      ...(hasPorch ? ["front veranda/porch slab"] : []),
+      ...(hasGarage ? ["attached garage wing"] : []),
+    ];
+    return { parts, summary };
+  }
+
   // Universal Prompt-Driven Synthesizer for ANY arbitrary custom subject
   const mentionedParts: string[] = [];
   const withMatch = rawText.match(/\b(?:with|featuring|including|having)\s+([^.!?\n]+)/i);
@@ -653,7 +782,14 @@ function buildUniversalAssemblyParts(
     withMatch[1]
       .split(/,|and/i)
       .map((item) => item.replace(/\b(?:a|an|the|dual|two|four|twin)\b/gi, "").trim())
-      .filter((item) => item.length >= 2 && item.length <= 28)
+      .filter((item) => {
+        const lowerItem = item.toLowerCase();
+        // Ignore generic structural terms so they don't get appended as stray boxes
+        if (/\b(?:walls?|block\s+walls?|structure|body|foundation|plinth|part|model|cad|assembly|cube|box)\b/.test(lowerItem)) {
+          return false;
+        }
+        return item.length >= 2 && item.length <= 28;
+      })
       .slice(0, 6)
       .forEach((p) => mentionedParts.push(p));
   }
@@ -666,57 +802,64 @@ function buildUniversalAssemblyParts(
   const bodyD = r2(Math.max(1.8 * s, isTall ? d * 0.42 : d * 0.62));
 
   const parts: UniversalPrimitivePart[] = [
-    { name: "foundation_plinth", shape: "box", dims: [r2(bodyW * 1.15), r2(0.32 * s), r2(bodyD * 1.15)], pos: [0, r2(0.16 * s), 0], role: "frame" },
+    { name: "foundation_plinth", shape: "box", dims: [r2(bodyW * 1.12), r2(0.32 * s), r2(bodyD * 1.12)], pos: [0, r2(0.16 * s), 0], role: "frame" },
     isRound
       ? { name: "primary_spherical_core", shape: "sphere", dims: [r2(Math.max(bodyW, bodyH) * 0.42)], pos: [0, r2(0.32 * s + bodyH * 0.48), 0], role: "body" }
       : { name: "main_structural_body", shape: "box", dims: [bodyW, bodyH, bodyD], pos: [0, r2(0.32 * s + bodyH / 2), 0], role: "body" },
-    { name: "upper_assembly_crown", shape: "box", dims: [r2(bodyW * 0.85), r2(0.45 * s), r2(bodyD * 0.85)], pos: [0, r2(0.32 * s + bodyH + 0.225), 0], role: "accent" },
+    { name: "upper_assembly_crown", shape: "box", dims: [r2(bodyW * 0.88), r2(0.42 * s), r2(bodyD * 0.88)], pos: [0, r2(0.32 * s + bodyH + 0.21 * s), 0], role: "accent" },
   ];
 
-  // Add side struts/ribs + parsed feature parts in distinct non-overlapping slots
-  const anchorOffsets: Array<{ pos: [number, number, number]; rot?: [number, number, number] }> = [
-    { pos: [r2(-bodyW * 0.65), r2(0.45 * s + bodyH * 0.52), 0] },
-    { pos: [r2(bodyW * 0.65), r2(0.45 * s + bodyH * 0.52), 0] },
-    { pos: [0, r2(0.42 * s + bodyH * 0.58), r2(bodyD * 0.66)] },
-    { pos: [0, r2(0.42 * s + bodyH * 0.58), r2(-bodyD * 0.66)] },
-    { pos: [r2(-bodyW * 0.45), r2(0.75 * s + bodyH * 0.92), r2(bodyD * 0.35)] },
-    { pos: [r2(bodyW * 0.45), r2(0.75 * s + bodyH * 0.92), r2(-bodyD * 0.35)] },
+  // Intentional anchor slots that sit FLUSH ON OR WITHIN the structure (no floating detached boxes)
+  const crownTopY = r2(0.32 * s + bodyH + 0.42 * s);
+  const anchorSlots: Array<{ pos: [number, number, number]; rot?: [number, number, number]; defaultDims: number[]; role: UniversalPrimitivePart["role"] }> = [
+    // Slot 0: Mounted flush on front face
+    { pos: [0, r2(0.32 * s + bodyH * 0.55), r2(bodyD / 2 + 0.08 * s)], defaultDims: [r2(bodyW * 0.45), r2(bodyH * 0.35), r2(0.14 * s)], role: "accent" },
+    // Slot 1: Crown spire or intake mounted flush atop crown
+    { pos: [0, r2(crownTopY + 0.32 * s), 0], defaultDims: [r2(bodyW * 0.32), r2(0.64 * s), r2(bodyD * 0.32)], role: "accent" },
+    // Slot 2: Left flush reinforcement panel (flush against left side, not floating)
+    { pos: [-r2(bodyW / 2 + 0.05 * s), r2(0.32 * s + bodyH * 0.5), 0], defaultDims: [r2(0.1 * s), r2(bodyH * 0.72), r2(bodyD * 0.55)], role: "frame" },
+    // Slot 3: Right flush reinforcement panel (flush against right side, not floating)
+    { pos: [r2(bodyW / 2 + 0.05 * s), r2(0.32 * s + bodyH * 0.5), 0], defaultDims: [r2(0.1 * s), r2(bodyH * 0.72), r2(bodyD * 0.55)], role: "frame" },
+    // Slot 4: Mounted flush on rear face
+    { pos: [0, r2(0.32 * s + bodyH * 0.55), -r2(bodyD / 2 + 0.08 * s)], defaultDims: [r2(bodyW * 0.4), r2(bodyH * 0.3), r2(0.12 * s)], role: "frame" },
+    // Slot 5: Center illuminated telemetry node
+    { pos: [0, r2(0.32 * s + bodyH * 0.5), r2(bodyD / 2 + 0.12 * s)], defaultDims: [r2(0.24 * s)], role: "glow" },
   ];
 
-  const defaultLabels = ["lateral_flange_left", "lateral_flange_right", "front_interface_module", "rear_manifold_pack"];
-  const featureList = mentionedParts.length > 0 ? mentionedParts : defaultLabels;
+  const defaultPartNames = ["front_interface_module", "crown_superstructure_cap", "left_structural_flange", "right_structural_flange"];
+  const featureList = mentionedParts.length > 0 ? mentionedParts : defaultPartNames;
 
-  featureList.slice(0, anchorOffsets.length).forEach((rawName, idx) => {
-    const cleanName = toSlug(rawName, `module_${idx + 1}`).slice(0, 28);
-    const slot = anchorOffsets[idx];
+  featureList.slice(0, anchorSlots.length).forEach((rawName, idx) => {
+    const cleanName = toSlug(rawName, `module_${idx + 1}`).replace(/^part_/, "").slice(0, 28);
+    const slot = anchorSlots[idx];
     const nl = rawName.toLowerCase();
     let shape: UniversalPrimitivePart["shape"] = "box";
-    let dims: number[] = [r2(0.85 * s), r2(0.95 * s), r2(0.75 * s)];
+    let dims: number[] = [...slot.defaultDims];
     let rot: [number, number, number] | undefined = slot.rot;
-    let role: UniversalPrimitivePart["role"] = idx % 2 === 0 ? "accent" : "frame";
+    let role: UniversalPrimitivePart["role"] = slot.role;
 
     if (/\b(gauge|dial|wheel|gear|drum|tank|boiler|cylinder|pipe|barrel|portafilter|lens|thruster|exhaust|turbine)\b/.test(nl)) {
       shape = "cylinder";
-      dims = [r2(0.55 * s), r2(0.55 * s), r2(1.05 * s)];
+      dims = [r2(0.38 * s), r2(0.38 * s), r2(0.55 * s)];
       rot = slot.pos[2] !== 0 ? [Math.PI / 2, 0, 0] : [0, 0, Math.PI / 2];
       role = /\b(gauge|dial|lens|core|lamp|beacon)\b/.test(nl) ? "glow" : "accent";
     } else if (/\b(dome|sphere|orb|bulb|eye|sensor|radar)\b/.test(nl)) {
       shape = "sphere";
-      dims = [r2(0.58 * s)];
+      dims = [r2(0.38 * s)];
       role = "glow";
     } else if (/\b(cone|horn|nozzle|spire|tip|funnel|spout)\b/.test(nl)) {
       shape = "cone";
-      dims = [r2(0.52 * s), r2(1.15 * s)];
+      dims = [r2(0.35 * s), r2(0.75 * s)];
     } else if (/\b(ring|halo|shroud|collar|coil|torus)\b/.test(nl)) {
       shape = "torus";
-      dims = [r2(0.65 * s), r2(0.14 * s)];
+      dims = [r2(0.48 * s), r2(0.1 * s)];
       rot = [Math.PI / 2, 0, 0];
     } else if (/\b(tray|plate|panel|wing|fin|solar|screen|shield)\b/.test(nl)) {
       shape = "box";
-      dims = [r2(1.55 * s), r2(0.24 * s), r2(1.15 * s)];
+      dims = [r2(bodyW * 0.45), r2(bodyH * 0.45), r2(0.12 * s)];
     }
 
-    parts.push({ name: `part_${cleanName}`, shape, dims, pos: slot.pos, ...(rot ? { rot } : {}), role });
+    parts.push({ name: cleanName, shape, dims, pos: slot.pos, ...(rot ? { rot } : {}), role });
   });
 
   const summary = parts.map((p) => p.name.replace(/^part_/, "").replace(/_/g, " "));
@@ -1811,45 +1954,9 @@ export function buildProceduralMesh(THREE) {
 }
 `;
     } else if (kind === "house") {
-      const houseW = Number((scale * 1.4).toFixed(2));
-      const houseD = Number((scale * 1.1).toFixed(2));
-      const wallH = Number((scale * 0.8).toFixed(2));
-      const roofH = Number((scale * 0.55).toFixed(2));
-      code = `// Procedural Three.js architectural structure (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
-export function buildProceduralMesh(THREE) {
-  const group = new THREE.Group();
-  group.name = "${safeSlug}";
-
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.6 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, roughness: 0.2 });
-
-  // Main walls
-  const walls = new THREE.Mesh(new THREE.BoxGeometry(${houseW}, ${wallH}, ${houseD}), wallMat);
-  walls.position.y = ${Number((wallH / 2).toFixed(2))};
-  group.add(walls);
-
-  // Pitched roof
-  const roofGeo = new THREE.ConeGeometry(${Number((Math.max(houseW, houseD) * 0.78).toFixed(2))}, ${roofH}, 4);
-  roofGeo.rotateY(Math.PI / 4);
-  const roof = new THREE.Mesh(roofGeo, roofMat);
-  roof.position.y = ${Number((wallH + roofH / 2).toFixed(2))};
-  group.add(roof);
-
-  // Front door & windows
-  const door = new THREE.Mesh(new THREE.BoxGeometry(${Number((houseW * 0.18).toFixed(2))}, ${Number((wallH * 0.52).toFixed(2))}, 0.2), roofMat);
-  door.position.set(0, ${Number((wallH * 0.26).toFixed(2))}, ${Number((houseD / 2 + 0.05).toFixed(2))});
-  group.add(door);
-
-  [-${Number((houseW * 0.28).toFixed(2))}, ${Number((houseW * 0.28).toFixed(2))}].forEach((wx) => {
-    const win = new THREE.Mesh(new THREE.BoxGeometry(${Number((houseW * 0.16).toFixed(2))}, ${Number((wallH * 0.24).toFixed(2))}, 0.2), glassMat);
-    win.position.set(wx, ${Number((wallH * 0.58).toFixed(2))}, ${Number((houseD / 2 + 0.05).toFixed(2))});
-    group.add(win);
-  });
-
-  return group;
-}
-`;
+      const universal = buildUniversalAssemblyParts("house", combinedText || rawShape, scale, w, h, d);
+      partsSummary = universal.summary;
+      code = renderUniversalThreeJsScript(safeSlug, universal.parts);
     } else if (kind === "robot_arm") {
       const s = Number((scale / 10).toFixed(3));
       code = `// Procedural Three.js articulated robot arm assembly (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
@@ -1956,6 +2063,7 @@ export function buildProceduralMesh(THREE) {
       kind === "tree" ||
       kind === "gadget" ||
       kind === "scene" ||
+      kind === "house" ||
       kind === "custom");
   const buildFnExport = kind === "robot_arm" ? "build_robot_arm" : universalFnName;
   const exportedSymbols =

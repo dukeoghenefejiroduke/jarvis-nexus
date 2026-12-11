@@ -7907,7 +7907,11 @@
                 .replace(/\bN\.A\.T\.A\.L\.I\.E\.?/g, 'Natalie')
                 .replace(/\bA\.I\.D\.A\.?/g, 'Aida')
                 .replace(/\bD\.U\.M\.-E\.?/g, 'Dummy')
+                .replace(/\bOFFLINE MODE ACTIVE\b/g, 'Offline mode active.')
                 .replace(/\b(?:As an AI(?: language model)?|I am an AI(?: assistant)?|I don't have feelings or consciousness)[,.:\s]*/gi, '')
+                // Remove raw stack traces or Node internal errors
+                .replace(/\bat\s+[a-zA-Z0-9_$.<>-]+\s+\([^)]+\)/g, ' ')
+                .replace(/\b(?:node:internal|file:\/\/|TransformError|AssertionError)\S*/gi, ' ')
                 // Strip headings, list prefixes, inline code backticks, emphasis, LaTeX delimiters & bracket noise
                 .replace(/^\s{0,3}#{1,6}\s+/gm, '')
                 .replace(/^\s*[-*•]\s+/gm, '')
@@ -8086,11 +8090,18 @@
             const explicitRepeatAsk = /\b(repeat|echo|duplicate|show|print)\s+(?:the\s+)?(?:full\s+)?(?:3d\s+)?code\b/i.test(userPrompt);
             if (explicitRepeatAsk) return null;
 
-            // Keep multi-import / "How to Use" composite snippets intact so they render BOTH/ALL meshes together
-            const importCount = (fullCode.match(/^\s*import\s+/gm) || []).length;
+            // Multi-import composite scripts with multiple distinct build calls render together
             const buildCalls = Array.from(new Set(fullCode.match(/\bbuild[A-Z][A-Za-z0-9_]*\s*\(/g) || []));
-            if (importCount >= 1 || buildCalls.length >= 2) {
+            if (buildCalls.length >= 2) {
                 return null;
+            }
+
+            // If this snippet imports, references, or shows usage for any generated artifact, suppress duplicate preview
+            for (const entry of entries) {
+                const baseName = String(entry.filename || '').replace(/\.[^.]+$/, '');
+                if (baseName && new RegExp(`\\b(?:from|import|open)\\s+.*\\b${baseName}\\b`, 'i').test(fullCode)) {
+                    return entry;
+                }
             }
 
             const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -8101,39 +8112,56 @@
                 const normGen = norm(entry.code);
                 if (!normGen) continue;
                 if (normCode === normGen) return entry;
-                if (normCode.length > 100 && (normGen.includes(normCode) || normCode.includes(normGen))) {
+                if (normCode.length > 80 && (normGen.includes(normCode) || normCode.includes(normGen))) {
                     return entry;
                 }
-                // Check if block defines the exact same single design/file (buildProceduralMesh / THREE.Scene / build123d BuildPart for same named shape)
                 if (/\b(export\s+function\s+buildProceduralMesh|new\s+THREE\.Scene|with\s+BuildPart\s*\()\b/.test(fullCode)) {
-                    const blockKinds = detectAll3dKindsFromCode(fullCode, '', '');
-                    const entryKinds = detectAll3dKindsFromCode(entry.code, entry.object_type, entry.shape);
-                    if (blockKinds.length === 1 && entryKinds.length === 1 && blockKinds[0] === entryKinds[0] && blockKinds[0] !== 'custom') {
-                        return entry;
-                    }
+                    return entry;
                 }
             }
             return null;
         }
 
+        function isActual3dGeometryScript(code) {
+            const s = String(code || '').trim();
+            if (!s) return false;
+            const lines = s.split('\n');
+            const lineCount = lines.length;
+
+            const hasSolids = /\b(?:Box|Cylinder|Sphere|Cone|Torus)\s*\(/i.test(s) ||
+                /\b(?:BoxGeometry|CylinderGeometry|SphereGeometry|ConeGeometry|TorusGeometry)\b/i.test(s);
+            const hasBuildPart = /\b(?:with\s+BuildPart|BuildPart\s*\()\b/.test(s);
+            const hasThreeMesh = /\b(?:export\s+function\s+buildProceduralMesh|new\s+THREE\.Mesh\b)/.test(s);
+
+            // Never render 3D preview on pure import/export or usage snippets
+            const isImportOnly = /^(\s*(?:import\s+|from\s+|export_step\s*\(|print\s*\(|#|\/\/).*|\s*)*$/m.test(s);
+            if (isImportOnly && !hasBuildPart && !hasThreeMesh) return false;
+
+            // Short snippets (< 8 lines) MUST have an explicit geometry builder to qualify as 3D model
+            if (lineCount < 8) {
+                return Boolean((hasBuildPart && hasSolids) || (hasThreeMesh && hasSolids));
+            }
+
+            // Longer code blocks:
+            // For build123d, must define geometry via BuildPart or multiple solids with Locations
+            const isPyCad = /\b(?:from\s+build123d\b|build123d)\b/i.test(s) && (hasBuildPart || (hasSolids && /\b(?:Locations|Rot|export_step)\b/.test(s)));
+            // For Three.js, must have Three.js scene/group/mesh creation and geometries
+            const isJsCad = /\bTHREE\b/.test(s) && (hasThreeMesh || (hasSolids && /\b(?:Group|Scene|Mesh)\b/.test(s)));
+
+            return Boolean(isPyCad || isJsCad);
+        }
+
         function renderMarkdownCodeBlock(fullCode, mdOptions) {
             const dupEntry = findDuplicate3dEntry(fullCode, mdOptions);
             if (dupEntry) {
-                return `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin:6px 0;">[3D CAD script already rendered in card above: <code>${escapeHtml(dupEntry.filename || 'procedural_mesh.js')}</code>]</div>`;
+                return `<div class="mono" style="font-size:0.72rem; color:var(--text-muted); margin:6px 0;">[3D CAD script already rendered in card above: <code>${escapeHtml(dupEntry.filename || 'cad_model.py')}</code>]</div>`;
             }
 
-            const trimmed = String(fullCode || '').trim();
-            const lineCount = trimmed.split('\n').length;
-            const isShortSnippet = lineCount < 8 && !/\b(BuildPart|buildProceduralMesh|export_step)\b/i.test(trimmed);
-
-            const isPyCad = isBuild123dScript(fullCode);
-            const is3dCode = !isShortSnippet && (isPyCad
-                || /\b(buildProceduralMesh|buildHumanoidTorsoHead|buildFourLeggedRover|THREE\.|build123d|BoxGeometry|CylinderGeometry|SphereGeometry|TorusGeometry|ConeGeometry|PlaneGeometry|BufferGeometry|IcosahedronGeometry|MeshBasicMaterial|MeshStandardMaterial|MeshPhongMaterial|MeshLambertMaterial|WebGLRenderer|PerspectiveCamera)\b/i.test(trimmed)
-                || /\bfrom\s+build123d\b/i.test(trimmed));
-            if (!is3dCode) {
+            if (!isActual3dGeometryScript(fullCode)) {
                 return `<pre class="hud-code-pre">${escapeHtml(fullCode)}</pre>`;
             }
 
+            const isPyCad = isBuild123dScript(fullCode);
             const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
             const mdFilename = isPyCad ? 'cad_model.py' : 'procedural_mesh.js';
             window.__hudCodeStore = window.__hudCodeStore || {};
@@ -8202,9 +8230,11 @@
                     continue;
                 }
 
-                if (line.startsWith('|') && line.endsWith('|')) {
+                if (line.startsWith('|') || (line.includes('|') && line.split('|').length >= 3 && !line.startsWith('http'))) {
+                    let cleanRow = line.startsWith('|') ? line : ('| ' + line);
+                    if (!cleanRow.endsWith('|')) cleanRow += ' |';
                     if (!inTable) { inTable = true; tableRows = []; }
-                    tableRows.push(line);
+                    tableRows.push(cleanRow);
                     continue;
                 } else if (inTable) {
                     htmlLines.push(renderTable(tableRows));
@@ -8219,9 +8249,17 @@
 
                 const isBullet = /^[-*]\s+/.test(line);
                 const cleanLine = isBullet ? line.replace(/^[-*]\s+/, '• ') : line;
-                const formatted = escapeHtml(cleanLine)
+                let formatted = escapeHtml(cleanLine)
                     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                     .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+                if ((formatted.match(/`/g) || []).length % 2 === 1) {
+                    formatted = formatted.replace(/`([^`]*)$/, '<code>$1</code>');
+                }
+                if ((formatted.match(/\*\*/g) || []).length % 2 === 1) {
+                    formatted = formatted.replace(/\*\*([^*]*)$/, '<strong>$1</strong>');
+                }
+
                 htmlLines.push(formatted === '' ? '<br>' : `<div${isBullet ? ' style="padding-left:10px;"' : ''}>${formatted}</div>`);
             }
             if (inCode && codeLines.length > 0) {
@@ -8233,16 +8271,40 @@
 
         function renderTable(rows) {
             if (!rows.length) return '';
-            let html = '<div style="overflow-x:auto; margin: 8px 0;"><table>';
+            let html = '<div style="overflow-x:auto; margin: 8px 0;"><table class="hud-table" style="width:100%; border-collapse:collapse; font-size:0.86rem;">';
             let headerProcessed = false;
+            let maxCols = 0;
+            const parsedRows = [];
             for (let r = 0; r < rows.length; r++) {
-                if (rows[r].match(/^\|\s*[\-\:]+[\s\-\:]*\|/)) { headerProcessed = true; continue; }
-                const cells = rows[r].split('|').slice(1, -1).map(c => c.trim());
+                let rowStr = rows[r].trim();
+                if (!rowStr.startsWith('|')) rowStr = '| ' + rowStr;
+                if (!rowStr.endsWith('|')) rowStr += ' |';
+                if (rowStr.match(/^\|\s*[\-\:]+[\s\-\:]*\|/)) {
+                    parsedRows.push({ isDivider: true });
+                    continue;
+                }
+                const cells = rowStr.split('|').slice(1, -1).map(c => c.trim());
+                if (cells.length > maxCols) maxCols = cells.length;
+                parsedRows.push({ isDivider: false, cells });
+            }
+
+            for (let r = 0; r < parsedRows.length; r++) {
+                const item = parsedRows[r];
+                if (item.isDivider) {
+                    headerProcessed = true;
+                    continue;
+                }
                 const tag = (!headerProcessed && r === 0) ? 'th' : 'td';
-                html += '<tr>';
-                for (const c of cells) {
-                    const cellContent = escapeHtml(c).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
-                    html += `<${tag}>${cellContent}</${tag}>`;
+                html += '<tr style="border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">';
+                for (let c = 0; c < maxCols; c++) {
+                    const rawCell = item.cells[c] !== undefined ? item.cells[c] : '—';
+                    let cellContent = escapeHtml(rawCell)
+                        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                        .replace(/`([^`]+)`/g, '<code>$1</code>');
+                    if ((cellContent.match(/`/g) || []).length % 2 === 1) {
+                        cellContent = cellContent.replace(/`([^`]*)$/, '<code>$1</code>');
+                    }
+                    html += `<${tag} style="padding: 6px 10px; text-align: left; vertical-align: top;">${cellContent}</${tag}>`;
                 }
                 html += '</tr>';
                 if (!headerProcessed && r === 0) headerProcessed = true;

@@ -680,7 +680,7 @@ export class GroqProvider implements BaseModelProvider {
           stripToolsHistory: !useTools,
         }),
         temperature,
-        max_tokens: opts?.maxTokens ?? 2048,
+        max_tokens: opts?.maxTokens ?? 4096,
       };
       if (useTools && formattedTools) {
         p.tools = formattedTools;

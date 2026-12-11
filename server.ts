@@ -32,7 +32,7 @@ import {
   MindscapeService,
   UserProfile,
 } from "./src/mindscape.js";
-import { getModelProvider, RouterModelProvider } from "./src/models.js";
+import { getModelProvider, MockModelProvider, RouterModelProvider } from "./src/models.js";
 import { ProtocolEngine } from "./src/protocols.js";
 import {
   handleCulturalCompare,
@@ -186,6 +186,7 @@ export function createMindscapeApp(options?: {
   seedWorkspace?: boolean;
   whisperFetchFn?: GroqFetchFn;
   visionRouter?: RouterModelProvider;
+  modelProvider?: string;
 }): ServerContext {
   const rateLimiter = new RateLimiter(40, 60);
 
@@ -243,7 +244,7 @@ export function createMindscapeApp(options?: {
     mindscape
   );
   const agent = new Agent(
-    getModelProvider(),
+    options?.modelProvider ? getModelProvider(options.modelProvider) : getModelProvider(),
     toolRegistry,
     contextManager,
     undefined,

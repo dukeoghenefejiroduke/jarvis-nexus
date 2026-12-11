@@ -44,6 +44,43 @@ export function isDestructiveOrExfiltrativeRequest(userMessage: string): string 
   return null;
 }
 
+export function completeBrokenMarkdown(content: string): string {
+  if (!content) return content;
+  let text = String(content).trim();
+
+  // 1. Close unclosed code fences
+  const fenceMatches = text.match(/```/g) || [];
+  if (fenceMatches.length % 2 === 1) {
+    text += "\n```";
+  }
+
+  // 2. Complete cut-off table rows or close unclosed inline backticks
+  const lines = text.split("\n");
+  if (lines.length > 0) {
+    const lastIdx = lines.length - 1;
+    const lastLine = lines[lastIdx].trim();
+
+    if (lastLine.startsWith("|") && !lastLine.endsWith("|")) {
+      lines[lastIdx] = lastLine + " |";
+      text = lines.join("\n");
+    }
+
+    const backtickCount = (lines[lastIdx].match(/`/g) || []).length;
+    if (backtickCount % 2 === 1) {
+      lines[lastIdx] = lines[lastIdx] + "`";
+      text = lines.join("\n");
+    }
+  }
+
+  // 3. Close unclosed bold spans
+  const boldMatches = text.match(/\*\*/g) || [];
+  if (boldMatches.length % 2 === 1) {
+    text += "**";
+  }
+
+  return text;
+}
+
 const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   veronica: [
     "create_snapshot",
@@ -2331,8 +2368,9 @@ export class Agent {
         continue;
       }
 
-      const finalContent =
-        response.content || "I have completed this pipeline stage.";
+      const finalContent = completeBrokenMarkdown(
+        response.content || "I have completed this pipeline stage."
+      );
       this.messages.push({ role: "assistant", content: finalContent });
       return { content: finalContent, toolsUsed: stageTools };
     }
@@ -2348,8 +2386,9 @@ export class Agent {
         );
         if (summaryRes.content && summaryRes.content.trim()) {
           this.lastProviderMode = summaryRes.provider_mode || this.lastProviderMode;
-          this.messages.push({ role: "assistant", content: summaryRes.content });
-          return { content: summaryRes.content, toolsUsed: stageTools };
+          const completedSummary = completeBrokenMarkdown(summaryRes.content);
+          this.messages.push({ role: "assistant", content: completedSummary });
+          return { content: completedSummary, toolsUsed: stageTools };
         }
       } catch {
         // Fall through to deterministic summary below
@@ -2498,7 +2537,7 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
-        return res.content;
+        return completeBrokenMarkdown(res.content);
       }
 
       // Sequential multi-agent handoff chain in one turn
@@ -2545,7 +2584,7 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
-      return sections.join("\n\n");
+      return completeBrokenMarkdown(sections.join("\n\n"));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.mindscape?.watchdog.recordFailure("agent_loop", msg);
