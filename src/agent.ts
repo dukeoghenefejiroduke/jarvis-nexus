@@ -11,7 +11,7 @@ import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider }
 import { ToolRegistry } from "./tools.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: When summarizing or recapping the session or stored memories, ground your answer strictly in actual session turns and stored MemoryStore records (list_memories / search_memory)—never invent fake prior steps (like a dining table script, accidental Nash equilibrium, or unrequested 3D parts) that did not occur in this chat. Always affirm that V.I.S.I.O.N. Mindscape persistently stores memories across sessions and restarts via save_memory, search_memory, and list_memories. Security Scanner Report Rule: When the operator shares or pastes a third-party or group security report/audit for their app URL (e.g. Render, OWASP ZAP, Nikto) and asks if the findings are actually true about their system, answer directly and helpfully without repeating canned disclaimers about not generating the report. Clearly distinguish real actionable items (such as missing HTTP security headers like CSP, X-Frame-Options, X-Content-Type-Options: nosniff, and HSTS) from shallow or generic scanner assumptions (such as claiming there are no inputs, forms, or dynamic endpoints, when in fact the app has interactive inputs, voice duplex, and full REST endpoints).`;
+  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: Ground recaps strictly in actual session turns and MemoryStore records (list_memories/search_memory); affirm persistent cross-session storage. BOM & Cost Math Rule: In bills of materials and cost tables, keep Quantity units aligned with Unit Price, verify quantity * unit_price = subtotal and sum(subtotals) = total (call calculate_expr for multi-row totals), avoid contradictory unit rates, and label unverified pricing as rough estimates.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -44,6 +44,163 @@ export function isDestructiveOrExfiltrativeRequest(userMessage: string): string 
   return null;
 }
 
+function parseNumericCell(cell: string): {
+  num: number;
+  currency: string;
+  decimals: number;
+  bold: boolean;
+} | null {
+  const trimmed = cell.trim();
+  if (!trimmed) return null;
+  const bold = trimmed.startsWith("**") && trimmed.endsWith("**");
+  const stripped = trimmed.replace(/\*\*/g, "").replace(/`/g, "").trim();
+  // Reject ranges, percentages, or multiple numbers
+  if (/[–—%]|\b(?:to|per|x)\b|\d\s*-\s*\d/i.test(stripped)) return null;
+  const m = stripped.match(/^([\$€£₦¥]|USD|EUR|GBP|NGN)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*$/i);
+  if (!m) return null;
+  const currency = (m[1] || "").trim();
+  const intPart = m[2].replace(/,/g, "");
+  const fracPart = m[3] || "";
+  const num = Number(`${intPart}${fracPart ? `.${fracPart}` : ""}`);
+  if (!Number.isFinite(num)) return null;
+  return { num, currency, decimals: fracPart.length, bold };
+}
+
+function formatMoneyValue(value: number, currency: string, decimals: number, bold: boolean): string {
+  const safeDec = Math.min(2, Math.max(0, decimals));
+  const fixed = safeDec > 0 ? value.toFixed(safeDec) : String(Math.round(value));
+  const [intStr, decStr] = fixed.split(".");
+  const withCommas = intStr.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const prefix = currency ? (/^[A-Z]{2,3}$/i.test(currency) ? `${currency} ` : currency) : "";
+  const core = `${prefix}${withCommas}${decStr !== undefined ? `.${decStr}` : ""}`;
+  return bold ? `**${core}**` : core;
+}
+
+export function reconcileMarkdownCostTables(content: string): string {
+  if (!content || !content.includes("|")) return content;
+  const lines = content.split("\n");
+  const out: string[] = [];
+  let inCodeFence = false;
+
+  const splitRow = (line: string): string[] => {
+    const t = line.trim();
+    const inner = (t.startsWith("|") ? t.slice(1) : t);
+    const trimmedEnd = inner.endsWith("|") ? inner.slice(0, -1) : inner;
+    return trimmedEnd.split("|").map((c) => c.trim());
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("```")) {
+      inCodeFence = !inCodeFence;
+      out.push(lines[i]);
+      i++;
+      continue;
+    }
+    if (!inCodeFence && trimmed.startsWith("|") && i + 2 < lines.length && /^\|\s*[-:|\s]+$/.test(lines[i + 1].trim())) {
+      const tableBlock: string[] = [lines[i], lines[i + 1]];
+      let j = i + 2;
+      while (j < lines.length && lines[j].trim().startsWith("|")) {
+        tableBlock.push(lines[j]);
+        j++;
+      }
+
+      const headers = splitRow(tableBlock[0]);
+      const qtyCol = headers.findIndex(
+        (h) => /\b(?:qty|quantity|count)\b/i.test(h) && !/\b(?:unit|price|rate|cost)\b/i.test(h)
+      );
+      const unitCol = headers.findIndex(
+        (h) => /\b(?:unit\s*(?:price|cost|rate)|rate|price\s*\/\s*unit)\b/i.test(h)
+      );
+      const subCol = headers.findIndex(
+        (h, idx) => idx !== qtyCol && idx !== unitCol && /\b(?:sub\s*-?\s*total|line\s*total|total\s*cost|amount|subtotal|cost|total)\b/i.test(h)
+      );
+
+      if (qtyCol !== -1 && unitCol !== -1 && subCol !== -1 && tableBlock.length >= 4) {
+        const parsedRows = tableBlock.map((r) => splitRow(r));
+        let sumSubtotals = 0;
+        let lineItemCount = 0;
+        let totalRowIdx = -1;
+        let dominantCurrency = "$";
+        let dominantDecimals = 0;
+
+        for (let r = 2; r < parsedRows.length; r++) {
+          const cells = parsedRows[r];
+          if (cells.length <= Math.max(qtyCol, unitCol, subCol)) continue;
+          const label = cells.join(" ").toLowerCase();
+          const qParsed = parseNumericCell(cells[qtyCol]);
+          const uParsed = parseNumericCell(cells[unitCol]);
+          const sParsed = parseNumericCell(cells[subCol]);
+
+          if (
+            /\b(?:grand\s*total|total\s*cost|estimated\s*total|total)\b/.test(label) &&
+            !qParsed &&
+            !uParsed &&
+            sParsed
+          ) {
+            totalRowIdx = r;
+            continue;
+          }
+
+          if (qParsed && uParsed && sParsed && qParsed.num > 0 && uParsed.num > 0) {
+            const expected = qParsed.num * uParsed.num;
+            if (uParsed.currency) dominantCurrency = uParsed.currency;
+            else if (sParsed.currency) dominantCurrency = sParsed.currency;
+            dominantDecimals = Math.max(dominantDecimals, uParsed.decimals, sParsed.decimals);
+            const relDiff = Math.abs(expected - sParsed.num) / Math.max(1, expected);
+            if (relDiff > 0.015) {
+              cells[subCol] = formatMoneyValue(
+                expected,
+                sParsed.currency || uParsed.currency,
+                Math.max(uParsed.decimals, sParsed.decimals),
+                sParsed.bold
+              );
+            }
+            sumSubtotals += expected;
+            lineItemCount++;
+          } else if (sParsed && !/\btotal\b/.test(label)) {
+            if (sParsed.currency) dominantCurrency = sParsed.currency;
+            dominantDecimals = Math.max(dominantDecimals, sParsed.decimals);
+            sumSubtotals += sParsed.num;
+            lineItemCount++;
+          }
+        }
+
+        if (totalRowIdx !== -1 && lineItemCount >= 1 && sumSubtotals > 0) {
+          const totalCells = parsedRows[totalRowIdx];
+          const totParsed = parseNumericCell(totalCells[subCol]);
+          if (totParsed) {
+            const relDiff = Math.abs(sumSubtotals - totParsed.num) / Math.max(1, sumSubtotals);
+            if (relDiff > 0.015) {
+              totalCells[subCol] = formatMoneyValue(
+                sumSubtotals,
+                totParsed.currency || dominantCurrency,
+                Math.max(totParsed.decimals, dominantDecimals),
+                totParsed.bold
+              );
+            }
+          }
+        }
+
+        for (const cells of parsedRows) {
+          out.push(`| ${cells.join(" | ")} |`);
+        }
+      } else {
+        out.push(...tableBlock);
+      }
+
+      i = j;
+      continue;
+    }
+
+    out.push(lines[i]);
+    i++;
+  }
+
+  return out.join("\n");
+}
+
 export function completeBrokenMarkdown(content: string): string {
   if (!content) return content;
   let text = String(content).trim();
@@ -72,7 +229,10 @@ export function completeBrokenMarkdown(content: string): string {
     }
   }
 
-  // 3. Close unclosed bold spans
+  // 3. Reconcile any inconsistent BOM / cost table subtotals and totals
+  text = reconcileMarkdownCostTables(text);
+
+  // 4. Close unclosed bold spans
   const boldMatches = text.match(/\*\*/g) || [];
   if (boldMatches.length % 2 === 1) {
     text += "**";
@@ -289,14 +449,18 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
 function selectToolsForStage(
   allDefs: ReturnType<ToolRegistry["getDefinitions"]>,
   stageAgentId: MindscapeAgentId,
-  userMessage: string
+  userMessage: string,
+  hasPrior3d = false
 ) {
   const allowed = new Set<string>(STAGE_TOOL_ALLOWLIST[stageAgentId] || []);
   const lower = userMessage.toLowerCase();
 
   if (/\b(csv)\b/.test(lower)) allowed.add("inspect_csv");
   if (/\b(json)\b/.test(lower)) allowed.add("inspect_json");
-  if (/\b(3d|three\.?js|build123d|cad|mesh|geometry|model|blueprint|prototype|table|chair|enclosure|drone|bookshelf|shelf|rack|lamp|bracket|mount|gear|cog|sprocket|robot(?:ic)?\s+arm|articulated\s+(?:robot\s+)?arm|manipulator|gripper|helmet|spaceship|starship|rocket|dragon|sword|shield|hammer|gauntlet|satellite|tree|castle|bridge|laptop|espresso)\b/.test(lower)) {
+  if (
+    /\b(3d|three\.?js|build123d|cad|mesh|geometry|model|blueprint|prototype|table|chair|enclosure|drone|bookshelf|shelf|rack|lamp|bracket|mount|gear|cog|sprocket|robot(?:ic)?\s+arm|articulated\s+(?:robot\s+)?arm|manipulator|gripper|helmet|spaceship|starship|rocket|dragon|sword|shield|hammer|gauntlet|satellite|tree|castle|bridge|laptop|espresso|house|bungalow|villa|tank|vessel|silo|tower|stand|vehicle|car|robot|resize|scale|extrude|storey|story)\b/.test(lower) ||
+    (hasPrior3d && /\b(add|remove|make|change|update|modify|taller|wider|shorter|diameter|height|width|length|ladder|valve|nozzle|roof|door|window|rotor|leg|arm|wheel|base)\b/.test(lower))
+  ) {
     allowed.add("generate_3d_script");
   }
   if (/\b(qloo|cultural|trending|movie|artist|music|book|recommend)\b/.test(lower)) {
@@ -2013,6 +2177,7 @@ export class Agent {
   private lastRateLimitMeta: { rate_limited: boolean; retry_after_seconds?: number } = {
     rate_limited: false,
   };
+  private last3dSubject: { shape?: string; prompt?: string } | null = null;
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -2064,6 +2229,7 @@ export class Agent {
 
   clearHistory(): void {
     this.messages = [];
+    this.last3dSubject = null;
   }
 
   private async runStage(
@@ -2153,7 +2319,8 @@ export class Agent {
     const toolDefs = selectToolsForStage(
       this.toolRegistry.getDefinitions(),
       stageAgentId,
-      stageMessage
+      stageMessage,
+      Boolean(this.last3dSubject)
     );
     const isPipeline = pipelineCodenameChain.includes("->");
     const defaultCap = stageAgentId === "jarvis" && isPipeline ? 3 : 4;
@@ -2271,11 +2438,26 @@ export class Agent {
             const origMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
             const origReq = origMatch ? origMatch[1] : stageMessage;
             const existingPrompt = execArgs.prompt ? String(execArgs.prompt) : "";
+            const isFollowUpMod =
+              Boolean(this.last3dSubject) &&
+              /\b(add|remove|make|resize|scale|change|update|modify|taller|wider|shorter|storey|story|diameter|height|width|length|ladder|valve|nozzle|roof|door|window|rotor|leg|arm|wheel|stand|base)\b/i.test(origReq);
+            const priorBase = isFollowUpMod && this.last3dSubject
+              ? (this.last3dSubject.shape || this.last3dSubject.prompt || "")
+              : "";
             if (!existingPrompt) {
-              execArgs.prompt = origReq;
+              execArgs.prompt = priorBase && !origReq.toLowerCase().includes(priorBase.toLowerCase())
+                ? `${priorBase} — ${origReq}`
+                : origReq;
             } else if (!existingPrompt.toLowerCase().includes(origReq.toLowerCase())) {
               execArgs.prompt = `${existingPrompt} | ${origReq}`;
             }
+            if (!execArgs.shape && priorBase && isFollowUpMod) {
+              execArgs.shape = this.last3dSubject?.shape;
+            }
+            this.last3dSubject = {
+              shape: execArgs.shape ? String(execArgs.shape) : this.last3dSubject?.shape,
+              prompt: String(execArgs.prompt || origReq),
+            };
           }
 
           // Pre-mutation V.E.R.O.N.I.C.A. guardrail: lock a baseline snapshot before mutating tools
@@ -2588,7 +2770,37 @@ export class Agent {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.mindscape?.watchdog.recordFailure("agent_loop", msg);
-      const errorMsg = `An error occurred while processing your request: ${msg}`;
+      const isMissingKey = /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing/i.test(msg);
+      const isRateLimit = /429|rate\s*limit|too many requests|quota|resource_exhausted/i.test(msg);
+
+      let offlineReason = "";
+      let nextStep = "";
+      if (isMissingKey) {
+        offlineReason = `Missing or invalid API key (${msg}).`;
+        nextStep =
+          "- Check or update GROQ_API_KEY (and optional OPENROUTER_API_KEY / GEMINI_API_KEY) in your environment configuration (.env / Render dashboard) and restart or redeploy.\n" +
+          "- Local deterministic tools (device telemetry, calculations, workspace files, 3D CAD generator, snapshots) remain operational.";
+        this.lastProviderMode = "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)";
+      } else if (isRateLimit) {
+        offlineReason = `Rate limit / quota exhausted across active cloud models (${msg}).`;
+        nextStep =
+          "- Wait a few minutes for the rate-limit cooldown to expire, add a backup API key, or retry shortly.\n" +
+          "- Local deterministic tools and saved workspace/cached data remain operational.";
+        this.lastRateLimitMeta = { rate_limited: true, retry_after_seconds: 45 };
+        this.lastProviderMode = "Rate Limited Fallback (OFFLINE MODE ACTIVE - 429 Rate Limit)";
+      } else {
+        offlineReason = `Network or connection failure (${msg}).`;
+        nextStep =
+          "- Switch between Wi-Fi and mobile data or verify device network connectivity, then wait a moment and retry.\n" +
+          "- Rely on local workspace files, saved memories, and deterministic offline tools until connection returns.";
+        this.lastProviderMode = "Offline Fallback (OFFLINE MODE ACTIVE - Network Failure)";
+      }
+
+      const errorMsg =
+        `OFFLINE MODE ACTIVE\n\n` +
+        `**Reason**: ${offlineReason}\n\n` +
+        `**Next Steps**:\n${nextStep}\n\n` +
+        `*(Note: Synthetic AI generation is disabled in Offline Mode to prevent fabricated answers.)*`;
       this.messages.push({ role: "assistant", content: errorMsg });
       this.lastInferenceLatencyMs = Date.now() - startedAt;
       return errorMsg;

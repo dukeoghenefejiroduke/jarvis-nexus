@@ -173,6 +173,7 @@ type ProceduralObjectKind =
   | "gadget"
   | "scene"
   | "house"
+  | "vessel"
   | "human"
   | "table_set"
   | "table"
@@ -212,8 +213,9 @@ function classify3dObject(text: string): {
   const lower = text.toLowerCase();
 
   if (
-    /\b(articulated\s+robot\s+arm|robot(?:ic)?\s+arm|mechanical\s+arm|manipulator(?:\s+arm)?|articulated\s+arm)\b/.test(lower) ||
-    (/\barm\b/.test(lower) && /\b(shoulder|elbow|wrist|gripper|base|joint)\b/.test(lower))
+    /\b(articulated\s+robot\s+arm|robot(?:ic)?\s+arm|mechanical\s+arm|manipulator(?:\s+arm)?)\b/.test(lower) ||
+    (/\barticulated\s+arm\b/.test(lower) && !/\b(?:lamp|lantern|sconce|chair)\b/.test(lower)) ||
+    (/\barm\b/.test(lower) && /\b(shoulder|elbow|wrist|gripper)\b/.test(lower))
   ) {
     const slug = lower.includes("articulated") ? "articulated_robot_arm" : "robot_arm";
     return { kind: "robot_arm", slug, chairCount: 0, legCount: 0 };
@@ -222,11 +224,27 @@ function classify3dObject(text: string): {
     return { kind: "helmet", slug: toSlug(text, "mcu_helmet").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
-  // Spacecraft, rockets & aircraft
+  // Tanks, vessels, silos & fluid utilities (prioritized before vehicle/house so water tank/tower never labels as vehicle)
   if (
-    /\b(spaceship|starship|spacecraft|rocket|fighter jet|jet|aircraft|shuttle|x-wing|quinjet|starfighter|airplane|aeroplane|plane|helicopter|chopper)\b/.test(
+    /\b(water\s+tank|storage\s+tank|septic\s+tank|fuel\s+tank|overhead\s+tank|rainwater\s+tank|cylindrical\s+tank|pressure\s+vessel|water\s+tower|cistern|silo|reservoir|boiler\s+tank|hopper\s+tank)\b/.test(
       lower
-    )
+    ) ||
+    (/\btank\b/.test(lower) &&
+      /\b(water|stand|tower|pipe|valve|ladder|liters?|litres?|gallons?|storage|cylindrical|elevated|overhead)\b/.test(lower) &&
+      !/\b(armou?red|battle|military|combat|abrams|sherman|panzer|turret)\b/.test(lower))
+  ) {
+    const slug = lower.includes("water_tank") || /\bwater\s+tank\b/.test(lower)
+      ? "water_tank_assembly"
+      : toSlug(text, "vessel_assembly").slice(0, 40);
+    return { kind: "vessel", slug, chairCount: 0, legCount: 4 };
+  }
+
+  // Spacecraft, rockets & aircraft (exclude datum/ground/work plane & water jet)
+  if (
+    (/\b(spaceship|starship|spacecraft|rocket|fighter\s+jet|aircraft|shuttle|x-wing|quinjet|starfighter|airplane|aeroplane|biplane|seaplane|warplane|spaceplane|jet\s+plane|cargo\s+plane|paper\s+plane|glider\s+plane|helicopter|chopper)\b/.test(
+      lower
+    ) ||
+      (/\bjet\b/.test(lower) && !/\b(water\s+jet|jet\s+pump|inkjet)\b/.test(lower)))
   ) {
     const slug = lower.includes("rocket")
       ? "orbital_rocket"
@@ -238,9 +256,9 @@ function classify3dObject(text: string): {
     return { kind: "spaceship", slug, chairCount: 0, legCount: 0 };
   }
 
-  // Vehicles (cars, trucks, racers, beast car, buggy, rover) — prioritized over creatures/chairs/tables
+  // Vehicles (cars, trucks, racers, buggy, rover, armored tanks, locomotives) — exclude non-vehicle tanks & gear trains
   if (
-    /\b(car|vehicle|automobile|truck|rover|hot rod|racer|sedan|coupe|suv|buggy|beast car|sports car|race car|motorcycle|motorbike|tank|locomotive|train|submarine)\b/.test(
+    /\b(car|vehicle|automobile|truck|rover|hot rod|racer|sedan|coupe|suv|buggy|beast car|sports car|race car|motorcycle|motorbike|armou?red\s+tank|battle\s+tank|military\s+tank|combat\s+tank|abrams\s+tank|sherman\s+tank|panzer|tank\s+turret|locomotive|passenger\s+train|freight\s+train|bullet\s+train|steam\s+train|railway\s+train|railroad\s+train|subway\s+train|submarine)\b/.test(
       lower
     ) ||
     (lower.includes("beast") && lower.includes("car"))
@@ -251,7 +269,7 @@ function classify3dObject(text: string): {
         ? "truck_chassis"
         : lower.includes("rover")
           ? "planetary_rover"
-          : lower.includes("tank")
+          : /\b(armou?red\s+tank|battle\s+tank|military\s+tank|combat\s+tank|panzer)\b/.test(lower)
             ? "armored_vehicle"
             : "sports_car";
     return { kind: "vehicle", slug, chairCount: 0, legCount: 4 };
@@ -388,13 +406,97 @@ function r2(n: number): number {
   return Number(n.toFixed(2));
 }
 
+function extractPromptDimensions(text: string): {
+  width?: number;
+  height?: number;
+  depth?: number;
+  radius?: number;
+  standHeight?: number;
+} {
+  const out: { width?: number; height?: number; depth?: number; radius?: number; standHeight?: number } = {};
+  const s = String(text || "");
+
+  // Match W x D x H (e.g., "10m x 8m x 3m" or "12 x 8 x 4")
+  const tri = s.match(
+    /(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)?\s*(?:x|×|\*)\s*(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)?\s*(?:x|×|\*)\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i
+  );
+  if (tri) {
+    const a = Number(tri[1]);
+    const b = Number(tri[2]);
+    const c = Number(tri[3]);
+    if (a > 0 && b > 0 && c > 0) {
+      out.width = a;
+      out.depth = b;
+      out.height = c;
+    }
+  } else {
+    const pair = s.match(
+      /(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)?\s*(?:x|×|\*)\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i
+    );
+    if (pair) {
+      const a = Number(pair[1]);
+      const b = Number(pair[2]);
+      if (a > 0 && b > 0) {
+        out.width = a;
+        out.depth = b;
+      }
+    }
+  }
+
+  const radM =
+    s.match(/\bradius\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i) ||
+    s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)?\s+radius\b/i);
+  if (radM && Number(radM[1]) > 0) {
+    out.radius = Number(radM[1]);
+  } else {
+    const diaM =
+      s.match(/\b(?:diameter|dia)\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i) ||
+      s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)?\s+(?:diameter|dia)\b/i);
+    if (diaM && Number(diaM[1]) > 0) {
+      out.radius = Number((Number(diaM[1]) / 2).toFixed(2));
+    }
+  }
+
+  // Extract explicit stand/pedestal/support height if present separately
+  const standHM =
+    s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)?\s*(?:tall|high)?\s+(?:support\s+)?(?:stand|pedestal|legs?|frame|tower)\b/i) ||
+    s.match(/\b(?:support\s+)?(?:stand|pedestal|frame)\s+(?:height|tall)\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i);
+  if (standHM && Number(standHM[1]) > 0) {
+    out.standHeight = Number(standHM[1]);
+  }
+
+  const hM =
+    s.match(/\b(?:height|elevation)\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i) ||
+    s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)\s+(?:tall|high|height)(?!\s+(?:support\s+)?(?:stand|pedestal|legs?|frame|tower))\b/i);
+  if (hM && Number(hM[1]) > 0) {
+    out.height = Number(hM[1]);
+  }
+
+  const wM =
+    s.match(/\bwidth\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i) ||
+    s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)\s+wide\b/i);
+  if (wM && Number(wM[1]) > 0) {
+    out.width = Number(wM[1]);
+  }
+
+  const dM =
+    s.match(/\b(?:depth|length)\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|cm|m|ft|in))?\b/i) ||
+    s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)\s+(?:long|deep|length|depth)\b/i);
+  if (dM && Number(dM[1]) > 0) {
+    out.depth = Number(dM[1]);
+  }
+
+  return out;
+}
+
 function buildUniversalAssemblyParts(
   kind: ProceduralObjectKind,
   rawText: string,
   scale: number,
   w: number,
   h: number,
-  d: number
+  d: number,
+  dimFlags?: { hasW?: boolean; hasH?: boolean; hasD?: boolean; hasR?: boolean; standHeight?: number }
 ): { parts: UniversalPrimitivePart[]; summary: string[] } {
   const s = scale / 10;
   const lower = rawText.toLowerCase();
@@ -651,10 +753,12 @@ function buildUniversalAssemblyParts(
     const hasPorch = /\b(porch|veranda|deck|patio|balcony)\b/i.test(lower);
     const hasGarage = /\b(garage|carport)\b/i.test(lower);
 
-    const bW = r2(Math.max(6.0 * s, w * 0.9));
-    const bD = r2(Math.max(5.0 * s, d * 0.85));
-    const groundH = r2(Math.max(2.6 * s, h * 0.45));
-    const slabH = r2(0.3 * s);
+    const bW = dimFlags?.hasW ? r2(Math.max(1.0, w)) : r2(Math.max(6.0 * s, w * 0.9));
+    const bD = dimFlags?.hasD ? r2(Math.max(1.0, d)) : r2(Math.max(5.0 * s, d * 0.85));
+    const groundH = dimFlags?.hasH
+      ? r2(Math.max(1.0, isMultiStorey ? h * 0.45 : h))
+      : r2(Math.max(2.6 * s, h * 0.45));
+    const slabH = r2(Math.min(0.45, Math.max(0.16, groundH * 0.1)));
 
     const parts: UniversalPrimitivePart[] = [
       // 1. Structural concrete foundation plinth
@@ -688,8 +792,8 @@ function buildUniversalAssemblyParts(
       currentRoofBaseY = r2(currentRoofBaseY + upperH);
     }
 
-    // 5. Pitched roof structure spanning over the walls
-    const roofH = r2(2.1 * s);
+    // 5. Pitched roof structure spanning cleanly atop the walls
+    const roofH = r2(Math.max(0.6, groundH * 0.52));
     parts.push({
       name: "roof_structure",
       shape: "cone",
@@ -700,25 +804,27 @@ function buildUniversalAssemblyParts(
     });
 
     // 6. Front entrance door - flush on front wall surface (z = bD / 2)
+    const doorT = r2(Math.min(0.2, Math.max(0.08, bD * 0.03)));
     const doorH = r2(groundH * 0.72);
     const doorW = r2(bW * 0.18);
     parts.push({
       name: "entrance_door",
       shape: "box",
-      dims: [doorW, doorH, r2(0.18 * s)],
-      pos: [0, r2(slabH + doorH / 2), r2(bD / 2 + 0.09 * s)],
+      dims: [doorW, doorH, doorT],
+      pos: [0, r2(slabH + doorH / 2), r2(bD / 2 + doorT / 2)],
       role: "accent",
     });
 
     // 7. Ground floor perimeter illuminated windows
+    const winT = r2(Math.min(0.16, Math.max(0.06, bD * 0.025)));
     const winH = r2(groundH * 0.4);
     const winW = r2(bW * 0.2);
     [-r2(bW * 0.28), r2(bW * 0.28)].forEach((wx, idx) => {
       parts.push({
         name: `ground_window_${idx === 0 ? "left" : "right"}`,
         shape: "box",
-        dims: [winW, winH, r2(0.14 * s)],
-        pos: [wx, r2(slabH + groundH * 0.58), r2(bD / 2 + 0.07 * s)],
+        dims: [winW, winH, winT],
+        pos: [wx, r2(slabH + groundH * 0.58), r2(bD / 2 + winT / 2)],
         role: "glow",
       });
     });
@@ -731,21 +837,21 @@ function buildUniversalAssemblyParts(
         parts.push({
           name: `upper_window_${idx === 0 ? "left" : "right"}`,
           shape: "box",
-          dims: [upperWinW, upperWinH, r2(0.14 * s)],
-          pos: [wx, r2(currentRoofBaseY - groundH * 0.42), r2(bD * 0.96 / 2 + 0.07 * s)],
+          dims: [upperWinW, upperWinH, winT],
+          pos: [wx, r2(currentRoofBaseY - groundH * 0.42), r2((bD * 0.96) / 2 + winT / 2)],
           role: "glow",
         });
       });
     }
 
     if (hasPorch) {
-      const porchD = r2(1.6 * s);
+      const porchD = r2(Math.max(0.6, bD * 0.28));
       const porchW = r2(bW * 0.44);
       parts.push({
         name: "front_porch_veranda",
         shape: "box",
-        dims: [porchW, r2(0.2 * s), porchD],
-        pos: [0, r2(0.1 * s), r2(bD / 2 + porchD / 2)],
+        dims: [porchW, slabH, porchD],
+        pos: [0, r2(slabH / 2), r2(bD / 2 + porchD / 2)],
         role: "frame",
       });
     }
@@ -775,6 +881,160 @@ function buildUniversalAssemblyParts(
     return { parts, summary };
   }
 
+  if (kind === "vessel") {
+    const hasStand = /\b(stand|elevated|legs?|tower|frame|support|pedestal|rack|scaffold)\b/i.test(lower);
+    const hasLadder = /\b(ladder|stair|steps|access)\b/i.test(lower);
+    const hasValveOrPipe = /\b(pipe|inlet|outlet|valve|nozzle|manifold|drain|overflow)\b/i.test(lower);
+    const hasGauge = /\b(gauge|level|sensor|meter|sight)\b/i.test(lower);
+
+    const vesselR = dimFlags?.hasR
+      ? r2(Math.max(0.35, scale))
+      : dimFlags?.hasW
+        ? r2(Math.max(0.35, w / 2))
+        : r2(1.4 * s);
+    const isTotalH = /\btotal\s+height\b/i.test(lower);
+    const vesselH = dimFlags?.hasH
+      ? r2(Math.max(0.6, hasStand && isTotalH ? h * 0.56 : h))
+      : r2(2.6 * s);
+    const padH = r2(Math.max(0.12, vesselR * 0.14));
+    const standH = hasStand
+      ? (dimFlags?.standHeight && dimFlags.standHeight > 0
+          ? r2(dimFlags.standHeight)
+          : dimFlags?.hasH
+            ? r2(Math.max(0.5, isTotalH ? h * 0.34 : vesselH * 0.5))
+            : r2(2.2 * s))
+      : 0;
+    const deckH = hasStand ? r2(Math.max(0.1, padH * 0.85)) : 0;
+
+    const parts: UniversalPrimitivePart[] = [
+      {
+        name: "foundation_pad",
+        shape: "box",
+        dims: [r2(vesselR * 2.5), padH, r2(vesselR * 2.5)],
+        pos: [0, r2(padH / 2), 0],
+        role: "frame",
+      },
+    ];
+
+    let curY = padH;
+    if (hasStand) {
+      const legR = r2(Math.max(0.08, vesselR * 0.11));
+      const legOff = r2(vesselR * 0.82);
+      const legCorners: Array<[string, number, number]> = [
+        ["nw", -legOff, -legOff],
+        ["ne", legOff, -legOff],
+        ["sw", -legOff, legOff],
+        ["se", legOff, legOff],
+      ];
+      for (const [tag, lx, lz] of legCorners) {
+        parts.push({
+          name: `stand_column_${tag}`,
+          shape: "cylinder",
+          dims: [legR, r2(legR * 1.15), standH],
+          pos: [lx, r2(curY + standH / 2), lz],
+          role: "frame",
+        });
+      }
+      curY = r2(curY + standH);
+      parts.push({
+        name: "support_platform_deck",
+        shape: "box",
+        dims: [r2(vesselR * 2.2), deckH, r2(vesselR * 2.2)],
+        pos: [0, r2(curY + deckH / 2), 0],
+        role: "accent",
+      });
+      curY = r2(curY + deckH);
+    }
+
+    // Main cylindrical vessel tank seated flush on support deck / pad
+    parts.push({
+      name: "primary_vessel_body",
+      shape: "cylinder",
+      dims: [vesselR, vesselR, vesselH],
+      pos: [0, r2(curY + vesselH / 2), 0],
+      role: "body",
+    });
+
+    // Top conical roof / dome cap seated flush on cylinder top
+    const capH = r2(Math.max(0.25, vesselR * 0.42));
+    const vesselTopY = r2(curY + vesselH);
+    parts.push({
+      name: "top_conical_cap",
+      shape: "cone",
+      dims: [r2(vesselR * 1.04), capH],
+      pos: [0, r2(vesselTopY + capH / 2), 0],
+      role: "accent",
+    });
+
+    // Top inspection hatch / manhole flush on upper slope
+    const hatchR = r2(Math.max(0.12, vesselR * 0.22));
+    const hatchH = r2(Math.max(0.08, capH * 0.35));
+    parts.push({
+      name: "inspection_hatch",
+      shape: "cylinder",
+      dims: [hatchR, hatchR, hatchH],
+      pos: [r2(vesselR * 0.42), r2(vesselTopY + hatchH / 2 + capH * 0.25), 0],
+      role: "frame",
+    });
+
+    // Inlet/Outlet pipe nozzles tangent to vessel side wall
+    const pipeR = r2(Math.max(0.06, vesselR * 0.1));
+    const pipeLen = r2(Math.max(0.25, vesselR * 0.42));
+    if (hasValveOrPipe || true) {
+      parts.push({
+        name: "outlet_pipe_nozzle",
+        shape: "cylinder",
+        dims: [pipeR, pipeR, pipeLen],
+        pos: [r2(vesselR + pipeLen / 2), r2(curY + vesselH * 0.18), 0],
+        rot: [0, 0, Math.PI / 2],
+        role: "accent",
+      });
+      parts.push({
+        name: "inlet_pipe_nozzle",
+        shape: "cylinder",
+        dims: [pipeR, pipeR, pipeLen],
+        pos: [-r2(vesselR + pipeLen / 2), r2(curY + vesselH * 0.82), 0],
+        rot: [0, 0, Math.PI / 2],
+        role: "accent",
+      });
+    }
+
+    if (hasLadder) {
+      const ladderW = r2(Math.max(0.24, vesselR * 0.38));
+      const ladderD = r2(Math.max(0.06, vesselR * 0.08));
+      const ladderH = r2(curY + vesselH - padH);
+      parts.push({
+        name: "access_ladder",
+        shape: "box",
+        dims: [ladderW, ladderH, ladderD],
+        pos: [0, r2(padH + ladderH / 2), r2(vesselR + ladderD / 2 + 0.02)],
+        role: "frame",
+      });
+    }
+
+    if (hasGauge) {
+      const gaugeR = r2(Math.max(0.08, vesselR * 0.14));
+      parts.push({
+        name: "level_sensor_gauge",
+        shape: "sphere",
+        dims: [gaugeR],
+        pos: [0, r2(curY + vesselH * 0.55), -r2(vesselR + gaugeR)],
+        role: "glow",
+      });
+    }
+
+    const summary = [
+      "concrete foundation pad",
+      ...(hasStand ? ["4-column elevated structural stand", "support platform deck"] : []),
+      "cylindrical storage vessel body",
+      "conical top protective cap & inspection hatch",
+      "inlet and outlet pipe nozzles",
+      ...(hasLadder ? ["side access ladder"] : []),
+      ...(hasGauge ? ["level gauge indicator"] : []),
+    ];
+    return { parts, summary };
+  }
+
   // Universal Prompt-Driven Synthesizer for ANY arbitrary custom subject
   const mentionedParts: string[] = [];
   const withMatch = rawText.match(/\b(?:with|featuring|including|having)\s+([^.!?\n]+)/i);
@@ -784,8 +1044,17 @@ function buildUniversalAssemblyParts(
       .map((item) => item.replace(/\b(?:a|an|the|dual|two|four|twin)\b/gi, "").trim())
       .filter((item) => {
         const lowerItem = item.toLowerCase();
-        // Ignore generic structural terms so they don't get appended as stray boxes
+        // Ignore generic structural terms or pure dimension specifications so they don't get appended as stray boxes
         if (/\b(?:walls?|block\s+walls?|structure|body|foundation|plinth|part|model|cad|assembly|cube|box)\b/.test(lowerItem)) {
+          return false;
+        }
+        if (/^(?:width|height|depth|length|diameter|radius|size|scale|dimensions?)\b/i.test(lowerItem)) {
+          return false;
+        }
+        if (/^[\d.\s]+(?:mm|cm|m|ft|in)?(?:\s*(?:x|×|by|\*)\s*[\d.\s]+(?:mm|cm|m|ft|in)?)+$/i.test(lowerItem)) {
+          return false;
+        }
+        if (/^\d+(?:\.\d+)?\s*(?:mm|cm|m|ft|in)?$/i.test(lowerItem)) {
           return false;
         }
         return item.length >= 2 && item.length <= 28;
@@ -797,69 +1066,150 @@ function buildUniversalAssemblyParts(
   const isTall = /\b(tall|tower|spire|pillar|column|vertical|bottle|vase|trophy|lighthouse|mic|statue)\b/.test(lower);
   const isRound = /\b(round|sphere|globe|orb|dome|wheel|bowl|ring|dish|compass|clock)\b/.test(lower);
 
-  const bodyW = r2(Math.max(1.8 * s, isTall ? w * 0.42 : w * 0.65));
-  const bodyH = r2(Math.max(2.2 * s, isTall ? h * 1.15 : h * 0.68));
-  const bodyD = r2(Math.max(1.8 * s, isTall ? d * 0.42 : d * 0.62));
+  const bodyW = dimFlags?.hasW
+    ? r2(Math.max(0.4, w))
+    : r2(Math.max(1.8 * s, isTall ? w * 0.42 : w * 0.65));
+  const bodyH = dimFlags?.hasH
+    ? r2(Math.max(0.4, h))
+    : r2(Math.max(2.2 * s, isTall ? h * 1.15 : h * 0.68));
+  const bodyD = dimFlags?.hasD
+    ? r2(Math.max(0.4, d))
+    : r2(Math.max(1.8 * s, isTall ? d * 0.42 : d * 0.62));
+  const plinthH = r2(Math.min(0.45, Math.max(0.14, bodyH * 0.1)));
+  const crownH = r2(Math.min(0.5, Math.max(0.16, bodyH * 0.14)));
+
+  const sphereR = dimFlags?.hasR ? r2(Math.max(0.3, scale)) : r2(Math.max(bodyW, bodyH) * 0.42);
+  const coreHalfX = isRound ? sphereR : r2(bodyW / 2);
+  const coreHalfZ = isRound ? sphereR : r2(bodyD / 2);
+  const coreH = isRound ? r2(sphereR * 2) : bodyH;
+  const coreCenterY = r2(plinthH + coreH / 2);
+  const crownCenterY = r2(plinthH + coreH + crownH / 2);
+  const crownTopY = r2(plinthH + coreH + crownH);
 
   const parts: UniversalPrimitivePart[] = [
-    { name: "foundation_plinth", shape: "box", dims: [r2(bodyW * 1.12), r2(0.32 * s), r2(bodyD * 1.12)], pos: [0, r2(0.16 * s), 0], role: "frame" },
+    {
+      name: "foundation_plinth",
+      shape: "box",
+      dims: [r2(coreHalfX * 2 * 1.12), plinthH, r2(coreHalfZ * 2 * 1.12)],
+      pos: [0, r2(plinthH / 2), 0],
+      role: "frame",
+    },
     isRound
-      ? { name: "primary_spherical_core", shape: "sphere", dims: [r2(Math.max(bodyW, bodyH) * 0.42)], pos: [0, r2(0.32 * s + bodyH * 0.48), 0], role: "body" }
-      : { name: "main_structural_body", shape: "box", dims: [bodyW, bodyH, bodyD], pos: [0, r2(0.32 * s + bodyH / 2), 0], role: "body" },
-    { name: "upper_assembly_crown", shape: "box", dims: [r2(bodyW * 0.88), r2(0.42 * s), r2(bodyD * 0.88)], pos: [0, r2(0.32 * s + bodyH + 0.21 * s), 0], role: "accent" },
+      ? { name: "primary_spherical_core", shape: "sphere", dims: [sphereR], pos: [0, coreCenterY, 0], role: "body" }
+      : { name: "main_structural_body", shape: "box", dims: [bodyW, bodyH, bodyD], pos: [0, coreCenterY, 0], role: "body" },
+    {
+      name: "upper_assembly_crown",
+      shape: "box",
+      dims: [r2(coreHalfX * 2 * 0.86), crownH, r2(coreHalfZ * 2 * 0.86)],
+      pos: [0, crownCenterY, 0],
+      role: "accent",
+    },
   ];
 
-  // Intentional anchor slots that sit FLUSH ON OR WITHIN the structure (no floating detached boxes)
-  const crownTopY = r2(0.32 * s + bodyH + 0.42 * s);
-  const anchorSlots: Array<{ pos: [number, number, number]; rot?: [number, number, number]; defaultDims: number[]; role: UniversalPrimitivePart["role"] }> = [
-    // Slot 0: Mounted flush on front face
-    { pos: [0, r2(0.32 * s + bodyH * 0.55), r2(bodyD / 2 + 0.08 * s)], defaultDims: [r2(bodyW * 0.45), r2(bodyH * 0.35), r2(0.14 * s)], role: "accent" },
-    // Slot 1: Crown spire or intake mounted flush atop crown
-    { pos: [0, r2(crownTopY + 0.32 * s), 0], defaultDims: [r2(bodyW * 0.32), r2(0.64 * s), r2(bodyD * 0.32)], role: "accent" },
-    // Slot 2: Left flush reinforcement panel (flush against left side, not floating)
-    { pos: [-r2(bodyW / 2 + 0.05 * s), r2(0.32 * s + bodyH * 0.5), 0], defaultDims: [r2(0.1 * s), r2(bodyH * 0.72), r2(bodyD * 0.55)], role: "frame" },
-    // Slot 3: Right flush reinforcement panel (flush against right side, not floating)
-    { pos: [r2(bodyW / 2 + 0.05 * s), r2(0.32 * s + bodyH * 0.5), 0], defaultDims: [r2(0.1 * s), r2(bodyH * 0.72), r2(bodyD * 0.55)], role: "frame" },
-    // Slot 4: Mounted flush on rear face
-    { pos: [0, r2(0.32 * s + bodyH * 0.55), -r2(bodyD / 2 + 0.08 * s)], defaultDims: [r2(bodyW * 0.4), r2(bodyH * 0.3), r2(0.12 * s)], role: "frame" },
-    // Slot 5: Center illuminated telemetry node
-    { pos: [0, r2(0.32 * s + bodyH * 0.5), r2(bodyD / 2 + 0.12 * s)], defaultDims: [r2(0.24 * s)], role: "glow" },
-  ];
+  // Align requested sub-components strictly flush on surface boundaries (zero overlap, zero floating)
+  type SlotAxis = "front" | "top" | "left" | "right" | "rear" | "front_high";
+  const slotOrder: SlotAxis[] = ["front", "top", "left", "right", "rear", "front_high"];
+  const usedSlots = new Set<SlotAxis>();
+
+  const pickSlotForPart = (nl: string, idx: number): SlotAxis => {
+    const pick = (candidates: SlotAxis[]): SlotAxis => {
+      for (const c of candidates) {
+        if (!usedSlots.has(c)) {
+          usedSlots.add(c);
+          return c;
+        }
+      }
+      const fallback = slotOrder[idx % slotOrder.length];
+      usedSlots.add(fallback);
+      return fallback;
+    };
+    if (/\b(top|roof|cap|spire|antenna|beacon|crown|dome|handle)\b/.test(nl)) return pick(["top", "front_high"]);
+    if (/\b(front|face|door|display|screen|dial|gauge|lens|visor)\b/.test(nl)) return pick(["front", "front_high"]);
+    if (/\b(back|rear|exhaust|thruster)\b/.test(nl)) return pick(["rear", "front_high"]);
+    if (/\b(left|side|wing|flange|panel|arm|bracket|pipe|valve)\b/.test(nl)) return pick(["left", "right"]);
+    if (/\b(right)\b/.test(nl)) return pick(["right", "left"]);
+    return pick(slotOrder);
+  };
 
   const defaultPartNames = ["front_interface_module", "crown_superstructure_cap", "left_structural_flange", "right_structural_flange"];
   const featureList = mentionedParts.length > 0 ? mentionedParts : defaultPartNames;
 
-  featureList.slice(0, anchorSlots.length).forEach((rawName, idx) => {
+  featureList.slice(0, slotOrder.length).forEach((rawName, idx) => {
     const cleanName = toSlug(rawName, `module_${idx + 1}`).replace(/^part_/, "").slice(0, 28);
-    const slot = anchorSlots[idx];
     const nl = rawName.toLowerCase();
-    let shape: UniversalPrimitivePart["shape"] = "box";
-    let dims: number[] = [...slot.defaultDims];
-    let rot: [number, number, number] | undefined = slot.rot;
-    let role: UniversalPrimitivePart["role"] = slot.role;
+    const axis = pickSlotForPart(nl, idx);
 
-    if (/\b(gauge|dial|wheel|gear|drum|tank|boiler|cylinder|pipe|barrel|portafilter|lens|thruster|exhaust|turbine)\b/.test(nl)) {
+    let shape: UniversalPrimitivePart["shape"] = "box";
+    let dims: number[] = [r2(coreHalfX * 0.9), r2(coreH * 0.35), r2(Math.max(0.08, coreHalfZ * 0.2))];
+    let rot: [number, number, number] | undefined;
+    let role: UniversalPrimitivePart["role"] = axis === "left" || axis === "right" || axis === "rear" ? "frame" : "accent";
+
+    if (/\b(gauge|dial|wheel|gear|drum|tank|boiler|cylinder|pipe|barrel|portafilter|lens|thruster|exhaust|turbine|valve)\b/.test(nl)) {
       shape = "cylinder";
-      dims = [r2(0.38 * s), r2(0.38 * s), r2(0.55 * s)];
-      rot = slot.pos[2] !== 0 ? [Math.PI / 2, 0, 0] : [0, 0, Math.PI / 2];
+      const cylR = r2(Math.max(0.12, Math.min(coreHalfX, coreH * 0.25) * 0.42));
+      const cylLen = r2(Math.max(0.18, cylR * 1.35));
+      dims = [cylR, cylR, cylLen];
+      if (axis === "front" || axis === "rear" || axis === "front_high") {
+        rot = [Math.PI / 2, 0, 0];
+      } else if (axis === "left" || axis === "right") {
+        rot = [0, 0, Math.PI / 2];
+      }
       role = /\b(gauge|dial|lens|core|lamp|beacon)\b/.test(nl) ? "glow" : "accent";
     } else if (/\b(dome|sphere|orb|bulb|eye|sensor|radar)\b/.test(nl)) {
       shape = "sphere";
-      dims = [r2(0.38 * s)];
+      dims = [r2(Math.max(0.12, Math.min(coreHalfX, coreH * 0.25) * 0.4))];
       role = "glow";
     } else if (/\b(cone|horn|nozzle|spire|tip|funnel|spout)\b/.test(nl)) {
       shape = "cone";
-      dims = [r2(0.35 * s), r2(0.75 * s)];
+      dims = [r2(Math.max(0.15, coreHalfX * 0.38)), r2(Math.max(0.3, coreH * 0.35))];
     } else if (/\b(ring|halo|shroud|collar|coil|torus)\b/.test(nl)) {
       shape = "torus";
-      dims = [r2(0.48 * s), r2(0.1 * s)];
-      rot = [Math.PI / 2, 0, 0];
+      dims = [r2(Math.max(0.22, coreHalfX * 0.5)), r2(Math.max(0.06, coreHalfX * 0.1))];
+      if (axis === "front" || axis === "rear") rot = [Math.PI / 2, 0, 0];
+      else if (axis === "left" || axis === "right") rot = [0, 0, Math.PI / 2];
     } else if (/\b(tray|plate|panel|wing|fin|solar|screen|shield)\b/.test(nl)) {
       shape = "box";
-      dims = [r2(bodyW * 0.45), r2(bodyH * 0.45), r2(0.12 * s)];
+      if (axis === "left" || axis === "right") {
+        dims = [r2(Math.max(0.08, coreHalfX * 0.18)), r2(coreH * 0.65), r2(coreHalfZ * 1.1)];
+      } else {
+        dims = [r2(coreHalfX * 0.9), r2(coreH * 0.42), r2(Math.max(0.08, coreHalfZ * 0.18))];
+      }
+    } else if (axis === "left" || axis === "right") {
+      dims = [r2(Math.max(0.08, coreHalfX * 0.16)), r2(coreH * 0.68), r2(coreHalfZ * 1.0)];
+    } else if (axis === "top") {
+      dims = [r2(coreHalfX * 0.65), r2(Math.max(0.2, coreH * 0.28)), r2(coreHalfZ * 0.65)];
     }
 
-    parts.push({ name: cleanName, shape, dims, pos: slot.pos, ...(rot ? { rot } : {}), role });
+    // Exact surface-flush half-extent along mount normal
+    let normalHalf = 0.1;
+    if (shape === "box") {
+      normalHalf = axis === "top" ? dims[1] / 2 : axis === "left" || axis === "right" ? dims[0] / 2 : dims[2] / 2;
+    } else if (shape === "cylinder") {
+      normalHalf = axis === "top" || !rot ? dims[2] / 2 : dims[2] / 2;
+    } else if (shape === "sphere") {
+      normalHalf = dims[0];
+    } else if (shape === "cone") {
+      normalHalf = axis === "top" ? dims[1] / 2 : dims[0];
+    } else {
+      normalHalf = dims[1];
+    }
+
+    let pos: [number, number, number];
+    if (axis === "front") {
+      pos = [0, r2(plinthH + coreH * 0.5), r2(coreHalfZ + normalHalf)];
+    } else if (axis === "front_high") {
+      pos = [0, r2(plinthH + coreH * 0.78), r2(coreHalfZ + normalHalf)];
+    } else if (axis === "rear") {
+      pos = [0, r2(plinthH + coreH * 0.5), -r2(coreHalfZ + normalHalf)];
+    } else if (axis === "left") {
+      pos = [-r2(coreHalfX + normalHalf), r2(plinthH + coreH * 0.5), 0];
+    } else if (axis === "right") {
+      pos = [r2(coreHalfX + normalHalf), r2(plinthH + coreH * 0.5), 0];
+    } else {
+      pos = [0, r2(crownTopY + normalHalf), 0];
+    }
+
+    parts.push({ name: cleanName, shape, dims, pos, ...(rot ? { rot } : {}), role });
   });
 
   const summary = parts.map((p) => p.name.replace(/^part_/, "").replace(/_/g, " "));
@@ -994,26 +1344,51 @@ export function generate3dScript(
   const rawShape = String(input.shape || input.prompt || "custom_assembly").trim();
   const { kind, slug, chairCount, legCount } = classify3dObject(combinedText || rawShape);
 
-  const scale = Number.isFinite(Number(input.radius)) && Number(input.radius) > 0
+  const promptDims = extractPromptDimensions(combinedText);
+  const hasExplicitR = Number.isFinite(Number(input.radius)) && Number(input.radius) > 0;
+  const hasExplicitW = Number.isFinite(Number(input.width)) && Number(input.width) > 0;
+  const hasExplicitH = Number.isFinite(Number(input.height)) && Number(input.height) > 0;
+  const hasExplicitD = Number.isFinite(Number(input.depth)) && Number(input.depth) > 0;
+
+  const scale = hasExplicitR
     ? Number(input.radius)
-    : 10;
-  const w = Number.isFinite(Number(input.width)) && Number(input.width) > 0
+    : promptDims.radius !== undefined
+      ? promptDims.radius
+      : 10;
+  const w = hasExplicitW
     ? Number(input.width)
-    : Number((scale * 1.4).toFixed(2));
-  const h = Number.isFinite(Number(input.height)) && Number(input.height) > 0
+    : promptDims.width !== undefined
+      ? promptDims.width
+      : Number((scale * 1.4).toFixed(2));
+  const h = hasExplicitH
     ? Number(input.height)
-    : Number((scale * 0.85).toFixed(2));
-  const d = Number.isFinite(Number(input.depth)) && Number(input.depth) > 0
+    : promptDims.height !== undefined
+      ? promptDims.height
+      : Number((scale * 0.85).toFixed(2));
+  const d = hasExplicitD
     ? Number(input.depth)
-    : Number((scale * 0.9).toFixed(2));
+    : promptDims.depth !== undefined
+      ? promptDims.depth
+      : Number((scale * 0.9).toFixed(2));
+  const dimFlags = {
+    hasR: hasExplicitR || promptDims.radius !== undefined,
+    hasW: hasExplicitW || promptDims.width !== undefined,
+    hasH: hasExplicitH || promptDims.height !== undefined,
+    hasD: hasExplicitD || promptDims.depth !== undefined,
+    standHeight: promptDims.standHeight,
+  };
 
   const rawShapeSlug = input.shape ? toSlug(input.shape, slug) : slug;
-  const safeSlug =
+  const baseSlug =
     kind === "table_set" && !/(chair|set)/.test(rawShapeSlug)
       ? slug
       : input.shape && !combinedText.includes("torus_reactor_core")
         ? rawShapeSlug
         : slug;
+  const safeSlug =
+    framework === "build123d" && /^\d/.test(baseSlug)
+      ? `model_${baseSlug}`
+      : baseSlug;
 
   const defaultExt = framework === "build123d" ? "_cad.py" : "_three.js";
   const providedFilename = input.filename ? String(input.filename).trim() : "";
@@ -1037,7 +1412,8 @@ export function generate3dScript(
     reactor_core: ["outer torus containment ring", "central plasma core"],
     robot: ["pelvis assembly", "chest torso", "head & visor", "dual arms", "dual legs"],
     human: ["waist pelvis", "torso", "head & visor", "dual arms", "dual legs"],
-    house: ["main exterior walls", "pitched 4-face roof", "front door", "window glazing"],
+    house: ["main exterior walls", "pitched roof", "front door", "window glazing"],
+    vessel: ["foundation pad", "cylindrical storage vessel", "conical top cap", "inlet/outlet nozzles"],
     robot_arm: [
       "pedestal base & rotating turntable",
       "shoulder joint housing & pivot pin",
@@ -1062,9 +1438,10 @@ export function generate3dScript(
     kind === "tree" ||
     kind === "gadget" ||
     kind === "scene" ||
+    kind === "vessel" ||
     kind === "custom"
   ) {
-    const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d);
+    const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d, dimFlags);
     partsSummary = universal.summary;
     code =
       framework === "build123d"
@@ -1383,7 +1760,7 @@ export_step(part.part, "${safeSlug}.step")
 print("Generated build123d articulated robot arm:", "${safeSlug}")
 `;
     } else {
-      const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d);
+      const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d, dimFlags);
       partsSummary = universal.summary;
       code = renderUniversalBuild123dScript(safeSlug, universalFnName, universal.parts);
     }
@@ -2043,7 +2420,7 @@ export function buildProceduralMesh(THREE) {
 }
 `;
     } else {
-      const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d);
+      const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d, dimFlags);
       partsSummary = universal.summary;
       code = renderUniversalThreeJsScript(safeSlug, universal.parts);
     }
@@ -2051,7 +2428,8 @@ export function buildProceduralMesh(THREE) {
 
   fileManager.writeFile(filename, code);
 
-  const pyModule = filename.replace(/\.py$/i, "").replace(/[^a-zA-Z0-9_]/g, "_");
+  let pyModule = filename.replace(/\.py$/i, "").replace(/[^a-zA-Z0-9_]/g, "_");
+  if (/^\d/.test(pyModule)) pyModule = `model_${pyModule}`;
   const isUniversalBuildFn =
     framework === "build123d" &&
     (kind === "robot_arm" ||
@@ -2064,6 +2442,7 @@ export function buildProceduralMesh(THREE) {
       kind === "gadget" ||
       kind === "scene" ||
       kind === "house" ||
+      kind === "vessel" ||
       kind === "custom");
   const buildFnExport = kind === "robot_arm" ? "build_robot_arm" : universalFnName;
   const exportedSymbols =

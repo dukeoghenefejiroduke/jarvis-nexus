@@ -10,6 +10,7 @@ import {
   compactToolResultForModel,
   completeBrokenMarkdown,
   isDestructiveOrExfiltrativeRequest,
+  reconcileMarkdownCostTables,
   resolveMindscapeRoute,
 } from "../src/agent.js";
 import {
@@ -4128,6 +4129,166 @@ test("47. Clean 3D architecture without stray side boxes, snippet preview suppre
   assert.match(html, /function findDuplicate3dEntry\(fullCode, mdOptions\)/);
   assert.match(html, /\[3D CAD script already rendered in card above/);
 });
+
+test("48. System-wide 3D subject accuracy, Pos/GridLocations parsing, Inspector fallback, transparent Offline actions, and BOM math consistency", async () => {
+  const ws = makeTempWorkspace();
+  const fm = new FileManager(ws);
+
+  // 1. Vessel classification & explicit prompt dimensions (water tank must not classify as vehicle or scene)
+  const tankPy = generate3dScript(fm, {
+    framework: "build123d",
+    shape: "cylindrical water tank on a support stand with ladder and outlet valve",
+    prompt: "Design a cylindrical water tank diameter 2m, height 3m on a 1.5m tall support stand with ladder and outlet valve",
+  }) as { object_type: string; filename: string; code: string; exported_symbols: string[] };
+
+  assert.equal(tankPy.object_type, "vessel");
+  assert.match(tankPy.code, /primary_vessel_body/);
+  assert.match(tankPy.code, /access_ladder/);
+  assert.match(tankPy.code, /outlet_pipe_nozzle/);
+  assert.match(tankPy.code, /Cylinder\(radius=1(?:\.0+)?,\s*height=3(?:\.0+)?(?:,\s*mode=Mode\.ADD)?\)/);
+  assert.ok(tankPy.exported_symbols.every((s) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)));
+
+  // 2. Ambiguous keyword safety & valid Python symbols on digit-led names
+  const gearTrain = generate3dScript(fm, {
+    framework: "threejs",
+    shape: "gear train",
+    prompt: "3D planetary gear train mechanism",
+  }) as { object_type: string };
+  assert.equal(gearTrain.object_type, "gear");
+
+  const bungalowDigits = generate3dScript(fm, {
+    framework: "build123d",
+    shape: "2-storey house",
+    prompt: "3D 2-storey house 4m x 3m x 2m",
+  }) as { object_type: string; filename: string; code: string; exported_symbols: string[] };
+  assert.equal(bungalowDigits.object_type, "house");
+  assert.match(bungalowDigits.code, /Box\(4(?:\.0+)?,\s*3(?:\.0+)?,\s*1(?:\.0+)?(?:,\s*mode=Mode\.ADD)?\)/);
+  assert.match(bungalowDigits.code, /upper_storey_walls/);
+  assert.ok(bungalowDigits.exported_symbols.every((s) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)));
+
+  // 3. Custom object subparts attach flush on core surface without overlap or floating
+  const customThree = generate3dScript(fm, {
+    framework: "threejs",
+    shape: "custom acoustic resonator",
+    prompt: "3D custom acoustic resonator with antenna and cooling fins, 2m x 2m x 1.5m",
+  }) as { object_type: string; code: string };
+  assert.equal(customThree.object_type, "custom");
+  assert.match(customThree.code, /BoxGeometry\(2(?:\.0+)?,\s*1\.5,\s*2(?:\.0+)?(?:,\s*\d+)*\)/);
+  assert.ok(!/2m_x_2m_x_1/.test(customThree.code), "Dimension tokens must not become fake subparts");
+
+  // 4. public/index.html 3D detection, build123d Pos/GridLocations/nested-for parsing, distinct script previews & Inspector fallback
+  const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+  assert.match(html, /with\\s\+Pos\\s\*\\\(/);
+  assert.match(html, /with\\s\+GridLocations\\s\*\\\(/);
+  assert.match(html, /mount2dFallbackInspector/);
+
+  // Verify detectAll3dKindsFromCode, parseBuild123dPrimitives, isBuild123dScript, isActual3dGeometryScript, and findDuplicate3dEntry via isolated function eval check
+  const extractFn = (name: string) => {
+    const start = html.indexOf(`function ${name}(`);
+    assert.ok(start !== -1, `Missing function ${name} in public/index.html`);
+    let depth = 0;
+    let inBrace = false;
+    for (let i = start; i < html.length; i++) {
+      if (html[i] === "{") {
+        depth++;
+        inBrace = true;
+      } else if (html[i] === "}") {
+        depth--;
+        if (inBrace && depth === 0) return html.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unbalanced braces for ${name}`);
+  };
+
+  const vm = await import("node:vm");
+  const sandbox: Record<string, unknown> = {};
+  const fnBundle = [
+    "evalPyNum",
+    "splitPyArgs",
+    "parsePyTuples",
+    "isBuild123dScript",
+    "parseBuild123dPrimitives",
+    "detectAll3dKindsFromCode",
+    "findDuplicate3dEntry",
+    "isActual3dGeometryScript",
+    "infer3dSnippetMeta",
+  ]
+    .map(extractFn)
+    .join("\n");
+  vm.runInNewContext(
+    `${fnBundle}\nglobalThis.__exports = { isBuild123dScript, parseBuild123dPrimitives, detectAll3dKindsFromCode, findDuplicate3dEntry, isActual3dGeometryScript, infer3dSnippetMeta };`,
+    sandbox
+  );
+  const hudFns = sandbox.__exports as {
+    isBuild123dScript: (c: string) => boolean;
+    parseBuild123dPrimitives: (c: string) => Array<{ type: string; x: number; y: number; z: number }>;
+    detectAll3dKindsFromCode: (c: string, ok: string, st: string) => string[];
+    findDuplicate3dEntry: (c: string, o: unknown) => unknown;
+    isActual3dGeometryScript: (c: string) => boolean;
+    infer3dSnippetMeta: (c: string, isPy: boolean) => { filename: string; objectKind: string };
+  };
+
+  // Must not classify water_tank as vehicle
+  assert.deepEqual(
+    Array.from(hudFns.detectAll3dKindsFromCode("with BuildPart() as tank:\n    Cylinder(radius=1, height=3)", "vessel", "water_tank")),
+    ["vessel"]
+  );
+  // Must parse Pos + GridLocations + nested for loops
+  const pyGridScript = `from build123d import *\nwith BuildPart() as p:\n    with Pos(1, 2, 3):\n        with GridLocations(2, 2, 2, 2):\n            Box(0.5, 0.5, 0.5)`;
+  assert.equal(hudFns.isBuild123dScript(pyGridScript), true);
+  assert.equal(hudFns.isActual3dGeometryScript(pyGridScript), true);
+  const parsedGrid = hudFns.parseBuild123dPrimitives(pyGridScript);
+  assert.equal(parsedGrid.length, 4);
+  assert.ok(parsedGrid.every((s) => s.z === 3));
+
+  // Must NOT suppress a distinct BuildPart script in the same response
+  const generatedTank = { filename: "water_tank.py", code: tankPy.code };
+  const distinctPump = `from build123d import *\nwith BuildPart() as pump:\n    Cylinder(radius=0.3, height=0.8)`;
+  assert.equal(hudFns.findDuplicate3dEntry(distinctPump, { generated3dEntries: [generatedTank], userPrompt: "pump too" }), null);
+
+  // 5. Transparent Offline Mode avoids fake mock body & exposes practical next actions
+  const router = new RouterModelProvider({
+    groq: new GroqProvider({ apiKey: "" }),
+    gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+    mock: new MockModelProvider(),
+  });
+  const offlineRes = await router.generate([{ role: "user", content: "What is the structural safety factor?" }], "J.A.R.V.I.S.");
+  assert.match(offlineRes.content || "", /OFFLINE MODE ACTIVE/);
+  assert.match(offlineRes.content || "", /Missing or invalid API key/);
+  assert.ok(!/J\.A\.R\.V\.I\.S\. has processed/.test(offlineRes.content || ""), "Offline Mode must not append mock answers below banner");
+
+  const netRouter = new RouterModelProvider({
+    groq: {
+      isConfigured: () => true,
+      generate: async () => {
+        throw new Error("ECONNREFUSED upstream unreachable");
+      },
+    } as unknown as GroqProvider,
+    gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+    mock: new MockModelProvider(),
+  });
+  const netOfflineRes = await netRouter.generate([{ role: "user", content: "Check stress load" }], "sys");
+  assert.match(netOfflineRes.content || "", /OFFLINE MODE ACTIVE/);
+  assert.match(netOfflineRes.content || "", /mobile data/i);
+
+  // 6. BOM & Cost Math Table Reconciliation fixes inconsistent row subtotals & grand total
+  const inconsistentBom = [
+    "| Component | Qty | Unit Price | Subtotal |",
+    "|---|---|---|---|",
+    "| Steel Tank Shell | 2 | $1,500 | $2,800 |",
+    "| Support Frame | 1 | $900 | $900 |",
+    "| Outlet Valve | 3 | $120 | $360 |",
+    "| **Total** | | | **$4,060** |",
+  ].join("\n");
+  const reconciled = reconcileMarkdownCostTables(inconsistentBom);
+  assert.match(reconciled, /Steel Tank Shell \| 2 \| \$1,500 \| \$3,000/);
+  assert.match(reconciled, /\*\*Total\*\*\s*\|\s*\|\s*\|\s*\*\*\$4,260\*\*/);
+
+  // Non-BOM table (no Unit Price column) remains untouched
+  const featureTable = "| Module | Purpose | Status |\n|---|---|---|\n| Vault | Encryption | Ready |";
+  assert.equal(reconcileMarkdownCostTables(featureTable), featureTable);
+});
+
 
 
 

@@ -126,7 +126,7 @@ export function getProviderMode(): string {
   if (Config.MODEL_PROVIDER === "groq") {
     return groqOk
       ? `Groq: active (${Config.GROQ_MODEL})`
-      : "Groq Vision / Local Fallback Active";
+      : "Offline Mode Active (Missing GROQ_API_KEY — Local Tools Only)";
   }
   if (Config.MODEL_PROVIDER === "mistral") {
     return mistralOk
@@ -161,7 +161,9 @@ export function getProviderMode(): string {
   if (activeProviders.length > 0) {
     return activeProviders.join(" · ");
   }
-  return groqOk ? `Groq: active (${Config.GROQ_MODEL})` : "Groq Vision / Local Tactical Fallback Active";
+  return groqOk
+    ? `Groq: active (${Config.GROQ_MODEL})`
+    : "Offline Mode Active (Missing Cloud API Keys — Local Tools Only)";
 }
 
 export interface ServerContext {
@@ -976,7 +978,29 @@ export function createMindscapeApp(options?: {
     } catch (err) {
       const msg = safeExceptionMessage(err);
       mindscape.watchdog.recordFailure("vision_router", msg);
-      res.json(structuralScaffold);
+      const isMissingKey = /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing/i.test(msg);
+      const isRateLimit = /429|rate\s*limit|too many requests|quota|resource_exhausted/i.test(msg);
+      const reason = isMissingKey
+        ? `Missing or invalid vision API key (${msg}).`
+        : isRateLimit
+          ? `Vision cloud rate limit / quota exhausted (${msg}).`
+          : `Network or connection failure reaching vision provider (${msg}).`;
+      const nextSteps = isMissingKey
+        ? "Update GROQ_API_KEY / GEMINI_API_KEY in .env or Render settings and restart."
+        : isRateLimit
+          ? "Wait a few minutes for the cooldown to expire and retry."
+          : "Switch between Wi-Fi and mobile data or verify device connectivity, then retry.";
+      res.json({
+        ...structuralScaffold,
+        provider_mode: `Offline Fallback (OFFLINE MODE ACTIVE - ${isMissingKey ? "Missing API Key" : isRateLimit ? "429 Rate Limit" : "Network Failure"})`,
+        all_providers_limited: isRateLimit,
+        ...(isRateLimit ? { retry_after_seconds: 45 } : {}),
+        analysis:
+          `OFFLINE MODE ACTIVE\n\n` +
+          `**Reason**: ${reason}\n\n` +
+          `**Next Steps**: ${nextSteps}\n\n` +
+          `*(Note: Synthetic AI vision interpretation is disabled in Offline Mode to prevent fabricated answers.)*`,
+      });
     }
   });
 

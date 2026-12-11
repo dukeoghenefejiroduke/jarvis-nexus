@@ -4271,8 +4271,10 @@
                 if (lastError && (lastError.name === 'AbortError' || String(lastError).includes('abort'))) {
                     appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`);
                 } else {
-                    const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit). Check network connectivity.';
-                    if (/429|rate limit/i.test(errDetail)) {
+                    const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit).';
+                    const isRateLimit = /429|rate limit|quota/i.test(errDetail);
+                    const isMissingKey = /api\s*key|unauthorized|401|403/i.test(errDetail);
+                    if (isRateLimit) {
                         await enqueueRateLimitedTurn({
                             mode: 'chat',
                             message: msg,
@@ -4282,7 +4284,27 @@
                             retry_after_seconds: 45
                         });
                     }
-                    appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Fault</span></div>Error communicating with backend: ${escapeHtml(errDetail)}</div>`);
+                    const reasonText = isMissingKey
+                        ? `Missing or invalid API key (${errDetail}).`
+                        : isRateLimit
+                            ? `Cloud rate limit / quota exhausted (${errDetail}).`
+                            : (!navigator.onLine
+                                ? 'Device appears offline (no active internet connection).'
+                                : `Network or backend connection error (${errDetail}).`);
+                    const nextStepsHtml = isMissingKey
+                        ? '<li>Check or update <code>GROQ_API_KEY</code> / <code>OPENROUTER_API_KEY</code> in your environment configuration and redeploy.</li><li>Use local workspace tools in the meantime.</li>'
+                        : isRateLimit
+                            ? '<li>Wait a few minutes for the rate-limit cooldown to expire, then retry (queued automatically).</li><li>Switch to another provider key or rely on local workspace data in the meantime.</li>'
+                            : '<li>Check your connection or switch between Wi-Fi and mobile data, then wait a moment and retry.</li><li>Verify the app server is running or use local workspace/cached data while offline.</li>';
+                    const engineEl = document.getElementById('telemetryEngine');
+                    if (engineEl) engineEl.textContent = isRateLimit ? 'OFFLINE MODE ACTIVE (429 Rate Limit)' : 'OFFLINE MODE ACTIVE (Network Unreachable)';
+                    appendChatHtml(
+                        `<div class="message assistant" style="--msg-accent:#f59e0b;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>OFFLINE MODE ACTIVE</span></div>` +
+                        `<p><strong>OFFLINE MODE ACTIVE</strong></p>` +
+                        `<p><strong>Reason:</strong> ${escapeHtml(reasonText)}</p>` +
+                        `<p><strong>Next Steps:</strong></p><ul>${nextStepsHtml}</ul>` +
+                        `<p><em>(Fabricated AI answers are disabled in Offline Mode.)</em></p></div>`
+                    );
                 }
                 if (duplexActive) resumeDuplexRecognitionAfterSpeech(240);
                 return;
@@ -4318,7 +4340,11 @@
             const engineEl = document.getElementById('telemetryEngine');
             const latEl = document.getElementById('telemetryLatency');
             const pipeEl = document.getElementById('telemetryPipeline');
-            if (engineEl) engineEl.textContent = data.turn_provider_mode || data.provider_mode || 'Auto Router';
+            const activeModeText = data.turn_provider_mode || data.provider_mode || 'Auto Router';
+            if (engineEl) {
+                engineEl.textContent = activeModeText;
+                engineEl.style.color = /OFFLINE MODE ACTIVE|Rate Limited|Offline Fallback/i.test(activeModeText) ? '#f59e0b' : '';
+            }
             if (latEl) latEl.textContent = latencyLabel || '-- ms';
             if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
 
@@ -4563,6 +4589,19 @@
                         [offsetX - 0.85, 0.95, 0.58, 0.42, 1.45, 0.42, '#f59e0b'],
                         [offsetX + 0.85, 0.95, 0.58, 0.42, 1.45, 0.42, '#f59e0b']
                     ];
+                    if (k === 'house') return [
+                        [offsetX, 0.52, 0, 2.2, 1.05, 1.65, '#38bdf8'],
+                        [offsetX, 1.28, 0, 2.4, 0.45, 1.85, '#f59e0b'],
+                        [offsetX, 0.36, 0.86, 0.42, 0.72, 0.08, '#0ea5e9']
+                    ];
+                    if (k === 'vessel') return [
+                        [offsetX - 0.55, 0.35, -0.55, 0.14, 0.7, 0.14, '#0ea5e9'],
+                        [offsetX + 0.55, 0.35, -0.55, 0.14, 0.7, 0.14, '#0ea5e9'],
+                        [offsetX - 0.55, 0.35, 0.55, 0.14, 0.7, 0.14, '#0ea5e9'],
+                        [offsetX + 0.55, 0.35, 0.55, 0.14, 0.7, 0.14, '#0ea5e9'],
+                        [offsetX, 1.25, 0, 1.3, 1.15, 1.3, '#38bdf8'],
+                        [offsetX, 1.98, 0, 0.9, 0.32, 0.9, '#f59e0b']
+                    ];
                     if (k === 'gadget') return [
                         [offsetX, 0.28, 0, 1.5, 0.22, 1.05, '#38bdf8'],
                         [offsetX, 0.88, -0.46, 1.45, 0.95, 0.12, '#f59e0b']
@@ -4598,8 +4637,9 @@
                 }
 
                 const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+                let disposed2d = false;
                 const renderFrame = () => {
-                    if (!document.body.contains(canvas)) {
+                    if (disposed2d || !document.body.contains(canvas)) {
                         if (rafId) cancelAnimationFrame(rafId);
                         return;
                     }
@@ -4649,24 +4689,43 @@
                     rafId = requestAnimationFrame(renderFrame);
                 };
 
-                canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
-                window.addEventListener('pointerup', () => { dragging = false; });
-                canvas.addEventListener('pointermove', (e) => {
+                let downX2d = 0, downY2d = 0;
+                const onDown2d = (e) => { dragging = true; lx = e.clientX; ly = e.clientY; downX2d = e.clientX; downY2d = e.clientY; };
+                const onUp2d = (e) => {
+                    const wasClick = dragging && Math.hypot(e.clientX - downX2d, e.clientY - downY2d) < 5 && e.target === canvas;
+                    dragging = false;
+                    if (wasClick && canvas.id && canvas.id !== 'holoInspectorCanvas') {
+                        openHoloInspector(canvas.id);
+                    }
+                };
+                const onMove2d = (e) => {
                     if (!dragging) return;
                     yaw += (e.clientX - lx) * 0.012;
                     pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - ly) * 0.012));
                     lx = e.clientX; ly = e.clientY;
-                });
-                const wrap = canvas.closest('.three-canvas-wrap');
-                if (wrap) {
+                };
+                canvas.addEventListener('pointerdown', onDown2d);
+                window.addEventListener('pointerup', onUp2d);
+                canvas.addEventListener('pointermove', onMove2d);
+                const wrap = canvas.closest('.three-canvas-wrap') || canvas.closest('.hud-card');
+                if (wrap && canvas.id !== 'holoInspectorCanvas') {
                     const rb = wrap.querySelector('[data-three-act="rotate"]');
                     const wb = wrap.querySelector('[data-three-act="wireframe"]');
                     const rsb = wrap.querySelector('[data-three-act="reset"]');
+                    const ib = wrap.querySelector('[data-three-act="inspect"]');
                     if (rb) rb.onclick = () => { autoRot = !autoRot; rb.classList.toggle('active', autoRot); };
                     if (wb) wb.onclick = () => { wireMode = !wireMode; wb.classList.toggle('active', wireMode); };
                     if (rsb) rsb.onclick = () => { yaw = 0.55; pitch = 0.35; };
+                    if (ib) ib.onclick = (e) => { e.stopPropagation(); openHoloInspector(canvas.id); };
                 }
                 renderFrame();
+                return () => {
+                    disposed2d = true;
+                    if (rafId) cancelAnimationFrame(rafId);
+                    canvas.removeEventListener('pointerdown', onDown2d);
+                    window.removeEventListener('pointerup', onUp2d);
+                    canvas.removeEventListener('pointermove', onMove2d);
+                };
             } catch {}
         }
 
@@ -4724,10 +4783,27 @@
             const builderCalls = rawCode.match(/\bbuild[A-Z][A-Za-z0-9_]*\b/g) || [];
             const uniqueBuilders = Array.from(new Set(builderCalls));
 
+            // Honor explicit canonical object_type early so subject classification never drifts (e.g., water_tank -> vessel, not vehicle)
+            const validCanonical = ['vessel', 'vehicle', 'table_set', 'table', 'chair', 'enclosure', 'drone', 'bookshelf', 'lamp', 'bracket', 'gear', 'reactor_core', 'robot_arm', 'robot', 'house', 'helmet', 'spaceship', 'creature', 'weapon', 'orbital', 'tree', 'gadget', 'scene'];
+            const canonical = String(objectKind || '').trim().toLowerCase();
+            if (canonical && canonical.length < 32 && !/\s/.test(canonical) && uniqueBuilders.length <= 1) {
+                if (['human', 'humanoid'].includes(canonical)) return ['humanoid'];
+                if (['quadruped', 'quadruped_rover'].includes(canonical)) return ['quadruped_rover'];
+                if (validCanonical.includes(canonical)) {
+                    return [canonical];
+                }
+            }
+
             const scanSource = rawCode.length > 0 ? rawCode : hint;
             const scanLower = `${scanSource}\n${hint}`.toLowerCase();
 
-            // 1. Explicit multi-builder detection (or explicit object signatures)
+            // 1. Explicit multi-builder & subject detection (fluid vessels & structures before vehicle/scene collisions)
+            if (/\b(water[\s_-]?tank|water[\s_-]?tower|storage[\s_-]?tank|pressure[\s_-]?vessel|cylindrical[\s_-]?tank|fluid[\s_-]?tank|cistern|reservoir|silo|boiler[\s_-]?tank|vessel)\b/i.test(scanLower)) {
+                addKind('vessel');
+            }
+            if (/\b(buildHouse|house|bungalow|villa|cottage|cabin|gable|storey|floor[\s_-]?slab|pitched[\s_-]?roof)\b/i.test(scanLower)) {
+                addKind('house');
+            }
             if (/\b(buildHumanoidTorsoHead|humanoid|torso\w*head|torsoHead)\b/i.test(scanSource) || (/\btorso\b/i.test(scanLower) && /\bhead\b/i.test(scanLower))) {
                 addKind('humanoid');
             }
@@ -4746,14 +4822,11 @@
                 if (/\b(buildTable|dining_table|coffee_table|tabletop|workbench|table|desk)\b/i.test(scanLower)) addKind('table');
                 if (/\b(buildChair|armchair|seat_cushion|chair|stool)\b/i.test(scanLower)) addKind('chair');
             }
-            if (/\b(buildVehicle|buildCar|car|vehicle|automobile|truck|hot\s*rod|racer|sedan|coupe|suv|buggy)\b/i.test(scanLower) || (/\brover\b/i.test(scanLower) && !found.includes('quadruped_rover'))) {
+            if (/\b(buildVehicle|buildCar|car|vehicle|automobile|truck|hot\s*rod|racer|sedan|coupe|suv|buggy|armored[\s_-]?tank|battle[\s_-]?tank)\b/i.test(scanLower) || (/\brover\b/i.test(scanLower) && !found.includes('quadruped_rover'))) {
                 addKind('vehicle');
             }
             if (/\b(buildDrone|drone|quadcopter|uav|multirotor|propeller)\b/i.test(scanLower)) {
                 addKind('drone');
-            }
-            if (/\b(buildHouse|house|cottage|cabin|gable)\b/i.test(scanLower)) {
-                addKind('house');
             }
             if (/\b(buildEnclosure|enclosure|standoff|project_box)\b/i.test(scanLower) || (/\b(chassis|housing)\b/i.test(scanLower) && !found.includes('vehicle') && !found.includes('quadruped_rover') && !found.includes('robot'))) {
                 addKind('enclosure');
@@ -4770,7 +4843,7 @@
             if (/\b(buildGear|spur_gear|sprocket|gear|cog)\b/i.test(scanLower)) {
                 addKind('gear');
             }
-            if (/\b(buildReactor|arc_core|reactor|torus)\b/i.test(scanLower)) {
+            if (/\b(buildReactor|arc_core|reactor)\b/i.test(scanLower)) {
                 addKind('reactor_core');
             }
             if (/\b(helmet|faceplate|mask|visor_shell)\b/i.test(scanLower)) {
@@ -4791,23 +4864,16 @@
             if (/\b(tree|oak|pine|bonsai|palm|canopy|trunk|forest)\b/i.test(scanLower)) {
                 addKind('tree');
             }
-            if (/\b(castle|fortress|bridge|tower|skyline|city|courtyard|battlement|cathedral)\b/i.test(scanLower)) {
+            if (/\b(castle|fortress|bridge|skyline|city|courtyard|battlement|cathedral)\b/i.test(scanLower) || (/\btower\b/i.test(scanLower) && !found.includes('vessel'))) {
                 addKind('scene');
             }
             if (/\b(laptop|headset|headphones|espresso|camera|watch|telescope|keyboard|phone|gadget|earcup)\b/i.test(scanLower)) {
                 addKind('gadget');
             }
 
-            // If canonical single object_type came from generate_3d_script and we didn't hit multiple buildXxx() imports, prefer it
-            const canonical = String(objectKind || '').trim().toLowerCase();
-            if (canonical && canonical.length < 32 && !/\s/.test(canonical) && uniqueBuilders.length <= 1) {
-                if (['human', 'humanoid'].includes(canonical)) return ['humanoid'];
-                if (['quadruped', 'quadruped_rover'].includes(canonical)) return ['quadruped_rover'];
-                if (['vehicle', 'table_set', 'table', 'chair', 'enclosure', 'drone', 'bookshelf', 'lamp', 'bracket', 'gear', 'reactor_core', 'robot_arm', 'robot', 'house', 'helmet', 'spaceship', 'creature', 'weapon', 'orbital', 'tree', 'gadget', 'scene'].includes(canonical)) {
-                    return [canonical];
-                }
+            if (canonical === 'custom' && found.length === 0) {
+                return ['custom'];
             }
-
             return found.length > 0 ? found : ['custom'];
         }
 
@@ -4977,6 +5043,27 @@
                 const door = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.08), frameMat);
                 door.position.set(0, 0.36, 0.88);
                 sub.add(door);
+                return sub;
+            }
+
+            if (kind === 'vessel') {
+                const pad = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.14, 1.8), frameMat);
+                pad.position.y = 0.07;
+                sub.add(pad);
+                [[-0.58, -0.58], [0.58, -0.58], [-0.58, 0.58], [0.58, 0.58]].forEach(([x, z]) => {
+                    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.85, 8), frameMat);
+                    col.position.set(x, 0.56, z);
+                    sub.add(col);
+                });
+                const deck = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, 1.6), accentMat);
+                deck.position.y = 1.02;
+                sub.add(deck);
+                const body = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.2, 20), wireMat);
+                body.position.y = 1.67;
+                sub.add(body);
+                const cap = new THREE.Mesh(new THREE.ConeGeometry(0.7, 0.32, 20), accentMat);
+                cap.position.y = 2.43;
+                sub.add(cap);
                 return sub;
             }
 
@@ -5372,7 +5459,7 @@
         function isBuild123dScript(codeText) {
             const s = String(codeText || '');
             if (!s.trim() || /\b(?:BoxGeometry|CylinderGeometry|SphereGeometry|THREE\.)\b/.test(s)) return false;
-            return /\b(?:from\s+build123d\b|BuildPart\b|Locations\s*\(|PolarLocations\s*\(|(?:Box|Cylinder|Sphere|Cone|Torus)\s*\()/i.test(s);
+            return /\b(?:from\s+build123d\b|BuildPart\b|BuildSketch\b|Locations\s*\(|PolarLocations\s*\(|GridLocations\s*\(|Pos\s*\(|Compound\b|Polygon\b|(?:extrude|revolve|loft|export_step)\s*\(|(?:Box|Cylinder|Sphere|Cone|Torus)\s*\()/i.test(s);
         }
 
         function evalPyNum(expr, vars) {
@@ -5552,29 +5639,56 @@
                     continue;
                 }
 
-                // Track simple for loops inside BuildPart
-                const forListM = trimmed.match(/^for\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)?)\s+in\s+\[(.+)\]\s*:$/);
-                if (forListM) {
-                    const loopVarNames = forListM[1].split(',').map(s => s.trim());
-                    const itemsText = forListM[2];
+                // Track simple for loops inside BuildPart (list [...], tuple (...), or range(...))
+                const forColM = trimmed.match(/^for\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)?)\s+in\s+(\[(.+)\]|\((.+)\))\s*:$/);
+                if (forColM) {
+                    const loopVarNames = forColM[1].split(',').map(s => s.trim());
+                    const itemsText = forColM[3] ?? forColM[4] ?? '';
                     const items = loopVarNames.length > 1
                         ? parsePyTuples(itemsText, baseVars)
                         : splitPyArgs(itemsText).map(x => [evalPyNum(x, baseVars)]).filter(a => Number.isFinite(a[0]));
                     if (items.length > 0 && items.length <= 24) {
-                        stack.push({ indent, type: 'for', loopVarNames, items, locs: null, rot: [0, 0, 0] });
+                        stack.push({ indent, type: 'for', loopVarNames, items });
+                    }
+                    continue;
+                }
+                const forRangeM = trimmed.match(/^for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(([^)]+)\)\s*:$/);
+                if (forRangeM) {
+                    const rArgs = splitPyArgs(forRangeM[2]).map(x => evalPyNum(x, baseVars));
+                    if (rArgs.every(Number.isFinite) && rArgs.length >= 1) {
+                        const start = rArgs.length >= 2 ? rArgs[0] : 0;
+                        const stop = rArgs.length >= 2 ? rArgs[1] : rArgs[0];
+                        const step = rArgs.length >= 3 && rArgs[2] !== 0 ? rArgs[2] : 1;
+                        const items = [];
+                        for (let v = start; (step > 0 ? v < stop : v > stop) && items.length < 24; v += step) {
+                            items.push([v]);
+                        }
+                        if (items.length > 0) {
+                            stack.push({ indent, type: 'for', loopVarNames: [forRangeM[1]], items });
+                        }
                     }
                     continue;
                 }
 
-                // Track with Locations(...) / PolarLocations(...) / Rot(...)
+                // Track with Pos(...) / Locations(...) / PolarLocations(...) / GridLocations(...) / Rot(...)
+                const posM = trimmed.match(/^with\s+Pos\s*\((.+)\)\s*:$/);
+                if (posM) {
+                    stack.push({ indent, type: 'pos', expr: posM[1] });
+                    continue;
+                }
                 const locM = trimmed.match(/^with\s+Locations\s*\((.+)\)\s*:$/);
                 if (locM) {
-                    stack.push({ indent, type: 'loc', expr: locM[1], rot: [0, 0, 0] });
+                    stack.push({ indent, type: 'loc', expr: locM[1] });
                     continue;
                 }
                 const polarM = trimmed.match(/^with\s+PolarLocations\s*\((.+)\)\s*:$/);
                 if (polarM) {
-                    stack.push({ indent, type: 'polar', expr: polarM[1], rot: [0, 0, 0] });
+                    stack.push({ indent, type: 'polar', expr: polarM[1] });
+                    continue;
+                }
+                const gridM = trimmed.match(/^with\s+GridLocations\s*\((.+)\)\s*:$/);
+                if (gridM) {
+                    stack.push({ indent, type: 'grid', expr: gridM[1] });
                     continue;
                 }
                 const rotM = trimmed.match(/^with\s+Rot\s*\((.+)\)\s*:$/);
@@ -5588,22 +5702,35 @@
                 const primType = primM[1].toLowerCase();
                 const primArgsRaw = primM[2];
 
-                // Expand active for-loop combinations
+                // Expand all active nested for-loop frames cleanly
                 const forFrames = stack.filter(f => f.type === 'for');
-                const combos = forFrames.length > 0
-                    ? forFrames[0].items.map(vals => {
-                        const v = { ...baseVars };
-                        forFrames[0].loopVarNames.forEach((n, idx) => { v[n] = vals[idx]; });
-                        return v;
-                    })
-                    : [{ ...baseVars }];
+                let combos = [{ ...baseVars }];
+                for (const ff of forFrames) {
+                    const nextCombos = [];
+                    for (const curVars of combos) {
+                        for (const vals of ff.items) {
+                            const merged = { ...curVars };
+                            ff.loopVarNames.forEach((n, idx) => { merged[n] = vals[idx]; });
+                            nextCombos.push(merged);
+                            if (nextCombos.length >= 64) break;
+                        }
+                        if (nextCombos.length >= 64) break;
+                    }
+                    combos = nextCombos;
+                }
 
                 for (const localVars of combos) {
                     let activePositions = [[0, 0, 0, 0]]; // [x, y, z, yawRad]
                     let activeRot = [0, 0, 0];
 
                     for (const frame of stack) {
-                        if (frame.type === 'loc') {
+                        if (frame.type === 'pos') {
+                            const pArgs = parseCallArgs(frame.expr, localVars);
+                            const dx = pArgs.numAt(0, ['x'], 0);
+                            const dy = pArgs.numAt(1, ['y'], 0);
+                            const dz = pArgs.numAt(2, ['z'], 0);
+                            activePositions = activePositions.map(([bx, by, bz, br]) => [bx + dx, by + dy, bz + dz, br]);
+                        } else if (frame.type === 'loc') {
                             const pts = parsePyTuples(frame.expr, localVars);
                             if (pts.length > 0) {
                                 const next = [];
@@ -5614,6 +5741,23 @@
                                 }
                                 activePositions = next;
                             }
+                        } else if (frame.type === 'grid') {
+                            const gArgs = parseCallArgs(frame.expr, localVars);
+                            const xs = gArgs.numAt(0, ['x_spacing'], 1);
+                            const ys = gArgs.numAt(1, ['y_spacing'], 1);
+                            const xc = Math.min(8, Math.max(1, Math.round(gArgs.numAt(2, ['x_count'], 2))));
+                            const yc = Math.min(8, Math.max(1, Math.round(gArgs.numAt(3, ['y_count'], 2))));
+                            const next = [];
+                            for (const [bx, by, bz, br] of activePositions) {
+                                for (let ix = 0; ix < xc; ix++) {
+                                    const gx = (ix - (xc - 1) / 2) * xs;
+                                    for (let iy = 0; iy < yc; iy++) {
+                                        const gy = (iy - (yc - 1) / 2) * ys;
+                                        next.push([bx + gx, by + gy, bz, br]);
+                                    }
+                                }
+                            }
+                            activePositions = next;
                         } else if (frame.type === 'polar') {
                             const pArgs = parseCallArgs(frame.expr, localVars);
                             const r = pArgs.numAt(0, ['radius'], 1);
@@ -5653,9 +5797,9 @@
                         dims = [Math.max(0.05, call.numAt(0, ['radius', 'r'], 0.6))];
                     } else if (primType === 'cone') {
                         dims = [
-                            Math.max(0.02, call.numAt(0, ['bottom_radius'], 0.5)),
+                            Math.max(0.02, call.numAt(0, ['bottom_radius', 'radius', 'r'], 0.5)),
                             Math.max(0.01, call.numAt(1, ['top_radius'], 0.15)),
-                            Math.max(0.05, call.numAt(2, ['height'], 0.8)),
+                            Math.max(0.05, call.numAt(2, ['height', 'h'], 0.8)),
                         ];
                     } else if (primType === 'torus') {
                         dims = [
@@ -5842,7 +5986,7 @@
         function buildThreeFromThreeJsCode(codeText, materials) {
             const { wireMat, accentMat, frameMat } = materials;
             const parsed = parseThreeJsPrimitives(codeText);
-            if (!parsed || parsed.length < 2) return null;
+            if (!parsed || parsed.length < 1) return null;
 
             const sub = new THREE.Group();
             parsed.forEach((p, idx) => {
@@ -5867,7 +6011,7 @@
                 sub.add(mesh);
             });
 
-            if (sub.children.length < 2) return null;
+            if (sub.children.length < 1) return null;
             return sub;
         }
 
@@ -5936,11 +6080,6 @@
                 partsSummary: []
             };
 
-            if (typeof THREE === 'undefined') {
-                showToast('WebGL 3D Inspector unavailable without Three.js.');
-                return;
-            }
-
             closeHoloInspector();
             modal.classList.add('open');
 
@@ -5948,6 +6087,28 @@
             const metaEl = document.getElementById('holoInspectorMeta');
             if (titleEl) {
                 titleEl.textContent = cfg.filename || cfg.objectKind || cfg.shapeType || 'Holographic 3D Assembly';
+            }
+
+            const mount2dFallbackInspector = () => {
+                if (metaEl) metaEl.textContent = '2D Isometric CAD Projection Fallback';
+                const cleanup2d = draw2dWireframeFallback(
+                    canvas,
+                    cfg.objectKind || cfg.shapeType || 'mesh',
+                    cfg.codeText || '',
+                    cfg.shapeType || '',
+                    cfg.objectKind || ''
+                );
+                const onEsc = (e) => { if (e.key === 'Escape') closeHoloInspector(); };
+                window.addEventListener('keydown', onEsc);
+                activeHoloInspectorCleanup = () => {
+                    window.removeEventListener('keydown', onEsc);
+                    if (typeof cleanup2d === 'function') cleanup2d();
+                };
+            };
+
+            if (typeof THREE === 'undefined') {
+                mount2dFallbackInspector();
+                return;
             }
 
             try {
@@ -6188,8 +6349,7 @@
                     renderer.dispose();
                 };
             } catch {
-                closeHoloInspector();
-                showToast('Unable to initialize Holographic 3D Inspector.');
+                mount2dFallbackInspector();
             }
         }
 
@@ -8115,9 +8275,6 @@
                 if (normCode.length > 80 && (normGen.includes(normCode) || normCode.includes(normGen))) {
                     return entry;
                 }
-                if (/\b(export\s+function\s+buildProceduralMesh|new\s+THREE\.Scene|with\s+BuildPart\s*\()\b/.test(fullCode)) {
-                    return entry;
-                }
             }
             return null;
         }
@@ -8128,10 +8285,10 @@
             const lines = s.split('\n');
             const lineCount = lines.length;
 
-            const hasSolids = /\b(?:Box|Cylinder|Sphere|Cone|Torus)\s*\(/i.test(s) ||
-                /\b(?:BoxGeometry|CylinderGeometry|SphereGeometry|ConeGeometry|TorusGeometry)\b/i.test(s);
-            const hasBuildPart = /\b(?:with\s+BuildPart|BuildPart\s*\()\b/.test(s);
-            const hasThreeMesh = /\b(?:export\s+function\s+buildProceduralMesh|new\s+THREE\.Mesh\b)/.test(s);
+            const hasSolids = /\b(?:Box|Cylinder|Sphere|Cone|Torus|Compound|Polygon|extrude|revolve|loft)\s*\(/i.test(s) ||
+                /\b(?:BoxGeometry|CylinderGeometry|SphereGeometry|ConeGeometry|TorusGeometry|ExtrudeGeometry|LatheGeometry|TubeGeometry)\b/i.test(s);
+            const hasBuildPart = /\b(?:with\s+BuildPart|BuildPart\s*\(|BuildSketch\s*\()\b/.test(s);
+            const hasThreeMesh = /\b(?:export\s+function\s+buildProceduralMesh|function\s+build[A-Z]\w*|new\s+THREE\.Mesh|new\s+THREE\.Group)\b/.test(s);
 
             // Never render 3D preview on pure import/export or usage snippets
             const isImportOnly = /^(\s*(?:import\s+|from\s+|export_step\s*\(|print\s*\(|#|\/\/).*|\s*)*$/m.test(s);
@@ -8143,12 +8300,32 @@
             }
 
             // Longer code blocks:
-            // For build123d, must define geometry via BuildPart or multiple solids with Locations
-            const isPyCad = /\b(?:from\s+build123d\b|build123d)\b/i.test(s) && (hasBuildPart || (hasSolids && /\b(?:Locations|Rot|export_step)\b/.test(s)));
+            // For build123d, must define geometry via BuildPart or multiple solids/operations with export/locations
+            const isPyCad = (/\b(?:from\s+build123d\b|build123d)\b/i.test(s) || (hasBuildPart && hasSolids)) &&
+                (hasBuildPart || (hasSolids && /\b(?:Locations|PolarLocations|GridLocations|Pos|Rot|export_step|Compound)\b/.test(s)));
             // For Three.js, must have Three.js scene/group/mesh creation and geometries
             const isJsCad = /\bTHREE\b/.test(s) && (hasThreeMesh || (hasSolids && /\b(?:Group|Scene|Mesh)\b/.test(s)));
 
             return Boolean(isPyCad || isJsCad);
+        }
+
+        function infer3dSnippetMeta(fullCode, isPyCad) {
+            const stepM = String(fullCode || '').match(/export_step\s*\([^,]+,\s*['"`]([^'"`]+)['"`]/);
+            const groupNameM = String(fullCode || '').match(/\.name\s*=\s*['"`]([a-zA-Z0-9_-]{3,40})['"`]/);
+            const pyDefM = String(fullCode || '').match(/\bdef\s+build_([a-zA-Z0-9_]+)\s*\(/);
+            const jsFnM = String(fullCode || '').match(/\bfunction\s+build([A-Z][A-Za-z0-9_]*)\s*\(/);
+            let filename = isPyCad ? 'cad_model.py' : 'procedural_mesh.js';
+            if (stepM && stepM[1]) {
+                filename = stepM[1].replace(/\.(?:step|stp)$/i, '.py');
+            } else if (pyDefM && pyDefM[1]) {
+                filename = `${pyDefM[1].toLowerCase()}.py`;
+            } else if (jsFnM && jsFnM[1] && jsFnM[1] !== 'ProceduralMesh') {
+                filename = `${jsFnM[1].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()}.js`;
+            } else if (groupNameM && groupNameM[1]) {
+                filename = `${groupNameM[1].toLowerCase()}.${isPyCad ? 'py' : 'js'}`;
+            }
+            const detected = detectAll3dKindsFromCode(fullCode, '', '');
+            return { filename, objectKind: detected[0] || 'custom' };
         }
 
         function renderMarkdownCodeBlock(fullCode, mdOptions) {
@@ -8163,16 +8340,17 @@
 
             const isPyCad = isBuild123dScript(fullCode);
             const uid = 'three_code_' + Math.random().toString(36).slice(2, 9);
-            const mdFilename = isPyCad ? 'cad_model.py' : 'procedural_mesh.js';
+            const inferred = infer3dSnippetMeta(fullCode, isPyCad);
+            const mdFilename = inferred.filename;
             window.__hudCodeStore = window.__hudCodeStore || {};
             window.__hudCodeStore[uid] = { code: fullCode, filename: mdFilename };
-            queueThreePreview(uid, 'custom', '', 2, fullCode, { filename: mdFilename });
+            queueThreePreview(uid, mdFilename.replace(/\.[^.]+$/, ''), inferred.objectKind, 2, fullCode, { filename: mdFilename });
 
             return `<div class="hud-card" style="margin: 10px 0;">
                 <div class="hud-card-header">
                     <div class="hud-card-title">
                         <span class="hud-badge hud-badge-info">${isPyCad ? '3D CAD / build123d' : '3D CAD / Three.js'}</span>
-                        <span>Live Interactive Preview</span>
+                        <span>${escapeHtml(mdFilename)} &middot; Live Interactive Preview</span>
                     </div>
                     <div class="hud-card-actions">
                         <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>

@@ -2433,11 +2433,12 @@ export class MockModelProvider implements BaseModelProvider {
     return {
       content:
         `OFFLINE MODE ACTIVE\n\n` +
-        `**Reason**: Cloud AI reasoning is not active. No valid API key configured or cloud providers are unreachable.\n\n` +
+        `**Reason**: Cloud AI reasoning is unavailable (missing/invalid API key or offline environment).\n\n` +
         `**Next Steps**:\n` +
-        `- Set or update GROQ_API_KEY (and optional OPENROUTER_API_KEY) in your environment configuration (.env / Render dashboard) and restart or redeploy.\n` +
-        `- For rate limits, wait for cooldown or switch to a provider with available quota.\n` +
-        `- Local deterministic tools (device telemetry, calculations, files, 3D CAD generator, snapshots) remain operational.\n\n` +
+        `- Set or update \`GROQ_API_KEY\` (and optional \`OPENROUTER_API_KEY\` / \`GEMINI_API_KEY\`) in your environment configuration (\`.env\` / Render dashboard) and restart or redeploy.\n` +
+        `- If switching networks, try toggling between Wi-Fi and mobile data or verify device network connectivity before retrying.\n` +
+        `- If rate-limited, wait a few minutes for the cooldown to expire and try again.\n` +
+        `- Rely on local workspace files, saved memories, and deterministic tools (telemetry, math, 3D CAD generator, snapshots) while offline.\n\n` +
         `*(Note: Fabricated AI answers are disabled in Offline Mode to prevent hallucinated data.)*`,
       tool_calls: [],
       provider_mode: "Offline Fallback (OFFLINE MODE ACTIVE - Offline Mode)",
@@ -2752,41 +2753,146 @@ export class RouterModelProvider implements BaseModelProvider {
           };
         }
         const mockRes = await this.mock.generate(messages, systemPrompt, tools);
+        const isInvalidKeyErr =
+          !cascadeState.attemptedCloudTiers ||
+          (!allCloudLimited &&
+            /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing/i.test(
+              cascadeState.lastProviderError || ""
+            ));
         let vOfflineReason = "";
         let vNextStep = "";
         let vProviderModeLabel = "";
         if (allCloudLimited) {
           vOfflineReason = "Rate limit / quota exhausted across active vision cloud models (HTTP 429).";
-          vNextStep = "Wait for the rate-limit cooldown to expire, add a backup key, or retry shortly.";
+          vNextStep =
+            "- Wait a few minutes for the rate-limit cooldown to expire, add a backup API key, or retry shortly.\n" +
+            "- Local deterministic tools and saved workspace/cached data remain operational.";
           vProviderModeLabel = "Rate Limited Fallback (OFFLINE MODE ACTIVE - Vision Rate Limit 429)";
           mockRes.rate_limited = true;
           mockRes.retry_after_seconds = cascadeState.minRetryAfterSec || 45;
+        } else if (isInvalidKeyErr) {
+          vOfflineReason = `Missing or invalid vision API key (${cascadeState.lastProviderError || "GROQ_API_KEY / GEMINI_API_KEY not configured"}).`;
+          vNextStep =
+            "- Set or update GROQ_API_KEY (and optional OPENROUTER_API_KEY / GEMINI_API_KEY) in your environment configuration (.env / Render dashboard) and restart or redeploy.\n" +
+            "- Rely on local workspace files and offline deterministic tools until keys are active.";
+          vProviderModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)";
         } else {
-          vOfflineReason = `Vision offline fallback (${cascadeState.lastProviderError || "Missing API key or network issue"}).`;
-          vNextStep = "Set or update GROQ_API_KEY (and optional OPENROUTER_API_KEY / GEMINI_API_KEY) in your environment configuration (.env / Render dashboard) and restart or redeploy.";
-          vProviderModeLabel = "OFFLINE MODE ACTIVE (Vision Fallback)";
+          vOfflineReason = `Network or connection failure during vision analysis (${cascadeState.lastProviderError || "unreachable endpoint"}).`;
+          vNextStep =
+            "- Switch between Wi-Fi and mobile data or check device network connectivity, then wait a moment and retry.\n" +
+            "- Rely on local workspace/cached data until connection returns.";
+          vProviderModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Vision Network Failure)";
         }
-        mockRes.content = `OFFLINE MODE ACTIVE\n\n**Reason**: ${vOfflineReason}\n\n**Next Steps**: ${vNextStep}\n\n*(Note: Synthetic AI generation is disabled in offline fallback mode to prevent fabricated answers.)*`;
+        mockRes.content = `OFFLINE MODE ACTIVE\n\n**Reason**: ${vOfflineReason}\n\n**Next Steps**:\n${vNextStep}\n\n*(Note: Synthetic AI generation is disabled in offline fallback mode to prevent fabricated answers.)*`;
         mockRes.provider_mode = vProviderModeLabel;
         return mockRes;
       }
     }
 
+    const buildTextOfflineFallback = async (
+      fallbackOverride?: ModelResponse
+    ): Promise<ModelResponse> => {
+      const fallback = fallbackOverride ?? (await this.mock.generate(messages, systemPrompt, tools));
+      const allCloudLimited =
+        cascadeState.attemptedCloudTiers > 0 && cascadeState.allAttemptedRateLimited;
+      const hasInvalidKeyErr =
+        cascadeState.attemptedCloudTiers > 0 &&
+        !allCloudLimited &&
+        /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing/i.test(
+          cascadeState.lastProviderError || ""
+        );
+
+      let offlineReason = "";
+      let nextStep = "";
+      let providerModeLabel = "";
+
+      if (cascadeState.attemptedCloudTiers === 0 || hasInvalidKeyErr) {
+        offlineReason = hasInvalidKeyErr
+          ? `Missing or invalid API key (${cascadeState.lastProviderError}).`
+          : "Missing or invalid API key (GROQ_API_KEY / OPENROUTER_API_KEY).";
+        nextStep =
+          "Update GROQ_API_KEY / OPENROUTER_API_KEY (.env / Render) and restart, or use local workspace data and deterministic tools.";
+        providerModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)";
+      } else if (allCloudLimited) {
+        offlineReason = "Rate limit / quota exhausted across active cloud models (HTTP 429).";
+        nextStep =
+          "Wait for the rate-limit cooldown to expire, add a backup key, retry shortly, or use local workspace data.";
+        providerModeLabel = `Rate Limited Fallback (OFFLINE MODE ACTIVE - 429 Rate Limit / Quota Exhausted; retry in ~${cascadeState.minRetryAfterSec || 45}s)`;
+        fallback.rate_limited = true;
+        fallback.retry_after_seconds = cascadeState.minRetryAfterSec || 45;
+      } else {
+        offlineReason = `Network or connection failure (${cascadeState.lastProviderError || "unknown error"}).`;
+        nextStep =
+          "Check device network connectivity, switch between Wi-Fi and mobile data, wait a moment and retry, or rely on local/saved offline data.";
+        providerModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Network Failure)";
+      }
+
+      const spUpper = systemPrompt.toUpperCase();
+      const modeTag = spUpper.includes("WHITE VISION ANALYTICAL MODE")
+        ? " [WHITE VISION // LOGIC SYNTHESIS]"
+        : spUpper.includes("YOU ARE N.A.T.A.L.I.E.")
+          ? " (N.A.T.A.L.I.E. Holographic Co-Pilot Offline)"
+          : "";
+
+      const banner =
+        `OFFLINE MODE ACTIVE${modeTag}\n\n` +
+        `**Reason**: ${offlineReason}\n\n` +
+        `**Next Steps**: ${nextStep}\n\n` +
+        `*(No fabricated AI answer generated.)*`;
+
+      const lastMsg = messages[messages.length - 1];
+      const hasRealToolOutput = Boolean(
+        lastMsg?.role === "tool" &&
+          fallback.content &&
+          !fallback.content.startsWith("OFFLINE MODE ACTIVE")
+      );
+      fallback.content = hasRealToolOutput
+        ? `${banner}\n\n${fallback.content}`
+        : banner;
+      fallback.provider_mode = providerModeLabel;
+      return fallback;
+    };
+
     // Explicit single provider mode selection
     if (mode === "groq" && this.groq.isConfigured()) {
-      return this.groq.generate(messages, systemPrompt, tools, options);
+      try {
+        return await this.groq.generate(messages, systemPrompt, tools, options);
+      } catch (err) {
+        recordTierFailure("Groq", err);
+        return buildTextOfflineFallback();
+      }
     }
     if (mode === "mistral" && this.mistral.isConfigured()) {
-      return this.mistral.generate(messages, systemPrompt, tools);
+      try {
+        return await this.mistral.generate(messages, systemPrompt, tools);
+      } catch (err) {
+        recordTierFailure("Mistral", err);
+        return buildTextOfflineFallback();
+      }
     }
     if (mode === "cerebras" && this.cerebras.isConfigured()) {
-      return this.cerebras.generate(messages, systemPrompt, tools);
+      try {
+        return await this.cerebras.generate(messages, systemPrompt, tools);
+      } catch (err) {
+        recordTierFailure("Cerebras", err);
+        return buildTextOfflineFallback();
+      }
     }
     if (mode === "openrouter" && this.openrouter.isConfigured()) {
-      return this.openrouter.generate(messages, systemPrompt, tools);
+      try {
+        return await this.openrouter.generate(messages, systemPrompt, tools);
+      } catch (err) {
+        recordTierFailure("OpenRouter", err);
+        return buildTextOfflineFallback();
+      }
     }
     if (mode === "nebius" && this.nebius.isConfigured()) {
-      return this.nebius.generate(messages, systemPrompt, tools);
+      try {
+        return await this.nebius.generate(messages, systemPrompt, tools);
+      } catch (err) {
+        recordTierFailure("Nebius", err);
+        return buildTextOfflineFallback();
+      }
     }
 
     // Free-Tier Chat/Tool Cascade:
@@ -2822,34 +2928,7 @@ export class RouterModelProvider implements BaseModelProvider {
       return fallback;
     }
 
-    const allCloudLimited =
-      cascadeState.attemptedCloudTiers > 0 && cascadeState.allAttemptedRateLimited;
-    let offlineReason = "";
-    let nextStep = "";
-    let providerModeLabel = "";
-
-    if (cascadeState.attemptedCloudTiers === 0) {
-      offlineReason = "Missing or invalid API key (GROQ_API_KEY / OPENROUTER_API_KEY not configured or invalid).";
-      nextStep = "Set or update GROQ_API_KEY (and optional OPENROUTER_API_KEY) in your environment configuration (.env / Render dashboard) and restart or redeploy.";
-      providerModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)";
-    } else if (allCloudLimited) {
-      offlineReason = "Rate limit / quota exhausted across active cloud models (HTTP 429).";
-      nextStep = "Wait for the rate-limit cooldown to expire, add a backup key, or retry shortly.";
-      providerModeLabel = `Rate Limited Fallback (OFFLINE MODE ACTIVE - 429 Rate Limit / Quota Exhausted; retry in ~${cascadeState.minRetryAfterSec || 45}s)`;
-      fallback.rate_limited = true;
-      fallback.retry_after_seconds = cascadeState.minRetryAfterSec || 45;
-    } else {
-      offlineReason = `Network or connection failure (${cascadeState.lastProviderError || "unknown error"}).`;
-      nextStep = "Check device network connectivity or rely on local/saved offline state until connection returns.";
-      providerModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Network Failure)";
-    }
-
-    const banner = `OFFLINE MODE ACTIVE\n\n**Reason**: ${offlineReason}\n\n**Next Steps**: ${nextStep}\n\n*(Note: Synthetic AI generation is disabled in offline fallback mode to prevent fabricated answers.)*`;
-    fallback.content = fallback.content && !fallback.content.startsWith("OFFLINE MODE ACTIVE")
-      ? `${banner}\n\n${fallback.content}`
-      : banner;
-    fallback.provider_mode = providerModeLabel;
-    return fallback;
+    return buildTextOfflineFallback(fallback);
   }
 }
 
