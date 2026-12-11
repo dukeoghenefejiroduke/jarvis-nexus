@@ -1130,13 +1130,45 @@ export class ToolRegistry {
               observation: cloudRes.analysis,
             };
           }
-          if (cloudRes.rate_limited) {
-            return {
-              ...scaffold,
-              rate_limited: true,
-              retry_after_seconds: cloudRes.retry_after_seconds,
-            };
-          }
+          const errStr = cloudRes.error || "No cloud vision provider configured or reachable.";
+          const isMissingKey = /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing|not configured/i.test(
+            errStr
+          );
+          const reason = cloudRes.rate_limited
+            ? `Rate limit / quota exhausted across active vision cloud models (${errStr}).`
+            : isMissingKey
+              ? `Missing or invalid vision API key (${errStr}).`
+              : `Network or connection failure during vision analysis (${errStr}).`;
+          const nextSteps = cloudRes.rate_limited
+            ? "Wait for the rate-limit cooldown to expire, add a backup key, or retry shortly."
+            : isMissingKey
+              ? "Configure GROQ_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY in your environment and restart."
+              : "Check device connectivity and retry.";
+          const offlineText =
+            `OFFLINE MODE ACTIVE\n\n` +
+            `**Reason**: ${reason}\n\n` +
+            `**Next Steps**: ${nextSteps}\n\n` +
+            `*(Note: Synthetic visual observations are disabled in Offline Mode to prevent fabricated answers.)*`;
+          return {
+            ...scaffold,
+            status: "offline",
+            offline: true,
+            provider_mode: cloudRes.rate_limited
+              ? "Rate Limited Fallback (OFFLINE MODE ACTIVE - Vision Rate Limit 429)"
+              : isMissingKey
+                ? "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)"
+                : "Offline Fallback (OFFLINE MODE ACTIVE - Vision Network Failure)",
+            callouts: [],
+            guidance_steps: [nextSteps],
+            analysis: offlineText,
+            observation: offlineText,
+            ...(cloudRes.rate_limited
+              ? {
+                  rate_limited: true,
+                  retry_after_seconds: cloudRes.retry_after_seconds || 45,
+                }
+              : {}),
+          };
         }
         return scaffold;
       }

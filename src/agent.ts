@@ -576,7 +576,8 @@ const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
 export function resolveMindscapeRoute(
   userMessage: string,
   hasImages: boolean,
-  explicitAgent?: string
+  explicitAgent?: string,
+  activeProtocol?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
   const overrideLower = (explicitAgent || "")
     .toLowerCase()
@@ -985,6 +986,33 @@ export function resolveMindscapeRoute(
     return { primary: matchedIds[0], pipeline: [matchedIds[0]] };
   }
 
+  // Active protocol steering when no explicit specialist keyword or @mention matched
+  const protoLower = (activeProtocol || "").toLowerCase().trim();
+  if (protoLower === "study_exam_prep" || protoLower === "study") {
+    if (
+      /\b(study|exam|quiz|practice|homework|tutor|explain|solve|theorem|equation|formula|concept|flashcard|review|proof|derivative|integral|physics|chemistry|biology|calculus|algebra|topic|chapter)\b/i.test(
+        lower
+      )
+    ) {
+      return { primary: "karen", pipeline: ["karen"] };
+    }
+    if (/\b(deadline|schedule|hours|days|week|plan|plans)\b/i.test(lower)) {
+      return { primary: "miss_minutes", pipeline: ["miss_minutes"] };
+    }
+  } else if (protoLower === "workshop_build" || protoLower === "workshop") {
+    if (
+      /\b(build|cad|3d|mesh|prototype|design|enclosure|bracket|robot|circuit|hardware|schematic|part|bom|fabrication|solder|laser|print)\b/i.test(
+        lower
+      )
+    ) {
+      return { primary: "griot", pipeline: ["griot"] };
+    }
+  } else if (protoLower === "full_diagnostics" || protoLower === "diagnostics") {
+    if (/\b(health|status|system|check|report|telemetry|monitor)\b/i.test(lower)) {
+      return { primary: "jarvis", pipeline: ["jarvis"] };
+    }
+  }
+
   if (/\b(task|tasks|plan|plans|brief|briefs|briefing)\b/i.test(lower)) {
     return { primary: "friday", pipeline: ["vision", "friday"] };
   }
@@ -1028,6 +1056,15 @@ export interface AgentHandoffRecord {
   toolsUsed: string[];
   latency_ms: number;
   summary: string;
+}
+
+export interface RetainedImageRecord {
+  id: string;
+  label: string;
+  mimeType: string;
+  base64Data: string;
+  summary?: string;
+  createdAt: string;
 }
 
 export function compactToolResultForModel(
@@ -2178,6 +2215,9 @@ export class Agent {
     rate_limited: false,
   };
   private last3dSubject: { shape?: string; prompt?: string } | null = null;
+  private imageMemory: RetainedImageRecord[] = [];
+  private activeImageId: string | null = null;
+  private activeProtocol = "standard";
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -2227,9 +2267,118 @@ export class Agent {
     return this.lastRateLimitMeta;
   }
 
+  getActiveProtocol(): string {
+    return this.activeProtocol;
+  }
+
+  setActiveProtocol(protocol: string): void {
+    this.activeProtocol = (protocol || "standard").trim() || "standard";
+  }
+
+  rememberImage(img: ImageAttachment, summary?: string): RetainedImageRecord {
+    const cleanLabel = (img.label || "hud_capture").trim().slice(0, 80) || "hud_capture";
+    const head = img.base64Data.slice(0, 80);
+    const tail = img.base64Data.slice(-80);
+    const existing = this.imageMemory.find(
+      (rec) =>
+        rec.base64Data.length === img.base64Data.length &&
+        rec.base64Data.slice(0, 80) === head &&
+        rec.base64Data.slice(-80) === tail
+    );
+    if (existing) {
+      existing.label = cleanLabel || existing.label;
+      if (summary && !/^OFFLINE MODE ACTIVE/i.test(summary)) {
+        existing.summary = summary.slice(0, 1200);
+      }
+      this.activeImageId = existing.id;
+      return existing;
+    }
+
+    const rec: RetainedImageRecord = {
+      id: `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      label: cleanLabel,
+      mimeType: img.mimeType || "image/png",
+      base64Data: img.base64Data,
+      ...(summary && !/^OFFLINE MODE ACTIVE/i.test(summary)
+        ? { summary: summary.slice(0, 1200) }
+        : {}),
+      createdAt: new Date().toISOString(),
+    };
+    this.imageMemory.push(rec);
+    if (this.imageMemory.length > 5) {
+      this.imageMemory.shift();
+    }
+    this.activeImageId = rec.id;
+    return rec;
+  }
+
+  updateImageSummary(imageId: string, summary: string): void {
+    if (!imageId || !summary || /^OFFLINE MODE ACTIVE/i.test(summary.trim())) return;
+    const rec = this.imageMemory.find((r) => r.id === imageId);
+    if (!rec) return;
+    const cleanSummary = summary.replace(/\s+/g, " ").trim().slice(0, 1200);
+    if (!cleanSummary) return;
+    rec.summary = cleanSummary;
+  }
+
+  getRetainedImages(): Array<{
+    id: string;
+    label: string;
+    mimeType: string;
+    hasSummary: boolean;
+    summaryPreview: string;
+    createdAt: string;
+    active: boolean;
+  }> {
+    return this.imageMemory.map((r) => ({
+      id: r.id,
+      label: r.label,
+      mimeType: r.mimeType,
+      hasSummary: Boolean(r.summary),
+      summaryPreview: (r.summary || "").slice(0, 180),
+      createdAt: r.createdAt,
+      active: r.id === this.activeImageId,
+    }));
+  }
+
+  getActiveImageId(): string | null {
+    return this.activeImageId;
+  }
+
+  getRetainedImageRecord(imageId?: string | null): RetainedImageRecord | null {
+    if (this.imageMemory.length === 0) return null;
+    if (imageId) {
+      const hit = this.imageMemory.find((r) => r.id === imageId);
+      if (hit) return hit;
+    }
+    if (this.activeImageId) {
+      const activeHit = this.imageMemory.find((r) => r.id === this.activeImageId);
+      if (activeHit) return activeHit;
+    }
+    return this.imageMemory[this.imageMemory.length - 1] || null;
+  }
+
+  forgetRetainedImage(imageId?: string): boolean {
+    if (!imageId) {
+      const had = this.imageMemory.length > 0;
+      this.imageMemory = [];
+      this.activeImageId = null;
+      return had;
+    }
+    const before = this.imageMemory.length;
+    this.imageMemory = this.imageMemory.filter((r) => r.id !== imageId);
+    if (this.activeImageId === imageId) {
+      this.activeImageId =
+        this.imageMemory.length > 0 ? this.imageMemory[this.imageMemory.length - 1].id : null;
+    }
+    return this.imageMemory.length < before;
+  }
+
   clearHistory(): void {
     this.messages = [];
     this.last3dSubject = null;
+    this.imageMemory = [];
+    this.activeImageId = null;
   }
 
   private async runStage(
@@ -2242,7 +2391,8 @@ export class Agent {
     maxStageIters?: number,
     voiceMode?: boolean,
     whiteVisionMode?: boolean,
-    lowPowerMode?: boolean
+    lowPowerMode?: boolean,
+    protocol?: string
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
@@ -2299,12 +2449,40 @@ export class Agent {
         ? " WHITE VISION ANALYTICAL MODE: Respond with White Vision's ultra-concise, strictly logical, clinical, zero-fluff analytical precision—state verified facts, logic steps, or exact tool results with minimal conversational padding."
         : "";
 
+    const activeProto = (protocol || this.activeProtocol || "").toLowerCase();
+    let protocolDirective = "";
+    if (activeProto === "study_exam_prep" || activeProto === "study") {
+      protocolDirective =
+        " Protocol Active [Study / Exam Prep]: Emphasize first-principles clarity, step-by-step derivations, exam-ready checks, and spaced-practice reinforcement.";
+    } else if (activeProto === "workshop_build" || activeProto === "workshop") {
+      protocolDirective =
+        " Protocol Active [Workshop / Build]: Emphasize concrete build dimensions, tolerances, materials, wiring/mechanical safety, and actionable prototyping steps.";
+    } else if (activeProto === "low_power_stealth" || activeProto === "stealth") {
+      protocolDirective =
+        " Protocol Active [Low Power / Stealth]: Keep replies crisp, compact, and token-efficient.";
+    } else if (activeProto === "full_diagnostics" || activeProto === "diagnostics") {
+      protocolDirective =
+        " Protocol Active [Full Diagnostics]: Report verified metrics, failure modes, and actionable remediation steps clearly.";
+    }
+
+    const recentImgRec = this.getRetainedImageRecord();
+    const retainedVisualNote =
+      this.imageMemory.length > 0 && recentImgRec
+        ? ` [Retained Session Visual Memory (${this.imageMemory.length} frame(s), active="${recentImgRec.label}"): ${
+            recentImgRec.summary
+              ? recentImgRec.summary.slice(0, 420)
+              : "Image pixels attached/retained in session; inspect visible details directly and never guess unseen text."
+          }]`
+        : "";
+
     const effectiveSystemPrompt =
       basePrompt +
       calibrationNote +
       voiceModeGuidance +
       whiteVisionDirective +
+      protocolDirective +
       continuitySnippet +
+      retainedVisualNote +
       ` Active Mindscape Pipeline: ${pipelineCodenameChain}.`;
 
     const msgObj: ChatMessage = {
@@ -2609,6 +2787,8 @@ export class Agent {
       agent?: string;
       persona?: string;
       images?: ImageAttachment[];
+      activeImageId?: string;
+      protocol?: string;
       voiceMode?: boolean;
       whiteVisionMode?: boolean;
       lowPowerMode?: boolean;
@@ -2619,14 +2799,51 @@ export class Agent {
     if (options?.deviceTelemetry) {
       this.mindscape?.updateDeviceTelemetry(options.deviceTelemetry);
     }
-    const hasImages = Boolean(options?.images && options.images.length > 0);
-    if (userMessage && !hasImages) {
+    if (options?.protocol) {
+      this.setActiveProtocol(options.protocol);
+    }
+
+    const incomingImages = options?.images && options.images.length > 0 ? options.images : [];
+    const hasNewImages = incomingImages.length > 0;
+    let targetImageRecord: RetainedImageRecord | null = null;
+    let effectiveImages: ImageAttachment[] = incomingImages;
+
+    if (hasNewImages) {
+      for (const img of incomingImages) {
+        targetImageRecord = this.rememberImage(img);
+      }
+    } else if (this.imageMemory.length > 0) {
+      targetImageRecord = this.getRetainedImageRecord(options?.activeImageId);
+      const isUtilityOverride =
+        /\b(?:battery|device telemetry|scan secrets?|red[- ]?team|create snapshot|rollback|generate_3d_script|create task|set reminder|what time|list reminders|open youtube|open google)\b/i.test(
+          userMessage
+        );
+      const looksLikeVisualFollowUp =
+        Boolean(options?.activeImageId) ||
+        /\b(?:image|photo|picture|screenshot|screen|frame|capture|diagram|chart|circuit|worksheet|problem|equation|text|font|background|corner|top|bottom|left|right|color|label|number|pin|resistor|wire|component|detail|visible|read|zoom|crop|previous|earlier|uploaded|attached|above|there|it|that|this|step\s*\d+|part\s*[a-d0-9]+|box\s*\d+|what(?:'s| is)\s+(?:written|shown|inside|next|else))\b/i.test(
+          userMessage
+        );
+      if (targetImageRecord && looksLikeVisualFollowUp && !isUtilityOverride) {
+        this.activeImageId = targetImageRecord.id;
+        effectiveImages = [
+          {
+            mimeType: targetImageRecord.mimeType,
+            base64Data: targetImageRecord.base64Data,
+            label: targetImageRecord.label,
+          },
+        ];
+      }
+    }
+
+    const hasImages = effectiveImages.length > 0;
+    if (userMessage && !hasNewImages) {
       this.contextManager.captureOperatorFact(userMessage);
     }
     const route = resolveMindscapeRoute(
       userMessage,
       hasImages,
-      options?.agent
+      options?.agent,
+      options?.protocol || this.activeProtocol
     );
     this.activeAgent = route.primary;
     this.lastPipeline = route.pipeline;
@@ -2691,6 +2908,28 @@ export class Agent {
       return guardMsg;
     }
 
+    const persistVisualSummary = async (replyText: string) => {
+      if (
+        !targetImageRecord ||
+        !replyText ||
+        /^OFFLINE MODE ACTIVE/i.test(replyText.trim())
+      ) {
+        return;
+      }
+      if (hasNewImages || !targetImageRecord.summary) {
+        this.updateImageSummary(targetImageRecord.id, replyText);
+        try {
+          await this.toolRegistry.execute("save_memory", {
+            key: `visual_${targetImageRecord.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32)}_${targetImageRecord.id.slice(-4)}`,
+            value: `[${targetImageRecord.label}] ${replyText.replace(/\s+/g, " ").trim().slice(0, 260)}`,
+            category: "vision",
+          });
+        } catch {
+          // ignore if public demo / read-only
+        }
+      }
+    };
+
     try {
       if (route.pipeline.length === 1) {
         const stageStart = Date.now();
@@ -2700,11 +2939,12 @@ export class Agent {
           pipelineChainStr,
           options?.persona,
           options?.agent,
-          options?.images,
+          effectiveImages,
           this.maxIterations,
           options?.voiceMode,
           options?.whiteVisionMode,
-          options?.lowPowerMode
+          options?.lowPowerMode,
+          options?.protocol || this.activeProtocol
         );
         const stageLatency = Date.now() - stageStart;
         const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
@@ -2719,7 +2959,9 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
-        return completeBrokenMarkdown(res.content);
+        const finalSingle = completeBrokenMarkdown(res.content);
+        await persistVisualSummary(finalSingle);
+        return finalSingle;
       }
 
       // Sequential multi-agent handoff chain in one turn
@@ -2744,11 +2986,12 @@ export class Agent {
           pipelineChainStr,
           options?.persona,
           stageId,
-          idx === 0 ? options?.images : undefined,
+          idx === 0 ? effectiveImages : undefined,
           Math.min(this.maxIterations, 5),
           options?.voiceMode,
           options?.whiteVisionMode,
-          options?.lowPowerMode
+          options?.lowPowerMode,
+          options?.protocol || this.activeProtocol
         );
         const stageLatency = Date.now() - stageStart;
         priorSummary = stageRes.content;
@@ -2766,7 +3009,9 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
-      return completeBrokenMarkdown(sections.join("\n\n"));
+      const finalMulti = completeBrokenMarkdown(sections.join("\n\n"));
+      await persistVisualSummary(priorSummary || finalMulti);
+      return finalMulti;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.mindscape?.watchdog.recordFailure("agent_loop", msg);

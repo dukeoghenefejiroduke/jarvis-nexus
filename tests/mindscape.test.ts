@@ -4289,6 +4289,196 @@ test("48. System-wide 3D subject accuracy, Pos/GridLocations parsing, Inspector 
   assert.equal(reconcileMarkdownCostTables(featureTable), featureTable);
 });
 
+test("49. Retentive image memory, honest offline vision grounding, protocol routing, and HUD composer/theme/duplex upgrades", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+
+  try {
+    // 1. Protocol-aware Mindscape routing
+    const studyRoute = resolveMindscapeRoute("explain Gauss law in detail", false, undefined, "study_exam_prep");
+    assert.equal(studyRoute.primary, "karen");
+
+    const deadlineRoute = resolveMindscapeRoute("what is our weekly deadline plan", false, undefined, "study_exam_prep");
+    assert.equal(deadlineRoute.primary, "miss_minutes");
+
+    const workshopRoute = resolveMindscapeRoute("design a custom enclosure bracket", false, undefined, "workshop_build");
+    assert.equal(workshopRoute.primary, "griot");
+
+    const diagRoute = resolveMindscapeRoute("full system health check", false, undefined, "full_diagnostics");
+    assert.equal(diagRoute.primary, "jarvis");
+
+    // 2. Agent retentive image memory + automatic visual follow-up re-attachment
+    const memStore = new MemoryStore(path.join(stateDir, "memories.json"));
+    const tStore = new TaskStore(path.join(stateDir, "tasks.json"));
+    const fm = new FileManager(ws);
+    const sReg = new SkillRegistry();
+    registerBuiltinSkills(sReg);
+    const cMgr = new ContextManager(memStore, tStore, fm, sReg);
+    const mService = new MindscapeService(memStore, tStore, fm, new AuditManager());
+    const tReg = new ToolRegistry(memStore, tStore, fm, sReg, cMgr, mService);
+
+    const capturedPayloads: Array<{ messages: Array<{ role: string; content: string; images?: unknown[] }>; systemPrompt: string }> = [];
+    const spyProvider: BaseModelProvider = {
+      async generate(messages, systemPrompt) {
+        capturedPayloads.push({ messages, systemPrompt });
+        const hasImages = messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
+        return {
+          content: hasImages
+            ? "Observed blue LED D2, U1 regulator LM7805, and label REV-B on the PCB."
+            : "Standard response without image attachment.",
+          tool_calls: [],
+          provider_mode: "SpyVisionProvider",
+        };
+      },
+    };
+
+    const agent = new Agent(spyProvider, tReg, cMgr, undefined, 5, mService);
+    const sampleImg = {
+      mimeType: "image/png",
+      base64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      label: "pcb_board.png",
+    };
+
+    const firstReply = await agent.chat("What components are on this board?", { images: [sampleImg] });
+    assert.match(firstReply, /LM7805/);
+    assert.equal(agent.getRetainedImages().length, 1);
+    const activeId = agent.getActiveImageId();
+    assert.ok(activeId);
+
+    // Follow-up visual question WITHOUT re-attaching image pixels
+    const followUpReply = await agent.chat("What color is the LED in the image?");
+    assert.match(followUpReply, /Observed blue LED D2/);
+    const lastPayload = capturedPayloads[capturedPayloads.length - 1];
+    assert.ok(lastPayload.messages.some((m) => Array.isArray(m.images) && m.images.length > 0), "Should re-attach active retained image on visual follow-up");
+    assert.match(lastPayload.systemPrompt, /Retained Session Visual Memory/);
+    assert.match(lastPayload.systemPrompt, /pcb_board\.png/);
+
+    // Persistent memory saved visual summary
+    const storedMemories = memStore.searchMemory("pcb_board");
+    assert.ok(storedMemories.length >= 1);
+
+    // Clear removes server imageMemory cleanly
+    assert.equal(agent.forgetRetainedImage(activeId || undefined), true);
+    assert.equal(agent.getRetainedImages().length, 0);
+
+    // 3. Honest offline vision behavior when analyze_visual_media receives real image_data without cloud keys
+    const prevGroqKey = process.env.GROQ_API_KEY;
+    const prevGeminiKey = process.env.GEMINI_API_KEY;
+    const prevOrKey = process.env.OPENROUTER_API_KEY;
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
+    try {
+      const offlineToolRes = (await tReg.execute("analyze_visual_media", {
+        prompt: "Inspect circuit schematic",
+        label: "schematic.png",
+        image_data: `data:image/png;base64,${sampleImg.base64Data}`,
+      })) as { status: string; offline: boolean; callouts: unknown[]; analysis: string };
+      assert.equal(offlineToolRes.status, "offline");
+      assert.equal(offlineToolRes.offline, true);
+      assert.deepEqual(offlineToolRes.callouts, []);
+      assert.match(offlineToolRes.analysis, /OFFLINE MODE ACTIVE/);
+    } finally {
+      if (prevGroqKey !== undefined) process.env.GROQ_API_KEY = prevGroqKey;
+      if (prevGeminiKey !== undefined) process.env.GEMINI_API_KEY = prevGeminiKey;
+      if (prevOrKey !== undefined) process.env.OPENROUTER_API_KEY = prevOrKey;
+    }
+
+    // 4. HTTP /api/vision/analyze (honest offline with image_data vs scaffold without image_data) + /api/vision/memory + /api/protocols
+    const rateLimitedVisionRouter = {
+      generate: async () => ({
+        content: "OFFLINE MODE ACTIVE — Reason: Rate limit / quota exhausted across active cloud models.",
+        tool_calls: [],
+        provider_mode: "Rate Limited Fallback (OFFLINE MODE ACTIVE - 429 Rate Limit)",
+        rate_limited: true,
+        retry_after_seconds: 15,
+      }),
+    } as unknown as RouterModelProvider;
+
+    const ctx = createMindscapeApp({
+      workspaceDir: path.join(ws, "srv_ws"),
+      stateDir: path.join(stateDir, "srv_state"),
+      seedWorkspace: false,
+      visionRouter: rateLimitedVisionRouter,
+    });
+    const srv = ctx.app.listen(0);
+    const port = (srv.address() as { port: number }).port;
+    try {
+      const offlineVisionHttp = await fetch(`http://127.0.0.1:${port}/api/vision/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: "Read the circuit labels",
+          label: "board.png",
+          image_data: `data:image/png;base64,${sampleImg.base64Data}`,
+        }),
+      }).then((r) => r.json() as Promise<Record<string, unknown>>);
+
+      assert.equal(offlineVisionHttp.status, "success");
+      assert.equal(offlineVisionHttp.offline, true);
+      assert.equal(offlineVisionHttp.all_providers_limited, true);
+      assert.deepEqual(offlineVisionHttp.callouts, []);
+      assert.match(String(offlineVisionHttp.analysis), /OFFLINE MODE ACTIVE/);
+
+      // Scaffold mode (no image_data) remains compatible
+      const scaffoldHttp = await fetch(`http://127.0.0.1:${port}/api/vision/analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "HUD tactical circuit scan", label: "board.png" }),
+      }).then((r) => r.json() as Promise<Record<string, unknown>>);
+      assert.equal(scaffoldHttp.status, "success");
+      assert.ok(Array.isArray(scaffoldHttp.callouts));
+
+      // Vision memory endpoints + live save
+      ctx.agent.rememberImage(sampleImg, "Capacitor C4 10uF intact.");
+      const memList = await fetch(`http://127.0.0.1:${port}/api/vision/memory`).then(
+        (r) => r.json() as Promise<{ active_image_id: string | null; retained_images: Array<{ id: string; label: string }> }>
+      );
+      assert.equal(memList.retained_images.length, 1);
+      assert.equal(memList.retained_images[0].label, "pcb_board.png");
+
+      const memDel = await fetch(`http://127.0.0.1:${port}/api/vision/memory?id=${encodeURIComponent(memList.retained_images[0].id)}`, {
+        method: "DELETE",
+      }).then((r) => r.json() as Promise<{ success: boolean; retained_images: unknown[] }>);
+      assert.equal(memDel.success, true);
+      assert.equal(memDel.retained_images.length, 0);
+
+      // Protocol endpoint syncs active protocol onto Agent
+      await fetch(`http://127.0.0.1:${port}/api/protocols`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ protocol: "study_exam_prep" }),
+      });
+      assert.equal(ctx.agent.getActiveProtocol(), "study_exam_prep");
+    } finally {
+      srv.close();
+    }
+
+    // 5. Static HUD verification: pinned composer, 5 MCU themes, retentive tray, duplex & TTS watchdog, zero stale 8b references
+    const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+    assert.match(html, /class="composer-dock"/);
+    assert.match(html, /class="hud-chat-viewport"/);
+    assert.match(html, /\.messages\s*\{[\s\S]*min-height:\s*0/);
+    assert.match(html, /id="mobileCoreToggleBtn"/);
+    assert.match(html, /id="themeSwitcherSelect"/);
+    assert.match(html, /function setHudTheme\(/);
+    for (const themeId of ["synthezoid", "stark", "friday", "ultron", "high-contrast"]) {
+      assert.match(html, new RegExp(`data-theme="${themeId}"`));
+    }
+    assert.match(html, /id="retainedImageTray"/);
+    assert.match(html, /syncRetainedImagesFromServer/);
+    assert.match(html, /active_image_id/);
+    assert.match(html, /speechWatchdogTimer/);
+    assert.match(html, /speechKeepAliveTimer/);
+    assert.match(html, /whisperConsecutiveFailures/);
+    assert.match(html, /id="wakeActivateMicBtn"/);
+    assert.doesNotMatch(html, /120b->20b->27b->8b|8b-instant->fast-path|Fast-Path \+ 8b|llama-3\.1-8b-instant/);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

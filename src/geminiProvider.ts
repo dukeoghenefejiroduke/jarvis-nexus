@@ -131,6 +131,9 @@ export class GeminiProvider implements BaseModelProvider {
       } else if (msg.role === "user") {
         if (msg.images && msg.images.length > 0) {
           for (const img of msg.images) {
+            if (img.label) {
+              parts.push({ text: `[Visual Frame: ${img.label}]` });
+            }
             parts.push({
               inlineData: {
                 mimeType: img.mimeType,

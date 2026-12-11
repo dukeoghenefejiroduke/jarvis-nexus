@@ -38,6 +38,72 @@
             --warning: #f59e0b;
             --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
             --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+            --theme-accent-default: #eab308;
+        }
+
+        :root[data-theme="synthezoid"] {
+            --bg-canvas: #070b14;
+            --bg-surface: #0e1526;
+            --bg-elevated: #131c31;
+            --bg-inset: #090e1a;
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --border: rgba(148, 163, 184, 0.16);
+            --border-strong: rgba(148, 163, 184, 0.28);
+            --theme-accent-default: #eab308;
+        }
+
+        :root[data-theme="stark"] {
+            --bg-canvas: #030916;
+            --bg-surface: #07142b;
+            --bg-elevated: #0d2144;
+            --bg-inset: #040d1d;
+            --text-primary: #e0f2fe;
+            --text-secondary: #93c5fd;
+            --text-muted: #60a5fa;
+            --border: rgba(56, 189, 248, 0.22);
+            --border-strong: rgba(56, 189, 248, 0.4);
+            --theme-accent-default: #38bdf8;
+        }
+
+        :root[data-theme="friday"] {
+            --bg-canvas: #03120e;
+            --bg-surface: #071e18;
+            --bg-elevated: #0d2e25;
+            --bg-inset: #041511;
+            --text-primary: #ecfdf5;
+            --text-secondary: #6ee7b7;
+            --text-muted: #34d399;
+            --border: rgba(16, 185, 129, 0.22);
+            --border-strong: rgba(16, 185, 129, 0.42);
+            --theme-accent-default: #10b981;
+        }
+
+        :root[data-theme="ultron"] {
+            --bg-canvas: #100407;
+            --bg-surface: #1b090f;
+            --bg-elevated: #290e17;
+            --bg-inset: #0c0306;
+            --text-primary: #fef2f2;
+            --text-secondary: #fca5a5;
+            --text-muted: #f87171;
+            --border: rgba(239, 68, 68, 0.24);
+            --border-strong: rgba(239, 68, 68, 0.44);
+            --theme-accent-default: #ef4444;
+        }
+
+        :root[data-theme="high-contrast"] {
+            --bg-canvas: #000000;
+            --bg-surface: #0a0a0e;
+            --bg-elevated: #14141c;
+            --bg-inset: #050508;
+            --text-primary: #ffffff;
+            --text-secondary: #e2e8f0;
+            --text-muted: #cbd5e1;
+            --border: rgba(255, 255, 255, 0.34);
+            --border-strong: rgba(255, 255, 255, 0.62);
+            --theme-accent-default: #facc15;
         }
 
         * {
@@ -54,6 +120,28 @@
             padding: 12px 16px;
             min-height: 100vh;
             -webkit-font-smoothing: antialiased;
+        }
+
+        body.hud-chat-viewport {
+            height: 100vh;
+            height: 100dvh;
+            min-height: 0;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            padding: 10px 14px;
+        }
+
+        body.hud-chat-viewport .topbar {
+            flex-shrink: 0;
+            margin-bottom: 10px;
+        }
+
+        body.hud-chat-viewport #tab-chat.active {
+            flex: 1 1 auto;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
         }
 
         code, pre, .mono {
@@ -162,6 +250,21 @@
             line-height: 1.3;
         }
 
+        .theme-select {
+            width: auto;
+            min-width: 118px;
+            max-width: 158px;
+            padding: 4px 8px;
+            font-size: 0.72rem;
+            font-family: var(--font-mono);
+            background: var(--bg-inset);
+            color: var(--text-primary);
+            border: 1px solid var(--border-strong);
+            border-radius: 6px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
         .provider-chip {
             display: inline-flex;
             align-items: center;
@@ -210,15 +313,18 @@
         .hud-layout {
             display: grid;
             grid-template-columns: 1fr;
-            gap: 12px;
-            min-height: calc(100vh - 104px);
+            grid-template-rows: auto minmax(0, 1fr);
+            gap: 10px;
+            flex: 1 1 auto;
+            min-height: 0;
+            height: 100%;
         }
 
         @media (min-width: 920px) {
             .hud-layout {
-                grid-template-columns: 272px 1fr;
-                height: calc(100vh - 104px);
-                min-height: 520px;
+                grid-template-columns: 272px minmax(0, 1fr);
+                grid-template-rows: minmax(0, 1fr);
+                gap: 12px;
             }
             .chat-stage,
             .holo-console {
@@ -232,12 +338,35 @@
             background: var(--bg-surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            padding: 14px 12px;
+            padding: 12px;
             display: flex;
             flex-direction: column;
             justify-content: flex-start;
-            gap: 12px;
+            gap: 10px;
             overflow-y: auto;
+            min-height: 0;
+        }
+
+        .mobile-core-toggle {
+            display: none;
+            width: 100%;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            border-radius: 7px;
+            padding: 6px 10px;
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            cursor: pointer;
+        }
+
+        .holo-console-body {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
         }
 
         .holo-core-panel {
@@ -865,22 +994,24 @@
             background: var(--bg-surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            padding: 14px;
+            padding: 12px 14px 10px 14px;
             display: flex;
             flex-direction: column;
-            min-height: 440px;
+            min-height: 0;
+            height: 100%;
             overflow: hidden;
         }
 
         .control-strip {
             display: flex;
-            gap: 10px;
+            gap: 8px;
             align-items: center;
             justify-content: space-between;
             flex-wrap: wrap;
-            padding-bottom: 10px;
+            flex-shrink: 0;
+            padding-bottom: 8px;
             border-bottom: 1px solid var(--border);
-            margin-bottom: 10px;
+            margin-bottom: 8px;
         }
 
         .control-group {
@@ -1033,9 +1164,12 @@
         }
 
         .messages {
-            flex: 1;
+            flex: 1 1 auto;
+            min-height: 0;
             overflow-y: auto;
-            padding: 4px 4px 56px 4px;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            padding: 4px 4px 14px 4px;
             display: flex;
             flex-direction: column;
             gap: 12px;
@@ -1378,23 +1512,103 @@
             box-shadow: none !important;
         }
 
+        .composer-dock {
+            flex-shrink: 0;
+            position: sticky;
+            bottom: 0;
+            z-index: 18;
+            background: var(--bg-surface);
+            border-top: 1px solid var(--border);
+            padding-top: 6px;
+            margin-top: 4px;
+        }
+
+        .retained-image-tray {
+            display: none;
+            align-items: center;
+            gap: 6px;
+            overflow-x: auto;
+            scrollbar-width: none;
+            padding: 4px 0 6px 0;
+        }
+        .retained-image-tray::-webkit-scrollbar { display: none; }
+        .retained-image-tray.visible { display: flex; }
+
+        .retained-img-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 6px 3px 3px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            color: var(--text-secondary);
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .retained-img-chip.active {
+            border-color: var(--accent);
+            background: var(--accent-soft);
+            color: var(--text-primary);
+        }
+
+        .retained-img-chip img {
+            width: 24px;
+            height: 24px;
+            object-fit: cover;
+            border-radius: 4px;
+            display: block;
+            background: #000;
+        }
+
+        .retained-img-select {
+            background: none;
+            border: none;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 0;
+        }
+
+        .retained-img-forget {
+            background: rgba(239, 68, 68, 0.14);
+            border: 1px solid rgba(239, 68, 68, 0.35);
+            color: #fca5a5;
+            border-radius: 4px;
+            width: 18px;
+            height: 18px;
+            line-height: 16px;
+            text-align: center;
+            cursor: pointer;
+            font-size: 0.7rem;
+            padding: 0;
+        }
+
         .quick-prompts {
             display: flex;
             gap: 6px;
             flex-wrap: wrap;
-            margin: 6px 0 8px 0;
+            margin: 4px 0 6px 0;
         }
 
         .chat-input-area {
             display: flex;
             gap: 8px;
-            padding-top: 10px;
+            padding-top: 8px;
             border-top: 1px solid var(--border);
             align-items: center;
+            background: var(--bg-surface);
         }
 
         .chat-input-area input {
             flex: 1;
+            min-width: 0;
             background: var(--bg-inset);
             border: 1px solid var(--border);
             color: var(--text-primary);
@@ -1570,9 +1784,17 @@
             flex-wrap: wrap;
         }
 
-        @media (max-width: 860px) {
+        @media (max-width: 919px) {
             body {
-                padding: 8px 10px 76px 10px;
+                padding: 8px 10px 24px 10px;
+            }
+            body.hud-chat-viewport {
+                padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)) 8px;
+            }
+            body.hud-chat-viewport .topbar {
+                gap: 6px;
+                padding: 6px 8px;
+                margin-bottom: 6px;
             }
             .topbar {
                 flex-wrap: wrap;
@@ -1582,10 +1804,11 @@
             .status-zone {
                 width: 100%;
                 order: 2;
-                justify-content: flex-start;
+                justify-content: space-between;
             }
             .provider-readout {
-                width: 100%;
+                flex: 1 1 auto;
+                min-width: 0;
                 justify-content: flex-start;
             }
             .nav-zone {
@@ -1596,31 +1819,81 @@
                 border-top: 1px solid var(--border);
             }
             .nav-zone button, .btn, .chat-input-area input {
-                min-height: 44px;
+                min-height: 40px;
             }
             .btn-sm {
-                min-height: 36px;
-                padding: 6px 10px;
+                min-height: 32px;
+                padding: 4px 8px;
+            }
+            .holo-console {
+                padding: 6px 8px;
+                gap: 6px;
+                overflow: visible;
+                flex-shrink: 0;
+            }
+            .mobile-core-toggle {
+                display: flex;
+            }
+            .holo-console:not(.mobile-expanded) .holo-console-body {
+                display: none;
+            }
+            .live-core-hud {
+                padding: 7px 10px;
+                margin-bottom: 6px;
+            }
+            .live-core-orb-btn {
+                width: 42px;
+                height: 42px;
+            }
+            #liveCoreSvg {
+                width: 28px;
+                height: 28px;
+            }
+            .control-strip {
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                scrollbar-width: none;
+                padding-bottom: 6px;
+                margin-bottom: 6px;
+            }
+            .control-strip::-webkit-scrollbar { display: none; }
+            .control-group {
+                flex-wrap: nowrap;
+                flex-shrink: 0;
+            }
+            .chat-stage {
+                padding: 8px 10px 6px 10px;
+            }
+            .protocol-strip, .quick-prompts {
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                scrollbar-width: none;
+                margin: 3px 0 4px 0;
+            }
+            .protocol-strip::-webkit-scrollbar, .quick-prompts::-webkit-scrollbar { display: none; }
+            .protocol-strip > *, .quick-prompts > * {
+                flex-shrink: 0;
             }
             .chat-input-area {
                 position: sticky;
                 bottom: 0;
                 background: var(--bg-surface);
-                padding: 10px 0 6px 0;
+                padding: 6px 0 2px 0;
                 z-index: 20;
-                flex-wrap: wrap;
+                flex-wrap: nowrap;
+                gap: 6px;
             }
             .hud-card-header {
                 flex-wrap: wrap;
                 gap: 6px;
             }
             .message {
-                scroll-margin-top: 16px;
+                scroll-margin-top: 12px;
             }
         }
     </style>
 </head>
-<body>
+<body class="hud-chat-viewport" data-theme="synthezoid">
     <header class="topbar">
         <div class="brand-zone">
             <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1640,6 +1913,13 @@
 
         <div class="status-zone">
             <span class="provider-readout" id="providerBadge">Auto Router</span>
+            <select id="themeSwitcherSelect" class="theme-select" aria-label="HUD Theme" onchange="setHudTheme(this.value)" title="Switch HUD Theme">
+                <option value="synthezoid">Theme: Synthezoid</option>
+                <option value="stark">Theme: Stark Cobalt</option>
+                <option value="friday">Theme: Emerald Grid</option>
+                <option value="ultron">Theme: Crimson Obsidian</option>
+                <option value="high-contrast">Theme: High Contrast</option>
+            </select>
             <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; margin-left:6px; border-color:rgba(245,158,11,0.55); color:#fbbf24;" onclick="retryQueuedRequestsNow()" title="Click to retry queued turns">Queued: 0</span>
             <button id="pwaInstallBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. Mindscape as a standalone app">Install App</button>
         </div>
@@ -1649,7 +1929,12 @@
     <div id="tab-chat" class="tab-content active">
         <div class="hud-layout">
             <!-- Left Auto-Selected Holographic Core -->
-            <aside class="holo-console" aria-label="Active AI Core">
+            <aside id="holoConsole" class="holo-console" aria-label="Active AI Core">
+                <button type="button" id="mobileCoreToggleBtn" class="mobile-core-toggle" onclick="toggleMobileCoreDrawer()" aria-expanded="false">
+                    <span id="mobileCoreSummary">Core: V.I.S.I.O.N. &middot; 120b&rarr;20b&rarr;27b&rarr;sg-20b</span>
+                    <span id="mobileCoreToggleCaret">Details &#9662;</span>
+                </button>
+                <div class="holo-console-body">
                 <div class="holo-core-panel" id="holoCorePanel" data-thinking="false">
                     <div class="auto-kicker">Auto-Selected Core</div>
                     <div class="holo-svg-wrap">
@@ -1686,7 +1971,7 @@
                     </div>
                     <div class="telemetry-pill">
                         <span class="telemetry-label">Cascade</span>
-                        <span class="telemetry-val" id="pillCascadeVal">120b&rarr;20b&rarr;27b&rarr;8b</span>
+                        <span class="telemetry-val" id="pillCascadeVal">120b&rarr;20b&rarr;27b&rarr;sg-20b</span>
                     </div>
                     <div class="telemetry-pill">
                         <span class="telemetry-label">Deadlines</span>
@@ -1704,6 +1989,7 @@
                         <button type="button" class="feature-btn" onclick="setPrompt('Defragment and optimize Mindscape stores')">U. Defrag</button>
                         <button type="button" class="feature-btn" onclick="switchTab('mindscape')">Open Ops Lab</button>
                     </div>
+                </div>
                 </div>
             </aside>
 
@@ -1809,35 +2095,39 @@
                     </div>
                 </div>
 
-                <div class="protocol-strip" role="region" aria-label="MCU Protocol Presets">
-                    <span class="protocol-label">Protocols</span>
-                    <button type="button" id="protoBtnStudy" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('study_exam_prep')">Study / Exam Prep</button>
-                    <button type="button" id="protoBtnWorkshop" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('workshop_build')">Workshop / Build</button>
-                    <button type="button" id="protoBtnStealth" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('low_power_stealth')">Low Power / Stealth</button>
-                    <button type="button" id="protoBtnDiagnostics" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('full_diagnostics')">Full Diagnostics</button>
-                </div>
+                <div class="composer-dock">
+                    <div id="retainedImageTray" class="retained-image-tray" aria-label="Retained Session Images"></div>
 
-                <div class="quick-prompts">
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
-                    <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
-                </div>
+                    <div class="protocol-strip" role="region" aria-label="MCU Protocol Presets">
+                        <span class="protocol-label">Protocols</span>
+                        <button type="button" id="protoBtnStudy" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('study_exam_prep')">Study / Exam Prep</button>
+                        <button type="button" id="protoBtnWorkshop" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('workshop_build')">Workshop / Build</button>
+                        <button type="button" id="protoBtnStealth" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('low_power_stealth')">Low Power / Stealth</button>
+                        <button type="button" id="protoBtnDiagnostics" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('full_diagnostics')">Full Diagnostics</button>
+                    </div>
 
-                <div id="resumeDuplexBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(234,179,8,0.18); border:1px solid var(--accent); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-                    <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Duplex voice paused after switching tabs or launching link.</span>
-                    <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume Duplex Voice</button>
-                </div>
+                    <div class="quick-prompts">
+                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
+                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
+                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
+                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
+                    </div>
 
-                <div id="rateLimitQueueBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-                    <span id="rateLimitQueueText" style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Daily limit reached, try again in 45s.</span>
-                    <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry Queued Now</button>
-                </div>
+                    <div id="resumeDuplexBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(234,179,8,0.18); border:1px solid var(--accent); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
+                        <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Duplex voice paused after switching tabs or launching link.</span>
+                        <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume Duplex Voice</button>
+                    </div>
 
-                <div class="chat-input-area">
-                    <input type="text" id="chatInput" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
-                    <button id="sendBtn" class="btn">Send</button>
-                    <button id="clearBtn" class="btn btn-secondary">Clear</button>
+                    <div id="rateLimitQueueBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
+                        <span id="rateLimitQueueText" style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Daily limit reached, try again in 45s.</span>
+                        <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry Queued Now</button>
+                    </div>
+
+                    <div class="chat-input-area">
+                        <input type="text" id="chatInput" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
+                        <button id="sendBtn" class="btn">Send</button>
+                        <button id="clearBtn" class="btn btn-secondary">Clear</button>
+                    </div>
                 </div>
             </main>
         </div>
@@ -2081,10 +2371,21 @@
         let lowPowerStealthMode = false;
         let speechRecErrorCount = 0;
         let whisperFallbackRecording = false;
+        let whisperConsecutiveFailures = 0;
+        let currentHudTheme = 'synthezoid';
+        let lastActiveAgentId = 'vision';
+        let activeProtocol = 'standard';
 
         let activeChatAbortController = null;
         let attachedImageData = '';
+        let attachedImageLabel = 'hud_capture';
         let activeMediaStream = null;
+
+        const RETAINED_IMAGES_STORAGE_KEY = 'vision_mindscape_retained_images_v1';
+        const HUD_THEME_STORAGE_KEY = 'vision_hud_theme_v1';
+        const HUD_PROTOCOL_STORAGE_KEY = 'vision_hud_active_protocol_v1';
+        let retainedSessionImages = [];
+        let activeRetainedImageId = '';
 
         // Full-duplex Voice + AEC + VAD + Wake Lock + Teleprompter state
         let duplexActive = false;
@@ -2103,6 +2404,8 @@
         let screenWakeLock = null;
         let lastSpokenNudgeKey = '';
         let lastBargeInAt = 0;
+        let speechWatchdogTimer = null;
+        let speechKeepAliveTimer = null;
 
         function hexToRgba(hex, alpha) {
             const clean = String(hex || '#eab308').replace('#', '');
@@ -2405,12 +2708,56 @@
             toggleDuplexVoice();
         }
 
+        const HUD_THEMES = {
+            synthezoid: { label: 'Synthezoid', accent: '#eab308', themeColor: '#070b14' },
+            stark: { label: 'Stark Cobalt', accent: '#38bdf8', themeColor: '#030916' },
+            friday: { label: 'Emerald Grid', accent: '#10b981', themeColor: '#03120e' },
+            ultron: { label: 'Crimson Obsidian', accent: '#ef4444', themeColor: '#100407' },
+            'high-contrast': { label: 'High Contrast', accent: '#facc15', themeColor: '#000000' }
+        };
+
+        function toggleMobileCoreDrawer() {
+            const consoleEl = document.getElementById('holoConsole');
+            const btn = document.getElementById('mobileCoreToggleBtn');
+            const caret = document.getElementById('mobileCoreToggleCaret');
+            if (!consoleEl) return;
+            const expanded = consoleEl.classList.toggle('mobile-expanded');
+            if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+            if (caret) caret.innerHTML = expanded ? 'Hide &#9652;' : 'Details &#9662;';
+        }
+
+        function setHudTheme(themeId, persist) {
+            const clean = String(themeId || 'synthezoid').toLowerCase().trim();
+            const resolved = HUD_THEMES[clean] ? clean : 'synthezoid';
+            currentHudTheme = resolved;
+            document.documentElement.setAttribute('data-theme', resolved);
+            document.body.setAttribute('data-theme', resolved);
+            const sel = document.getElementById('themeSwitcherSelect');
+            if (sel && sel.value !== resolved) sel.value = resolved;
+            const metaColor = document.querySelector('meta[name="theme-color"]');
+            if (metaColor) metaColor.setAttribute('content', HUD_THEMES[resolved].themeColor);
+            if (persist !== false) {
+                try { localStorage.setItem(HUD_THEME_STORAGE_KEY, resolved); } catch {}
+            }
+            applyMcuTheme(lastActiveAgentId || 'vision', { themeDefaultOverride: true });
+        }
+
         function applyMcuTheme(agentId, overrides) {
-            const meta = mindscapeAgents[agentId] || mindscapeAgents.vision;
+            const validId = mindscapeAgents[agentId] ? agentId : 'vision';
+            lastActiveAgentId = validId;
+            const meta = mindscapeAgents[validId] || mindscapeAgents.vision;
             if (!meta) return;
 
-            const isWhiteOverlay = whiteVisionMode && agentId === 'vision';
-            const accent = isWhiteOverlay ? '#e2e8f0' : ((overrides && overrides.accentColor) || meta.accentColor || '#eab308');
+            const isWhiteOverlay = whiteVisionMode && validId === 'vision';
+            const themeMeta = HUD_THEMES[currentHudTheme] || HUD_THEMES.synthezoid;
+            let accent = isWhiteOverlay
+                ? '#e2e8f0'
+                : ((overrides && overrides.accentColor) ||
+                   (validId === 'vision' || (overrides && overrides.themeDefaultOverride) ? themeMeta.accent : meta.accentColor) ||
+                   themeMeta.accent);
+            if (currentHudTheme === 'high-contrast' && !isWhiteOverlay) {
+                accent = '#facc15';
+            }
             const shape = (overrides && overrides.signatureShape) || meta.signatureShape || 'solar';
             const designation = isWhiteOverlay ? 'White Vision // Analytical Matrix' : ((overrides && overrides.designation) || meta.designation || '');
             const codename = isWhiteOverlay ? 'WHITE V.I.S.I.O.N.' : ((overrides && overrides.codename) || meta.codename || 'V.I.S.I.O.N.');
@@ -2424,10 +2771,16 @@
             const desigEl = document.getElementById('coreDesignation');
             const roleEl = document.getElementById('coreRole');
             const liveCodenameEl = document.getElementById('liveCoreCodename');
+            const mobileSummaryEl = document.getElementById('mobileCoreSummary');
+            const cascadeValEl = document.getElementById('pillCascadeVal');
             if (codenameEl) codenameEl.textContent = codename;
             if (liveCodenameEl) liveCodenameEl.textContent = codename;
             if (desigEl) desigEl.textContent = designation;
             if (roleEl) roleEl.textContent = meta.role;
+            if (mobileSummaryEl) {
+                const casStr = (cascadeValEl && cascadeValEl.textContent) || '120b->20b->27b->sg-20b';
+                mobileSummaryEl.textContent = `Core: ${codename} · ${casStr}`;
+            }
 
             renderHoloCoreSvg(shape);
         }
@@ -2474,19 +2827,19 @@
             }
             const cascadePill = document.getElementById('pillCascadeVal');
             if (cascadePill) {
-                cascadePill.textContent = lowPowerStealthMode ? '8b-instant->fast-path' : '120b->20b->27b->8b';
+                cascadePill.textContent = lowPowerStealthMode ? 'sg-20b->fast-path' : '120b->20b->27b->sg-20b';
             }
             if (lowPowerStealthMode) {
                 setWhiteVisionState(true);
                 const engineEl = document.getElementById('telemetryEngine');
-                if (engineEl) engineEl.textContent = 'Stealth // Fast-Path + 8b';
+                if (engineEl) engineEl.textContent = 'Stealth // Fast-Path + sg-20b';
             }
         }
 
         async function activateMcuProtocol(presetKey, options) {
             const opts = options || {};
             const key = String(presetKey || '').toLowerCase().trim();
-            playHudConfirmPing();
+            if (!opts.silent) playHudConfirmPing();
 
             // Clear non-persistent active indicators for one-shot presets while preserving Stealth state
             ['protoBtnStudy', 'protoBtnWorkshop', 'protoBtnDiagnostics'].forEach(id => {
@@ -2497,6 +2850,10 @@
             if (key === 'low_power_stealth' || key === 'stealth') {
                 const nextState = typeof opts.forceState === 'boolean' ? opts.forceState : !lowPowerStealthMode;
                 setLowPowerStealthState(nextState);
+                activeProtocol = nextState ? 'low_power_stealth' : 'standard';
+                document.body.setAttribute('data-protocol', activeProtocol);
+                try { localStorage.setItem(HUD_PROTOCOL_STORAGE_KEY, activeProtocol); } catch {}
+                if (opts.silent) return;
                 if (!nextState) {
                     setWhiteVisionState(false);
                     const restoreMsg = 'Low Power / Stealth protocol disengaged. Standard holographic fidelity and full 120b cascade restored.';
@@ -2530,9 +2887,13 @@
             }
 
             if (key === 'study_exam_prep' || key === 'study_prep') {
+                activeProtocol = 'study_exam_prep';
+                document.body.setAttribute('data-protocol', activeProtocol);
+                try { localStorage.setItem(HUD_PROTOCOL_STORAGE_KEY, activeProtocol); } catch {}
                 const btn = document.getElementById('protoBtnStudy');
                 if (btn) btn.classList.add('active');
                 applyMcuTheme('karen');
+                if (opts.silent) return;
                 const [protoData, remData] = await Promise.all([
                     apiJson('/api/protocols', {
                         method: 'POST',
@@ -2564,19 +2925,23 @@
             }
 
             if (key === 'workshop_build' || key === 'workshop') {
+                activeProtocol = 'workshop_build';
+                document.body.setAttribute('data-protocol', activeProtocol);
+                try { localStorage.setItem(HUD_PROTOCOL_STORAGE_KEY, activeProtocol); } catch {}
                 const btn = document.getElementById('protoBtnWorkshop');
                 if (btn) btn.classList.add('active');
                 applyMcuTheme('griot');
+                const chatInput = document.getElementById('chatInput');
+                if (chatInput && !chatInput.value.trim()) {
+                    chatInput.placeholder = 'Describe a 3D prototype or robotics assembly (G.R.I.O.T. + D.U.M.-E. ready)...';
+                }
+                if (opts.silent) return;
                 const protoData = await apiJson('/api/protocols', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ protocol: 'workshop_build' })
                 }).catch(() => ({}));
                 const snapId = (protoData && protoData.snapshot && protoData.snapshot.snapshot_id) || 'locked';
-                const chatInput = document.getElementById('chatInput');
-                if (chatInput && !chatInput.value.trim()) {
-                    chatInput.placeholder = 'Describe a 3D prototype or robotics assembly (G.R.I.O.T. + D.U.M.-E. ready)...';
-                }
                 const summary = `Protocol Workshop and Build engaged with G.R.I.O.T. and D.U.M.-E. V.E.R.O.N.I.C.A. locked safety snapshot ${snapId}, and 3D Holographic CAD prototyping is ready.`;
                 const msgEl = appendChatHtml(
                     `<div class="message assistant" style="--msg-accent: #10b981;"><div class="meta"><span class="meta-codename">G.R.I.O.T. &rarr; D.U.M.-E.</span><span class="meta-sep">&middot;</span><span>Protocol: Workshop / Build</span></div>${escapeHtml(summary)}</div>`,
@@ -2591,9 +2956,13 @@
             }
 
             if (key === 'full_diagnostics') {
+                activeProtocol = 'full_diagnostics';
+                document.body.setAttribute('data-protocol', activeProtocol);
+                try { localStorage.setItem(HUD_PROTOCOL_STORAGE_KEY, activeProtocol); } catch {}
                 const btn = document.getElementById('protoBtnDiagnostics');
                 if (btn) btn.classList.add('active');
                 applyMcuTheme('jarvis');
+                if (opts.silent) return;
                 await initLiveDeviceTelemetry();
                 const protoData = await apiJson('/api/protocols', {
                     method: 'POST',
@@ -2658,6 +3027,7 @@
             if (whisperFallbackRecording) return;
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
                 showToast('Voice recording & SpeechRecognition unavailable in this browser.');
+                if (mode === 'duplex') setHudCoreState('idle', 'Browser speech & microphone capture unsupported.');
                 return;
             }
             whisperFallbackRecording = true;
@@ -2667,6 +3037,21 @@
                 btn.classList.add('btn-danger');
                 btn.setAttribute('aria-pressed', 'true');
             }
+            setHudCoreState('listening', mode === 'duplex' ? 'Whisper cloud capture active · Speak now...' : 'Recording voice clip for Whisper...');
+            startSyntheticAudioPulse('listening');
+
+            const scheduleNextDuplexWhisper = (delayMs) => {
+                if (mode === 'duplex' && duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                    if (duplexRearmTimer) clearTimeout(duplexRearmTimer);
+                    duplexRearmTimer = setTimeout(() => {
+                        duplexRearmTimer = null;
+                        if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                            startWhisperMediaFallback('duplex');
+                        }
+                    }, delayMs || 380);
+                }
+            };
+
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 const mimeType = MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm')
@@ -2685,37 +3070,77 @@
                         btn.classList.remove('btn-danger');
                         btn.setAttribute('aria-pressed', 'false');
                     }
+                    stopSyntheticAudioPulse();
                     const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-                    if (blob.size < 250) return;
+                    if (blob.size < 250) {
+                        syncIdleOrStandbyCoreState();
+                        scheduleNextDuplexWhisper(450);
+                        return;
+                    }
+                    let handledTranscript = false;
                     try {
                         const res = await fetch('/api/transcribe', {
                             method: 'POST',
                             headers: { 'Content-Type': blob.type || 'audio/webm' },
                             body: blob
                         });
-                        const tr = await res.json();
-                        if (tr && tr.ok && tr.text) {
+                        const tr = await res.json().catch(() => ({}));
+                        if (res.status === 429 || (tr && tr.rate_limited)) {
+                            whisperConsecutiveFailures = 0;
+                            showToast('Whisper transcription rate-limited — pause briefly before retrying.');
+                            if (mode === 'duplex') stopDuplexVoice();
+                            return;
+                        }
+                        if (tr && tr.ok && tr.text && tr.text.trim()) {
                             speechRecErrorCount = 0;
-                            handleVoiceTranscript(tr.text.trim(), mode);
-                        } else if (tr && tr.error) {
-                            showToast('Whisper fallback: ' + tr.error);
+                            whisperConsecutiveFailures = 0;
+                            handledTranscript = true;
+                            handleVoiceTranscript(tr.text.trim(), mode === 'duplex' ? 'whisper_duplex' : mode);
+                        } else if (!res.ok) {
+                            whisperConsecutiveFailures += 1;
+                            showToast('Whisper fallback: ' + ((tr && tr.error) || `HTTP ${res.status}`));
+                            if (whisperConsecutiveFailures >= 3 && mode === 'duplex') {
+                                stopDuplexVoice();
+                                return;
+                            }
+                        } else {
+                            whisperConsecutiveFailures = 0;
                         }
                     } catch {
-                        showToast('Could not reach /api/transcribe.');
+                        whisperConsecutiveFailures += 1;
+                        showToast('Could not reach /api/transcribe (slow or offline network).');
+                        if (whisperConsecutiveFailures >= 3 && mode === 'duplex') {
+                            stopDuplexVoice();
+                            return;
+                        }
+                    } finally {
+                        if (!handledTranscript) {
+                            syncIdleOrStandbyCoreState();
+                            scheduleNextDuplexWhisper(420);
+                        }
                     }
                 };
                 recorder.start();
                 setTimeout(() => {
                     if (recorder.state === 'recording') recorder.stop();
-                }, 4800);
-            } catch {
+                }, 4600);
+            } catch (err) {
                 whisperFallbackRecording = false;
+                stopSyntheticAudioPulse();
                 if (mode === 'voice_in' && btn) {
                     btn.textContent = 'Voice In';
                     btn.classList.remove('btn-danger');
                     btn.setAttribute('aria-pressed', 'false');
                 }
-                showToast('Microphone access required for Whisper fallback.');
+                const errName = (err && err.name) || '';
+                if (mode === 'duplex') stopDuplexVoice();
+                if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+                    setHudCoreState('idle', 'Microphone permission denied.');
+                    showToast('Microphone access denied. Allow mic permission in browser settings.');
+                } else {
+                    syncIdleOrStandbyCoreState();
+                    showToast('Microphone access required for Whisper fallback.');
+                }
             }
         }
 
@@ -2725,7 +3150,7 @@
                 return;
             }
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition || speechRecErrorCount >= 3) {
+            if (!SpeechRecognition || speechRecErrorCount >= 2) {
                 startWhisperMediaFallback('voice_in');
                 return;
             }
@@ -2770,15 +3195,19 @@
                 voiceInputRecognition.onerror = function(event) {
                     stopVoiceInput();
                     const errCode = event && event.error;
-                    if (errCode === 'no-speech' || errCode === 'network') {
+                    if (errCode === 'no-speech') {
+                        showToast('No speech detected — tap Voice In again.');
+                        return;
+                    }
+                    if (errCode === 'network' || errCode === 'audio-capture') {
                         speechRecErrorCount += 1;
-                        if (speechRecErrorCount >= 3) {
-                            showToast('Switching to Groq Whisper transcription fallback.');
+                        if (speechRecErrorCount >= 2) {
+                            showToast('Speech network unstable — switching to Groq Whisper transcription.');
                             startWhisperMediaFallback('voice_in');
                             return;
                         }
                     }
-                    if (errCode && errCode !== 'aborted' && errCode !== 'no-speech') {
+                    if (errCode && errCode !== 'aborted') {
                         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
                             showToast('Microphone permission denied. Allow mic access in browser settings.');
                         } else {
@@ -3261,8 +3690,11 @@
             if (!duplexActive) {
                 await toggleDuplexVoice();
             }
-            if (micBtn) {
-                micBtn.style.display = duplexActive ? 'none' : 'inline-block';
+            if (!duplexActive) {
+                if (micBtn) micBtn.style.display = 'inline-block';
+                setHudCoreState('idle', 'Wake summon ready · Tap "Activate Duplex Mic" or Orb to allow audio.');
+            } else if (micBtn) {
+                micBtn.style.display = 'none';
             }
 
             if (trailingCommand) {
@@ -3431,7 +3863,7 @@
         function startContinuousSpeechRecognition() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!duplexActive || duplexSpeakingNow || duplexChatInFlight || duplexRecognitionRunning) return;
-            if (!SpeechRecognition || speechRecErrorCount >= 3) {
+            if (!SpeechRecognition || speechRecErrorCount >= 2) {
                 startWhisperMediaFallback('duplex');
                 return;
             }
@@ -3445,6 +3877,9 @@
                 duplexRecognition.interimResults = false;
                 duplexRecognition.onstart = function() {
                     duplexRecognitionRunning = true;
+                    if (!duplexSpeakingNow && !duplexChatInFlight) {
+                        setHudCoreState('listening');
+                    }
                 };
                 duplexRecognition.onresult = function(event) {
                     speechRecErrorCount = 0;
@@ -3463,13 +3898,26 @@
                 duplexRecognition.onerror = function(ev) {
                     duplexRecognitionRunning = false;
                     const errCode = ev && ev.error;
-                    if (errCode === 'no-speech' || errCode === 'network') {
+                    if (errCode === 'no-speech' || errCode === 'aborted') {
+                        return;
+                    }
+                    if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'audio-capture') {
+                        stopDuplexVoice();
+                        setHudCoreState('idle', 'Microphone permission blocked or unavailable.');
+                        showToast('Microphone permission denied. Allow mic access in browser settings.');
+                        return;
+                    }
+                    if (errCode === 'network') {
                         speechRecErrorCount += 1;
+                        if (speechRecErrorCount >= 2) {
+                            showToast('Speech connection degraded — switching to Whisper capture.');
+                            startWhisperMediaFallback('duplex');
+                        }
                     }
                 };
                 duplexRecognition.onend = function() {
                     duplexRecognitionRunning = false;
-                    if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                    if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech && !whisperFallbackRecording) {
                         resumeDuplexRecognitionAfterSpeech(200);
                     }
                 };
@@ -3578,6 +4026,126 @@
             setAttachedImage(canvas.toDataURL('image/jpeg', 0.78), 'Captured frame (1024px JPEG)');
         }
 
+        function loadRetainedImagesFromStorage() {
+            try {
+                const raw = sessionStorage.getItem(RETAINED_IMAGES_STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                retainedSessionImages = Array.isArray(parsed) ? parsed.slice(-5) : [];
+                activeRetainedImageId = retainedSessionImages.length
+                    ? retainedSessionImages[retainedSessionImages.length - 1].id
+                    : '';
+            } catch {
+                retainedSessionImages = [];
+                activeRetainedImageId = '';
+            }
+            renderRetainedImageTray();
+        }
+
+        function saveRetainedImagesToStorage() {
+            try {
+                sessionStorage.setItem(RETAINED_IMAGES_STORAGE_KEY, JSON.stringify(retainedSessionImages.slice(-5)));
+            } catch {}
+        }
+
+        function upsertRetainedImageLocal(dataUrl, label, serverId, summary) {
+            const cleanLabel = String(label || 'hud_capture').replace(/^Uploaded\s+/i, '').replace(/\s*\(compressed\)$/i, '').slice(0, 48) || 'hud_capture';
+            const assignedId = serverId || ('local_' + Date.now().toString(36));
+            let existing = retainedSessionImages.find(item =>
+                (serverId && item.id === serverId) ||
+                (dataUrl && item.thumbUrl && item.thumbUrl === dataUrl)
+            );
+            if (!existing && dataUrl && retainedSessionImages.length > 0) {
+                const last = retainedSessionImages[retainedSessionImages.length - 1];
+                if (last.id && last.id.startsWith('local_') && serverId) {
+                    existing = last;
+                    existing.id = serverId;
+                }
+            }
+            if (existing) {
+                if (dataUrl) existing.thumbUrl = dataUrl;
+                existing.label = cleanLabel || existing.label;
+                if (summary) existing.summary = summary;
+                activeRetainedImageId = existing.id;
+            } else if (dataUrl) {
+                retainedSessionImages.push({
+                    id: assignedId,
+                    label: cleanLabel,
+                    thumbUrl: dataUrl,
+                    summary: summary || ''
+                });
+                if (retainedSessionImages.length > 5) retainedSessionImages.shift();
+                activeRetainedImageId = assignedId;
+            }
+            saveRetainedImagesToStorage();
+            renderRetainedImageTray();
+        }
+
+        function syncRetainedImagesFromServer(data) {
+            if (!data || !Array.isArray(data.retained_images)) return;
+            const thumbById = new Map();
+            retainedSessionImages.forEach(r => { if (r && r.id && r.thumbUrl) thumbById.set(r.id, r.thumbUrl); });
+            const fallbackThumb = retainedSessionImages.length ? retainedSessionImages[retainedSessionImages.length - 1].thumbUrl : '';
+            retainedSessionImages = data.retained_images.map(srv => ({
+                id: srv.id,
+                label: srv.label || 'hud_capture',
+                thumbUrl: thumbById.get(srv.id) || fallbackThumb || '',
+                summary: srv.summaryPreview || ''
+            }));
+            if (data.active_image_id) {
+                activeRetainedImageId = data.active_image_id;
+            } else if (retainedSessionImages.length > 0) {
+                activeRetainedImageId = retainedSessionImages[retainedSessionImages.length - 1].id;
+            }
+            saveRetainedImagesToStorage();
+            renderRetainedImageTray();
+        }
+
+        function selectRetainedImage(id) {
+            activeRetainedImageId = id === activeRetainedImageId ? '' : id;
+            renderRetainedImageTray();
+            const input = document.getElementById('chatInput');
+            if (input) {
+                input.placeholder = activeRetainedImageId
+                    ? 'Ask any follow-up about the pinned session image...'
+                    : 'Ask anything — AI auto-selects the right Mindscape specialist...';
+                input.focus();
+            }
+        }
+
+        async function forgetRetainedImage(id, ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            retainedSessionImages = retainedSessionImages.filter(r => r.id !== id);
+            if (activeRetainedImageId === id) {
+                activeRetainedImageId = retainedSessionImages.length ? retainedSessionImages[retainedSessionImages.length - 1].id : '';
+            }
+            saveRetainedImagesToStorage();
+            renderRetainedImageTray();
+            if (id && !id.startsWith('local_')) {
+                fetch('/api/vision/memory?id=' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => {});
+            }
+        }
+
+        function renderRetainedImageTray() {
+            const tray = document.getElementById('retainedImageTray');
+            if (!tray) return;
+            if (!retainedSessionImages.length) {
+                tray.innerHTML = '';
+                tray.classList.remove('visible');
+                return;
+            }
+            tray.classList.add('visible');
+            tray.innerHTML = `<span class="protocol-label" style="flex-shrink:0;">Frames</span>` + retainedSessionImages.map(item => {
+                const isAct = item.id === activeRetainedImageId;
+                return `<div class="retained-img-chip${isAct ? ' active' : ''}" title="${escapeHtml(item.summary || item.label)}">` +
+                    `<button type="button" class="retained-img-select" onclick="selectRetainedImage('${escapeJsString(item.id)}')">` +
+                    (item.thumbUrl ? `<img src="${escapeHtml(item.thumbUrl)}" alt="${escapeHtml(item.label)}">` : '') +
+                    `<span>${escapeHtml(item.label)}${isAct ? ' (Pinned)' : ''}</span>` +
+                    `</button>` +
+                    `<button type="button" class="retained-img-forget" onclick="forgetRetainedImage('${escapeJsString(item.id)}', event)" title="Forget image from session memory">&times;</button>` +
+                    `</div>`;
+            }).join('');
+        }
+
         function handleVisionFileUpload(event) {
             const file = event.target.files && event.target.files[0];
             if (!file) return;
@@ -3588,10 +4156,12 @@
                 setAttachedImage(compressed, `Uploaded ${file.name} (compressed)`);
             };
             reader.readAsDataURL(file);
+            if (event.target) event.target.value = '';
         }
 
         function setAttachedImage(dataUrl, label) {
             attachedImageData = dataUrl;
+            attachedImageLabel = label || 'hud_capture';
             const img = document.getElementById('capturedImagePreview');
             const strip = document.getElementById('mediaStrip');
             const inspectBtn = document.getElementById('analyzeFrameBtn');
@@ -3605,7 +4175,13 @@
                 img.style.display = 'block';
                 strip.classList.add('visible');
                 if (inspectBtn) inspectBtn.style.display = 'inline-block';
-                document.getElementById('mediaStatusText').textContent = label + ' ready — click Scan & Analyze.';
+                document.getElementById('mediaStatusText').textContent = label + ' ready — type a prompt & click Send, or Scan & Analyze.';
+            }
+            upsertRetainedImageLocal(dataUrl, label);
+            const input = document.getElementById('chatInput');
+            if (input) {
+                input.placeholder = 'Optional prompt about this image (or click Send / Scan & Analyze)...';
+                if (!duplexActive) input.focus();
             }
         }
 
@@ -3626,6 +4202,7 @@
         function clearVisualMedia() {
             stopLiveMediaStream();
             attachedImageData = '';
+            attachedImageLabel = 'hud_capture';
             const img = document.getElementById('capturedImagePreview');
             if (img) {
                 img.src = '';
@@ -3640,6 +4217,12 @@
             if (inspectBtn) inspectBtn.style.display = 'none';
             const strip = document.getElementById('mediaStrip');
             if (strip) strip.classList.remove('visible');
+            const input = document.getElementById('chatInput');
+            if (input) {
+                input.placeholder = activeRetainedImageId
+                    ? 'Ask any follow-up about the pinned session image...'
+                    : 'Ask anything — AI auto-selects the right Mindscape specialist...';
+            }
         }
 
         window.__pendingThreeInits = window.__pendingThreeInits || [];
@@ -4044,8 +4627,9 @@
         async function analyzeAttachedVisual() {
             if (!attachedImageData) return showToast('Capture or upload an image first.');
             const promptInput = document.getElementById('chatInput');
-            const prompt = (promptInput && promptInput.value.trim()) || 'Scan this frame for equations, code, circuits, diagrams, or objects and provide step-by-step tactical guidance.';
+            const prompt = (promptInput && promptInput.value.trim()) || 'Inspect this image/screen capture thoroughly. Describe only what is actually visible (text, equations, code, circuits, components, colors, defects) and provide concise next steps.';
             const compressedImage = await compressImageDataUrl(attachedImageData, 1024, 0.78);
+            const currentLabel = attachedImageLabel || 'hud_capture';
             appendChatHtml(
                 `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Scan &amp; Analyze</div>${escapeHtml(prompt)}</div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
@@ -4057,7 +4641,7 @@
                 const data = await apiJson('/api/vision/analyze', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ prompt, image_data: compressedImage, label: 'hud_capture', mode: 'scan' })
+                    body: JSON.stringify({ prompt, image_data: compressedImage, label: currentLabel, mode: 'scan' })
                 });
                 if (data && data.all_providers_limited) {
                     await enqueueRateLimitedTurn({
@@ -4067,8 +4651,9 @@
                         retry_after_seconds: data.retry_after_seconds || 45
                     });
                 }
-                const callouts = Array.isArray(data.callouts) ? data.callouts : [];
-                const guidance = Array.isArray(data.guidance_steps) ? data.guidance_steps : [];
+                const isOfflineResult = Boolean(data && (data.offline || data.status === 'offline' || /^OFFLINE MODE ACTIVE/i.test(data.analysis || '')));
+                const callouts = (!isOfflineResult && Array.isArray(data.callouts)) ? data.callouts : [];
+                const guidance = (!isOfflineResult && Array.isArray(data.guidance_steps)) ? data.guidance_steps : [];
                 const calloutsEl = document.getElementById('visionOverlayCallouts');
                 if (calloutsEl) {
                     if (callouts.length > 0) {
@@ -4083,9 +4668,15 @@
                 }
                 const statusEl = document.getElementById('mediaStatusText');
                 if (statusEl) {
-                    statusEl.textContent = `Scanned (${String(data.category || 'visual').toUpperCase()}) · ${callouts.length} callout(s) mapped`;
+                    statusEl.textContent = isOfflineResult
+                        ? 'Offline Mode Active — cloud vision unavailable (no fake callouts rendered)'
+                        : `Scanned (${String(data.category || 'visual').toUpperCase()}) · ${callouts.length} callout(s) mapped`;
                 }
                 const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
+                if (!isOfflineResult && data.image_id) {
+                    upsertRetainedImageLocal(compressedImage, currentLabel, data.image_id, text.slice(0, 180));
+                }
+                syncRetainedImagesFromServer(data);
                 const calloutCardHtml = callouts.length > 0
                     ? `<div class="hud-card" style="margin:6px 0 8px 0;">
                         <div class="hud-card-header"><div class="hud-card-title"><span class="hud-badge hud-badge-info">VISION SCAN</span><span>${escapeHtml(String(data.category || 'object').toUpperCase())} &middot; ${callouts.length} Callout(s)</span></div></div>
@@ -4098,7 +4689,7 @@
                     </div>`
                     : '';
                 const msgEl = appendChatHtml(
-                    `<div class="message assistant" style="--msg-accent: #fb7185;"><div class="meta"><span class="meta-codename">K.A.R.E.N. + F.R.I.D.A.Y.</span><span class="meta-sep">&middot;</span><span>Tactical Vision Scan</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${calloutCardHtml}${renderMarkdown(text)}</div>`,
+                    `<div class="message assistant" style="--msg-accent: ${isOfflineResult ? '#f59e0b' : '#fb7185'};"><div class="meta"><span class="meta-codename">${isOfflineResult ? 'V.I.S.I.O.N.' : 'K.A.R.E.N. + F.R.I.D.A.Y.'}</span><span class="meta-sep">&middot;</span><span>${isOfflineResult ? 'OFFLINE MODE ACTIVE' : 'Tactical Vision Scan'}</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${calloutCardHtml}${renderMarkdown(text)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
                 );
                 speakText(text, mindscapeAgents.karen || mindscapeAgents.u, { messageEl: msgEl });
@@ -4118,6 +4709,7 @@
         }
 
         function switchTab(tabName, btnElement) {
+            document.body.classList.toggle('hud-chat-viewport', tabName === 'chat');
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
             document.querySelectorAll('.nav-zone button').forEach(el => el.classList.remove('active'));
             const tabEl = document.getElementById('tab-' + tabName);
@@ -4161,7 +4753,9 @@
             pauseDuplexRecognitionForSpeech();
             duplexChatInFlight = true;
 
-            const imgTag = attachedImageData ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>' : '';
+            const imgTag = attachedImageData
+                ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>'
+                : (activeRetainedImageId ? '<span class="meta-sep">&middot;</span><span>Frame Pinned</span>' : '');
             appendChatHtml(
                 `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
@@ -4186,18 +4780,23 @@
             const outgoingImageData = attachedImageData
                 ? await compressImageDataUrl(attachedImageData, 1024, 0.78)
                 : '';
+            const outgoingLabel = attachedImageLabel || 'hud_capture';
             const payload = {
                 message: msg,
                 persona: 'default',
                 agent: 'auto',
+                protocol: activeProtocol || undefined,
                 voice_mode: isVoiceTurn,
                 white_vision_mode: whiteVisionMode,
                 low_power_mode: lowPowerStealthMode,
                 image_data: outgoingImageData || undefined,
+                image_label: outgoingImageData ? outgoingLabel : undefined,
+                active_image_id: !outgoingImageData && activeRetainedImageId ? activeRetainedImageId : undefined,
                 device_telemetry: window.__liveDeviceTelemetry || undefined
             };
             if (attachedImageData) {
                 attachedImageData = '';
+                attachedImageLabel = 'hud_capture';
                 const img = document.getElementById('capturedImagePreview');
                 if (img) {
                     img.src = '';
@@ -4381,6 +4980,11 @@
                 userPrompt: window.__lastSubmittedPrompt || ''
             })}</div>`;
             const renderedMsgEl = appendChatHtml(html, { resetManualScroll: true });
+            syncRetainedImagesFromServer(data);
+            const chatInputAfter = document.getElementById('chatInput');
+            if (chatInputAfter && activeRetainedImageId) {
+                chatInputAfter.placeholder = 'Ask any follow-up about the pinned session image...';
+            }
 
             const launchList = Array.isArray(data.auto_launch_actions) && data.auto_launch_actions.length > 0
                 ? data.auto_launch_actions
@@ -8190,7 +8794,19 @@
             setHudCoreState('speaking', speakerLabel);
             startSyntheticAudioPulse('speaking');
 
+            const clearSpeechTimers = () => {
+                if (speechWatchdogTimer) {
+                    clearTimeout(speechWatchdogTimer);
+                    speechWatchdogTimer = null;
+                }
+                if (speechKeepAliveTimer) {
+                    clearInterval(speechKeepAliveTimer);
+                    speechKeepAliveTimer = null;
+                }
+            };
+
             const finishSession = () => {
+                clearSpeechTimers();
                 if (sessionId !== activeSpeechSessionId) return;
                 clearSpeechHighlights();
                 duplexSpeakingNow = false;
@@ -8200,8 +8816,24 @@
             };
 
             const preferredVoice = selectPreferredEnglishVoice(voiceProfile);
+            clearSpeechTimers();
+            speechKeepAliveTimer = setInterval(() => {
+                if (sessionId !== activeSpeechSessionId) {
+                    clearSpeechTimers();
+                    return;
+                }
+                try {
+                    if (window.speechSynthesis && window.speechSynthesis.paused) {
+                        window.speechSynthesis.resume();
+                    }
+                } catch {}
+            }, 3500);
 
             const speakNext = (idx) => {
+                if (speechWatchdogTimer) {
+                    clearTimeout(speechWatchdogTimer);
+                    speechWatchdogTimer = null;
+                }
                 if (sessionId !== activeSpeechSessionId) return;
                 if (idx >= queueItems.length) {
                     finishSession();
@@ -8224,18 +8856,28 @@
                 utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
                 utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
 
+                let settled = false;
+                const advance = () => {
+                    if (settled || sessionId !== activeSpeechSessionId) return;
+                    settled = true;
+                    if (speechWatchdogTimer) {
+                        clearTimeout(speechWatchdogTimer);
+                        speechWatchdogTimer = null;
+                    }
+                    if (item.el) item.el.classList.remove('speech-active');
+                    speakNext(idx + 1);
+                };
+
+                const maxChunkMs = Math.max(7000, Math.min(28000, item.text.length * 115));
+                speechWatchdogTimer = setTimeout(() => {
+                    try { window.speechSynthesis.cancel(); } catch {}
+                    advance();
+                }, maxChunkMs);
+
                 utterance.onstart = activateSegment;
                 utterance.onboundary = activateSegment;
-                utterance.onend = () => {
-                    if (sessionId !== activeSpeechSessionId) return;
-                    if (item.el) item.el.classList.remove('speech-active');
-                    speakNext(idx + 1);
-                };
-                utterance.onerror = () => {
-                    if (sessionId !== activeSpeechSessionId) return;
-                    if (item.el) item.el.classList.remove('speech-active');
-                    speakNext(idx + 1);
-                };
+                utterance.onend = advance;
+                utterance.onerror = advance;
                 window.speechSynthesis.speak(utterance);
             };
 
@@ -8722,13 +9364,28 @@
         document.addEventListener('DOMContentLoaded', async () => {
             updateHudSfxButton();
             registerMindscapeServiceWorker();
-            applyMcuTheme('vision');
+            let savedTheme = 'synthezoid';
+            try { savedTheme = localStorage.getItem(HUD_THEME_STORAGE_KEY) || 'synthezoid'; } catch {}
+            setHudTheme(savedTheme, false);
+            loadRetainedImagesFromStorage();
+            try {
+                const srvMem = await fetch('/api/vision/memory').then(r => r.json()).catch(() => null);
+                if (srvMem && Array.isArray(srvMem.retained_images) && srvMem.retained_images.length > 0) {
+                    syncRetainedImagesFromServer(srvMem);
+                }
+            } catch {}
             setHudCoreState('idle');
             await loadMindscapeAgents();
             loadStatus();
             await loadProactiveNudges();
             await initLiveDeviceTelemetry();
             refreshQueueBadges();
+
+            let savedProto = 'standard';
+            try { savedProto = localStorage.getItem(HUD_PROTOCOL_STORAGE_KEY) || 'standard'; } catch {}
+            if (savedProto && savedProto !== 'standard') {
+                await activateMcuProtocol(savedProto, { silent: true, forceState: savedProto === 'low_power_stealth' });
+            }
 
             const urlParams = new URLSearchParams(window.location.search || '');
             const wakeParam = (urlParams.get('wake') || '').trim().toLowerCase();

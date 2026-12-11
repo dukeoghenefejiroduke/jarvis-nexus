@@ -244,7 +244,7 @@ function isFailoverEligibleError(err: unknown): boolean {
   }
 
   if (
-    /rate limit|429|too many requests|tpm|rpm|quota|503|504|502|408|overloaded|service unavailable|gateway timeout/i.test(
+    /rate limit|429|too many requests|tpm|rpm|quota|503|504|502|408|overloaded|service unavailable|gateway timeout|404|model_not_found|model not found|does not exist|decommissioned|not supported/i.test(
       msg
     )
   ) {
@@ -1058,10 +1058,10 @@ export async function analyzeVisualFrameWithCloud(input: {
 
   const promptText =
     (input.prompt || "").trim() ||
-    "Scan and inspect this visual capture for equations, code, circuits, diagrams, UI defects, or objects. Provide concise structured callouts and step-by-step guidance.";
+    "Scan and inspect this visual capture carefully. Report all clearly visible objects, colors, labels, text, equations, code, circuits, diagrams, or defects, and provide concise next-step guidance.";
   const systemText =
     input.systemPrompt ||
-    "You are K.A.R.E.N. & F.R.I.D.A.Y., Stark's multimodal HUD visual inspection specialists. Return a structured tactical scan with observed elements, key defects or answers, and concise next steps.";
+    "You are K.A.R.E.N. & F.R.I.D.A.Y., Stark's multimodal HUD visual inspection specialists. Ground every observation strictly in what is visible in the attached image(s)—read text, numbers, components, colors, layout, or UI elements directly, and state if any detail is unclear or occluded rather than guessing.";
 
   const msg: ChatMessage[] = [
     {

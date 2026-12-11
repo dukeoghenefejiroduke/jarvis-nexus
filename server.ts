@@ -785,6 +785,10 @@ export function createMindscapeApp(options?: {
     const msg = String(req.body?.message || "");
     const persona = String(req.body?.persona || "default");
     const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
+    const protocol = req.body?.protocol ? String(req.body.protocol) : undefined;
+    const activeImageId = req.body?.active_image_id
+      ? String(req.body.active_image_id)
+      : undefined;
     const voiceMode = Boolean(req.body?.voice_mode);
     const whiteVisionMode = Boolean(req.body?.white_vision_mode);
     const lowPowerMode = Boolean(req.body?.low_power_mode);
@@ -815,11 +819,13 @@ export function createMindscapeApp(options?: {
     }
 
     const responseText = await agent.chat(
-      msg || "Analyze this visual capture and provide HUD observations.",
+      msg || "Analyze this visual capture and provide clear HUD observations.",
       {
         agent: explicitAgent,
         persona,
         images,
+        activeImageId,
+        protocol,
         voiceMode,
         whiteVisionMode,
         lowPowerMode,
@@ -914,13 +920,33 @@ export function createMindscapeApp(options?: {
       inference_latency_ms: latencyMs,
       turn_provider_mode: turnProviderMode,
       provider_mode: getProviderMode(),
+      active_protocol: agent.getActiveProtocol(),
+      active_image_id: agent.getActiveImageId(),
+      retained_images: agent.getRetainedImages(),
+    });
+  });
+
+  app.get("/api/vision/memory", (_req: Request, res: Response) => {
+    res.json({
+      active_image_id: agent.getActiveImageId(),
+      retained_images: agent.getRetainedImages(),
+    });
+  });
+
+  app.delete("/api/vision/memory", (req: Request, res: Response) => {
+    const id = req.query.id ? String(req.query.id) : undefined;
+    const removed = agent.forgetRetainedImage(id);
+    res.json({
+      success: removed,
+      active_image_id: agent.getActiveImageId(),
+      retained_images: agent.getRetainedImages(),
     });
   });
 
   app.post("/api/vision/analyze", async (req: Request, res: Response) => {
     const prompt = String(
       req.body?.prompt ||
-        "Inspect this image/screen capture for equations, code, circuits, diagrams, UI defects, and next-step guidance."
+        "Inspect this image/screen capture thoroughly. Describe only what is actually visible (text, equations, code, components, objects, colors, defects) and provide concise next steps."
     );
     const imageData = String(req.body?.image_data || "");
     const label = String(req.body?.label || "hud_frame");
@@ -949,29 +975,73 @@ export function createMindscapeApp(options?: {
             images: [{ ...parsed, label }],
           },
         ],
-        `${MINDSCAPE_AGENTS.friday.personaPrompt} Coordinate with ${MINDSCAPE_AGENTS.karen.codename} to deliver a crisp tactical scan (key equations/code/components, defects, and step-by-step guidance).`
+        `${MINDSCAPE_AGENTS.friday.personaPrompt} Coordinate with ${MINDSCAPE_AGENTS.karen.codename} to deliver a crisp tactical scan grounded strictly in actually visible details (exact text, equations, code, components, colors, objects, UI layout, defects). Never fabricate or guess unseen elements.`
       );
+
+      const contentStr = String(modelRes.content || "");
+      const isOfflineOutput = /^OFFLINE MODE ACTIVE/i.test(contentStr.trim()) || Boolean(modelRes.rate_limited);
+
+      if (isOfflineOutput) {
+        mindscape.watchdog.recordFailure("vision_router", contentStr.slice(0, 180));
+        res.json({
+          status: "success",
+          offline: true,
+          analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Multimodal Vision",
+          mode,
+          category: structuralScaffold.category,
+          mime_type: parsed.mimeType,
+          provider_mode: modelRes.provider_mode,
+          analysis: contentStr,
+          all_providers_limited: Boolean(modelRes.rate_limited),
+          ...(modelRes.rate_limited && modelRes.retry_after_seconds
+            ? { retry_after_seconds: modelRes.retry_after_seconds }
+            : {}),
+          callouts: [],
+          guidance_steps: [
+            modelRes.rate_limited
+              ? "Wait for cloud rate-limit cooldown or configure a backup key, then retry."
+              : "Configure GROQ_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY / verify network connectivity and retry.",
+          ],
+          active_image_id: agent.getActiveImageId(),
+          retained_images: agent.getRetainedImages(),
+        });
+        return;
+      }
+
       mindscape.watchdog.recordSuccess("vision_router");
       const sizeKb = Math.round((parsed.base64Data.length * 3) / 4 / 1024);
+      const remembered = agent.rememberImage({ ...parsed, label }, contentStr);
+      if (!isPublicDemo()) {
+        try {
+          memoryStore.saveMemory(
+            `visual_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32)}_${remembered.id.slice(-4)}`,
+            `[${label}] ${contentStr.replace(/\s+/g, " ").trim().slice(0, 260)}`,
+            "vision"
+          );
+        } catch {
+          // ignore
+        }
+      }
       auditManager.recordEvent(
         "vision",
         prompt,
-        { label, mime: parsed.mimeType, size_kb: sizeKb, mode },
+        { label, mime: parsed.mimeType, size_kb: sizeKb, mode, image_id: remembered.id },
         "success"
       );
       res.json({
         status: "success",
+        offline: false,
         analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Multimodal Vision",
         mode,
         category: structuralScaffold.category,
         mime_type: parsed.mimeType,
         approx_size_kb: sizeKb,
         provider_mode: modelRes.provider_mode,
-        analysis: modelRes.content,
-        all_providers_limited: Boolean(modelRes.rate_limited),
-        ...(modelRes.rate_limited && modelRes.retry_after_seconds
-          ? { retry_after_seconds: modelRes.retry_after_seconds }
-          : {}),
+        analysis: contentStr,
+        all_providers_limited: false,
+        image_id: remembered.id,
+        active_image_id: agent.getActiveImageId(),
+        retained_images: agent.getRetainedImages(),
         callouts: structuralScaffold.callouts,
         guidance_steps: structuralScaffold.guidance_steps,
       });
@@ -992,6 +1062,10 @@ export function createMindscapeApp(options?: {
           : "Switch between Wi-Fi and mobile data or verify device connectivity, then retry.";
       res.json({
         ...structuralScaffold,
+        status: "success",
+        offline: true,
+        callouts: [],
+        guidance_steps: [nextSteps],
         provider_mode: `Offline Fallback (OFFLINE MODE ACTIVE - ${isMissingKey ? "Missing API Key" : isRateLimit ? "429 Rate Limit" : "Network Failure"})`,
         all_providers_limited: isRateLimit,
         ...(isRateLimit ? { retry_after_seconds: 45 } : {}),
@@ -1006,6 +1080,9 @@ export function createMindscapeApp(options?: {
 
   app.post("/api/protocols", async (req: Request, res: Response) => {
     const proto = String(req.body?.protocol || "");
+    if (proto) {
+      agent.setActiveProtocol(proto);
+    }
     const result = await protocolEngine.executeProtocol(proto);
     telemetryManager.recordRequest(100);
     auditManager.recordEvent(
@@ -1014,7 +1091,10 @@ export function createMindscapeApp(options?: {
       { result },
       result.status !== "error" ? "success" : "error"
     );
-    res.json(result);
+    res.json({
+      ...result,
+      active_protocol: agent.getActiveProtocol(),
+    });
   });
 
   // ---- Mindscape 10-AI Specialized Routes ----

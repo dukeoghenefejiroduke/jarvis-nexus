@@ -2595,7 +2595,12 @@ export class RouterModelProvider implements BaseModelProvider {
             providerName: "Groq Vision",
             apiKey: Config.GROQ_API_KEY,
             baseUrl: Config.GROQ_BASE_URL,
-            models: [Config.GROQ_VISION_MODEL || GROQ_VISION_MODEL],
+            models: Array.from(
+              new Set([
+                Config.GROQ_VISION_MODEL || GROQ_VISION_MODEL,
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+              ])
+            ),
             fastFailOnRateLimit:
               Boolean(deps?.gemini || deps?.openrouterVision) ||
               Boolean(Config.GEMINI_API_KEY || Config.OPENROUTER_API_KEY),
@@ -2730,28 +2735,6 @@ export class RouterModelProvider implements BaseModelProvider {
       if (isVisionTurn) {
         const allCloudLimited =
           cascadeState.attemptedCloudTiers > 0 && cascadeState.allAttemptedRateLimited;
-        const hasAnalyzeTool = tools?.some((t) => t.name === "analyze_visual_media");
-        if (hasAnalyzeTool && !allCloudLimited && this.groq.isConfigured()) {
-          const visualMsg = messages.find((m) => Array.isArray(m.images) && m.images.length > 0);
-          const img = visualMsg?.images?.[0];
-          const approxKb = img ? Math.round((img.base64Data.length * 3) / 4 / 1024) : 50;
-          return {
-            content: null,
-            tool_calls: [
-              {
-                id: "call_groq_vision_1",
-                name: "analyze_visual_media",
-                arguments: {
-                  prompt: visualMsg?.content || "Scan and inspect this captured visual frame.",
-                  mime_type: img?.mimeType || "image/jpeg",
-                  size_kb: approxKb,
-                  label: img?.label || "camera_or_screen_frame",
-                },
-              },
-            ],
-            provider_mode: `Active (Groq / ${this.groq.getActiveModel()})`,
-          };
-        }
         const mockRes = await this.mock.generate(messages, systemPrompt, tools);
         const isInvalidKeyErr =
           !cascadeState.attemptedCloudTiers ||
