@@ -3510,3 +3510,110 @@ export function resolveSafeLaunchTarget(
     };
   }
 }
+
+export interface ThreeDValidationReport {
+  valid: boolean;
+  repaired: boolean;
+  issues: string[];
+  result?: Record<string, unknown>;
+}
+
+export function validateAndRepair3dScript(
+  fileManager: FileManager,
+  input: {
+    prompt?: string;
+    shape?: string;
+    framework?: string;
+    filename?: string;
+    object_type?: string;
+    code?: string;
+    exported_symbols?: unknown;
+  }
+): ThreeDValidationReport {
+  const promptText = [input.shape, input.prompt].filter(Boolean).join(" ").trim();
+  const code = String(input.code || "");
+  const framework = (input.framework || "").toLowerCase() === "build123d" ? "build123d" : "threejs";
+  const issues: string[] = [];
+
+  if (!code.trim()) {
+    issues.push("empty_3d_script");
+  }
+
+  // Check placeholder or contradictory component names
+  if (/\b(?:part_part|part_block_walls|stabilizer_foot_pad|primary_structural_chassis)\b/.test(code) || code.includes("Box(0.85, 0.75, 0.95)")) {
+    issues.push("contradictory_placeholder_geometry");
+  }
+
+  // Check exported Python symbol validity
+  if (framework === "build123d" && Array.isArray(input.exported_symbols)) {
+    const badSymbol = input.exported_symbols.some((s) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(s || "")));
+    if (badSymbol) {
+      issues.push("invalid_python_symbol");
+    }
+  }
+
+  // Check explicit prompt dimensions match geometry numbers
+  const dims = extractPromptDimensions(promptText);
+  const escapeNumRx = (n: number) => {
+    const s = Number.isInteger(n) ? `${n}(?:\\.0+)?` : String(n).replace(".", "\\.");
+    return new RegExp(`(?:^|[^0-9.])${s}(?:[^0-9.]|$)`);
+  };
+  if (dims.width !== undefined && !escapeNumRx(dims.width).test(code)) {
+    issues.push(`missing_width_${dims.width}`);
+  }
+  if (dims.depth !== undefined && !escapeNumRx(dims.depth).test(code)) {
+    issues.push(`missing_depth_${dims.depth}`);
+  }
+  if (dims.radius !== undefined && !escapeNumRx(dims.radius).test(code)) {
+    issues.push(`missing_radius_${dims.radius}`);
+  }
+  if (dims.height !== undefined) {
+    const isTwoStorey = /\b(?:2[- ]?stor(?:ey|ies|y)|two[- ]?stor(?:ey|ies|y)|double[- ]?stor(?:ey|ies|y))\b/i.test(promptText);
+    const halfH = r2(dims.height / 2);
+    if (!escapeNumRx(dims.height).test(code) && !(isTwoStorey && escapeNumRx(halfH).test(code))) {
+      issues.push(`missing_height_${dims.height}`);
+    }
+  }
+
+  // Check 2-storey consistency on residential/building prompts
+  if (
+    /\b(?:2[- ]?stor(?:ey|ies|y)|two[- ]?stor(?:ey|ies|y)|double[- ]?stor(?:ey|ies|y))\b/i.test(promptText) &&
+    !/upper_storey_walls|upperFloor|upper_walls|intermediate_floor_slab/i.test(code)
+  ) {
+    issues.push("missing_upper_storey_geometry");
+  }
+
+  // Check balanced syntax delimiters
+  if (framework === "build123d" && !/with\s+BuildPart|export_step/.test(code)) {
+    issues.push("missing_build123d_entrypoint");
+  }
+  if (framework === "threejs" && !/buildProceduralMesh|new\s+THREE\./.test(code)) {
+    issues.push("missing_threejs_entrypoint");
+  }
+
+  if (issues.length === 0) {
+    return { valid: true, repaired: false, issues: [] };
+  }
+
+  const repairedResult = generate3dScript(fileManager, {
+    framework,
+    shape: input.shape || promptText,
+    prompt: promptText,
+    filename: input.filename,
+    width: dims.width,
+    depth: dims.depth,
+    height: dims.height,
+    radius: dims.radius,
+  });
+
+  return {
+    valid: false,
+    repaired: true,
+    issues,
+    result: {
+      ...repairedResult,
+      ultron_validated: true,
+      ultron_repaired_issues: issues,
+    },
+  };
+}

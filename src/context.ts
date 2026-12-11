@@ -175,9 +175,130 @@ export class ContextManager {
         trimmed.slice(0, 140),
         "session"
       );
+      this.recordProjectSummary(trimmed);
     }
 
     return savedKeys;
+  }
+
+  getRecentProjects(): Array<{
+    id: string;
+    topic: string;
+    agent?: string;
+    is_cad?: boolean;
+    updated_at: string;
+  }> {
+    const rec = this.memoryStore.getMemory("recent_projects");
+    if (rec?.value) {
+      try {
+        const parsed = JSON.parse(rec.value);
+        if (Array.isArray(parsed)) {
+          return parsed.slice(0, 3);
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    const last = this.memoryStore.getMemory("last_session_topic");
+    if (last?.value) {
+      return [
+        {
+          id: "proj_latest",
+          topic: last.value,
+          updated_at: last.updated_at,
+        },
+      ];
+    }
+    return [];
+  }
+
+  recordProjectSummary(
+    topic: string,
+    agent?: string,
+    isCad?: boolean
+  ): Array<{
+    id: string;
+    topic: string;
+    agent?: string;
+    is_cad?: boolean;
+    updated_at: string;
+  }> {
+    const clean = (topic || "").replace(/\s+/g, " ").trim().slice(0, 140);
+    if (
+      clean.length < 6 ||
+      /^(what is my name|who am i|what time|hi|hello|hey|status|clear|stop|help)\b/i.test(clean)
+    ) {
+      return this.getRecentProjects();
+    }
+    const now = new Date().toISOString();
+    const existing = this.getRecentProjects().filter(
+      (p) => p.topic.toLowerCase() !== clean.toLowerCase()
+    );
+    const updated = [
+      {
+        id: `proj_${Date.now().toString(36)}`,
+        topic: clean,
+        ...(agent ? { agent } : {}),
+        ...(isCad ? { is_cad: true } : {}),
+        updated_at: now,
+      },
+      ...existing,
+    ].slice(0, 3);
+
+    this.memoryStore.saveMemory("recent_projects", JSON.stringify(updated), "session");
+    this.memoryStore.saveMemory("last_session_topic", clean, "session");
+    return updated;
+  }
+
+  buildStartupBriefing(reminderStore?: ReminderStore): {
+    operator_name: string | null;
+    preference: string | null;
+    due_tasks_count: number;
+    due_reminders_count: number;
+    due_reminders: Array<{ id: number; title: string; due_at: string | null; priority: string }>;
+    recent_projects: Array<{ id: string; topic: string; agent?: string; is_cad?: boolean; updated_at: string }>;
+    last_project: string | null;
+    summary_line: string;
+  } {
+    const nameRec =
+      this.memoryStore.getMemory("operator_name") ||
+      this.memoryStore.getMemory("user_name");
+    const prefRec = this.memoryStore.getMemory("operator_preference");
+    const pendingTasks = this.taskStore.listTasks("pending");
+    const dueReminders = reminderStore ? reminderStore.getDueOrUpcoming(3) : [];
+    const recentProjects = this.getRecentProjects();
+    const lastProject = recentProjects[0]?.topic || null;
+
+    const hour = new Date().getHours();
+    const tod = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+    const segments: string[] = [
+      nameRec?.value ? `${tod}, ${nameRec.value}.` : `${tod}.`,
+    ];
+    if (pendingTasks.length > 0 || dueReminders.length > 0) {
+      const counts: string[] = [];
+      if (pendingTasks.length > 0) counts.push(`${pendingTasks.length} pending task${pendingTasks.length === 1 ? "" : "s"}`);
+      if (dueReminders.length > 0) counts.push(`${dueReminders.length} due reminder${dueReminders.length === 1 ? "" : "s"}`);
+      segments.push(`Active queue: ${counts.join(" & ")}.`);
+    }
+    if (lastProject) {
+      segments.push(`Last project: "${lastProject.slice(0, 72)}".`);
+    }
+
+    return {
+      operator_name: nameRec?.value || null,
+      preference: prefRec?.value || null,
+      due_tasks_count: pendingTasks.length,
+      due_reminders_count: dueReminders.length,
+      due_reminders: dueReminders.map((r) => ({
+        id: r.id,
+        title: r.title,
+        due_at: r.due_at,
+        priority: r.priority,
+      })),
+      recent_projects: recentProjects,
+      last_project: lastProject,
+      summary_line: segments.join(" "),
+    };
   }
 
   buildOperatorContextSnippet(reminderStore?: ReminderStore): string {
@@ -210,13 +331,20 @@ export class ContextManager {
       );
     }
 
-    const lastTopic = this.memoryStore.getMemory("last_session_topic");
-    if (lastTopic?.value) {
-      parts.push(`recent="${lastTopic.value.slice(0, 65)}"`);
+    const recentProjects = this.getRecentProjects();
+    if (recentProjects.length > 0) {
+      parts.push(
+        `recent_projects=${recentProjects.map((p) => `"${p.topic.slice(0, 48)}"`).join("; ")}`
+      );
+    } else {
+      const lastTopic = this.memoryStore.getMemory("last_session_topic");
+      if (lastTopic?.value) {
+        parts.push(`recent="${lastTopic.value.slice(0, 65)}"`);
+      }
     }
 
     if (parts.length === 0) return "";
-    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 340)}]`;
+    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 420)}]`;
   }
 
   getRelevantTasks(
@@ -272,6 +400,7 @@ export class ContextManager {
       snippet: string;
     }>;
     available_skills: SkillDefinition[];
+    recent_projects: Array<{ id: string; topic: string; agent?: string; is_cad?: boolean; updated_at: string }>;
   } {
     const q = query || "project";
     const memories = this.getRelevantMemories(q, this.maxMemories);
@@ -286,6 +415,7 @@ export class ContextManager {
       workspace_files: fileInfo.files,
       file_snippets: fileInfo.search_snippets,
       available_skills: skills,
+      recent_projects: this.getRecentProjects(),
     };
   }
 
