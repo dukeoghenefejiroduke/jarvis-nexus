@@ -4459,7 +4459,8 @@ test("49. Retentive image memory, honest offline vision grounding, protocol rout
     assert.match(html, /class="composer-dock"/);
     assert.match(html, /class="hud-chat-viewport"/);
     assert.match(html, /\.messages\s*\{[\s\S]*min-height:\s*0/);
-    assert.match(html, /id="mobileCoreToggleBtn"/);
+    assert.doesNotMatch(html, /id="mobileCoreToggleBtn"/);
+    assert.match(html, /id="sideMenuDrawer"/);
     assert.match(html, /id="themeSwitcherSelect"/);
     assert.match(html, /function setHudTheme\(/);
     for (const themeId of ["synthezoid", "stark", "friday", "ultron", "high-contrast"]) {

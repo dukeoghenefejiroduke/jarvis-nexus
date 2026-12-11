@@ -195,6 +195,7 @@
             gap: 4px;
             overflow-x: auto;
             scrollbar-width: none;
+            padding-right: 12px;
         }
         .nav-zone::-webkit-scrollbar { display: none; }
 
@@ -228,12 +229,16 @@
         .status-zone {
             display: flex;
             align-items: center;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             gap: 6px;
             flex-shrink: 1;
             min-width: 0;
             padding: 2px 0;
+            overflow-x: auto;
+            scrollbar-width: none;
+            padding-right: 12px;
         }
+        .status-zone::-webkit-scrollbar { display: none; }
 
         .provider-readout {
             display: inline-flex;
@@ -248,14 +253,15 @@
             border-radius: 6px;
             padding: 4px 8px;
             line-height: 1.3;
+            flex-shrink: 0;
         }
 
         .theme-select {
             width: auto;
-            min-width: 118px;
-            max-width: 158px;
-            padding: 4px 8px;
-            font-size: 0.72rem;
+            min-width: 102px;
+            max-width: 138px;
+            padding: 3px 6px;
+            font-size: 0.7rem;
             font-family: var(--font-mono);
             background: var(--bg-inset);
             color: var(--text-primary);
@@ -1482,6 +1488,7 @@
             flex-wrap: wrap;
             align-items: center;
             margin: 4px 0 6px 0;
+            padding-right: 12px;
         }
 
         .protocol-label {
@@ -1529,7 +1536,7 @@
             gap: 6px;
             overflow-x: auto;
             scrollbar-width: none;
-            padding: 4px 0 6px 0;
+            padding: 4px 12px 6px 0;
         }
         .retained-image-tray::-webkit-scrollbar { display: none; }
         .retained-image-tray.visible { display: flex; }
@@ -1595,6 +1602,7 @@
             gap: 6px;
             flex-wrap: wrap;
             margin: 4px 0 6px 0;
+            padding-right: 12px;
         }
 
         .chat-input-area {
@@ -1891,11 +1899,111 @@
                 scroll-margin-top: 12px;
             }
         }
+
+        /* Experience Mode Visibility Control */
+        body[data-experience-mode="guided"] .ops-advanced-only,
+        body[data-experience-mode="guided"] .builder-cad-only,
+        body[data-experience-mode="guided"] .protocol-strip,
+        body[data-experience-mode="guided"] .quick-prompts,
+        body[data-experience-mode="guided"] .device-telemetry-pills,
+        body[data-experience-mode="builder"] .ops-advanced-only,
+        body[data-experience-mode="builder"] .protocol-strip {
+            display: none !important;
+        }
+
+        .side-menu-drawer {
+            position: fixed;
+            inset: 0;
+            z-index: 3000;
+            background: rgba(3, 7, 18, 0.72);
+            backdrop-filter: blur(4px);
+            display: none;
+            justify-content: flex-start;
+        }
+        .side-menu-drawer.open {
+            display: flex;
+        }
+        .side-menu-content {
+            width: 280px;
+            max-width: 82vw;
+            height: 100%;
+            background: var(--bg-surface);
+            border-right: 1px solid var(--border-strong);
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            animation: slideInLeft 0.2s ease-out;
+        }
+        @keyframes slideInLeft {
+            from { transform: translateX(-100%); }
+            to { transform: translateX(0); }
+        }
+        .side-menu-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 10px;
+        }
+        .side-menu-title {
+            font-weight: 700;
+            font-size: 0.9rem;
+            letter-spacing: 0.05em;
+            color: var(--text-primary);
+        }
+        .side-menu-links {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .side-menu-link {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-secondary);
+            text-align: left;
+            padding: 10px 12px;
+            border-radius: 6px;
+            font-size: 0.84rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .side-menu-link:hover {
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-primary);
+        }
+        .side-menu-link.active {
+            background: var(--accent-soft);
+            color: var(--accent);
+            border-color: var(--accent-border);
+            font-weight: 600;
+        }
+
+        .control-strip .control-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            overflow-x: auto;
+            scrollbar-width: none;
+            padding-bottom: 2px;
+            max-width: 100%;
+        }
+        .control-strip .control-group::-webkit-scrollbar { display: none; }
+        .control-strip .control-group .btn,
+        .control-strip .control-group label {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
     </style>
 </head>
 <body class="hud-chat-viewport" data-theme="synthezoid">
     <header class="topbar">
         <div class="brand-zone">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()" aria-label="Open Navigation Menu" title="Open Navigation Menu" style="display:inline-flex; align-items:center; gap:6px; margin-right:8px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+                Menu
+            </button>
             <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="var(--accent)" stroke-width="1.6"/>
                 <circle cx="12" cy="12" r="3.5" stroke="var(--accent)" stroke-width="1.6"/>
@@ -1903,16 +2011,12 @@
             <span class="brand-title">V.I.S.I.O.N. MINDSCAPE</span>
         </div>
 
-        <nav class="nav-zone" aria-label="Primary Navigation">
-            <button id="navChatBtn" class="active" onclick="switchTab('chat', this)">HUD</button>
-            <button id="navMindscapeBtn" onclick="switchTab('mindscape', this)">Ops</button>
-            <button id="navMemBtn" onclick="switchTab('memory', this)">Memory</button>
-            <button id="navTasksBtn" onclick="switchTab('tasks', this)">Tasks</button>
-            <button id="navFilesBtn" onclick="switchTab('files', this)">Workspace</button>
-        </nav>
-
         <div class="status-zone">
-            <span class="provider-readout" id="providerBadge">Auto Router</span>
+            <select id="experienceModeSelect" class="theme-select" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
+                <option value="guided">Mode: Guided / Everyday</option>
+                <option value="builder">Mode: Builder / CAD</option>
+                <option value="ops">Mode: Full Ops HUD</option>
+            </select>
             <select id="themeSwitcherSelect" class="theme-select" aria-label="HUD Theme" onchange="setHudTheme(this.value)" title="Switch HUD Theme">
                 <option value="synthezoid">Theme: Synthezoid</option>
                 <option value="stark">Theme: Stark Cobalt</option>
@@ -1930,10 +2034,6 @@
         <div class="hud-layout">
             <!-- Left Auto-Selected Holographic Core -->
             <aside id="holoConsole" class="holo-console" aria-label="Active AI Core">
-                <button type="button" id="mobileCoreToggleBtn" class="mobile-core-toggle" onclick="toggleMobileCoreDrawer()" aria-expanded="false">
-                    <span id="mobileCoreSummary">Core: V.I.S.I.O.N. &middot; 120b&rarr;20b&rarr;27b&rarr;sg-20b</span>
-                    <span id="mobileCoreToggleCaret">Details &#9662;</span>
-                </button>
                 <div class="holo-console-body">
                 <div class="holo-core-panel" id="holoCorePanel" data-thinking="false">
                     <div class="auto-kicker">Auto-Selected Core</div>
@@ -1983,10 +2083,10 @@
                     <div class="sidebar-section-title">Quick Capabilities</div>
                     <div class="feature-grid">
                         <button type="button" class="feature-btn" onclick="setPrompt('Generate a 3D autonomous rover in Three.js')">3D CAD Gen</button>
-                        <button type="button" class="feature-btn" onclick="setPrompt('Scan workspace for exposed API keys or secrets')">Secret Scan</button>
+                        <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Scan workspace for exposed API keys or secrets')">Secret Scan</button>
                         <button type="button" class="feature-btn" onclick="setPrompt('Simulate 2-link arm kinematics to target (1.2, 0.8)')">Kinematics</button>
-                        <button type="button" class="feature-btn" onclick="setPrompt('Run a Monte Carlo what-if risk simulation on 50000')">Monte Carlo</button>
-                        <button type="button" class="feature-btn" onclick="setPrompt('Defragment and optimize Mindscape stores')">U. Defrag</button>
+                        <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Run a Monte Carlo what-if risk simulation on 50000')">Monte Carlo</button>
+                        <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Defragment and optimize Mindscape stores')">U. Defrag</button>
                         <button type="button" class="feature-btn" onclick="switchTab('mindscape')">Open Ops Lab</button>
                     </div>
                 </div>
@@ -2107,9 +2207,9 @@
                     </div>
 
                     <div class="quick-prompts">
-                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
-                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
-                        <button class="btn btn-secondary btn-sm" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
+                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
+                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
+                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
                         <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
                     </div>
 
@@ -2716,14 +2816,27 @@
             'high-contrast': { label: 'High Contrast', accent: '#facc15', themeColor: '#000000' }
         };
 
-        function toggleMobileCoreDrawer() {
-            const consoleEl = document.getElementById('holoConsole');
-            const btn = document.getElementById('mobileCoreToggleBtn');
-            const caret = document.getElementById('mobileCoreToggleCaret');
-            if (!consoleEl) return;
-            const expanded = consoleEl.classList.toggle('mobile-expanded');
-            if (btn) btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-            if (caret) caret.innerHTML = expanded ? 'Hide &#9652;' : 'Details &#9662;';
+        function toggleSideMenuDrawer() {
+            const drawer = document.getElementById('sideMenuDrawer');
+            if (drawer) drawer.classList.toggle('open');
+        }
+
+        function switchTabModal(tabId, btn) {
+            switchTab(tabId, btn);
+            toggleSideMenuDrawer();
+            document.querySelectorAll('.side-menu-link').forEach(l => l.classList.remove('active'));
+            if (btn) btn.classList.add('active');
+        }
+
+        function setHudExperienceMode(mode, persist) {
+            const clean = String(mode || 'guided').toLowerCase().trim();
+            const resolved = ['guided', 'builder', 'ops'].includes(clean) ? clean : 'guided';
+            document.body.setAttribute('data-experience-mode', resolved);
+            const sel = document.getElementById('experienceModeSelect');
+            if (sel && sel.value !== resolved) sel.value = resolved;
+            if (persist !== false) {
+                try { localStorage.setItem('vision_experience_mode', resolved); } catch {}
+            }
         }
 
         function setHudTheme(themeId, persist) {
@@ -9367,6 +9480,9 @@
             let savedTheme = 'synthezoid';
             try { savedTheme = localStorage.getItem(HUD_THEME_STORAGE_KEY) || 'synthezoid'; } catch {}
             setHudTheme(savedTheme, false);
+            let savedExp = 'guided';
+            try { savedExp = localStorage.getItem('vision_experience_mode') || 'guided'; } catch {}
+            setHudExperienceMode(savedExp, false);
             loadRetainedImagesFromStorage();
             try {
                 const srvMem = await fetch('/api/vision/memory').then(r => r.json()).catch(() => null);
@@ -9506,5 +9622,22 @@
         </div>
     </div>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>
+
+    <!-- Side Menu Navigation Drawer -->
+    <div id="sideMenuDrawer" class="side-menu-drawer" onclick="if(event.target===this) toggleSideMenuDrawer()">
+        <div class="side-menu-content">
+            <div class="side-menu-header">
+                <span class="side-menu-title">V.I.S.I.O.N. MINDSCAPE</span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()">✕</button>
+            </div>
+            <div class="side-menu-links">
+                <button type="button" id="sideNavChatBtn" class="side-menu-link active" onclick="switchTabModal('chat', this)">HUD (Main Stage)</button>
+                <button type="button" id="sideNavMindscapeBtn" class="side-menu-link" onclick="switchTabModal('mindscape', this)">Ops Lab & Diagnostics</button>
+                <button type="button" id="sideNavMemBtn" class="side-menu-link" onclick="switchTabModal('memory', this)">Memory Bank</button>
+                <button type="button" id="sideNavTasksBtn" class="side-menu-link" onclick="switchTabModal('tasks', this)">Tasks & Reminders</button>
+                <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Workspace Files</button>
+            </div>
+        </div>
+    </div>
 </body>
 </html>
