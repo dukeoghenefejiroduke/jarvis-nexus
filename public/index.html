@@ -230,45 +230,39 @@
             display: flex;
             align-items: center;
             flex-wrap: nowrap;
-            gap: 6px;
-            flex-shrink: 1;
+            gap: 8px;
+            flex-shrink: 0;
             min-width: 0;
             padding: 2px 0;
             overflow-x: auto;
             scrollbar-width: none;
-            padding-right: 12px;
+            padding-right: 16px;
         }
         .status-zone::-webkit-scrollbar { display: none; }
 
-        .provider-readout {
-            display: inline-flex;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 6px;
-            font-family: var(--font-mono);
-            font-size: 0.72rem;
-            color: var(--text-secondary);
-            background: var(--bg-inset);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 4px 8px;
-            line-height: 1.3;
-            flex-shrink: 0;
-        }
-
         .theme-select {
             width: auto;
-            min-width: 102px;
-            max-width: 138px;
-            padding: 3px 6px;
-            font-size: 0.7rem;
-            font-family: var(--font-mono);
+            min-width: 175px;
+            max-width: 230px;
+            padding: 5px 10px;
+            font-size: 0.74rem;
+            font-family: var(--font-sans);
+            font-weight: 500;
             background: var(--bg-inset);
             color: var(--text-primary);
             border: 1px solid var(--border-strong);
             border-radius: 6px;
             cursor: pointer;
             flex-shrink: 0;
+            white-space: nowrap;
+            line-height: 1.4;
+        }
+
+        .theme-select option {
+            background: var(--bg-surface);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            padding: 4px 8px;
         }
 
         .provider-chip {
@@ -1013,18 +1007,24 @@
             gap: 8px;
             align-items: center;
             justify-content: space-between;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            scrollbar-width: none;
             flex-shrink: 0;
             padding-bottom: 8px;
             border-bottom: 1px solid var(--border);
             margin-bottom: 8px;
+            padding-right: 18px;
         }
+        .control-strip::-webkit-scrollbar { display: none; }
 
         .control-group {
             display: flex;
             gap: 6px;
             align-items: center;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
+            flex-shrink: 0;
+            padding-right: 14px;
         }
 
         .media-strip {
@@ -1988,6 +1988,7 @@
             scrollbar-width: none;
             padding-bottom: 2px;
             max-width: 100%;
+            padding-right: 18px;
         }
         .control-strip .control-group::-webkit-scrollbar { display: none; }
         .control-strip .control-group .btn,
@@ -1997,7 +1998,7 @@
         }
     </style>
 </head>
-<body class="hud-chat-viewport" data-theme="synthezoid">
+<body class="hud-chat-viewport" data-theme="synthezoid" data-experience-mode="guided">
     <header class="topbar">
         <div class="brand-zone">
             <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()" aria-label="Open Navigation Menu" title="Open Navigation Menu" style="display:inline-flex; align-items:center; gap:6px; margin-right:8px;">
@@ -2013,12 +2014,12 @@
 
         <div class="status-zone">
             <select id="experienceModeSelect" class="theme-select" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
-                <option value="guided">Mode: Guided / Everyday</option>
+                <option value="guided" selected>Mode: Guided / Everyday</option>
                 <option value="builder">Mode: Builder / CAD</option>
                 <option value="ops">Mode: Full Ops HUD</option>
             </select>
             <select id="themeSwitcherSelect" class="theme-select" aria-label="HUD Theme" onchange="setHudTheme(this.value)" title="Switch HUD Theme">
-                <option value="synthezoid">Theme: Synthezoid</option>
+                <option value="synthezoid" selected>Theme: Synthezoid</option>
                 <option value="stark">Theme: Stark Cobalt</option>
                 <option value="friday">Theme: Emerald Grid</option>
                 <option value="ultron">Theme: Crimson Obsidian</option>
@@ -8755,6 +8756,12 @@
             const opts = options || {};
             let text = String(rawText || '');
 
+            // Strip emojis and pictographs so speech synthesis never reads symbol names
+            text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '');
+
+            // Replace arrows like '->' or '=>' with conversational 'to'
+            text = text.replace(/\s*[-=]>\s*/g, ' to ');
+
             // Replace fenced code blocks with concise conversational context (never read raw code syntax aloud)
             text = text.replace(/```([\s\S]*?)```/g, (_m, inner) => {
                 if (/\b(THREE\.|build123d|buildProceduralMesh|BoxGeometry|CylinderGeometry|BuildPart)\b/i.test(inner)) {
@@ -8795,6 +8802,10 @@
                 .replace(/^\s*\d+\.\s+/gm, '')
                 .replace(/\$\$([\s\S]*?)\$\$|\$([^$]+)\$/g, '$1$2')
                 .replace(/([a-zA-Z0-9])_([a-zA-Z0-9])/g, '$1 $2')
+                // Replace multiple dashes or standalone dashes with pauses so speech synthesis never reads "dash"
+                .replace(/[-–—]{2,}/g, ', ')
+                .replace(/\s+[-–—]+\s+/g, ', ')
+                .replace(/[-–—]/g, ' ')
                 .replace(/[#*`~_>|[\]{}\\]/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();

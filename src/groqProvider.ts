@@ -1217,8 +1217,20 @@ export async function transcribeAudioWithGroq(input: {
     };
   }
 
-  const baseUrl = (input.baseUrl ?? Config.GROQ_BASE_URL).replace(/\/+$/, "");
-  const url = `${baseUrl}/audio/transcriptions`;
+  let rawBase = (input.baseUrl ?? Config.GROQ_BASE_URL).trim().replace(/\/+$/, "");
+  rawBase = rawBase.replace(/\/chat\/completions\/?$/i, "");
+  let url: string;
+  if (rawBase.endsWith("/audio/transcriptions")) {
+    url = rawBase;
+  } else if (rawBase === "https://api.groq.com" || rawBase === "http://api.groq.com") {
+    url = "https://api.groq.com/openai/v1/audio/transcriptions";
+  } else if (rawBase.endsWith("/openai/v1")) {
+    url = `${rawBase}/audio/transcriptions`;
+  } else if (rawBase.includes("api.groq.com") && !rawBase.includes("/openai/v1")) {
+    url = `${rawBase}/openai/v1/audio/transcriptions`;
+  } else {
+    url = `${rawBase}/audio/transcriptions`;
+  }
   const fetchFn = input.fetchFn ?? fetch;
   const mimeType = input.mimeType || "audio/webm";
   const ext = mimeType.includes("wav")
@@ -1265,7 +1277,14 @@ export async function transcribeAudioWithGroq(input: {
       }
 
       const errText = redactSecrets(await res.text().catch(() => ""));
-      lastError = `HTTP ${res.status}: ${errText.slice(0, 140)}`;
+      let cleanMessage = "";
+      try {
+        const parsed = JSON.parse(errText);
+        cleanMessage = parsed?.error?.message || parsed?.message || "";
+      } catch {}
+      lastError = cleanMessage
+        ? `HTTP ${res.status}: ${cleanMessage}`
+        : `HTTP ${res.status}: ${errText.slice(0, 140)}`;
       if (res.status === 429) {
         rateLimited = true;
         const resetMs = parseRateLimitResetMs(res.headers);
