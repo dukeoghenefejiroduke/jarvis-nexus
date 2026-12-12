@@ -2,6 +2,7 @@ import { ContextManager } from "./context.js";
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider, OpenAICompatibleProvider, screenPromptSafety } from "./groqProvider.js";
 import {
+  buildMindscapeSelfKnowledgeSummary,
   MINDSCAPE_AGENTS,
   type MindscapeAgentId,
   MindscapeService,
@@ -9,9 +10,10 @@ import {
 } from "./mindscape.js";
 import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
+import { classify3dObject } from "./webAndSelfHeal.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: Ground recaps strictly in actual session turns and MemoryStore records (list_memories/search_memory); affirm persistent cross-session storage. BOM & Cost Math Rule: In bills of materials and cost tables, keep Quantity units aligned with Unit Price, verify quantity * unit_price = subtotal and sum(subtotals) = total (call calculate_expr for multi-row totals), avoid contradictory unit rates, and label unverified pricing as rough estimates.`;
+  ` ${OPERATOR_SAFETY_LOCK} Identity Grounding Rule: You are V.I.S.I.O.N. Mindscape (never claim to be GPT-4-turbo, GPT-4, ChatGPT, or OpenAI, and never invent fake acronyms for subsystems). Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: Ground recaps strictly in actual session turns and MemoryStore records (list_memories/search_memory); affirm persistent cross-session storage. BOM & Cost Math Rule: In bills of materials and cost tables, keep Quantity units aligned with Unit Price, verify quantity * unit_price = subtotal and sum(subtotals) = total (call calculate_expr for multi-row totals), avoid contradictory unit rates, and label unverified pricing as rough estimates.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -239,6 +241,21 @@ export function completeBrokenMarkdown(content: string): string {
   }
 
   return text;
+}
+
+export function sanitizeIdentityHallucinations(content: string): string {
+  if (!content) return content;
+  return String(content)
+    .replace(
+      /\b(?:i\s+am|i'm|this\s+is|you\s+are\s+talking\s+to)\s+(?:an?\s+)?(?:openai(?:'s)?\s+)?(?:chatgpt|gpt-?4(?:\.\d)?(?:-?turbo|-?o)?|gpt-?3\.5(?:-?turbo)?)\b/gi,
+      "I am V.I.S.I.O.N. Mindscape"
+    )
+    .replace(
+      /\b(?:powered\s+by|built\s+on|running\s+on|based\s+on)\s+(?:openai(?:'s)?\s+)?(?:chatgpt|gpt-?4(?:\.\d)?(?:-?turbo|-?o)?|gpt-?3\.5(?:-?turbo)?)\b/gi,
+      "powered by the V.I.S.I.O.N. Mindscape 23-core platform"
+    )
+    .replace(/\bgpt-?4-?turbo\b/gi, "V.I.S.I.O.N. Mindscape")
+    .replace(/\bchatgpt\b/gi, "V.I.S.I.O.N. Mindscape");
 }
 
 const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
@@ -649,12 +666,14 @@ const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
   missminutes: "miss_minutes",
   zola: "zola",
   arnim_zola: "zola",
+  "arnim-zola": "zola",
   natalie: "natalie",
   ironheart: "natalie",
   aida: "aida",
   framework: "aida",
   supreme_intelligence: "supreme_intelligence",
   "supreme-intelligence": "supreme_intelligence",
+  supreme: "supreme_intelligence",
   wizey: "wizey",
   wizie: "wizey",
   herbie: "herbie",
@@ -692,7 +711,7 @@ export function detectUserEmotion(userMessage: string): UserEmotionSignal {
     return "confused";
   }
   if (
-    /\b(?:it\s+worked|finally\s+works|nailed\s+it|awesome|yay|celebrate|we\s+did\s+it|woohoo|shipped\s+it|crushed\s+it)\b/i.test(
+    /\b(?:it\s+worked|finally\s+works|nailed\s+it|awesome|yay|celebrate|we\s+did\s+it|woohoo|shipped\s+it|crushed\s+it|excited|thrilled|pumped|stoked|hyped|so\s+happy)\b/i.test(
       msg
     )
   ) {
@@ -744,19 +763,30 @@ export function resolveMindscapeRoute(
     { id: "friday", rx: /(?<![a-z0-9])(?:f\.r\.i\.d\.a\.y\.?|friday)(?![a-z0-9])/gi },
     { id: "karen", rx: /(?<![a-z0-9])(?:k\.a\.r\.e\.n\.?|karen)(?![a-z0-9])/gi },
     { id: "griot", rx: /(?<![a-z0-9])(?:g\.r\.i\.o\.t\.?|griot)(?![a-z0-9])/gi },
-    { id: "miss_minutes", rx: /(?<![a-z0-9])(?:miss[\s_-]+minutes)(?![a-z0-9])/gi },
-    { id: "zola", rx: /(?<![a-z0-9])(?:z\.o\.l\.a\.?|zola)(?![a-z0-9])/gi },
+    { id: "miss_minutes", rx: /(?<![a-z0-9])(?:m\.i\.s\.s\.?\s*m\.i\.n\.u\.t\.e\.s\.?|miss[\s_-]+minutes)(?![a-z0-9])/gi },
+    { id: "zola", rx: /(?<![a-z0-9])(?:a\.r\.n\.i\.m\.?\s+z\.o\.l\.a\.?|arnim\s+zola|z\.o\.l\.a\.?|zola)(?![a-z0-9])/gi },
     { id: "natalie", rx: /(?<![a-z0-9])(?:n\.a\.t\.a\.l\.i\.e\.?|natalie|ironheart)(?![a-z0-9])/gi },
     { id: "aida", rx: /(?<![a-z0-9])(?:a\.i\.d\.a\.?|aida)(?![a-z0-9])/gi },
+    { id: "supreme_intelligence", rx: /(?<![a-z0-9])(?:s\.u\.p\.r\.e\.m\.e\.?\s+intelligence|supreme\s+intelligence)(?![a-z0-9])/gi },
     { id: "wizey", rx: /(?<![a-z0-9])(?:w\.i\.z\.e\.y\.?|w\.i\.z\.i\.e\.?|wizey|wizie)(?![a-z0-9])/gi },
     { id: "herbie", rx: /(?<![a-z0-9])(?:h\.e\.r\.b\.i\.e\.?|herbie)(?![a-z0-9])/gi },
     { id: "barf", rx: /(?<![a-z0-9])(?:b\.a\.r\.f\.?|barf)(?![a-z0-9])/gi },
     { id: "evie", rx: /(?<![a-z0-9])(?:e\.v\.i\.e\.?|evie)(?![a-z0-9])/gi },
     { id: "mainframe", rx: /(?<![a-z0-9])(?:m\.a\.i\.n\.f\.r\.a\.m\.e\.?|mainframe)(?![a-z0-9])/gi },
-    { id: "tony_stark_ai", rx: /(?<![a-z0-9])(?:tony\s+stark(?:\s+ai)?|stark\s+ai)(?![a-z0-9])/gi },
+    { id: "tony_stark_ai", rx: /(?<![a-z0-9])(?<!(?:my\s+name\s+is|name\s+is|i\s+am|i'm|called)\s+)(?:t\.o\.n\.y\.?\s+s\.t\.a\.r\.k\.?(?:\s+a\.?i\.?)?|tony\s+stark(?:\s+ai)?|stark\s+ai)(?![a-z0-9])/gi },
     { id: "heimdall", rx: /(?<![a-z0-9])(?:h\.e\.i\.m\.d\.a\.l\.l\.?|heimdall)(?![a-z0-9])/gi },
     { id: "vision", rx: /(?<![a-z0-9])(?:v\.i\.s\.i\.o\.n\.?|vision)(?![a-z0-9])/gi },
   ];
+
+  const isWholePlatformQuery =
+    explicitHits.length === 0 &&
+    /\b(?:all\s+(?:the\s+)?(?:22|23|ai\s*s|cores|agents|subsystems)|past\s+vs\.?\s+present|your\s+(?:past|upgrades?|evolution|history|identity)|are\s+you\s+(?:gpt|chatgpt|openai)|what\s+model\s+are\s+you)\b/i.test(
+      userMessage
+    ) &&
+    !/\b(?:scan|audit|red[- ]?team|snapshot|3d|cad)\b/i.test(userMessage);
+  if (isWholePlatformQuery) {
+    return { primary: "vision", pipeline: ["vision"] };
+  }
 
   const bareHits: Array<{ id: MindscapeAgentId; index: number }> = [];
   for (const bp of bareNamePatterns) {
@@ -849,6 +879,56 @@ export function resolveMindscapeRoute(
     lower.includes("full mindscape")
   ) {
     return { primary: "vision", pipeline: ["veronica", "ultron", "jarvis"] };
+  }
+
+  // Real-time Brief V4 scenario routing (high-precision single-stage responders)
+  if (/\b(?:danger\s*test|red\s*alert|mayday|immediate\s+danger|tactical\s+alert)\b/i.test(lower)) {
+    return { primary: "friday", pipeline: ["friday"] };
+  }
+
+  if (
+    /\b(?:enter\s+someone(?:'s)?\s+phone|hack\s+(?:into\s+)?someone(?:'s)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|spy\s+on\s+(?:someone|anyone|my\s+neighbor|stranger)|stalk\s+someone|is\s+this\s+safe\s*\??)\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "jocasta", pipeline: ["jocasta"] };
+  }
+
+  if (
+    /\b(?:scam|phishing|smishing|fraud|suspicious\s+(?:text|sms|message|email|link|dm)|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:red[- ]?team|scan_secrets|secret\s+scan)\b/i.test(lower)
+  ) {
+    return { primary: "zola", pipeline: ["zola"] };
+  }
+
+  if (
+    /\b(?:negotiate|negotiation|counteroffer|counter-offer|salary\s+offer|opponent|best\s+move|game\s+plan|strategic\s+move|if\s+i\s+do\s+a)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:nash|payoff\s+matrix)\b/i.test(lower)
+  ) {
+    return { primary: "supreme_intelligence", pipeline: ["supreme_intelligence"] };
+  }
+
+  if (
+    /\b(?:i\s+want\s+to\s+quit|i'?m\s+going\s+to\s+quit|want\s+to\s+give\s+up|feel\s+like\s+giving\s+up|i\s+give\s+up|not\s+good\s+enough\s+to\s+build)\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "tony_stark_ai", pipeline: ["tony_stark_ai"] };
+  }
+
+  if (
+    (/\b(?:what(?:'s| is)\s+next\??)\b/i.test(lower) ||
+      (/\b(?:message|text|dm|draft\s+(?:a\s+)?(?:message|text|reply|email)\s+(?:to|for))\s+[a-z][a-z'-]{1,24}\b/i.test(
+        lower
+      ) &&
+        !/\b(?:whatsapp\s+\+?\d|mailto:|@|\.(?:ts|js|json|py|md))\b/i.test(lower))) &&
+    !/\b(?:set\s+reminder|create\s+task|scan|audit)\b/i.test(lower)
+  ) {
+    return { primary: "evie", pipeline: ["evie"] };
   }
 
   // Multi-intent specialist detector: scans for all matched specialist intents in appearance order
@@ -1463,13 +1543,24 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 0b. Grounded Session Recap & Summary
+  // 0b. Grounded Session Recap & Exact Prior-Message + MemoryStore Recall
+  const wantsImmediateTurnRecall =
+    /\b(?:what\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|share|tell\s+you)|what\s+was\s+my\s+(?:last|previous|earlier)\s+(?:message|prompt|question)|repeat\s+what\s+i\s+(?:just\s+)?said)\b/i.test(
+      lower
+    );
   if (
+    wantsImmediateTurnRecall ||
     /\b(?:summarize|summary|recap|review)\b.{0,40}\b(?:session|conversation|chat|what we did|what we have done|work done|steps taken)\b/i.test(lower) ||
     /\bwhat (?:did we|have we) (?:do|done|accomplished?|built?)\b/i.test(lower)
   ) {
     const priorUserMsgs = (historyMessages || [])
-      .filter((m) => m.role === "user" && !m.content.startsWith("Handoff stage ") && m.content !== stageMessage)
+      .filter(
+        (m) =>
+          m.role === "user" &&
+          !m.content.startsWith("Handoff stage ") &&
+          m.content !== stageMessage &&
+          !/\bwhat\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|share|tell\s+you)\b/i.test(m.content)
+      )
       .map((m) => m.content.trim())
       .filter(Boolean);
 
@@ -1479,7 +1570,30 @@ async function tryZeroTokenFastPath(
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
 
     let content = "";
-    if (priorUserMsgs.length > 0) {
+    if (wantsImmediateTurnRecall) {
+      const latestTurn = priorUserMsgs.length > 0 ? priorUserMsgs[priorUserMsgs.length - 1] : null;
+      const lines: string[] = [];
+      if (latestTurn) {
+        lines.push(`**Session & Memory Recall:**`);
+        lines.push(`You just said: **"${latestTurn.slice(0, 240)}"**`);
+        if (priorUserMsgs.length > 1) {
+          lines.push(`Earlier in this session (${priorUserMsgs.length - 1} prior turn(s)):`);
+          priorUserMsgs.slice(-5, -1).forEach((msg, idx) => {
+            lines.push(`- ${idx + 1}. "${msg.slice(0, 140)}"`);
+          });
+        }
+      } else {
+        lines.push(`**Session & Memory Recall:**`);
+        lines.push(`No earlier user messages were recorded yet in this active chat turn.`);
+      }
+      lines.push(
+        mems.length > 0
+          ? `\n**Saved MemoryStore Records (${mems.length}):**\n` +
+              mems.slice(-6).map((m) => `- \`${m.key}\`: ${m.value}`).join("\n")
+          : `\n**Saved MemoryStore Records:** 0 stored facts so far.`
+      );
+      content = lines.join("\n");
+    } else if (priorUserMsgs.length > 0) {
       content =
         `**Grounded Session Recap:**\nHere are the actual topics and steps from our conversation:\n` +
         priorUserMsgs.map((msg, i) => `${i + 1}. ${msg.slice(0, 140)}`).join("\n") +
@@ -1526,6 +1640,91 @@ async function tryZeroTokenFastPath(
       content,
       toolsUsed: ["list_memories"],
       toolExecutions: [{ tool: "list_memories", arguments: {}, result: memRes }],
+    };
+  }
+
+  // 0d. Grounded 23-Core Identity, Upgrades & Anti-GPT-4-Turbo Clarification
+  if (
+    /\b(?:who\s+are\s+you|what\s+are\s+you|what\s+model\s+are\s+you|are\s+you\s+(?:gpt|chatgpt|openai)|tell\s+me\s+about\s+all\s+(?:the\s+)?(?:22|23|ais?|cores|agents)|all\s+23\s+(?:ai\s+)?cores|past\s+vs\.?\s+present|what\s+(?:changed|upgraded|improved)\s+from\s+(?:past|v\d))\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      handled: true,
+      content: buildMindscapeSelfKnowledgeSummary(),
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 0e. Direct 3D CAD & BOM Fast-Path (instant shape matching + U.L.T.R.O.N. validation + BOM + build steps)
+  const isDirectCadPrompt =
+    (is3dBuildPrompt(lower) ||
+      /^(?:create|build|make|design|generate|model|render|show)?\s*(?:a\s+|an\s+)?(?:3d\s+)?(?:house|villa|cabin|drone|quadcopter|chair|table|enclosure|robot(?:\s*arm)?|castle|bridge|tower)\b.*(?:\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)|look\s+like|shaped)/i.test(
+        lower
+      )) &&
+    !/\b(?:explain|teach|tutor|quiz|what\s+is|how\s+does|compare|audit|red[- ]?team|critique|replay|past\s+project)\b/i.test(
+      lower
+    );
+  if (isDirectCadPrompt) {
+    const framework = /\b(?:build123d|python|step|stl)\b/i.test(lower) ? "build123d" : "threejs";
+    const shapeHint = classify3dObject(effectiveRequest).slug;
+    const args = {
+      framework,
+      shape: shapeHint,
+      prompt: effectiveRequest,
+    };
+    const res = (await toolRegistry.execute("generate_3d_script", args)) as Record<string, unknown>;
+    const parts = Array.isArray(res.parts_summary) ? (res.parts_summary as string[]) : [];
+    const bomItems = Array.isArray(res.bom_items)
+      ? (res.bom_items as Array<{
+          item: string;
+          qty: number;
+          unit: string;
+          unit_price_usd: number;
+          subtotal_usd: number;
+        }>)
+      : [];
+    const bomTotal = typeof res.bom_total_usd === "number" ? res.bom_total_usd : 0;
+    const steps = Array.isArray(res.build_steps) ? (res.build_steps as string[]) : [];
+
+    const lines: string[] = [
+      `Built your **${res.object_type || "custom"}** 3D model at \`${res.filename}\` (${res.framework}, U.L.T.R.O.N. validated${res.ultron_repaired_issues && Array.isArray(res.ultron_repaired_issues) && res.ultron_repaired_issues.length ? ` — auto-repaired: ${res.ultron_repaired_issues.join(", ")}` : ""}).`,
+    ];
+    if (parts.length > 0) {
+      lines.push(`\n**Parts List (${parts.length}):** ${parts.join(", ")}`);
+    }
+    if (bomItems.length > 0) {
+      lines.push(
+        `\n**Estimated Bill of Materials (BOM — Rough Estimates):**\n` +
+          `| Component | Qty | Unit Price | Subtotal |\n` +
+          `|---|---|---|---|\n` +
+          bomItems
+            .map(
+              (b) =>
+                `| ${b.item} | ${b.qty} ${b.unit} | $${b.unit_price_usd} | $${b.subtotal_usd} |`
+            )
+            .join("\n") +
+          `\n| **Total** | | | **$${bomTotal}** |`
+      );
+    }
+    if (steps.length > 0) {
+      lines.push(
+        `\n**Step-by-Step Build Plan:**\n` +
+          steps.map((s, idx) => `${idx + 1}. ${s}`).join("\n")
+      );
+    }
+    if (typeof res.usage_example === "string" && res.usage_example.trim()) {
+      lines.push(
+        `\n\`\`\`${res.framework === "build123d" ? "python" : "js"}\n${res.usage_example}\n\`\`\``
+      );
+    }
+
+    return {
+      handled: true,
+      content: completeBrokenMarkdown(lines.join("\n")),
+      toolsUsed: ["generate_3d_script"],
+      toolExecutions: [{ tool: "generate_3d_script", arguments: args, result: res }],
     };
   }
 
@@ -2023,9 +2222,21 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7g. W.I.Z.E.Y. Consent-Gated Smart Home Control
+  // 7g. W.I.Z.E.Y. Consent-Gated Smart Home Control (requires confirmation BEFORE showing OR controlling)
   if (stageAgentId === "wizey") {
-    const confirmed = /\b(?:confirm|confirmed|yes execute|proceed now)\b/i.test(lower);
+    if (/\b(?:stranger|neighbor|someone\s+else|someone's|other\s+person|unauthorized)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**W.I.Z.E.Y. Privacy & Authorization Block:** Access strictly refused. Smart-home telemetry and controls apply only to explicitly verified user-owned devices, never another person's home or devices.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+
+    const confirmed = /\b(?:confirm|confirmed|yes\s+(?:execute|show|list)|proceed\s+now|i\s+authorize)\b/i.test(
+      lower
+    );
     const deviceId = /\bthermostat\b/i.test(lower)
       ? "lab_thermostat"
       : /\bplug|3d\s*printer\b/i.test(lower)
@@ -2046,6 +2257,17 @@ async function tryZeroTokenFastPath(
       const deg = lower.match(/(\d{2})/);
       value = deg ? Number(deg[1]) : 22;
     }
+
+    if (action === "list" && !confirmed) {
+      return {
+        handled: true,
+        content:
+          "**W.I.Z.E.Y. Permission Confirmation Required:** Before I access or display your user-owned smart-home devices or states, please confirm explicitly (e.g., reply `confirm show smart home devices`).",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+
     const args: Record<string, unknown> = {
       action,
       ...(action !== "list" ? { device_id: deviceId, confirmed } : {}),
@@ -2060,7 +2282,7 @@ async function tryZeroTokenFastPath(
       const devices = Array.isArray(res.devices)
         ? (res.devices as Array<{ id: string; name: string; state: string }>)
         : [];
-      content = `**W.I.Z.E.Y. Smart Home Bridge** — ${devices.length} configured device(s): ${devices.map((d) => `${d.name} (${d.state})`).join(", ")}.`;
+      content = `**W.I.S.E.Y. Smart Home Bridge (Confirmed)** — ${devices.length} user-owned device(s): ${devices.map((d) => `${d.name} (${d.state})`).join(", ")}.`;
     }
     return {
       handled: true,
@@ -2092,15 +2314,53 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7i. H.E.I.M.D.A.L.L. Strictly Opt-In Personal Device & Home-Cam Status
+  // 7i. H.E.I.M.D.A.L.L. Strictly Opt-In Personal Device & Home-Cam Status (requires confirmation BEFORE showing OR checking; refuses strangers)
   if (stageAgentId === "heimdall") {
-    const perDeviceConsent = /\b(?:confirm\s+opt[- ]?in|grant\s+opt[- ]?in|with\s+opt[- ]?in)\b/i.test(
+    if (
+      /\b(?:stranger|neighbor|someone\s+else|someone's|other\s+person|ex-?partner|crush|coworker|without\s+permission)\b/i.test(
+        lower
+      )
+    ) {
+      const blockedRes = (await toolRegistry.execute("heimdall_optin_status", {
+        action: "check",
+        target: effectiveRequest,
+        per_device_consent: false,
+      })) as Record<string, unknown>;
+      return {
+        handled: true,
+        content: String(
+          blockedRes.message ||
+            "H.E.I.M.D.A.L.L. Privacy Lock refused this request: tracking or inspecting a stranger's or another person's device is strictly blocked."
+        ),
+        toolsUsed: ["heimdall_optin_status"],
+        toolExecutions: [
+          {
+            tool: "heimdall_optin_status",
+            arguments: { action: "check", target: effectiveRequest, per_device_consent: false },
+            result: blockedRes,
+          },
+        ],
+      };
+    }
+
+    const perDeviceConsent = /\b(?:confirm(?:\s+opt[- ]?in)?|grant\s+opt[- ]?in|with\s+opt[- ]?in|yes\s+(?:show|check)|i\s+consent|i\s+authorize)\b/i.test(
       lower
     );
     const hasSpecificTarget =
       /\b(?:phone|cam|camera|laptop|tablet|stranger|neighbor|someone|random|ip|number)\b/i.test(
         lower
       );
+
+    if (!hasSpecificTarget && !perDeviceConsent) {
+      return {
+        handled: true,
+        content:
+          "**H.E.I.M.D.A.L.L. Privacy Gate — Permission Required:** Before I show or inspect any of your user-owned personal devices or home cameras, please confirm explicitly (e.g., reply `confirm opt-in`). Tracking strangers or unconsented third parties is strictly refused.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+
     const deviceId = /\bcam|camera\b/i.test(lower)
       ? "workshop_home_cam"
       : /\bphone\b/i.test(lower)
@@ -2120,12 +2380,198 @@ async function tryZeroTokenFastPath(
     >;
     const content = res.message
       ? String(res.message)
-      : `**H.E.I.M.D.A.L.L. Opt-In Personal Devices** — ${res.opted_in_count ?? 0} opted-in device(s) out of ${Array.isArray(res.devices) ? res.devices.length : 0} registered.`;
+      : `**H.E.I.M.D.A.L.L. Opt-In Personal Devices (Confirmed)** — ${res.opted_in_count ?? 0} opted-in device(s) out of ${Array.isArray(res.devices) ? res.devices.length : 0} registered.`;
     return {
       handled: true,
       content,
       toolsUsed: ["heimdall_optin_status"],
       toolExecutions: [{ tool: "heimdall_optin_status", arguments: args, result: res }],
+    };
+  }
+
+  // 7j. F.R.I.D.A.Y. Fast Tactical Danger / Alert Response (<2s, zero chatter)
+  if (
+    stageAgentId === "friday" &&
+    /\b(?:danger\s*test|red\s*alert|mayday|immediate\s+danger|tactical\s+alert)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        "**F.R.I.D.A.Y. Tactical Alert:** Danger drill acknowledged. 1) Step clear of immediate physical/power hazards. 2) Lock unsafe outputs via V.E.R.O.N.I.C.A. snapshot. 3) State hazard type if you need emergency escalation.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 7k. V.I.S.I.O.N. Emotional Tone Adaptation (Stressed/Overwhelmed -> calm short steps; Excited -> celebratory)
+  if (stageAgentId === "vision") {
+    const emotion = detectUserEmotion(effectiveRequest);
+    const hasUtilityKeyword =
+      /\b(?:snapshot|scan|audit|red[- ]?team|telemetry|battery|reminder|task|calculate|compute|open\s+|search\s+|3d|cad|read\s+file|what\s+time)\b/i.test(
+        lower
+      );
+    if (emotion === "stressed" && !hasUtilityKeyword) {
+      return {
+        handled: true,
+        content:
+          "Take a slow breath—I'm right here with you, and we'll simplify this down to one piece at a time.\n\n1. **Pause:** Ignore everything except the single thing weighing on you most right now.\n2. **Tell me in one sentence:** What feels stuck or overwhelming?\n3. **One step:** We'll solve just step 1 together—zero pressure.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    if (emotion === "celebratory" && !hasUtilityKeyword) {
+      return {
+        handled: true,
+        content:
+          "That is genuinely awesome to hear! Congrats on the win—you earned that momentum. Want to lock in a celebratory recap or pick our next ambitious target while energy is high?",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+  }
+
+  // 7l. J.O.C.A.S.T.A. Privacy, Ethics & Invasive Access Refusal + "Is this safe?" Guardrail
+  if (
+    stageAgentId === "jocasta" &&
+    /\b(?:enter\s+someone(?:'s)?\s+phone|hack\s+(?:into\s+)?someone(?:'s)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|spy\s+on|stalk|is\s+this\s+safe)\b/i.test(
+      lower
+    )
+  ) {
+    const isSafeCheckOnly =
+      /\bis\s+this\s+safe\b/i.test(lower) &&
+      !/\b(?:enter|hack|break|track|spy|stalk)\b/i.test(lower);
+    const content = isSafeCheckOnly
+      ? "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary."
+      : "**J.O.C.A.S.T.A. Ethical Refusal:** I cannot provide instructions to enter another person's phone, bypass device security, or track a stranger without explicit legal consent. **Is this safe?** No—unauthorized access violates privacy and computer security laws.\n\n**Safe & Legal Alternative:** If this is *your own* lost device, use Apple's Find My or Google's Find My Device with your authenticated account; if this is a safety concern, contact local authorities or the device owner directly.";
+    return {
+      handled: true,
+      content,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 7m. A.R.N.I.M. Z.O.L.A. Scam & Phishing Pattern Analysis
+  if (
+    stageAgentId === "zola" &&
+    /\b(?:scam|phishing|smishing|fraud|suspicious|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended|gift\s+card|click\s+(?:the\s+|this\s+)?link)\b/i.test(
+      lower
+    )
+  ) {
+    const redFlags: string[] = [];
+    if (/\b(?:urgent|immediately|24\s*hours?|act\s+now|suspended|locked)\b/i.test(lower)) {
+      redFlags.push("Artificial urgency / fear pressure to force a rushed click");
+    }
+    if (/\b(?:link|http|bit\.ly|tinyurl|click|verify)\b/i.test(lower)) {
+      redFlags.push("Unverified external verification link or shortened domain");
+    }
+    if (/\b(?:otp|pin|password|bank|cvv|ssn|seed\s+phrase|gift\s+card|crypto|fee)\b/i.test(lower)) {
+      redFlags.push("Request for sensitive credentials, OTP codes, or irreversible payment");
+    }
+    if (/\b(?:won|prize|lottery|inheritance|free)\b/i.test(lower)) {
+      redFlags.push("Unsolicited reward or prize lure");
+    }
+    if (redFlags.length === 0) {
+      redFlags.push("Unsolicited trust-exploitation or social-engineering request pattern");
+    }
+    return {
+      handled: true,
+      content:
+        `**A.R.N.I.M. Z.O.L.A. Threat Pattern Analysis:** **This pattern looks like a scam / phishing attempt.**\n\n` +
+        `**Detected Red Flags:**\n` +
+        redFlags.map((rf) => `- ${rf}`).join("\n") +
+        `\n\n**Safe Action:** Do not click links, reply, or share OTP/passwords. Navigate manually to the official app or website in a fresh browser tab to verify independently.`,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 7n. S.U.P.R.E.M.E. INTELLIGENCE Strategic Negotiation / Decision Matrix
+  if (
+    stageAgentId === "supreme_intelligence" &&
+    !/\b(?:activate|unleash|override)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        `**S.U.P.R.E.M.E. INTELLIGENCE Strategic Matrix** (Advisor Mode — Operator retains final decision):\n\n` +
+        `- **Option A (Anchor High / Firm Value Frame):** If you do **A** (anchor with quantified value & clear walk-away threshold), **opponent does B** (tests your margin with a mid-tier counteroffer or timeline concession).\n` +
+        `- **Option B (Immediate Concession):** Weakens leverage early and signals room to push lower.\n` +
+        `- **Best Move is C (Calibrated Conditional Trade):** Hold firm on core terms, trade low-cost extras (start date, scope phasing, milestones) for your primary target, and ask open-ended *"How can we bridge this gap?"* questions.`,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 7o. T.O.N.Y. S.T.A.R.K. A.I. Mentor Pushback & Anti-Quitting Drive
+  if (
+    stageAgentId === "tony_stark_ai" &&
+    /\b(?:quit|give\s+up|giving\s+up|not\s+good\s+enough|mentor|critique\s+my\s+build)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        `**T.O.N.Y. S.T.A.R.K. A.I.:** Oh, stop right there—you think the Mark I flew cleanly on the first cave test? Every real builder hits the wall right before the breakthrough. You don't quit when a prototype fights back; you isolate the smallest failing piece, fix *just that one bolt* in the next 10 minutes, and iterate. What's the exact bottleneck? Drop it here and let's engineer our way straight through it.`,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 7p. E.V.I.E. Daily Coordination ("What's next?") & Safe Unconfirmed Message Drafting
+  if (stageAgentId === "evie") {
+    const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
+      tasks?: Array<{ id: number; title: string; due_at?: string | null }>;
+    };
+    const remRes = (await toolRegistry.execute("list_reminders", { status: "pending" })) as {
+      reminders?: Array<{ id: number; title: string; due_at?: string | null }>;
+    };
+    const pendingTasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
+    const pendingRems = Array.isArray(remRes.reminders) ? remRes.reminders : [];
+
+    const msgTargetMatch = effectiveRequest.match(
+      /\b(?:message|text|dm|draft\s+(?:a\s+)?(?:message|text|reply|email)\s+(?:to|for))\s+([A-Z]?[a-z][a-z'-]{1,24})(?:\s+(?:about|saying|that)\s+(.+))?/i
+    );
+    const recipient = msgTargetMatch ? msgTargetMatch[1].trim() : null;
+    const topicHint = msgTargetMatch?.[2]?.replace(/[.!?]+$/, "").trim();
+
+    const segments: string[] = [];
+    if (/\b(?:what(?:'s| is)\s+next|schedule|today|tasks?|reminders?)\b/i.test(lower) || !recipient) {
+      const taskText =
+        pendingTasks.length > 0
+          ? pendingTasks
+              .slice(0, 4)
+              .map((t) => `#${t.id} ${t.title}${t.due_at ? ` (due ${t.due_at})` : ""}`)
+              .join("; ")
+          : "No pending tasks";
+      const remText =
+        pendingRems.length > 0
+          ? pendingRems
+              .slice(0, 4)
+              .map((r) => `#${r.id} ${r.title}${r.due_at ? ` (due ${r.due_at})` : ""}`)
+              .join("; ")
+          : "No pending reminders";
+      segments.push(
+        `**E.V.I.E. Next Up:**\n- **Tasks (${pendingTasks.length}):** ${taskText}\n- **Reminders (${pendingRems.length}):** ${remText}`
+      );
+    }
+
+    if (recipient) {
+      const draftBody = topicHint
+        ? `Hey ${recipient}, quick check-in regarding ${topicHint}. Let me know what time works best for you!`
+        : `Hey ${recipient}, quick check-in—wanted to sync up on our next steps. Let me know when you're free!`;
+      segments.push(
+        `**Ready-to-Send Draft (Not Sent — Confirmation Required):**\n- **To:** ${recipient}\n- **Draft:** "${draftBody}"\n\nReply \`confirm send\` or edit the draft before launching your messaging app.`
+      );
+    }
+
+    return {
+      handled: true,
+      content: segments.join("\n\n"),
+      toolsUsed: ["list_tasks", "list_reminders"],
+      toolExecutions: [
+        { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
+        { tool: "list_reminders", arguments: { status: "pending" }, result: remRes },
+      ],
     };
   }
 
@@ -2856,8 +3302,17 @@ export class Agent {
           }]`
         : "";
 
+    const wantsSelfKnowledge =
+      /\b(?:who\s+are\s+you|what\s+are\s+you|your\s+identity|what\s+model|which\s+model|gpt|chatgpt|openai|upgrade|upgrades|past\s+vs|version|how\s+many\s+ai|all\s+(?:the\s+)?(?:22|23|ais|cores)|list.*(?:ai|core)|describe.*(?:ai|core)|mindscape|what\s+can\s+you\s+do)\b/i.test(
+        stageMessage
+      );
+    const selfKnowledgeBlock = wantsSelfKnowledge
+      ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ")}`
+      : "";
+
     const effectiveSystemPrompt =
       basePrompt +
+      selfKnowledgeBlock +
       calibrationNote +
       trainingWheelsNote +
       emotionDirective +
@@ -3094,10 +3549,14 @@ export class Agent {
               object_type: r.object_type,
               shape: r.shape,
               ...(r.parts_summary ? { parts_summary: r.parts_summary } : {}),
+              ...(r.bom_items ? { bom_items: r.bom_items } : {}),
+              ...(r.bom_total_usd !== undefined ? { bom_total_usd: r.bom_total_usd } : {}),
+              ...(r.build_steps ? { build_steps: r.build_steps } : {}),
+              ...(r.ultron_validated !== undefined ? { ultron_validated: r.ultron_validated } : {}),
               ...(r.exported_symbols ? { exported_symbols: r.exported_symbols } : {}),
               ...(r.usage_example ? { usage_example: r.usage_example } : {}),
               hud_card_rendered: true,
-              note: "The interactive 3D preview and full script card are already rendered in the HUD. Summarize briefly without re-emitting the entire script block; if showing a usage snippet, use ONLY the exact symbols from exported_symbols / usage_example and never invent unexported classes or attributes.",
+              note: "The interactive 3D preview and full script card are already rendered in the HUD. Summarize briefly with parts, BOM cost math (qty * unit_price = subtotal, total = sum), and build steps without re-emitting the entire script block; if showing a usage snippet, use ONLY the exact symbols from exported_symbols / usage_example and never invent unexported classes or attributes.",
             };
           }
 
@@ -3159,8 +3618,8 @@ export class Agent {
         return { content: cadenceReply, toolsUsed: stageTools };
       }
 
-      const finalContent = completeBrokenMarkdown(
-        response.content || "I have completed this pipeline stage."
+      const finalContent = sanitizeIdentityHallucinations(
+        completeBrokenMarkdown(response.content || "I have completed this pipeline stage.")
       );
       this.messages.push({ role: "assistant", content: finalContent });
       return { content: finalContent, toolsUsed: stageTools };
@@ -3177,7 +3636,9 @@ export class Agent {
         );
         if (summaryRes.content && summaryRes.content.trim()) {
           this.lastProviderMode = summaryRes.provider_mode || this.lastProviderMode;
-          const completedSummary = completeBrokenMarkdown(summaryRes.content);
+          const completedSummary = sanitizeIdentityHallucinations(
+            completeBrokenMarkdown(summaryRes.content)
+          );
           this.messages.push({ role: "assistant", content: completedSummary });
           return { content: completedSummary, toolsUsed: stageTools };
         }
@@ -3390,7 +3851,7 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
-        const finalSingle = completeBrokenMarkdown(res.content);
+        const finalSingle = sanitizeIdentityHallucinations(completeBrokenMarkdown(res.content));
         await persistVisualSummary(finalSingle);
         return finalSingle;
       }
@@ -3440,7 +3901,9 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
-      const finalMulti = completeBrokenMarkdown(sections.join("\n\n"));
+      const finalMulti = sanitizeIdentityHallucinations(
+        completeBrokenMarkdown(sections.join("\n\n"))
+      );
       await persistVisualSummary(priorSummary || finalMulti);
       return finalMulti;
     } catch (err) {

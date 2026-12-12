@@ -240,12 +240,15 @@
         }
         .status-zone::-webkit-scrollbar { display: none; }
 
-        .theme-select {
-            width: auto;
-            min-width: 162px;
-            max-width: 230px;
-            padding: 5px 22px 5px 10px;
-            font-size: 0.74rem;
+        select.theme-select {
+            width: auto !important;
+            min-width: 118px;
+            max-width: 176px;
+            height: 32px;
+            min-height: 32px;
+            max-height: 32px;
+            padding: 4px 20px 4px 9px;
+            font-size: 0.72rem;
             font-family: var(--font-sans);
             font-weight: 500;
             background: var(--bg-inset);
@@ -253,12 +256,16 @@
             border: 1px solid var(--border-strong);
             border-radius: 6px;
             cursor: pointer;
-            flex-shrink: 0;
+            flex: 0 0 auto;
             white-space: nowrap;
-            line-height: 1.4;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.25;
+            appearance: menulist;
+            -webkit-appearance: menulist;
         }
 
-        .theme-select option {
+        select.theme-select option {
             background: var(--bg-surface);
             color: var(--text-primary);
             font-family: var(--font-sans);
@@ -1870,13 +1877,19 @@
             .status-zone {
                 width: 100%;
                 order: 2;
+                flex-wrap: nowrap;
                 justify-content: flex-start;
-                gap: 8px;
-                padding-right: 16px;
+                gap: 6px;
+                padding-right: 10px;
             }
-            .theme-select {
-                min-width: 152px;
-                max-width: 215px;
+            select.theme-select {
+                min-width: 112px;
+                max-width: 48%;
+                height: 30px;
+                min-height: 30px;
+                max-height: 30px;
+                font-size: 0.7rem;
+                padding: 3px 18px 3px 7px;
             }
             .provider-readout {
                 flex: 1 1 auto;
@@ -2077,12 +2090,12 @@
         </div>
 
         <div class="status-zone">
-            <select id="experienceModeSelect" class="theme-select" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
-                <option value="guided" selected>Mode: Guided / Everyday</option>
-                <option value="builder">Mode: Builder / CAD</option>
-                <option value="ops">Mode: Full Ops HUD</option>
+            <select id="experienceModeSelect" class="theme-select" size="1" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
+                <option value="guided" selected>Mode: Guided</option>
+                <option value="builder">Mode: Builder CAD</option>
+                <option value="ops">Mode: Full Ops</option>
             </select>
-            <select id="themeSwitcherSelect" class="theme-select" aria-label="HUD Theme" onchange="setHudTheme(this.value)" title="Switch HUD Theme">
+            <select id="themeSwitcherSelect" class="theme-select" size="1" aria-label="HUD Theme" onchange="setHudTheme(this.value)" title="Switch HUD Theme">
                 <option value="synthezoid" selected>Theme: Synthezoid</option>
                 <option value="stark">Theme: Stark Cobalt</option>
                 <option value="friday">Theme: Emerald Grid</option>

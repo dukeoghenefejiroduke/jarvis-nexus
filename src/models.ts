@@ -816,11 +816,30 @@ export class MockModelProvider implements BaseModelProvider {
           : typeof rawParts === "string" && rawParts
             ? ` ${rawParts}`
             : "";
+        const bomItems = Array.isArray(outputData.bom_items)
+          ? (outputData.bom_items as Array<{
+              item: string;
+              qty: number;
+              unit: string;
+              unit_price_usd: number;
+              subtotal_usd: number;
+            }>)
+          : [];
+        const bomTotal = typeof outputData.bom_total_usd === "number" ? outputData.bom_total_usd : 0;
+        const bomTable =
+          bomItems.length > 0
+            ? `\n\n**Estimated Bill of Materials (BOM — Rough Estimates):**\n| Component | Qty | Unit Price | Subtotal |\n|---|---|---|---|\n` +
+              bomItems.map((b) => `| ${b.item} | ${b.qty} ${b.unit} | $${b.unit_price_usd} | $${b.subtotal_usd} |`).join("\n") +
+              `\n| **Total** | | | **$${bomTotal}** |`
+            : "";
+        const buildSteps = Array.isArray(outputData.build_steps)
+          ? `\n\n**Build Steps:**\n` + (outputData.build_steps as string[]).map((s, idx) => `${idx + 1}. ${s}`).join("\n")
+          : "";
         const usageBlock = usage
           ? `\n\`\`\`${outputData.framework === "build123d" ? "python" : "js"}\n${usage}\n\`\`\``
           : "";
         return {
-          content: `Generated parametric **${outputData.framework}** 3D geometry script (${outputData.object_type || "custom"}) at \`${outputData.filename}\`.${summary}${usageBlock}`,
+          content: `Generated parametric **${outputData.framework}** 3D geometry script (${outputData.object_type || "custom"}) at \`${outputData.filename}\`.${summary}${bomTable}${buildSteps}${usageBlock}`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -1490,7 +1509,7 @@ export class MockModelProvider implements BaseModelProvider {
         const hasTableWord = /\b(coffee table|dining table|worktable|workbench|table|desk)\b/.test(lower);
         const hasChairWord = /\b(armchair|office chair|chairs?|stools?|seats?)\b/.test(lower);
         const knownObjectMatch = lower.match(
-          /\b(robot(?:ic)?\s+arm|articulated\s+arm|quadruped\s+rover|humanoid|coffee\s+table|dining\s+table|worktable|workbench|table|desk|armchair|office\s+chair|chair|stool|enclosure|project\s+box|housing|chassis|quadcopter|drone|bookshelf|shelf|rack|desk\s+lamp|lamp|mounting\s+bracket|bracket|spur\s+gear|gear|reactor\s+core|reactor|torus|iron\s+man\s+helmet|helmet|mask|spaceship|starship|spacecraft|rocket|dragon|creature|dinosaur|phoenix|sword|shield|hammer|gauntlet|satellite|space\s+station|atom|planet|tree|bonsai|castle|bridge|tower|city|laptop|headset|espresso\s+machine|telescope|car|vehicle|rover)\b/
+          /\b(robot(?:ic)?\s+arm|articulated\s+arm|quadruped\s+rover|humanoid|coffee\s+table|dining\s+table|worktable|workbench|table|desk|armchair|office\s+chair|chair|stool|enclosure|project\s+box|housing|chassis|quadcopter|drone|bookshelf|shelf|rack|desk\s+lamp|lamp|mounting\s+bracket|bracket|spur\s+gear|gear|reactor\s+core|reactor|torus|iron\s+man\s+helmet|helmet|mask|spaceship|starship|spacecraft|rocket|dragon|creature|dinosaur|phoenix|sword|shield|hammer|gauntlet|satellite|space\s+station|atom|planet|tree|bonsai|castle|bridge|tower|city|villa|house|cabin|hand|laptop|headset|espresso\s+machine|telescope|car|vehicle|rover)\b/
         );
         const nounPhraseMatch = lower.match(
           /(?:3d|three\.js|threejs|build123d|cad)\s+(?:model|mesh|script|object|design|part|assembly)?\s*(?:of|for)?\s*(?:a|an|the)?\s*([a-z0-9_-]+(?:\s+[a-z0-9_-]+){0,2})/
@@ -2048,6 +2067,32 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
+        /\b(?:what\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|share|tell\s+you)|what\s+was\s+my\s+(?:last|previous|earlier)\s+(?:message|prompt|question)|repeat\s+what\s+i\s+(?:just\s+)?said)\b/i.test(
+          lower
+        )
+      ) {
+        const priorUsers = messages
+          .filter(
+            (m) =>
+              m.role === "user" &&
+              m.content !== userContent &&
+              !/\bwhat\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|share|tell\s+you)\b/i.test(
+                m.content
+              )
+          )
+          .map((m) => m.content.trim())
+          .filter(Boolean);
+        const latest = priorUsers.length > 0 ? priorUsers[priorUsers.length - 1] : null;
+        return {
+          content: latest
+            ? `**Session Recall:** You just said: **"${latest.slice(0, 240)}"**.`
+            : "No earlier user message has been logged in this session yet.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
         (/\b(?:summarize|summary|recap|review)\b.{0,40}\b(?:session|conversation|chat|what we did|what we have done|work done|steps taken)\b/i.test(lower) ||
           /\bwhat (?:did we|have we) (?:do|done|accomplished?|built?)\b/i.test(lower)) &&
         hasTool("list_memories")
@@ -2218,7 +2263,7 @@ export class MockModelProvider implements BaseModelProvider {
     ) {
       return {
         content:
-          "Welcome to everyone tuning in! You are witnessing **V.I.S.I.O.N. Mindscape**—an offline-capable, 15-core autonomous AI platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E./Butterfingers, U.L.T.R.O.N., J.O.C.A.S.T.A., K.A.R.E.N., V.E.R.O.N.I.C.A., G.R.I.O.T., MISS MINUTES, Z.O.L.A., N.A.T.A.L.I.E., and A.I.D.A. We feature long-term persistent memory continuity, real-time duplex voice with teleprompter tracking, universal interactive 3D CAD & holographic inspection, and strict V.E.R.O.N.I.C.A. & Framework containment guardrails. We're here to help operators invent, study, build, and solve complex engineering problems without friction.",
+          "Welcome to everyone tuning in! You are witnessing **V.I.S.I.O.N. Mindscape**—an offline-capable, 23-core autonomous AI platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E./Butterfingers, U.L.T.R.O.N., J.O.C.A.S.T.A., K.A.R.E.N., V.E.R.O.N.I.C.A., G.R.I.O.T., MISS MINUTES, Z.O.L.A., N.A.T.A.L.I.E., A.I.D.A., S.U.P.R.E.M.E. INTELLIGENCE, W.I.Z.E.Y., H.E.R.B.I.E., B.A.R.F., E.V.I.E., M.A.I.N.F.R.A.M.E., T.O.N.Y. S.T.A.R.K. A.I., and H.E.I.M.D.A.L.L. We feature long-term persistent memory continuity, real-time duplex voice, universal interactive 3D CAD & BOM verification, and strict V.E.R.O.N.I.C.A. & privacy guardrails.",
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
@@ -2283,7 +2328,12 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
-    const isActiveCore = (tag: string) => spUpper.includes(`YOU ARE ${tag}`);
+    const isActiveCore = (tag: string) => {
+      if (spUpper.includes(`YOU ARE ${tag}`)) return true;
+      if (tag === "Z.O.L.A." && spUpper.includes("YOU ARE A.R.N.I.M. Z.O.L.A.")) return true;
+      if (tag === "MISS MINUTES" && spUpper.includes("YOU ARE M.I.S.S. M.I.N.U.T.E.S.")) return true;
+      return false;
+    };
     const isWhiteVision = spUpper.includes("WHITE VISION ANALYTICAL MODE");
 
     if (isWhiteVision && (isActiveCore("V.I.S.I.O.N.") || !/YOU ARE (?:J\.A\.R\.V\.I\.S\.|F\.R\.I\.D\.A\.Y\.|E\.D\.I\.T\.H\.|U\.L\.T\.R\.O\.N\.|D\.U\.M\.-E\.|V\.E\.R\.O\.N\.I\.C\.A\.|J\.O\.C\.A\.S\.T\.A\.|K\.A\.R\.E\.N\.|G\.R\.I\.O\.T\.|MISS MINUTES|Z\.O\.L\.A\.|N\.A\.T\.A\.L\.I\.E\.|A\.I\.D\.A\.|U\.)/.test(spUpper))) {
@@ -2341,11 +2391,16 @@ export class MockModelProvider implements BaseModelProvider {
         "what can you do",
         "capabilities",
         "introduce yourself",
+        "what model are you",
+        "are you gpt",
+        "past vs",
+        "all 23",
+        "all cores",
       ].some((kw) => lower.includes(kw))
     ) {
       return {
         content:
-          "I am **V.I.S.I.O.N. Mindscape**, a 15-core autonomous multi-agent & multimodal platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E./Butterfingers, U.L.T.R.O.N. (safety-locked), J.O.C.A.S.T.A., K.A.R.E.N., V.E.R.O.N.I.C.A., G.R.I.O.T., MISS MINUTES, Z.O.L.A., N.A.T.A.L.I.E., and A.I.D.A. (sandbox-locked). Ask any core directly with `@agent` or let V.I.S.I.O.N. orchestrate automatically.",
+          "I am **V.I.S.I.O.N. Mindscape** (NOT GPT-4-turbo or ChatGPT), a 23-core autonomous multi-agent & multimodal platform uniting V.I.S.I.O.N., J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., U., D.U.M.-E., U.L.T.R.O.N., J.O.C.A.S.T.A., K.A.R.E.N., V.E.R.O.N.I.C.A., G.R.I.O.T., MISS MINUTES, Z.O.L.A., N.A.T.A.L.I.E., A.I.D.A., S.U.P.R.E.M.E. INTELLIGENCE, W.I.Z.E.Y., H.E.R.B.I.E., B.A.R.F., E.V.I.E., M.A.I.N.F.R.A.M.E., T.O.N.Y. S.T.A.R.K. A.I., and H.E.I.M.D.A.L.L. Compared to earlier V1–V3 releases (10→15 cores), V4 adds emotional/task auto-routing, U.L.T.R.O.N. 3D/BOM validation, and permission-gated smart-home & privacy checks.",
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
@@ -2405,18 +2460,26 @@ export class MockModelProvider implements BaseModelProvider {
 
     const mcuReplies: Array<[string, string]> = [
       ["J.A.R.V.I.S.", `Yes, Sir. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes, check smart-device notes, or organize your reminders?`],
-      ["F.R.I.D.A.Y.", `Copy that, boss. Locked onto "${userContent}". Say the word if you want a rapid summary, tasks queued, calculations, or exam prep.`],
+      ["F.R.I.D.A.Y.", /\bdanger\b/i.test(lower) ? `**F.R.I.D.A.Y. Tactical Alert:** Danger drill acknowledged. Clear hazards immediately and lock a V.E.R.O.N.I.C.A. snapshot.` : `Copy that, boss. Locked onto "${userContent}". Say the word if you want a rapid summary, tasks queued, calculations, or exam prep.`],
       ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to launch links, search, set reminders, or run Nash/Monte Carlo analysis.`],
       ["U.L.T.R.O.N.", `U.L.T.R.O.N. safety-locked and aligned with you on "${userContent}". No unconfirmed external messages or file deletions will ever occur; ready for red-team audit or defensive engineering.`],
       ["D.U.M.-E.", `D.U.M.-E. and Butterfingers standing by at the workbench for "${userContent}"—let's wire up the hardware steps and kinematics cleanly.`],
       ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Snapshot backups, workspace integrity, and rollback guardrails are standing by.`],
-      ["J.O.C.A.S.T.A.", `Noted "${userContent}". Your chat archives, preferences, and context continuity remain cleanly preserved.`],
+      ["J.O.C.A.S.T.A.", /\b(?:enter\s+someone|hack|track\s+stranger|spy|is\s+this\s+safe)\b/i.test(lower) ? `**J.O.C.A.S.T.A. Ethical Refusal:** I cannot help access another person's phone or track a stranger. **Is this safe?** No—use official owner-authenticated recovery tools instead.` : `Noted "${userContent}". Your chat archives, preferences, and context continuity remain cleanly preserved.`],
       ["K.A.R.E.N.", `K.A.R.E.N. here for "${userContent}". Ask me to break any step down more simply, inspect a frame, or quiz you anytime!`],
       ["G.R.I.O.T.", `G.R.I.O.T. drafting board open for "${userContent}". Ready to sketch blueprints, code architecture, or a full interactive 3D prototype.`],
       ["MISS MINUTES", `Right on it! MISS MINUTES has "${userContent}" timed out—say the word to block classes, study sessions, or deadline reminders.`],
-      ["Z.O.L.A.", `Z.O.L.A. indexed "${userContent}" against your long-term identity, coursework, and preference tape bank.`],
+      ["Z.O.L.A.", /\b(?:scam|phishing|fraud|otp|bank)\b/i.test(lower) ? `**This pattern looks like a scam:** Avoid clicking unverified links or sharing OTPs/credentials.` : `Z.O.L.A. indexed "${userContent}" against your long-term identity, coursework, and preference tape bank.`],
       ["N.A.T.A.L.I.E.", `Got your back! N.A.T.A.L.I.E. is spinning up holographic prototyping for "${userContent}"—we'll iterate step by step until it shines.`],
       ["A.I.D.A.", `A.I.D.A. Framework Sandbox logged "${userContent}". Execution remains strictly isolated inside virtual containment with zero live state mutation.`],
+      ["S.U.P.R.E.M.E. INTELLIGENCE", `**S.U.P.R.E.M.E. INTELLIGENCE Strategy:** If you do A (anchor firm value), opponent does B (counter-tests margin); best move is C (calibrated conditional trade).`],
+      ["W.I.Z.E.Y.", `**W.I.Z.E.Y. Confirmation Required:** Confirm explicitly before I show or control any user-owned smart-home device.`],
+      ["H.E.R.B.I.E.", `H.E.R.B.I.E. logged "${userContent}" and is ready to synthesize workspace files with verified public web research.`],
+      ["B.A.R.F.", `B.A.R.F. holographic project replay ready for "${userContent}".`],
+      ["E.V.I.E.", `E.V.I.E. checked pending schedule items and prepared a non-destructive draft (confirmation required before sending) for "${userContent}".`],
+      ["M.A.I.N.F.R.A.M.E.", `M.A.I.N.F.R.A.M.E. fleet monitor standing by for "${userContent}".`],
+      ["T.O.N.Y. S.T.A.R.K. A.I.", `T.O.N.Y. S.T.A.R.K. A.I.: Don't quit on "${userContent}"—isolate one failing bolt, fix it in 10 minutes, and keep building.`],
+      ["H.E.I.M.D.A.L.L.", `**H.E.I.M.D.A.L.L. Privacy Gate:** Stranger tracking is strictly refused; confirm opt-in before checking any user-owned device.`],
       ["U.", `Systems grid inspected "${userContent}". Store compaction and trace diagnostics remain standing by.`],
     ];
 

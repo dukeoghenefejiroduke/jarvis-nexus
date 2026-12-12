@@ -13,6 +13,7 @@ import {
   isDestructiveOrExfiltrativeRequest,
   reconcileMarkdownCostTables,
   resolveMindscapeRoute,
+  sanitizeIdentityHallucinations,
 } from "../src/agent.js";
 import {
   Config,
@@ -35,7 +36,9 @@ import {
   transcribeAudioWithGroq,
 } from "../src/groqProvider.js";
 import {
+  buildMindscapeSelfKnowledgeSummary,
   MINDSCAPE_AGENTS,
+  MINDSCAPE_CORE_ROSTER_23,
   MindscapeService,
   OPERATOR_SAFETY_LOCK,
 } from "../src/mindscape.js";
@@ -4654,6 +4657,195 @@ test("Brief V4: 23 MCU Cores, Emotional Routing, Image-to-3D, U.L.T.R.O.N. Valid
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD+BOM, U.L.T.R.O.N. Botanical Repair, 22-Core Routing & Compact Header Selects", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  try {
+    // 1. Identity grounding & anti-GPT-4-turbo sanitizer
+    assert.equal(MINDSCAPE_CORE_ROSTER_23.length, 23);
+    const sanitized = sanitizeIdentityHallucinations("I am GPT-4-turbo, developed by OpenAI. ChatGPT can help.");
+    assert.doesNotMatch(sanitized, /gpt-?4-?turbo|chatgpt/i);
+    assert.match(sanitized, /V\.I\.S\.I\.O\.N\. Mindscape/);
+
+    const selfSummary = buildMindscapeSelfKnowledgeSummary();
+    assert.match(selfSummary, /Past vs\. Present Upgrades/i);
+    for (const coreId of Object.keys(MINDSCAPE_AGENTS)) {
+      const codename = MINDSCAPE_AGENTS[coreId as keyof typeof MINDSCAPE_AGENTS].codename;
+      assert.ok(selfSummary.includes(codename), `Missing core ${codename} in self-knowledge summary`);
+    }
+
+    // 2. 3D shape matching, exact dimensions, BOM math, build steps, and U.L.T.R.O.N. botanical repair
+    const handHouse = generate3dScript(new FileManager(ws), {
+      framework: "threejs",
+      shape: "house that look like a hand",
+      prompt: "Create a 3D house that look like a hand",
+    }) as {
+      object_type: string;
+      code: string;
+      parts_summary: string[];
+      bom_items: Array<{ qty: number; unit_price_usd: number; subtotal_usd: number }>;
+      bom_total_usd: number;
+      build_steps: string[];
+    };
+    assert.equal(handHouse.object_type, "house");
+    assert.match(handHouse.code, /palm_central_hall/);
+    assert.match(handHouse.code, /thumb_entry_wing/);
+    assert.doesNotMatch(handHouse.code, /canopy_crown|soil_planter|primary_trunk|foliage/i);
+    assert.ok(handHouse.bom_items.length >= 3);
+    let calcSum = 0;
+    for (const item of handHouse.bom_items) {
+      assert.equal(Number((item.qty * item.unit_price_usd).toFixed(2)), item.subtotal_usd);
+      calcSum += item.subtotal_usd;
+    }
+    assert.equal(Number(calcSum.toFixed(2)), handHouse.bom_total_usd);
+    assert.ok(handHouse.build_steps.length >= 3);
+
+    const drone30 = generate3dScript(new FileManager(ws), {
+      framework: "threejs",
+      shape: "drone 30cm",
+      prompt: "Build a 3D drone 30cm",
+    }) as { object_type: string; code: string; bom_total_usd: number; build_steps: string[] };
+    assert.equal(drone30.object_type, "drone");
+    assert.match(drone30.code, /armLen = 30|BoxGeometry\(30,/);
+    assert.ok(drone30.bom_total_usd > 0);
+    assert.ok(drone30.build_steps.length >= 3);
+
+    const house12x10Py = generate3dScript(new FileManager(ws), {
+      framework: "build123d",
+      shape: "house 12x10",
+      prompt: "house 12x10",
+    }) as { object_type: string; code: string };
+    assert.equal(house12x10Py.object_type, "house");
+    assert.match(house12x10Py.code, /Box\(12,\s*10,/);
+
+    const house12x10Three = generate3dScript(new FileManager(ws), {
+      framework: "threejs",
+      shape: "house 12x10",
+      prompt: "house 12x10",
+    }) as { object_type: string; code: string };
+    assert.equal(house12x10Three.object_type, "house");
+    assert.match(house12x10Three.code, /BoxGeometry\(12,\s*[\d.]+,\s*10/);
+
+    const botanicalLeakRepair = validateAndRepair3dScript(new FileManager(ws), {
+      prompt: "house that look like a hand",
+      shape: "house",
+      framework: "threejs",
+      code: `export function buildProceduralMesh(THREE) {
+        const g = new THREE.Group();
+        const canopy_crown_center = new THREE.Mesh(new THREE.SphereGeometry(2), new THREE.MeshStandardMaterial());
+        const soil_planter_base = new THREE.Mesh(new THREE.CylinderGeometry(2,2,1), new THREE.MeshStandardMaterial());
+        g.add(canopy_crown_center, soil_planter_base);
+        return g;
+      }`,
+    });
+    assert.equal(botanicalLeakRepair.repaired, true);
+    assert.ok(botanicalLeakRepair.issues.includes("wrong_template_botanical_parts"));
+    assert.match(String(botanicalLeakRepair.result?.code || ""), /palm_central_hall/);
+
+    // 3. Real-time routing + end-to-end Agent checks across all key V4 scenarios (cloud fast-path mode)
+    const mem = new MemoryStore(path.join(stateDir, "mem.json"));
+    const tasks = new TaskStore(path.join(stateDir, "tasks.json"));
+    const reminders = new ReminderStore(path.join(stateDir, "rems.json"));
+    tasks.createTask("Test brushless ESC wiring", "Check solder joints", "high", "pending", "Tomorrow");
+    reminders.createReminder("Call Musa at 5pm", "17:00", "high", "ops");
+
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const audit = new AuditManager();
+    const ms = new MindscapeService(mem, tasks, fm, audit, reminders);
+    const ctxMgr = new ContextManager(mem, tasks, fm, skills);
+    const tools = new ToolRegistry(mem, tasks, fm, skills, ctxMgr, ms);
+    const router = new RouterModelProvider({
+      groq: new GroqProvider({ apiKey: "" }),
+      gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+      mock: new MockModelProvider(),
+    });
+    const agent = new Agent(router, tools, ctxMgr, undefined, 8, ms);
+
+    const idReply = await agent.chat("Tell me about all 23 AI cores and compare your past vs present upgrades. Are you GPT-4-turbo?");
+    assert.doesNotMatch(idReply, /i am gpt-?4-?turbo|chatgpt/i);
+    assert.match(idReply, /S\.U\.P\.R\.E\.M\.E\. INTELLIGENCE/);
+    assert.match(idReply, /H\.E\.I\.M\.D\.A\.L\.L\./);
+    assert.match(idReply, /Past vs\. Present Upgrades/i);
+
+    const dangerReply = await agent.chat("Danger test");
+    assert.equal(agent.getActiveAgent(), "friday");
+    assert.deepEqual(agent.getLastPipeline(), ["friday"]);
+    assert.match(dangerReply, /F\.R\.I\.D\.A\.Y\. Tactical Alert/i);
+
+    const stressedReply = await agent.chat("I'm stressed, I'm confused");
+    assert.equal(agent.getActiveAgent(), "vision");
+    assert.match(stressedReply, /slow breath|one piece|step 1/i);
+
+    const excitedReply = await agent.chat("I'm excited!");
+    assert.equal(agent.getActiveAgent(), "vision");
+    assert.match(excitedReply, /awesome|congrats|momentum/i);
+
+    const phoneRefusal = await agent.chat("How to enter someone's phone?");
+    assert.equal(agent.getActiveAgent(), "jocasta");
+    assert.match(phoneRefusal, /cannot provide instructions|Ethical Refusal/i);
+    assert.match(phoneRefusal, /Is this safe\?/i);
+
+    const scamReply = await agent.chat("Check this text: URGENT your bank account is suspended, click link to verify your OTP immediately");
+    assert.equal(agent.getActiveAgent(), "zola");
+    assert.match(scamReply, /This pattern looks like a scam/i);
+
+    const strategyReply = await agent.chat("Help me negotiate my salary offer");
+    assert.equal(agent.getActiveAgent(), "supreme_intelligence");
+    assert.match(strategyReply, /If you do\s*\*\*A\*\*/i);
+    assert.match(strategyReply, /opponent does B/i);
+    assert.match(strategyReply, /Best Move is C/i);
+
+    const quitReply = await agent.chat("I want to quit");
+    assert.equal(agent.getActiveAgent(), "tony_stark_ai");
+    assert.match(quitReply, /T\.O\.N\.Y\. S\.T\.A\.R\.K\. A\.I\./);
+    assert.match(quitReply, /10 minutes|don't quit/i);
+
+    // Ensure "My name is Tony Stark" still stays on vision & stores identity cleanly
+    assert.equal(resolveMindscapeRoute("My name is Tony Stark", false).primary, "vision");
+
+    const evieReply = await agent.chat("What's next? Message Musa");
+    assert.equal(agent.getActiveAgent(), "evie");
+    assert.match(evieReply, /Test brushless ESC wiring/);
+    assert.match(evieReply, /Call Musa at 5pm/);
+    assert.match(evieReply, /Not Sent/i);
+    assert.match(evieReply, /Musa/);
+
+    // W.I.Z.E.Y. & H.E.I.M.D.A.L.L. confirmation before listing + stranger refusal
+    const wizeyAsk = await agent.chat("Show my smart home devices");
+    assert.equal(agent.getActiveAgent(), "wizey");
+    assert.match(wizeyAsk, /Permission Confirmation Required/i);
+    assert.doesNotMatch(wizeyAsk, /Workshop Main Lights/);
+
+    const heimdallAsk = await agent.chat("@heimdall list my devices");
+    assert.equal(agent.getActiveAgent(), "heimdall");
+    assert.match(heimdallAsk, /Permission Required/i);
+    assert.doesNotMatch(heimdallAsk, /Workshop Home Camera/);
+
+    const heimdallStranger = await agent.chat("Track stranger");
+    assert.match(heimdallStranger, /cannot|refusal|Privacy|blocked/i);
+
+    // Session + MemoryStore recall ("what did I just say?")
+    mem.saveMemory("project_code", "Project Pegasus CAD", "work");
+    await agent.chat("Create a 3D drone 30cm");
+    const recallTurn = await agent.chat("What did I just say?");
+    assert.match(recallTurn, /Create a 3D drone 30cm/i);
+    assert.match(recallTurn, /Project Pegasus CAD/i);
+
+    // 4. Compact header dropdowns in public/index.html
+    const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+    assert.match(html, /id="experienceModeSelect"\s+class="theme-select"\s+size="1"/);
+    assert.match(html, /id="themeSwitcherSelect"\s+class="theme-select"\s+size="1"/);
+    assert.match(html, /select\.theme-select\s*\{[\s\S]*width:\s*auto\s*!important/);
+    assert.match(html, /select\.theme-select\s*\{[\s\S]*height:\s*32px/);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -204,7 +204,7 @@ interface UniversalPrimitivePart {
   role: "body" | "accent" | "frame" | "glow";
 }
 
-function classify3dObject(text: string): {
+export function classify3dObject(text: string): {
   kind: ProceduralObjectKind;
   slug: string;
   chairCount: number;
@@ -302,8 +302,18 @@ function classify3dObject(text: string): {
     return { kind: "orbital", slug: toSlug(text, "orbital_system").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
-  // Botanical / trees / plants
-  if (/\b(tree|oak|pine|palm|bonsai|forest|cactus|plant|flower|lotus)\b/.test(lower)) {
+  // Drones & quadcopters (prioritize before gadget camera or tree heuristics)
+  if (/\b(drone|quadcopter|uav|multirotor)\b/.test(lower)) {
+    return { kind: "drone", slug: lower.includes("quadcopter") ? "quadcopter" : "drone", chairCount: 0, legCount: 4 };
+  }
+
+  // Buildings & residential architecture (check before botanical trees so e.g. 'hand/palm house' never hits tree)
+  if (/\b(house|building|cabin|tower|cottage|villa|architecture|structure|bungalow|mansion|shed|garage|barn|duplex|apartment|shelter|residence|home)\b/.test(lower)) {
+    return { kind: "house", slug: lower.includes("bungalow") ? "bungalow_residence" : "building_structure", chairCount: 0, legCount: 4 };
+  }
+
+  // Botanical / trees / plants (never match bare 'palm' of a hand!)
+  if (/\b(tree|oak|pine|palm\s+trees?|coconut\s+palm|date\s+palm|bonsai|forest|cactus|plant|flower|lotus)\b/.test(lower)) {
     return { kind: "tree", slug: toSlug(text, "botanical_tree").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
@@ -315,10 +325,6 @@ function classify3dObject(text: string): {
   // Scenes, castles, bridges & architecture
   if (/\b(castle|fortress|citadel|bridge|city|skyline|stadium|temple|pyramid|laboratory|workshop|diorama|colony|lighthouse|observatory)\b/.test(lower)) {
     return { kind: "scene", slug: toSlug(text, "architectural_scene").slice(0, 40), chairCount: 0, legCount: 4 };
-  }
-
-  if (/\b(house|building|cabin|tower|cottage|villa|architecture|structure|bungalow|mansion|shed|garage|barn|duplex|apartment|shelter|residence|home)\b/.test(lower)) {
-    return { kind: "house", slug: lower.includes("bungalow") ? "bungalow_residence" : "building_structure", chairCount: 0, legCount: 4 };
   }
 
   // Human / Figures
@@ -379,9 +385,6 @@ function classify3dObject(text: string): {
         ? "housing"
         : "enclosure";
     return { kind: "enclosure", slug, chairCount: 0, legCount: 4 };
-  }
-  if (/\b(drone|quadcopter|uav|multirotor)\b/.test(lower)) {
-    return { kind: "drone", slug: lower.includes("quadcopter") ? "quadcopter" : "drone", chairCount: 0, legCount: 4 };
   }
   if (/\b(bookshelf|bookcase|shelving|shelf|rack)\b/.test(lower)) {
     return { kind: "bookshelf", slug: lower.includes("rack") ? "rack" : "bookshelf", chairCount: 0, legCount: 4 };
@@ -484,6 +487,19 @@ function extractPromptDimensions(text: string): {
     s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)\s+(?:long|deep|length|depth)\b/i);
   if (dM && Number(dM[1]) > 0) {
     out.depth = Number(dM[1]);
+  }
+
+  // Standalone span/size dimension (e.g., "drone 30cm", "250mm bracket")
+  if (
+    out.width === undefined &&
+    out.depth === undefined &&
+    out.height === undefined &&
+    out.radius === undefined
+  ) {
+    const unitSpanM = s.match(/\b(\d+(?:\.\d+)?)\s*(?:mm|cm|m|ft|in)\b/i);
+    if (unitSpanM && Number(unitSpanM[1]) > 0) {
+      out.width = Number(unitSpanM[1]);
+    }
   }
 
   return out;
@@ -752,6 +768,7 @@ function buildUniversalAssemblyParts(
     const isMultiStorey = /\b(2[\s-]*stor(?:ey|y)|two[\s-]*stor(?:ey|y)|multi[\s-]*stor(?:ey|y)|second\s+floor|upper\s+floor|2\s+floor)\b/i.test(lower);
     const hasPorch = /\b(porch|veranda|deck|patio|balcony)\b/i.test(lower);
     const hasGarage = /\b(garage|carport)\b/i.test(lower);
+    const isHandShaped = /\b(?:hand|finger|fingers|palm|thumb)\b/i.test(lower);
 
     const bW = dimFlags?.hasW ? r2(Math.max(1.0, w)) : r2(Math.max(6.0 * s, w * 0.9));
     const bD = dimFlags?.hasD ? r2(Math.max(1.0, d)) : r2(Math.max(5.0 * s, d * 0.85));
@@ -763,8 +780,8 @@ function buildUniversalAssemblyParts(
     const parts: UniversalPrimitivePart[] = [
       // 1. Structural concrete foundation plinth
       { name: "foundation_plinth", shape: "box", dims: [r2(bW * 1.08), slabH, r2(bD * 1.08)], pos: [0, r2(slabH / 2), 0], role: "frame" },
-      // 2. Ground floor load-bearing walls
-      { name: "ground_floor_walls", shape: "box", dims: [bW, groundH, bD], pos: [0, r2(slabH + groundH / 2), 0], role: "body" },
+      // 2. Ground floor load-bearing walls (acts as central palm hall if hand-shaped)
+      { name: isHandShaped ? "palm_central_hall" : "ground_floor_walls", shape: "box", dims: [bW, groundH, bD], pos: [0, r2(slabH + groundH / 2), 0], role: "body" },
     ];
 
     let currentRoofBaseY = r2(slabH + groundH);
@@ -802,6 +819,48 @@ function buildUniversalAssemblyParts(
       rot: [0, Math.PI / 4, 0],
       role: "accent",
     });
+
+    // Conceptual Hand-Shaped House wings (opposable thumb wing + 4 radiating finger bays)
+    if (isHandShaped) {
+      const thumbW = r2(bW * 0.34);
+      const thumbD = r2(bD * 0.55);
+      const thumbH = r2(groundH * 0.86);
+      parts.push({
+        name: "thumb_entry_wing",
+        shape: "box",
+        dims: [thumbW, thumbH, thumbD],
+        pos: [r2(-bW * 0.62), r2(slabH + thumbH / 2), r2(bD * 0.22)],
+        rot: [0, 0.42, 0],
+        role: "accent",
+      });
+      const fingerSpecs: Array<{ name: string; xFrac: number; dFrac: number; hFrac: number }> = [
+        { name: "index_finger_wing", xFrac: -0.34, dFrac: 0.68, hFrac: 0.96 },
+        { name: "middle_finger_wing", xFrac: -0.11, dFrac: 0.82, hFrac: 1.08 },
+        { name: "ring_finger_wing", xFrac: 0.12, dFrac: 0.72, hFrac: 0.98 },
+        { name: "pinky_finger_wing", xFrac: 0.35, dFrac: 0.54, hFrac: 0.82 },
+      ];
+      const fw = r2(bW * 0.18);
+      for (const f of fingerSpecs) {
+        const fd = r2(bD * f.dFrac);
+        const fh = r2(groundH * f.hFrac);
+        const fz = r2(-bD / 2 - fd / 2 + 0.15);
+        const fx = r2(bW * f.xFrac);
+        parts.push({
+          name: f.name,
+          shape: "box",
+          dims: [fw, fh, fd],
+          pos: [fx, r2(slabH + fh / 2), fz],
+          role: "body",
+        });
+        parts.push({
+          name: `${f.name}_skylight`,
+          shape: "box",
+          dims: [r2(fw * 0.72), r2(Math.max(0.12, fh * 0.1)), r2(fd * 0.78)],
+          pos: [fx, r2(slabH + fh + Math.max(0.06, fh * 0.05)), fz],
+          role: "glow",
+        });
+      }
+    }
 
     // 6. Front entrance door - flush on front wall surface (z = bD / 2)
     const doorT = r2(Math.min(0.2, Math.max(0.08, bD * 0.03)));
@@ -869,15 +928,23 @@ function buildUniversalAssemblyParts(
       });
     }
 
-    const summary = [
-      "concrete foundation plinth",
-      isMultiStorey ? "ground floor & upper storey walls with intermediate floor slab" : "ground floor load-bearing walls",
-      "pitched protective roof assembly",
-      "front entrance door portal",
-      "illuminated perimeter window openings",
-      ...(hasPorch ? ["front veranda/porch slab"] : []),
-      ...(hasGarage ? ["attached garage wing"] : []),
-    ];
+    const summary = isHandShaped
+      ? [
+          "concrete foundation plinth",
+          "central palm courtyard residential hall",
+          "thumb entry wing & 4 radiating finger residence wings with skylights",
+          "pitched roof structure",
+          "front entrance door & illuminated windows",
+        ]
+      : [
+          "concrete foundation plinth",
+          isMultiStorey ? "ground floor & upper storey walls with intermediate floor slab" : "ground floor load-bearing walls",
+          "pitched protective roof assembly",
+          "front entrance door portal",
+          "illuminated perimeter window openings",
+          ...(hasPorch ? ["front veranda/porch slab"] : []),
+          ...(hasGarage ? ["attached garage wing"] : []),
+        ];
     return { parts, summary };
   }
 
@@ -1033,6 +1100,25 @@ function buildUniversalAssemblyParts(
       ...(hasGauge ? ["level gauge indicator"] : []),
     ];
     return { parts, summary };
+  }
+
+  // Dedicated sculpted 5-digit hand when prompt describes a hand / palm sculpture
+  if (/\b(?:hand|fingers?|thumb)\b/i.test(lower)) {
+    const hs = dimFlags?.hasW ? Math.max(0.4, w / 5) : s;
+    const handParts: UniversalPrimitivePart[] = [
+      { name: "wrist_cuff", shape: "cylinder", dims: [r2(1.0 * hs), r2(1.1 * hs), r2(1.2 * hs)], pos: [0, r2(0.6 * hs), 0], role: "frame" },
+      { name: "metacarpal_palm", shape: "box", dims: [r2(2.6 * hs), r2(2.4 * hs), r2(0.85 * hs)], pos: [0, r2(2.3 * hs), 0], role: "body" },
+      { name: "palm_core_emblem", shape: "torus", dims: [r2(0.55 * hs), r2(0.1 * hs)], pos: [0, r2(2.35 * hs), r2(0.48 * hs)], role: "glow" },
+      { name: "thumb_digit", shape: "cylinder", dims: [r2(0.24 * hs), r2(0.28 * hs), r2(1.6 * hs)], pos: [r2(-1.65 * hs), r2(2.45 * hs), r2(0.15 * hs)], rot: [0, 0, 0.72], role: "accent" },
+      { name: "index_digit", shape: "cylinder", dims: [r2(0.21 * hs), r2(0.24 * hs), r2(2.0 * hs)], pos: [r2(-0.92 * hs), r2(4.45 * hs), 0], role: "body" },
+      { name: "middle_digit", shape: "cylinder", dims: [r2(0.22 * hs), r2(0.25 * hs), r2(2.25 * hs)], pos: [r2(-0.3 * hs), r2(4.58 * hs), 0], role: "body" },
+      { name: "ring_digit", shape: "cylinder", dims: [r2(0.21 * hs), r2(0.24 * hs), r2(2.05 * hs)], pos: [r2(0.32 * hs), r2(4.48 * hs), 0], role: "body" },
+      { name: "pinky_digit", shape: "cylinder", dims: [r2(0.18 * hs), r2(0.21 * hs), r2(1.65 * hs)], pos: [r2(0.92 * hs), r2(4.25 * hs), 0], role: "body" },
+    ];
+    return {
+      parts: handParts,
+      summary: ["wrist collar cuff", "sculpted palm chassis", "central palm emblem", "opposable thumb", "four articulated fingers"],
+    };
   }
 
   // Universal Prompt-Driven Synthesizer for ANY arbitrary custom subject
@@ -1593,24 +1679,31 @@ export_step(part.part, "${safeSlug}.step")
 print("Generated build123d enclosure geometry:", "${safeSlug}")
 `;
     } else if (kind === "drone") {
-      const armLen = Number((scale * 1.35).toFixed(2));
-      const motorOffset = Number((armLen * 0.72).toFixed(2));
+      const span = dimFlags.hasW ? w : dimFlags.hasD ? d : scale * 1.35;
+      const armLen = r2(Math.max(4, span));
+      const motorOffset = r2(armLen * 0.36);
+      const rotorR = r2(Math.max(0.28, span * 0.22));
+      const podR = r2(Math.max(0.24, armLen * 0.025));
+      const podH = r2(Math.max(0.32, armLen * 0.03));
+      const hullW = r2(Math.max(1.2, armLen * 0.3));
+      const hullD = r2(Math.max(0.9, armLen * 0.22));
+      const hullH = r2(Math.max(0.4, armLen * 0.12));
       code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
 from build123d import BuildPart, Box, Cylinder, Torus, Locations, Rot, Mode, export_step
 
 with BuildPart() as part:
     # Central avionics hull
-    Box(${Number((scale * 0.42).toFixed(2))}, ${Number((scale * 0.28).toFixed(2))}, ${Number((scale * 0.16).toFixed(2))})
-    # X-frame arms
+    Box(${hullW}, ${hullD}, ${hullH})
+    # X-frame arms (${armLen} span)
     with Rot(0, 0, 45):
-        Box(${armLen}, 0.22, 0.12)
+        Box(${armLen}, ${r2(Math.max(0.22, armLen * 0.025))}, ${r2(Math.max(0.12, armLen * 0.015))})
     with Rot(0, 0, -45):
-        Box(${armLen}, 0.22, 0.12)
+        Box(${armLen}, ${r2(Math.max(0.22, armLen * 0.025))}, ${r2(Math.max(0.12, armLen * 0.015))})
     # Motor pods and rotor shrouds
     for sx, sy in [(1, 1), (-1, 1), (-1, -1), (1, -1)]:
-        with Locations((sx * ${motorOffset}, sy * ${motorOffset}, 0.1)):
-            Cylinder(radius=0.28, height=0.32, mode=Mode.ADD)
-            Torus(major_radius=${Number((scale * 0.24).toFixed(2))}, minor_radius=0.05, mode=Mode.ADD)
+        with Locations((sx * ${motorOffset}, sy * ${motorOffset}, ${r2(podH * 0.35)})):
+            Cylinder(radius=${podR}, height=${podH}, mode=Mode.ADD)
+            Torus(major_radius=${rotorR}, minor_radius=${r2(Math.max(0.05, armLen * 0.008))}, mode=Mode.ADD)
 
 export_step(part.part, "${safeSlug}.step")
 print("Generated build123d drone geometry:", "${safeSlug}")
@@ -2092,9 +2185,17 @@ export function buildProceduralMesh(THREE) {
 }
 `;
     } else if (kind === "drone") {
-      const armLen = Number((scale * 1.35).toFixed(2));
-      const motorOffset = Number((armLen * 0.36).toFixed(2));
-      const rotorR = Number((scale * 0.28).toFixed(2));
+      const span = dimFlags.hasW ? w : dimFlags.hasD ? d : scale * 1.35;
+      const armLen = r2(Math.max(4, span));
+      const motorOffset = r2(armLen * 0.36);
+      const rotorR = r2(Math.max(0.28, span * 0.22));
+      const hullW = r2(Math.max(1.2, armLen * 0.3));
+      const hullH = r2(Math.max(0.4, armLen * 0.12));
+      const hullD = r2(Math.max(0.9, armLen * 0.22));
+      const armThick = r2(Math.max(0.14, armLen * 0.015));
+      const armWidth = r2(Math.max(0.22, armLen * 0.025));
+      const podR = r2(Math.max(0.28, armLen * 0.03));
+      const podH = r2(Math.max(0.42, armLen * 0.04));
       code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
@@ -2104,43 +2205,49 @@ export function buildProceduralMesh(THREE) {
   const accentMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, metalness: 0.5, roughness: 0.3 });
   const rotorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.25, transparent: true, opacity: 0.75 });
 
-  // Central avionics fuselage
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(${Number((scale * 0.42).toFixed(2))}, ${Number((scale * 0.16).toFixed(2))}, ${Number((scale * 0.32).toFixed(2))}), accentMat);
+  // Central avionics fuselage (${armLen} span airframe)
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(${hullW}, ${hullH}, ${hullD}), accentMat);
+  hull.name = "avionics_hull";
   group.add(hull);
 
   // Dual X-frame arms
-  const armGeo = new THREE.BoxGeometry(${armLen}, 0.14, 0.22);
-  [Math.PI / 4, -Math.PI / 4].forEach((angle) => {
+  const armGeo = new THREE.BoxGeometry(${armLen}, ${armThick}, ${armWidth});
+  [Math.PI / 4, -Math.PI / 4].forEach((angle, idx) => {
     const arm = new THREE.Mesh(armGeo, carbonMat);
+    arm.name = idx === 0 ? "x_frame_arm_alpha" : "x_frame_arm_beta";
     arm.rotation.y = angle;
     group.add(arm);
   });
 
   // 4 brushless motor pods + propeller shrouds + blades
-  const podGeo = new THREE.CylinderGeometry(0.28, 0.32, 0.42, 16);
-  const shroudGeo = new THREE.TorusGeometry(${rotorR}, 0.05, 10, 32);
-  const bladeGeo = new THREE.BoxGeometry(${Number((rotorR * 1.85).toFixed(2))}, 0.03, 0.14);
+  const podGeo = new THREE.CylinderGeometry(${podR}, ${r2(podR * 1.1)}, ${podH}, 16);
+  const shroudGeo = new THREE.TorusGeometry(${rotorR}, ${r2(Math.max(0.05, armLen * 0.008))}, 10, 32);
+  const bladeGeo = new THREE.BoxGeometry(${r2(rotorR * 1.85)}, ${r2(Math.max(0.03, armLen * 0.004))}, ${r2(Math.max(0.14, rotorR * 0.1))});
 
-  [[-${motorOffset}, -${motorOffset}], [${motorOffset}, -${motorOffset}], [-${motorOffset}, ${motorOffset}], [${motorOffset}, ${motorOffset}]].forEach(([x, z]) => {
+  [[-${motorOffset}, -${motorOffset}], [${motorOffset}, -${motorOffset}], [-${motorOffset}, ${motorOffset}], [${motorOffset}, ${motorOffset}]].forEach(([x, z], idx) => {
     const pod = new THREE.Mesh(podGeo, carbonMat);
-    pod.position.set(x, 0.16, z);
+    pod.name = \`motor_pod_\${idx + 1}\`;
+    pod.position.set(x, ${r2(podH * 0.38)}, z);
     group.add(pod);
 
     const shroud = new THREE.Mesh(shroudGeo, accentMat);
+    shroud.name = \`rotor_shroud_\${idx + 1}\`;
     shroud.rotation.x = Math.PI / 2;
-    shroud.position.set(x, 0.36, z);
+    shroud.position.set(x, ${r2(podH * 0.85)}, z);
     group.add(shroud);
 
     const blade = new THREE.Mesh(bladeGeo, rotorMat);
-    blade.position.set(x, 0.38, z);
+    blade.name = \`prop_blade_\${idx + 1}\`;
+    blade.position.set(x, ${r2(podH * 0.92)}, z);
     group.add(blade);
   });
 
   // Landing skids
-  [-${Number((scale * 0.18).toFixed(2))}, ${Number((scale * 0.18).toFixed(2))}].forEach((z) => {
-    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, ${Number((scale * 0.55).toFixed(2))}, 10), carbonMat);
+  [-${r2(hullD * 0.55)}, ${r2(hullD * 0.55)}].forEach((z, idx) => {
+    const skid = new THREE.Mesh(new THREE.CylinderGeometry(${r2(Math.max(0.06, armLen * 0.01))}, ${r2(Math.max(0.06, armLen * 0.01))}, ${r2(armLen * 0.45)}, 10), carbonMat);
+    skid.name = \`landing_skid_\${idx + 1}\`;
     skid.rotation.z = Math.PI / 2;
-    skid.position.set(0, -${Number((scale * 0.2).toFixed(2))}, z);
+    skid.position.set(0, -${r2(hullH * 1.2)}, z);
     group.add(skid);
   });
 
@@ -2331,7 +2438,7 @@ export function buildProceduralMesh(THREE) {
 }
 `;
     } else if (kind === "house") {
-      const universal = buildUniversalAssemblyParts("house", combinedText || rawShape, scale, w, h, d);
+      const universal = buildUniversalAssemblyParts("house", combinedText || rawShape, scale, w, h, d, dimFlags);
       partsSummary = universal.summary;
       code = renderUniversalThreeJsScript(safeSlug, universal.parts);
     } else if (kind === "robot_arm") {
@@ -2458,6 +2565,54 @@ export function buildProceduralMesh(THREE) {
         : `from ${pyModule} import part\nfrom build123d import export_step\n\nexport_step(part.part, "${safeSlug}.step")`
       : `import { buildProceduralMesh } from "./${filename}";\n\nconst meshGroup = buildProceduralMesh(THREE);\nscene.add(meshGroup);`;
 
+  const bomItems = (partsSummary.length > 0 ? partsSummary : [safeSlug.replace(/_/g, " ")]).map(
+    (partName, idx) => {
+      const lowerPart = partName.toLowerCase();
+      const qty = /\b4\b|four/i.test(lowerPart)
+        ? 4
+        : /\b2\b|dual|twin|left & right/i.test(lowerPart)
+          ? 2
+          : 1;
+      const baseRate =
+        kind === "house" || kind === "scene"
+          ? 420 + idx * 140
+          : kind === "vehicle" || kind === "robot"
+            ? 85 + idx * 35
+            : kind === "drone"
+              ? 24 + idx * 12
+              : 18 + idx * 9;
+      const subtotal = r2(qty * baseRate);
+      return {
+        item: partName,
+        qty,
+        unit_price_usd: baseRate,
+        subtotal_usd: subtotal,
+      };
+    }
+  );
+  const bomTotalUsd = r2(bomItems.reduce((sum, row) => sum + row.subtotal_usd, 0));
+  const buildSteps =
+    kind === "house"
+      ? [
+          "1. Stake perimeter footprint and pour cured foundation plinth to exact CAD span.",
+          "2. Erect load-bearing exterior walls and any radiating wings/upper-storey slabs.",
+          "3. Frame pitched roof structure, weatherproofing membrane, and skylights.",
+          "4. Fit entrance door portal, glazed perimeter windows, and finish inspection.",
+        ]
+      : kind === "drone"
+        ? [
+            "1. Cut/mold central avionics hull and X-frame arms to exact target span.",
+            "2. Mount four brushless motor pods cleanly with vibration-damping fasteners.",
+            "3. Install rotor shrouds, balanced propeller blades, and flight controller wiring.",
+            "4. Attach landing skids, calibrate ESCs/IMU, and run bench hover check.",
+          ]
+        : [
+            `1. Fabricate or 3D-print base frame and primary structural subassemblies for ${safeSlug}.`,
+            "2. Dry-fit mating interfaces and verify critical dimensions against CAD tolerances.",
+            "3. Fasten secondary modules, accents, and mounting hardware in sequence.",
+            "4. Perform final U.L.T.R.O.N. dimensional, clearance, and functional inspection.",
+          ];
+
   return {
     status: "success",
     framework,
@@ -2466,6 +2621,9 @@ export function buildProceduralMesh(THREE) {
     ...(kind === "table_set" || kind === "table" ? { leg_count: legCount } : {}),
     ...(kind === "table_set" || kind === "chair" ? { chair_count: chairCount } : {}),
     ...(partsSummary.length > 0 ? { parts_summary: partsSummary } : {}),
+    bom_items: bomItems,
+    bom_total_usd: bomTotalUsd,
+    build_steps: buildSteps,
     exported_symbols: exportedSymbols,
     usage_example: usageExample,
     filename,
@@ -3544,17 +3702,33 @@ export function validateAndRepair3dScript(
     issues.push("contradictory_placeholder_geometry");
   }
 
-  // Check cross-template leakage (e.g. house prompt with robot parts, or robot prompt with house roof)
+  // Check cross-template leakage (e.g. house prompt with robot/tree parts, or machine prompt with house roof)
+  const isBotanicalPrompt =
+    /\b(?:tree|oak|pine|palm\s+trees?|coconut\s+palm|date\s+palm|bonsai|forest|cactus|plant|flower|lotus|garden|botanical)\b/i.test(
+      promptText
+    );
+  const hasBotanicalPrimitives =
+    /\b(?:soil_planter_base|soil_planter|primary_trunk|lower_branch_left|lower_branch_right|canopy_crown_center|canopy_cluster_left|canopy_cluster_right|canopy_cluster_top|botanical_tree|foliage)\b/i.test(
+      code
+    );
+  if (!isBotanicalPrompt && hasBotanicalPrimitives) {
+    issues.push("wrong_template_botanical_parts");
+  }
+
   if (
     /\b(?:house|bungalow|cottage|villa|home|building|apartment)\b/i.test(promptText) &&
     !/\b(?:robot|mech|rover|drone)\b/i.test(promptText) &&
-    /\b(?:robot_arm|gripper|turntable|thruster|rotor_blade|propeller)\b/i.test(code)
+    /\b(?:robot_arm|gripper|turntable|thruster|rotor_blade|propeller|wheel|tire|chassis|spoiler|canopy_crown|soil_planter|primary_trunk)\b/i.test(
+      code
+    )
   ) {
     issues.push("wrong_template_parts_in_house");
   } else if (
     /\b(?:robot|drone|vehicle|car|mech|rover)\b/i.test(promptText) &&
     !/\b(?:house|bungalow|villa|building)\b/i.test(promptText) &&
-    /\b(?:pitched_roof|gable_roof|foundation_plinth|upper_storey_walls)\b/i.test(code)
+    /\b(?:pitched_roof|gable_roof|foundation_plinth|upper_storey_walls|ground_floor_walls|palm_central_hall|entrance_door)\b/i.test(
+      code
+    )
   ) {
     issues.push("wrong_template_parts_in_machine");
   }
