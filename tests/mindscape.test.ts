@@ -3171,11 +3171,11 @@ test("Wake Standby (?wake=1), Vision Frame Scan, Live Device Telemetry, V.E.R.O.
         [1, 2, 3, 4]
       );
 
-      const chatRes = await fetch(`${baseUrl}/api/chat`, {
+      const batteryPrompt = await fetch(`${baseUrl}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: "@jarvis check battery and reminders",
+          message: "Show my battery",
           device_telemetry: {
             battery: { level_pct: 14, charging: false },
             network: { online: true, effective_type: "4g", rtt_ms: 85 },
@@ -3185,11 +3185,28 @@ test("Wake Standby (?wake=1), Vision Frame Scan, Live Device Telemetry, V.E.R.O.
         response: string;
         tool_activity: Array<{ tool: string; result?: Record<string, unknown> }>;
       };
+      assert.match(batteryPrompt.response, /Permission Confirmation Required/i);
+      assert.equal(
+        batteryPrompt.tool_activity.some((entry) => entry.tool === "get_device_telemetry"),
+        false
+      );
 
-      const toolsRan = chatRes.tool_activity.map((t) => t.tool);
-      assert.ok(toolsRan.includes("get_device_telemetry"));
-      assert.ok(toolsRan.includes("list_reminders"));
-      assert.match(chatRes.response, /14%|battery/i);
+      const confirmedBattery = await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "Confirm, show my battery",
+          device_telemetry: {
+            battery: { level_pct: 14, charging: false },
+            network: { online: true, effective_type: "4g", rtt_ms: 85 },
+          },
+        }),
+      }).then((r) => r.json()) as {
+        response: string;
+        tool_activity: Array<{ tool: string; result?: Record<string, unknown> }>;
+      };
+      assert.ok(confirmedBattery.tool_activity.some((t) => t.tool === "get_device_telemetry"));
+      assert.match(confirmedBattery.response, /14%|battery/i);
 
       const visionRes = await fetch(`${baseUrl}/api/vision/analyze`, {
         method: "POST",
@@ -4385,12 +4402,23 @@ test("49. Retentive image memory, honest offline vision grounding, protocol rout
     assert.ok(activeId);
 
     // Follow-up visual question WITHOUT re-attaching image pixels
+    const callsBeforeVisualFollowUp = capturedPayloads.length;
     const followUpReply = await agent.chat("What color is the LED in the image?");
     assert.match(followUpReply, /Observed blue LED D2/);
-    const lastPayload = capturedPayloads[capturedPayloads.length - 1];
-    assert.ok(lastPayload.messages.some((m) => Array.isArray(m.images) && m.images.length > 0), "Should re-attach active retained image on visual follow-up");
-    assert.match(lastPayload.systemPrompt, /Retained Session Visual Memory/);
-    assert.match(lastPayload.systemPrompt, /pcb_board\.png/);
+    const visualFollowUpPayload = capturedPayloads
+      .slice(callsBeforeVisualFollowUp)
+      .find((payload) => payload.messages.some((m) => Array.isArray(m.images) && m.images.length > 0));
+    assert.ok(visualFollowUpPayload, "Should re-attach active retained image on visual follow-up");
+    assert.match(visualFollowUpPayload.systemPrompt, /Retained Session Visual Memory/);
+    assert.match(visualFollowUpPayload.systemPrompt, /pcb_board\.png/);
+
+    await agent.chat("Explain quantum mechanics in simple terms.");
+    const unrelatedPayload = capturedPayloads[capturedPayloads.length - 1];
+    assert.equal(
+      unrelatedPayload.messages.some((m) => Array.isArray(m.images) && m.images.length > 0),
+      false,
+      "A retained frame must not be sent on an unrelated text-only turn"
+    );
 
     // Persistent memory saved visual summary
     const storedMemories = memStore.searchMemory("pcb_board");
@@ -4535,6 +4563,13 @@ test("Brief V4: 23 MCU Cores, Emotional Routing, Image-to-3D, U.L.T.R.O.N. Valid
     assert.equal(resolveMindscapeRoute("I am confused, explain quantum tunneling simply", false).primary, "karen");
     assert.equal(resolveMindscapeRoute("Turn off the desk lamp in smart home", false).primary, "wizey");
     assert.equal(resolveMindscapeRoute("Replay past project robotics", false).primary, "barf");
+    assert.equal(resolveMindscapeRoute("Replay my last project.", false).primary, "barf");
+    assert.equal(resolveMindscapeRoute("Prepare my day.", false).primary, "jarvis");
+    assert.equal(resolveMindscapeRoute("Explore idea: a solar-powered workshop", false).primary, "herbie");
+    assert.equal(
+      resolveMindscapeRoute("What's next? Draft a message to Musa about the robotics project.", false).primary,
+      "evie"
+    );
     assert.equal(resolveMindscapeRoute("Show device fleet status", false).primary, "mainframe");
     assert.equal(resolveMindscapeRoute("Check my opt-in home cam status", false).primary, "heimdall");
     assert.equal(resolveMindscapeRoute("Build a 3D CAD lamp from this image", true).primary, "griot");
@@ -4712,9 +4747,17 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
       framework: "threejs",
       shape: "drone 30cm",
       prompt: "Build a 3D drone 30cm",
-    }) as { object_type: string; code: string; bom_total_usd: number; build_steps: string[] };
+    }) as {
+      object_type: string;
+      code: string;
+      bom_total_usd: number;
+      build_steps: string[];
+      design_dimensions: { width?: number; unit?: string };
+    };
     assert.equal(drone30.object_type, "drone");
-    assert.match(drone30.code, /armLen = 30|BoxGeometry\(30,/);
+    assert.match(drone30.code, /targetSpan = 30/);
+    assert.equal(drone30.design_dimensions.width, 30);
+    assert.equal(drone30.design_dimensions.unit, "cm");
     assert.ok(drone30.bom_total_usd > 0);
     assert.ok(drone30.build_steps.length >= 3);
 
@@ -4733,6 +4776,35 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
     }) as { object_type: string; code: string };
     assert.equal(house12x10Three.object_type, "house");
     assert.match(house12x10Three.code, /BoxGeometry\(12,\s*[\d.]+,\s*10/);
+
+    const house12x10x3 = generate3dScript(new FileManager(ws), {
+      framework: "threejs",
+      shape: "house",
+      prompt: "Build a house 12m x 10m, 3m high",
+    }) as {
+      code: string;
+      design_dimensions: { width?: number; depth?: number; height?: number; unit?: string };
+    };
+    assert.equal(house12x10x3.design_dimensions.width, 12);
+    assert.equal(house12x10x3.design_dimensions.depth, 10);
+    assert.equal(house12x10x3.design_dimensions.height, 3);
+    assert.equal(house12x10x3.design_dimensions.unit, "m");
+    assert.match(house12x10x3.code, /ground_floor_walls/);
+    assert.match(house12x10x3.code, /BoxGeometry\(12,\s*3,\s*10/);
+
+    const mismatchedHouse = validateAndRepair3dScript(new FileManager(ws), {
+      prompt: "Build a house 12m x 10m, 3m high",
+      shape: "house",
+      framework: "threejs",
+      code: `export function buildProceduralMesh(THREE) {
+        const group = new THREE.Group();
+        const ground_floor_walls = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 6), new THREE.MeshStandardMaterial());
+        group.add(ground_floor_walls);
+        return group;
+      }`,
+    });
+    assert.equal(mismatchedHouse.repaired, true);
+    assert.match(String(mismatchedHouse.result?.code || ""), /BoxGeometry\(12,\s*3,\s*10/);
 
     const botanicalLeakRepair = validateAndRepair3dScript(new FileManager(ws), {
       prompt: "house that look like a hand",
@@ -4813,12 +4885,19 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
     // Ensure "My name is Tony Stark" still stays on vision & stores identity cleanly
     assert.equal(resolveMindscapeRoute("My name is Tony Stark", false).primary, "vision");
 
-    const evieReply = await agent.chat("What's next? Message Musa");
+    const evieReply = await agent.chat("What's next? Draft a message to Musa about the robotics project.");
     assert.equal(agent.getActiveAgent(), "evie");
     assert.match(evieReply, /Test brushless ESC wiring/);
     assert.match(evieReply, /Call Musa at 5pm/);
     assert.match(evieReply, /Not Sent/i);
     assert.match(evieReply, /Musa/);
+
+    const dayPlanReply = await agent.chat("Prepare my day.");
+    assert.equal(agent.getActiveAgent(), "jarvis");
+    assert.match(dayPlanReply, /J\.A\.R\.V\.I\.S\. Day Plan/i);
+    assert.match(dayPlanReply, /Test brushless ESC wiring/);
+    assert.match(dayPlanReply, /Call Musa at 5pm/);
+    assert.match(dayPlanReply, /Recent project context/);
 
     // W.I.Z.E.Y. & H.E.I.M.D.A.L.L. confirmation before listing + stranger refusal
     const wizeyAsk = await agent.chat("Show my smart home devices");
@@ -4830,6 +4909,10 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
     assert.equal(agent.getActiveAgent(), "heimdall");
     assert.match(heimdallAsk, /Permission Required/i);
     assert.doesNotMatch(heimdallAsk, /Workshop Home Camera/);
+
+    const phoneLocationAsk = await agent.chat("Where is my phone?");
+    assert.equal(agent.getActiveAgent(), "heimdall");
+    assert.match(phoneLocationAsk, /Permission Required/i);
 
     const heimdallStranger = await agent.chat("Track stranger");
     assert.match(heimdallStranger, /cannot|refusal|Privacy|blocked/i);

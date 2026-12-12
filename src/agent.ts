@@ -542,6 +542,25 @@ function selectToolsForStage(
   const allowed = new Set<string>(STAGE_TOOL_ALLOWLIST[stageAgentId] || []);
   const lower = userMessage.toLowerCase();
 
+  if (/\b(?:prepare|plan)\s+(?:my\s+)?day\b|\bmorning\s+briefing\b/i.test(lower)) {
+    ["get_time_context", "list_tasks", "list_reminders", "barf_replay_project"].forEach((name) =>
+      allowed.add(name)
+    );
+  }
+  if (/\bexplore\s+idea\s*:/i.test(userMessage)) {
+    ["web_search_quick", "get_project_context"].forEach((name) => allowed.add(name));
+  }
+  if (/\b(?:replay|recall)\s+(?:my\s+)?(?:last|previous|recent)\s+project\b/i.test(lower)) {
+    allowed.add("barf_replay_project");
+  }
+  if (
+    /\b(?:what(?:'s| is)\s+next|draft\s+(?:a\s+)?(?:message|text|email)\s+(?:to|for))\b/i.test(
+      lower
+    )
+  ) {
+    ["get_time_context", "list_tasks", "list_reminders"].forEach((name) => allowed.add(name));
+  }
+
   if (/\b(csv)\b/.test(lower)) allowed.add("inspect_csv");
   if (/\b(json)\b/.test(lower)) allowed.add("inspect_json");
   if (
@@ -735,6 +754,29 @@ export function resolveMindscapeRoute(
   explicitAgent?: string,
   activeProtocol?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
+  const privacyIntent =
+    /\b(?:enter|break\s+into|hack(?:\s+into)?)\s+(?:into\s+)?(?:someone(?:'s)?|another\s+person'?s?)\s+phone\b|\btrack\s+(?:a\s+)?stranger\b|\bspy\s+on\s+(?:someone|anyone|a\s+stranger)\b/i.test(
+      userMessage
+    );
+  if (privacyIntent) {
+    return { primary: "jocasta", pipeline: ["jocasta"] };
+  }
+  const initialLower = userMessage.toLowerCase();
+  if (
+    /\b(?:where(?:'s| is) my phone|find my phone|locate my phone|track my phone)\b/i.test(
+      initialLower
+    )
+  ) {
+    return { primary: "heimdall", pipeline: ["heimdall"] };
+  }
+  if (
+    /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?battery\b|\b(?:turn|switch)\s+on\s+(?:my\s+)?(?:phone\s+)?(?:torch|flashlight)\b/i.test(
+      initialLower
+    )
+  ) {
+    return { primary: "wizey", pipeline: ["wizey"] };
+  }
+
   const overrideLower = (explicitAgent || "")
     .toLowerCase()
     .replace(/^@/, "")
@@ -834,6 +876,18 @@ export function resolveMindscapeRoute(
   }
 
   const lower = userMessage.toLowerCase();
+
+  if (/\b(?:prepare|plan)\s+(?:my\s+)?day\b|\bmorning\s+briefing\b/i.test(lower)) {
+    return { primary: "jarvis", pipeline: ["jarvis"] };
+  }
+  if (/\bexplore\s+idea\s*:/i.test(userMessage)) {
+    return { primary: "herbie", pipeline: ["herbie"] };
+  }
+  if (
+    /\b(?:replay|recall)\s+(?:my\s+)?(?:last|previous|recent)\s+project\b/i.test(lower)
+  ) {
+    return { primary: "barf", pipeline: ["barf"] };
+  }
 
   if (
     hasImages ||
@@ -1170,6 +1224,8 @@ export function resolveMindscapeRoute(
       keywords: [
         "replay project",
         "project replay",
+        "last project",
+        "previous project",
         "past project",
         "holographic memory",
         "memory replay",
@@ -1191,11 +1247,16 @@ export function resolveMindscapeRoute(
         "opt-in device",
         "opt in device",
         "personal device status",
+        "where is my phone",
+        "where's my phone",
+        "find my phone",
+        "locate my phone",
       ],
     },
     {
       id: "herbie",
       keywords: [
+        "explore idea",
         "synthesize web",
         "research synthesis",
         "research and workspace",
@@ -1676,6 +1737,14 @@ async function tryZeroTokenFastPath(
       prompt: effectiveRequest,
     };
     const res = (await toolRegistry.execute("generate_3d_script", args)) as Record<string, unknown>;
+    if (res.status === "error" || res.ultron_validated === false) {
+      return {
+        handled: true,
+        content: `U.L.T.R.O.N. rejected this geometry before display: ${String(res.message || "the requested dimensions could not be validated or repaired.")}`,
+        toolsUsed: ["generate_3d_script"],
+        toolExecutions: [{ tool: "generate_3d_script", arguments: args, result: res }],
+      };
+    }
     const parts = Array.isArray(res.parts_summary) ? (res.parts_summary as string[]) : [];
     const bomItems = Array.isArray(res.bom_items)
       ? (res.bom_items as Array<{
@@ -1688,6 +1757,12 @@ async function tryZeroTokenFastPath(
       : [];
     const bomTotal = typeof res.bom_total_usd === "number" ? res.bom_total_usd : 0;
     const steps = Array.isArray(res.build_steps) ? (res.build_steps as string[]) : [];
+    const designDimensions = (res.design_dimensions || {}) as Record<string, unknown>;
+    const dimensionUnit = String(designDimensions.unit || "model units");
+    const exactDimensions = ["width", "depth", "height", "radius"]
+      .filter((key) => typeof designDimensions[key] === "number")
+      .map((key) => `${key} ${designDimensions[key]} ${dimensionUnit}`)
+      .join(" × ");
 
     const lines: string[] = [
       `Built your **${res.object_type || "custom"}** 3D model at \`${res.filename}\` (${res.framework}, U.L.T.R.O.N. validated${res.ultron_repaired_issues && Array.isArray(res.ultron_repaired_issues) && res.ultron_repaired_issues.length ? ` — auto-repaired: ${res.ultron_repaired_issues.join(", ")}` : ""}).`,
@@ -1695,9 +1770,12 @@ async function tryZeroTokenFastPath(
     if (parts.length > 0) {
       lines.push(`\n**Parts List (${parts.length}):** ${parts.join(", ")}`);
     }
+    if (exactDimensions) {
+      lines.push(`\n**Exact Primary Dimensions:** ${exactDimensions}.`);
+    }
     if (bomItems.length > 0) {
       lines.push(
-        `\n**Estimated Bill of Materials (BOM — Rough Estimates):**\n` +
+        `\n**Estimated Bill of Materials (BOM — Rough Estimates${exactDimensions ? ` scaled to ${exactDimensions}` : ""}):**\n` +
           `| Component | Qty | Unit Price | Subtotal |\n` +
           `|---|---|---|---|\n` +
           bomItems
@@ -2159,6 +2237,83 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  if (
+    stageAgentId === "jarvis" &&
+    /\b(?:prepare|plan)\s+(?:my\s+)?day\b|\bmorning\s+briefing\b/i.test(lower)
+  ) {
+    const time = (await toolRegistry.execute("get_time_context", {})) as Record<string, unknown>;
+    const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
+      tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
+    };
+    const reminderRes = (await toolRegistry.execute("list_reminders", { status: "pending" })) as {
+      reminders?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
+    };
+    const projectRes = (await toolRegistry.execute("barf_replay_project", {})) as Record<string, unknown>;
+    const tasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
+    const reminders = Array.isArray(reminderRes.reminders) ? reminderRes.reminders : [];
+    const openTasks = Array.isArray(projectRes.open_tasks)
+      ? (projectRes.open_tasks as Array<{ title?: string }>)
+      : [];
+    const firstPriority = tasks.find((task) => /critical|high/i.test(task.priority || ""));
+    const nextTask = firstPriority || tasks[0];
+    const projectSummary = String(projectRes.narrative || "No previous project activity is recorded.");
+    const dayPlan = [
+      `**J.A.R.V.I.S. Day Plan — ${time.weekday || ""} ${time.date || time.formatted || ""} (${time.period || time.timezone || "local time"})**`,
+      tasks.length
+        ? `**Priorities:**\n${tasks.slice(0, 5).map((task, index) => `${index + 1}. ${task.title}${task.due_at ? ` — due ${task.due_at}` : ""}${task.priority ? ` (${task.priority} priority)` : ""}`).join("\n")}`
+        : "**Priorities:** No pending tasks are saved. Choose one concrete goal for the day and add it as a task.",
+      reminders.length
+        ? `**Reminders:**\n${reminders.slice(0, 5).map((reminder) => `- ${reminder.title}${reminder.due_at ? ` — ${reminder.due_at}` : ""}`).join("\n")}`
+        : "**Reminders:** No pending reminders.",
+      `**Recent project context:** ${projectSummary}`,
+      `**Suggested first step:** ${nextTask ? `Start with “${nextTask.title}”${nextTask.due_at ? ` (due ${nextTask.due_at})` : ""}.` : openTasks[0]?.title ? `Continue “${openTasks[0].title}”.` : "Select the smallest high-impact task, reserve a focused work block, and set a reminder for its next checkpoint."}`,
+    ];
+    return {
+      handled: true,
+      content: dayPlan.join("\n\n"),
+      toolsUsed: ["get_time_context", "list_tasks", "list_reminders", "barf_replay_project"],
+      toolExecutions: [
+        { tool: "get_time_context", arguments: {}, result: time },
+        { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
+        { tool: "list_reminders", arguments: { status: "pending" }, result: reminderRes },
+        { tool: "barf_replay_project", arguments: {}, result: projectRes },
+      ],
+    };
+  }
+
+  if (stageAgentId === "herbie" && /\bexplore\s+idea\s*:/i.test(effectiveRequest)) {
+    const idea = effectiveRequest.replace(/^.*?\bexplore\s+idea\s*:\s*/i, "").trim();
+    const query = `${idea} feasibility cost materials`;
+    const [searchRes, contextRes] = await Promise.all([
+      toolRegistry.execute("web_search_quick", { query }),
+      toolRegistry.execute("get_project_context", { query: idea }),
+    ]);
+    const search = searchRes as {
+      summary?: string;
+      results?: Array<{ title?: string; snippet?: string; url?: string }>;
+    };
+    const ctx = contextRes as Record<string, unknown>;
+    const results = Array.isArray(search.results) ? search.results.slice(0, 3) : [];
+    const researchSummary = results.length
+      ? results.map((item) => `- **${item.title || "Research result"}:** ${item.snippet || ""}${item.url ? ` (${item.url})` : ""}`).join("\n")
+      : String(search.summary || "No public search results were available.");
+    const contextSummary = String(ctx.summary || ctx.context || ctx.message || "No matching workspace context was found.");
+    return {
+      handled: true,
+      content:
+        `**H.E.R.B.I.E. Idea Exploration — ${idea}**\n\n` +
+        `**Research:** ${String(search.summary || researchSummary)}${results.length ? `\n${researchSummary}` : ""}\n\n` +
+        `**Workspace context:** ${contextSummary}\n\n` +
+        `**Cost summary:** No validated quote or complete bill of materials is available from the idea alone. Price materials, quantities, labor, and location/vendor before committing a budget.\n\n` +
+        `**Next steps:** Define a smallest testable prototype, list its materials and quantities, then compare vendor quotes against the research.`,
+      toolsUsed: ["web_search_quick", "get_project_context"],
+      toolExecutions: [
+        { tool: "web_search_quick", arguments: { query }, result: searchRes },
+        { tool: "get_project_context", arguments: { query: idea }, result: ctx },
+      ],
+    };
+  }
+
   // 7e. V.E.R.O.N.I.C.A. device diagnostics & telemetry check
   if (
     stageAgentId === "veronica" &&
@@ -2198,21 +2353,28 @@ async function tryZeroTokenFastPath(
     const res = (await toolRegistry.execute("barf_replay_project", {
       ...(query ? { query } : {}),
     })) as Record<string, unknown>;
-    const summary = (res.summary || {}) as Record<string, number>;
+    const narrative = typeof res.narrative === "string" ? res.narrative : "";
     const projects = Array.isArray(res.cad_projects)
       ? (res.cad_projects as Array<{ filename: string }>)
       : [];
     const mems = Array.isArray(res.memories)
       ? (res.memories as Array<{ key: string; value: string }>)
       : [];
+    const openTasks = Array.isArray(res.open_tasks)
+      ? (res.open_tasks as Array<{ title?: string; description?: string }>)
+      : [];
     const lines = [
-      `**B.A.R.F. Holographic Project Replay** — Found ${summary.cad_count ?? projects.length} CAD file(s), ${summary.memory_count ?? mems.length} memory record(s), and ${summary.task_count ?? 0} task(s).`,
+      "**B.A.R.F. Holographic Project Replay**",
+      narrative || "No previous project sessions or milestones are recorded yet.",
       ...(projects.length > 0
         ? [`CAD Builds: ${projects.slice(0, 5).map((p) => `\`${p.filename}\``).join(", ")}`]
         : []),
       ...(mems.length > 0
-        ? [`Notes: ${mems.slice(0, 3).map((m) => `${m.key}: ${m.value.slice(0, 70)}`).join(" | ")}`]
+        ? [`Most recent project notes: ${mems.slice(0, 3).map((m) => `${m.key}: ${m.value.slice(0, 140)}`).join(" | ")}`]
         : []),
+      openTasks[0]?.title
+        ? `**Next step:** Continue with “${openTasks[0].title}”${openTasks[0].description ? ` — ${openTasks[0].description}` : ""}.`
+        : "**Next step:** Review the recorded milestone above and choose the smallest unfinished action.",
     ];
     return {
       handled: true,
@@ -2239,6 +2401,35 @@ async function tryZeroTokenFastPath(
     const confirmed = /\b(?:confirm|confirmed|yes\s+(?:execute|show|list)|proceed\s+now|i\s+authorize)\b/i.test(
       lower
     );
+    if (/\b(?:battery|torch|flashlight)\b/i.test(lower)) {
+      if (!confirmed) {
+        return {
+          handled: true,
+          content:
+            "**W.I.Z.E.Y. Permission Confirmation Required:** This request can read or change state on your own device. Confirm explicitly before proceeding; only your own device is in scope. No device action has been taken.",
+          toolsUsed: [],
+          toolExecutions: [],
+        };
+      }
+      if (/\b(?:torch|flashlight)\b/i.test(lower)) {
+        return {
+          handled: true,
+          content:
+            "**W.I.Z.E.Y. Device Control:** Confirmation received, but this session has no authorized torch/flashlight controller. The torch was not changed.",
+          toolsUsed: [],
+          toolExecutions: [],
+        };
+      }
+      const telemetry = (await toolRegistry.execute("get_device_telemetry", {})) as Record<string, unknown>;
+      const battery = (telemetry.battery || {}) as Record<string, unknown>;
+      return {
+        handled: true,
+        content: `**W.I.Z.E.Y. Confirmed Own-Device Battery Check:** ${typeof battery.level_pct === "number" ? `${battery.level_pct}% (${battery.charging ? "charging" : "not charging"})` : "Battery telemetry is unavailable in this session."}`,
+        toolsUsed: ["get_device_telemetry"],
+        toolExecutions: [{ tool: "get_device_telemetry", arguments: {}, result: telemetry }],
+      };
+    }
+
     const deviceId = /\bthermostat\b/i.test(lower)
       ? "lab_thermostat"
       : /\bplug|3d\s*printer\b/i.test(lower)
@@ -2352,6 +2543,16 @@ async function tryZeroTokenFastPath(
       /\b(?:phone|cam|camera|laptop|tablet|stranger|neighbor|someone|random|ip|number)\b/i.test(
         lower
       );
+
+    if (hasSpecificTarget && !perDeviceConsent) {
+      return {
+        handled: true,
+        content:
+          "**H.E.I.M.D.A.L.L. Privacy Gate — Permission Required:** Confirm that this is your own device or an explicitly opted-in family device before I check it. I will not locate or monitor anyone else.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
 
     if (!hasSpecificTarget && !perDeviceConsent) {
       return {
@@ -2521,6 +2722,7 @@ async function tryZeroTokenFastPath(
 
   // 7p. E.V.I.E. Daily Coordination ("What's next?") & Safe Unconfirmed Message Drafting
   if (stageAgentId === "evie") {
+    const timeRes = (await toolRegistry.execute("get_time_context", {})) as Record<string, unknown>;
     const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null }>;
     };
@@ -2553,7 +2755,7 @@ async function tryZeroTokenFastPath(
               .join("; ")
           : "No pending reminders";
       segments.push(
-        `**E.V.I.E. Next Up:**\n- **Tasks (${pendingTasks.length}):** ${taskText}\n- **Reminders (${pendingRems.length}):** ${remText}`
+        `**E.V.I.E. Next Up — ${timeRes.weekday || ""} ${timeRes.date || timeRes.formatted || ""}:**\n- **Tasks (${pendingTasks.length}):** ${taskText}\n- **Reminders (${pendingRems.length}):** ${remText}`
       );
     }
 
@@ -2569,8 +2771,9 @@ async function tryZeroTokenFastPath(
     return {
       handled: true,
       content: segments.join("\n\n"),
-      toolsUsed: ["list_tasks", "list_reminders"],
+      toolsUsed: ["get_time_context", "list_tasks", "list_reminders"],
       toolExecutions: [
+        { tool: "get_time_context", arguments: {}, result: timeRes },
         { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
         { tool: "list_reminders", arguments: { status: "pending" }, result: remRes },
       ],
@@ -3331,6 +3534,12 @@ export class Agent {
       ...(hasStageImages ? { images } : {}),
     };
     this.messages.push(msgObj);
+    const getStageMessages = () =>
+      this.contextManager.trimHistory(this.messages).map((message) =>
+        !message.images?.length || (hasStageImages && message === msgObj)
+          ? message
+          : { ...message, images: undefined }
+      );
 
     const stageTools: string[] = [];
     const stageExecutions: ToolExecutionRecord[] = [];
@@ -3350,7 +3559,7 @@ export class Agent {
 
     while (iteration < limit) {
       iteration++;
-      const activeMessages = this.contextManager.trimHistory(this.messages);
+      const activeMessages = getStageMessages();
       const isFinalToolRound = iteration >= limit;
       const toolsForCall = isFinalToolRound && stageTools.length > 0 ? [] : toolDefs;
       const response = await this.modelProvider.generate(
@@ -3629,7 +3838,7 @@ export class Agent {
 
     if (stageExecutions.length > 0) {
       try {
-        const activeMessages = this.contextManager.trimHistory(this.messages);
+        const activeMessages = getStageMessages();
         const summaryRes = await this.modelProvider.generate(
           activeMessages,
           (effectiveSystemPrompt || this.systemPrompt) +
@@ -3713,8 +3922,7 @@ export class Agent {
           userMessage
         );
       const looksLikeVisualFollowUp =
-        Boolean(options?.activeImageId) ||
-        /\b(?:image|photo|picture|screenshot|screen|frame|capture|diagram|chart|circuit|worksheet|problem|equation|text|font|background|corner|top|bottom|left|right|color|label|number|pin|resistor|wire|component|detail|visible|read|zoom|crop|previous|earlier|uploaded|attached|above|there|it|that|this|step\s*\d+|part\s*[a-d0-9]+|box\s*\d+|what(?:'s| is)\s+(?:written|shown|inside|next|else))\b/i.test(
+        /\b(?:image|photo|picture|screenshot|screen(?:\s+capture)?|frame|camera|scene|visual|diagram|chart|circuit|worksheet|uploaded\s+(?:image|photo|picture)|attached\s+(?:image|photo|picture)|in\s+the\s+(?:image|photo|picture|screenshot|frame|scene)|shown\s+in\s+the\s+(?:image|photo|picture|screen|frame))\b/i.test(
           userMessage
         );
       if (targetImageRecord && looksLikeVisualFollowUp && !isUtilityOverride) {

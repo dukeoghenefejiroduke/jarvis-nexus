@@ -1526,15 +1526,24 @@ export class ToolRegistry {
               : undefined,
           code: typeof generated.code === "string" ? generated.code : undefined,
           exported_symbols: generated.exported_symbols,
+          width: args.width !== undefined ? Number(args.width) : undefined,
+          height: args.height !== undefined ? Number(args.height) : undefined,
+          depth: args.depth !== undefined ? Number(args.depth) : undefined,
+          radius: args.radius !== undefined ? Number(args.radius) : undefined,
         });
-        const finalGenerated =
-          validation.repaired && validation.result
-            ? validation.result
-            : {
-                ...generated,
-                ultron_validated: true,
-                ultron_repaired_issues: validation.issues,
-              };
+        if (!validation.valid && !validation.result) {
+          return {
+            status: "error",
+            message: "U.L.T.R.O.N. rejected the generated geometry because primary dimensions or structural checks could not be repaired.",
+            ultron_validated: false,
+            ultron_repaired_issues: validation.issues,
+          };
+        }
+        const finalGenerated = validation.result || {
+          ...generated,
+          ultron_validated: true,
+          ultron_repaired_issues: validation.issues,
+        };
         return guardrailSnapId
           ? { ...finalGenerated, guardrail_snapshot_id: guardrailSnapId }
           : finalGenerated;
