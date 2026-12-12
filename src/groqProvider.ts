@@ -311,8 +311,17 @@ export class GroqProvider implements BaseModelProvider {
     this.baseUrl = (options?.baseUrl ?? Config.GROQ_BASE_URL).replace(/\/+$/, "");
     this.model = options?.model ?? Config.GROQ_MODEL;
 
+    const isOpenRouter =
+      this.providerName.toLowerCase().includes("openrouter") ||
+      this.baseUrl.toLowerCase().includes("openrouter.ai");
     if (options?.models && options.models.length > 0) {
-      this.models = [...options.models];
+      const list = [...options.models];
+      this.models = isOpenRouter
+        ? list.filter((m) => m === "openrouter/free" || m.endsWith(":free"))
+        : list;
+      if (isOpenRouter && this.models.length === 0) {
+        this.models.push("openrouter/free");
+      }
     } else if (this.providerName === "Groq") {
       if (options?.model) {
         this.models = [
@@ -322,6 +331,12 @@ export class GroqProvider implements BaseModelProvider {
       } else {
         this.models = [...MODELS];
       }
+    } else if (isOpenRouter) {
+      const safeModel =
+        this.model === "openrouter/free" || this.model.endsWith(":free")
+          ? this.model
+          : "openrouter/free";
+      this.models = [safeModel];
     } else {
       this.models = [this.model];
     }
@@ -546,13 +561,14 @@ export class GroqProvider implements BaseModelProvider {
       const rawErr = await res.text();
       try {
         const parsed = JSON.parse(rawErr) as {
+          message?: string;
           error?: {
             message?: string;
             code?: string;
             failed_generation?: string;
           };
         };
-        message = parsed?.error?.message || rawErr;
+        message = parsed?.error?.message || parsed?.message || rawErr;
         code = parsed?.error?.code || "";
         failedGeneration = parsed?.error?.failed_generation || "";
       } catch {
@@ -1360,10 +1376,13 @@ export async function screenPromptSafety(input: {
   const apiKey = input.apiKey ?? Config.GROQ_API_KEY;
   if (input.useRemoteGuard && isValidSecretKey(apiKey) && raw.length >= 24) {
     const baseUrl = (input.baseUrl ?? Config.GROQ_BASE_URL).replace(/\/+$/, "");
+    const guardUrl = baseUrl.endsWith("/chat/completions")
+      ? baseUrl
+      : `${baseUrl}/chat/completions`;
     const fetchFn = input.fetchFn ?? fetch;
     for (const guardModel of GROQ_GUARD_MODELS) {
       try {
-        const res = await fetchFn(`${baseUrl}/chat/completions`, {
+        const res = await fetchFn(guardUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

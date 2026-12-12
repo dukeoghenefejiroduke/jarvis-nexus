@@ -36,21 +36,22 @@ export const GROQ_GUARD_MODELS = [
 ] as const;
 export const GEMINI_FLASH_MODELS = [
   "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
   "gemini-2.0-flash",
 ] as const;
 export const OPENROUTER_FREE_MODELS = [
   "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
-  "meta-llama/llama-3.1-8b-instruct:free",
-  "qwen/qwen-2.5-72b-instruct:free",
-  "google/gemma-4-31b-it:free",
+  "mistralai/mistral-small-3.1-24b-instruct:free",
+  "google/gemma-3-27b-it:free",
+  "qwen/qwen3-coder:free",
 ] as const;
 export const OPENROUTER_VISION_FREE_MODELS = [
   "openrouter/free",
   "meta-llama/llama-3.2-11b-vision-instruct:free",
-  "qwen/qwen-2-vl-72b-instruct:free",
-  "nvidia/nemotron-3.5-super-vl:free",
-  "google/gemma-4-26b-a4b-it:free",
+  "google/gemma-3-27b-it:free",
+  "nvidia/nemotron-nano-12b-v2-vl:free",
+  "qwen/qwen2.5-vl-72b-instruct:free",
 ] as const;
 
 export const PROVIDER_DEFAULTS = {
@@ -125,13 +126,19 @@ export const Config = {
     return envOverride("OPENROUTER_BASE_URL", PROVIDER_DEFAULTS.OPENROUTER_BASE_URL);
   },
   get OPENROUTER_MODEL(): string {
-    return envOverride("OPENROUTER_MODEL", PROVIDER_DEFAULTS.OPENROUTER_MODEL);
+    const val = envOverride("OPENROUTER_MODEL", PROVIDER_DEFAULTS.OPENROUTER_MODEL);
+    return val === "openrouter/free" || val.endsWith(":free")
+      ? val
+      : PROVIDER_DEFAULTS.OPENROUTER_MODEL;
   },
   get OPENROUTER_FREE_MODELS(): readonly string[] {
     return OPENROUTER_FREE_MODELS;
   },
   get OPENROUTER_VISION_MODEL(): string {
-    return envOverride("OPENROUTER_VISION_MODEL", PROVIDER_DEFAULTS.OPENROUTER_VISION_MODEL);
+    const val = envOverride("OPENROUTER_VISION_MODEL", PROVIDER_DEFAULTS.OPENROUTER_VISION_MODEL);
+    return val === "openrouter/free" || val.endsWith(":free")
+      ? val
+      : PROVIDER_DEFAULTS.OPENROUTER_VISION_MODEL;
   },
   get OPENROUTER_VISION_FREE_MODELS(): readonly string[] {
     return OPENROUTER_VISION_FREE_MODELS;

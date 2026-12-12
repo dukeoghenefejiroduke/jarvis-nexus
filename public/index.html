@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>V.I.S.I.O.N. Mindscape</title>
-    <meta name="description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta name="description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, adaptive multi-agent routing, full-duplex voice barge-in, and pure-software simulations.">
     <meta property="og:title" content="V.I.S.I.O.N. Mindscape">
-    <meta property="og:description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta property="og:description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, adaptive multi-agent routing, full-duplex voice barge-in, and pure-software simulations.">
     <meta name="theme-color" content="#070b14">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -242,9 +242,9 @@
 
         .theme-select {
             width: auto;
-            min-width: 175px;
+            min-width: 162px;
             max-width: 230px;
-            padding: 5px 10px;
+            padding: 5px 22px 5px 10px;
             font-size: 0.74rem;
             font-family: var(--font-sans);
             font-weight: 500;
@@ -1198,6 +1198,64 @@
             align-self: flex-end;
         }
 
+        .user-attached-preview {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin: 4px 0 8px 0;
+            align-items: center;
+        }
+
+        .user-attached-preview img {
+            max-width: 220px;
+            max-height: 165px;
+            border-radius: 8px;
+            border: 1px solid var(--border-strong);
+            object-fit: cover;
+            cursor: zoom-in;
+            background: #040711;
+            transition: transform 0.15s ease, border-color 0.15s ease;
+        }
+
+        .user-attached-preview img:hover {
+            transform: scale(1.02);
+            border-color: var(--accent);
+        }
+
+        .user-audio-player {
+            height: 32px;
+            max-width: 240px;
+            border-radius: 6px;
+        }
+
+        #holoImageModal {
+            position: fixed;
+            inset: 0;
+            z-index: 2250;
+            background: rgba(2, 6, 23, 0.88);
+            backdrop-filter: blur(8px);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 18px;
+            gap: 12px;
+        }
+
+        #holoImageModal.open {
+            display: flex;
+        }
+
+        #holoImageModal img {
+            max-width: min(94vw, 980px);
+            max-height: 78vh;
+            border-radius: 10px;
+            border: 1px solid var(--accent-border);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+            object-fit: contain;
+            background: #040711;
+        }
+
         .message.assistant {
             background: var(--bg-inset);
             border: 1px solid var(--border);
@@ -1812,7 +1870,13 @@
             .status-zone {
                 width: 100%;
                 order: 2;
-                justify-content: space-between;
+                justify-content: flex-start;
+                gap: 8px;
+                padding-right: 16px;
+            }
+            .theme-select {
+                min-width: 152px;
+                max-width: 215px;
             }
             .provider-readout {
                 flex: 1 1 auto;
@@ -2071,8 +2135,8 @@
                         <span class="telemetry-val" id="pillNetworkVal">Online</span>
                     </div>
                     <div class="telemetry-pill">
-                        <span class="telemetry-label">Cascade</span>
-                        <span class="telemetry-val" id="pillCascadeVal">120b&rarr;20b&rarr;27b&rarr;sg-20b</span>
+                        <span class="telemetry-label">Routing</span>
+                        <span class="telemetry-val" id="pillCascadeVal">Multi-Core Auto</span>
                     </div>
                     <div class="telemetry-pill">
                         <span class="telemetry-label">Deadlines</span>
@@ -2166,7 +2230,7 @@
                 <div id="mediaStrip" class="media-strip">
                     <div class="media-preview-box">
                         <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
-                        <img id="capturedImagePreview" alt="Attached Frame" style="display:none;">
+                        <img id="capturedImagePreview" alt="Attached Frame" style="display:none; cursor:zoom-in;" title="Click to inspect full image" onclick="if(this.src) showHoloImageModal(this.src, attachedImageLabel || 'Visual Frame')">
                         <div id="visionOverlayCallouts" class="vision-overlay-callouts" aria-live="polite"></div>
                     </div>
                     <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
@@ -2481,6 +2545,7 @@
         let attachedImageData = '';
         let attachedImageLabel = 'hud_capture';
         let activeMediaStream = null;
+        let lastVoiceAudioUrl = '';
 
         const RETAINED_IMAGES_STORAGE_KEY = 'vision_mindscape_retained_images_v1';
         const HUD_THEME_STORAGE_KEY = 'vision_hud_theme_v1';
@@ -2829,6 +2894,33 @@
             if (btn) btn.classList.add('active');
         }
 
+        function sanitizeUiErrorText(raw) {
+            let text = String(raw || '').trim();
+            if (!text) return 'Temporary service interruption.';
+            if (text.startsWith('{')) {
+                try {
+                    const parsed = JSON.parse(text);
+                    text = (parsed && parsed.error && parsed.error.message) || parsed.message || parsed.error || text;
+                } catch {}
+            }
+            text = String(text)
+                .replace(/\{[\s\S]*\}/g, '')
+                .replace(/\b(?:groq|openai|openrouter|gemini|google|cerebras|mistral|nebius|whisper)\b/gi, 'Mindscape')
+                .replace(/\s+/g, ' ')
+                .trim();
+            return text ? text.slice(0, 160) : 'Temporary service interruption.';
+        }
+
+        function formatMindscapeModeLabel(rawMode, fallbackLabel) {
+            const raw = String(rawMode || '').trim();
+            if (!raw) return fallbackLabel || 'Auto Router';
+            if (/OFFLINE MODE ACTIVE|Offline Fallback/i.test(raw)) return 'Offline Mode Active';
+            if (/Rate Limit|429/i.test(raw)) return 'Rate Limit Cooldown';
+            if (/mock|local/i.test(raw)) return 'Local Mindscape Core';
+            if (/Active\s*\(/i.test(raw)) return 'V.I.S.I.O.N. Cloud Core';
+            return raw.replace(/\b(?:groq|openai|openrouter|gemini|google|cerebras|mistral|nebius|whisper)\b/gi, 'Mindscape');
+        }
+
         function setHudExperienceMode(mode, persist) {
             const clean = String(mode || 'guided').toLowerCase().trim();
             const resolved = ['guided', 'builder', 'ops'].includes(clean) ? clean : 'guided';
@@ -2941,12 +3033,12 @@
             }
             const cascadePill = document.getElementById('pillCascadeVal');
             if (cascadePill) {
-                cascadePill.textContent = lowPowerStealthMode ? 'sg-20b->fast-path' : '120b->20b->27b->sg-20b';
+                cascadePill.textContent = lowPowerStealthMode ? 'Stealth Fast-Path' : 'Multi-Core Auto';
             }
             if (lowPowerStealthMode) {
                 setWhiteVisionState(true);
                 const engineEl = document.getElementById('telemetryEngine');
-                if (engineEl) engineEl.textContent = 'Stealth // Fast-Path + sg-20b';
+                if (engineEl) engineEl.textContent = 'Stealth // Low Power';
             }
         }
 
@@ -3092,7 +3184,7 @@
                 const vitals = (protoData && protoData.vitals) || {};
                 const integ = (vitals.workspace_integrity && vitals.workspace_integrity.status) || 'verified';
                 const remCount = Number(vitals.pending_reminders_count || 0);
-                const summary = `Protocol Full Diagnostics complete. Battery: ${battStr}. Network: ${netStr}. Workspace integrity: ${integ}. Pending reminders: ${remCount}. Cascade active across Groq, Gemini, and OpenRouter fallbacks.`;
+                const summary = `Protocol Full Diagnostics complete. Battery: ${battStr}. Network: ${netStr}. Workspace integrity: ${integ}. Pending reminders: ${remCount}. Adaptive multi-tier routing active.`;
                 const msgEl = appendChatHtml(
                     `<div class="message assistant" style="--msg-accent: #38bdf8;"><div class="meta"><span class="meta-codename">J.A.R.V.I.S.</span><span class="meta-sep">&middot;</span><span>Protocol: Full Diagnostics</span></div>${escapeHtml(summary)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
@@ -3137,7 +3229,8 @@
             syncIdleOrStandbyCoreState();
         }
 
-        async function startWhisperMediaFallback(mode) {
+        async function startWhisperMediaFallback(mode, fallbackOpts) {
+            const fOpts = fallbackOpts || {};
             if (whisperFallbackRecording) return;
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
                 showToast('Voice recording & SpeechRecognition unavailable in this browser.');
@@ -3147,11 +3240,11 @@
             whisperFallbackRecording = true;
             const btn = document.getElementById('voiceInBtn');
             if (mode === 'voice_in' && btn) {
-                btn.textContent = 'Recording (Whisper)...';
+                btn.textContent = 'Recording Voice...';
                 btn.classList.add('btn-danger');
                 btn.setAttribute('aria-pressed', 'true');
             }
-            setHudCoreState('listening', mode === 'duplex' ? 'Whisper cloud capture active · Speak now...' : 'Recording voice clip for Whisper...');
+            setHudCoreState('listening', mode === 'duplex' ? 'Voice capture active · Speak now...' : 'Recording voice clip...');
             startSyntheticAudioPulse('listening');
 
             const scheduleNextDuplexWhisper = (delayMs) => {
@@ -3201,7 +3294,7 @@
                         const tr = await res.json().catch(() => ({}));
                         if (res.status === 429 || (tr && tr.rate_limited)) {
                             whisperConsecutiveFailures = 0;
-                            showToast('Whisper transcription rate-limited — pause briefly before retrying.');
+                            showToast('Voice transcription rate-limited — pause briefly before retrying.');
                             if (mode === 'duplex') stopDuplexVoice();
                             return;
                         }
@@ -3209,10 +3302,24 @@
                             speechRecErrorCount = 0;
                             whisperConsecutiveFailures = 0;
                             handledTranscript = true;
+                            if (mode === 'voice_in') {
+                                try {
+                                    if (lastVoiceAudioUrl) URL.revokeObjectURL(lastVoiceAudioUrl);
+                                    lastVoiceAudioUrl = URL.createObjectURL(blob);
+                                } catch {}
+                            }
                             handleVoiceTranscript(tr.text.trim(), mode === 'duplex' ? 'whisper_duplex' : mode);
                         } else if (!res.ok) {
                             whisperConsecutiveFailures += 1;
-                            showToast('Whisper fallback: ' + ((tr && tr.error) || `HTTP ${res.status}`));
+                            const cleanErr = sanitizeUiErrorText((tr && tr.error) || `Status ${res.status}`);
+                            const SpeechRecFallback = window.SpeechRecognition || window.webkitSpeechRecognition;
+                            if (mode === 'voice_in' && SpeechRecFallback && !fOpts.fromSpeechRecFailure) {
+                                showToast('Switching to browser speech recognition...');
+                                speechRecErrorCount = 0;
+                                toggleVoiceInput();
+                                return;
+                            }
+                            showToast('Voice transcription unavailable: ' + cleanErr);
                             if (whisperConsecutiveFailures >= 3 && mode === 'duplex') {
                                 stopDuplexVoice();
                                 return;
@@ -3222,7 +3329,14 @@
                         }
                     } catch {
                         whisperConsecutiveFailures += 1;
-                        showToast('Could not reach /api/transcribe (slow or offline network).');
+                        const SpeechRecFallback = window.SpeechRecognition || window.webkitSpeechRecognition;
+                        if (mode === 'voice_in' && SpeechRecFallback && !fOpts.fromSpeechRecFailure) {
+                            showToast('Using browser speech recognition...');
+                            speechRecErrorCount = 0;
+                            toggleVoiceInput();
+                            return;
+                        }
+                        showToast('Voice transcription unavailable right now — please type or retry.');
                         if (whisperConsecutiveFailures >= 3 && mode === 'duplex') {
                             stopDuplexVoice();
                             return;
@@ -3253,7 +3367,7 @@
                     showToast('Microphone access denied. Allow mic permission in browser settings.');
                 } else {
                     syncIdleOrStandbyCoreState();
-                    showToast('Microphone access required for Whisper fallback.');
+                    showToast('Microphone access required for voice capture.');
                 }
             }
         }
@@ -3265,7 +3379,7 @@
             }
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition || speechRecErrorCount >= 2) {
-                startWhisperMediaFallback('voice_in');
+                startWhisperMediaFallback('voice_in', { fromSpeechRecFailure: speechRecErrorCount >= 2 });
                 return;
             }
             bargeInInterrupt('voice_input');
@@ -3316,8 +3430,8 @@
                     if (errCode === 'network' || errCode === 'audio-capture') {
                         speechRecErrorCount += 1;
                         if (speechRecErrorCount >= 2) {
-                            showToast('Speech network unstable — switching to Groq Whisper transcription.');
-                            startWhisperMediaFallback('voice_in');
+                            showToast('Speech network unstable — switching to cloud voice transcription.');
+                            startWhisperMediaFallback('voice_in', { fromSpeechRecFailure: true });
                             return;
                         }
                     }
@@ -3341,7 +3455,7 @@
                 voiceInputRecognition.start();
             } catch (err) {
                 stopVoiceInput();
-                startWhisperMediaFallback('voice_in');
+                startWhisperMediaFallback('voice_in', { fromSpeechRecFailure: true });
             }
         }
 
@@ -4024,7 +4138,7 @@
                     if (errCode === 'network') {
                         speechRecErrorCount += 1;
                         if (speechRecErrorCount >= 2) {
-                            showToast('Speech connection degraded — switching to Whisper capture.');
+                            showToast('Speech connection degraded — switching to cloud voice capture.');
                             startWhisperMediaFallback('duplex');
                         }
                     }
@@ -4239,16 +4353,27 @@
             }
         }
 
+        function clearPinnedRetainedImage() {
+            activeRetainedImageId = '';
+            renderRetainedImageTray();
+            const input = document.getElementById('chatInput');
+            if (input && !attachedImageData) {
+                input.placeholder = 'Ask anything — AI auto-selects the right Mindscape specialist...';
+            }
+        }
+
         function renderRetainedImageTray() {
             const tray = document.getElementById('retainedImageTray');
             if (!tray) return;
-            if (!retainedSessionImages.length) {
+            const hasRetained = retainedSessionImages.length > 0;
+            const hasActiveAttached = Boolean(attachedImageData);
+            if (!hasRetained && !hasActiveAttached) {
                 tray.innerHTML = '';
                 tray.classList.remove('visible');
                 return;
             }
             tray.classList.add('visible');
-            tray.innerHTML = `<span class="protocol-label" style="flex-shrink:0;">Frames</span>` + retainedSessionImages.map(item => {
+            const chipsHtml = retainedSessionImages.map(item => {
                 const isAct = item.id === activeRetainedImageId;
                 return `<div class="retained-img-chip${isAct ? ' active' : ''}" title="${escapeHtml(item.summary || item.label)}">` +
                     `<button type="button" class="retained-img-select" onclick="selectRetainedImage('${escapeJsString(item.id)}')">` +
@@ -4258,6 +4383,12 @@
                     `<button type="button" class="retained-img-forget" onclick="forgetRetainedImage('${escapeJsString(item.id)}', event)" title="Forget image from session memory">&times;</button>` +
                     `</div>`;
             }).join('');
+            const clearActionBtn = activeRetainedImageId
+                ? `<button type="button" class="btn btn-secondary btn-sm" style="flex-shrink:0;" onclick="clearPinnedRetainedImage()" title="Unpin active frame">Unpin Frame</button>`
+                : (hasActiveAttached
+                    ? `<button type="button" class="btn btn-secondary btn-sm" style="flex-shrink:0;" onclick="clearVisualMedia()" title="Clear attached image">Clear Frame</button>`
+                    : '');
+            tray.innerHTML = `<span class="protocol-label" style="flex-shrink:0;">Frames</span>` + chipsHtml + clearActionBtn + `<span style="width:8px; flex-shrink:0;" aria-hidden="true"></span>`;
         }
 
         function handleVisionFileUpload(event) {
@@ -4267,7 +4398,7 @@
             reader.onload = async function(e) {
                 const rawUrl = String(e.target.result || '');
                 const compressed = await compressImageDataUrl(rawUrl, 1024, 0.78);
-                setAttachedImage(compressed, `Uploaded ${file.name} (compressed)`);
+                setAttachedImage(compressed, `Uploaded ${file.name}`);
             };
             reader.readAsDataURL(file);
             if (event.target) event.target.value = '';
@@ -4292,6 +4423,7 @@
                 document.getElementById('mediaStatusText').textContent = label + ' ready — type a prompt & click Send, or Scan & Analyze.';
             }
             upsertRetainedImageLocal(dataUrl, label);
+            renderRetainedImageTray();
             const input = document.getElementById('chatInput');
             if (input) {
                 input.placeholder = 'Optional prompt about this image (or click Send / Scan & Analyze)...';
@@ -4370,6 +4502,7 @@
         let pauseTeleprompterAutoFollow = false;
         let pendingChatScrollRafId = null;
         let pendingScrollTarget = null;
+        let programmaticScrollUntil = 0;
 
         function cancelScheduledChatScroll() {
             if (pendingChatScrollRafId !== null) {
@@ -4387,6 +4520,7 @@
 
         function scrollChatItemToStart(targetEl, smooth) {
             if (!targetEl || !targetEl.isConnected) return;
+            programmaticScrollUntil = Date.now() + 650;
             const behavior = smooth === false ? 'auto' : 'smooth';
             const messagesDiv = document.getElementById('messages');
             const isInternalScroller =
@@ -4410,6 +4544,7 @@
 
         function scrollSpeechSegmentToCenter(segEl) {
             if (!segEl || !segEl.isConnected || pauseTeleprompterAutoFollow || userManualScrolled) return;
+            programmaticScrollUntil = Date.now() + 650;
             const messagesDiv = document.getElementById('messages');
             const isInternalScroller =
                 messagesDiv &&
@@ -4744,8 +4879,9 @@
             const prompt = (promptInput && promptInput.value.trim()) || 'Inspect this image/screen capture thoroughly. Describe only what is actually visible (text, equations, code, circuits, components, colors, defects) and provide concise next steps.';
             const compressedImage = await compressImageDataUrl(attachedImageData, 1024, 0.78);
             const currentLabel = attachedImageLabel || 'hud_capture';
+            const previewHtml = `<div class="user-attached-preview"><img src="${escapeHtml(compressedImage)}" alt="${escapeHtml(currentLabel)}" title="Click to inspect full image" onclick="showHoloImageModal(this.src, '${escapeJsString(currentLabel)}')"></div>`;
             appendChatHtml(
-                `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Scan &amp; Analyze</div>${escapeHtml(prompt)}</div>`,
+                `<div class="message user"><div class="meta">OPERATOR <span class="meta-sep">&middot;</span> Scan &amp; Analyze</div>${previewHtml}<div>${escapeHtml(prompt)}</div></div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
             );
             applyMcuTheme('karen');
@@ -4786,7 +4922,7 @@
                         ? 'Offline Mode Active — cloud vision unavailable (no fake callouts rendered)'
                         : `Scanned (${String(data.category || 'visual').toUpperCase()}) · ${callouts.length} callout(s) mapped`;
                 }
-                const text = data.analysis || data.observation || JSON.stringify(data, null, 2);
+                const text = data.analysis || data.observation || 'Visual scan completed.';
                 if (!isOfflineResult && data.image_id) {
                     upsertRetainedImageLocal(compressedImage, currentLabel, data.image_id, text.slice(0, 180));
                 }
@@ -4802,8 +4938,9 @@
                         </div>
                     </div>`
                     : '';
+                const modeLabel = formatMindscapeModeLabel(data.provider_mode, 'Tactical Vision');
                 const msgEl = appendChatHtml(
-                    `<div class="message assistant" style="--msg-accent: ${isOfflineResult ? '#f59e0b' : '#fb7185'};"><div class="meta"><span class="meta-codename">${isOfflineResult ? 'V.I.S.I.O.N.' : 'K.A.R.E.N. + F.R.I.D.A.Y.'}</span><span class="meta-sep">&middot;</span><span>${isOfflineResult ? 'OFFLINE MODE ACTIVE' : 'Tactical Vision Scan'}</span><span class="meta-sep">&middot;</span><span>${escapeHtml(data.provider_mode || 'Vision')}</span></div>${calloutCardHtml}${renderMarkdown(text)}</div>`,
+                    `<div class="message assistant" style="--msg-accent: ${isOfflineResult ? '#f59e0b' : '#fb7185'};"><div class="meta"><span class="meta-codename">${isOfflineResult ? 'V.I.S.I.O.N.' : 'K.A.R.E.N. + F.R.I.D.A.Y.'}</span><span class="meta-sep">&middot;</span><span>${isOfflineResult ? 'OFFLINE MODE ACTIVE' : 'Tactical Vision Scan'}</span><span class="meta-sep">&middot;</span><span>${escapeHtml(modeLabel)}</span></div>${calloutCardHtml}${renderMarkdown(text)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
                 );
                 speakText(text, mindscapeAgents.karen || mindscapeAgents.u, { messageEl: msgEl });
@@ -4816,7 +4953,7 @@
                         retry_after_seconds: 45
                     });
                 }
-                showToast('Vision scan failed: ' + err.message);
+                showToast('Vision scan failed: ' + sanitizeUiErrorText(err.message));
             } finally {
                 if (panel) panel.setAttribute('data-thinking', 'false');
             }
@@ -4867,11 +5004,28 @@
             pauseDuplexRecognitionForSpeech();
             duplexChatInFlight = true;
 
+            const pinnedItem = activeRetainedImageId ? retainedSessionImages.find(x => x.id === activeRetainedImageId) : null;
+            const userPreviewSrc = attachedImageData || (pinnedItem && pinnedItem.thumbUrl) || '';
+            const userPreviewLabel = attachedImageLabel || (pinnedItem && pinnedItem.label) || 'Visual Frame';
+            const userAudioSrc = isVoiceTurn ? lastVoiceAudioUrl : '';
+            lastVoiceAudioUrl = '';
+
             const imgTag = attachedImageData
                 ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>'
                 : (activeRetainedImageId ? '<span class="meta-sep">&middot;</span><span>Frame Pinned</span>' : '');
+            const mediaPreviewParts = [];
+            if (userPreviewSrc) {
+                mediaPreviewParts.push(`<img src="${escapeHtml(userPreviewSrc)}" alt="${escapeHtml(userPreviewLabel)}" title="Click to inspect full image" onclick="showHoloImageModal(this.src, '${escapeJsString(userPreviewLabel)}')">`);
+            }
+            if (userAudioSrc) {
+                mediaPreviewParts.push(`<audio class="user-audio-player" controls preload="metadata" src="${escapeHtml(userAudioSrc)}"></audio>`);
+            }
+            const userMediaHtml = mediaPreviewParts.length
+                ? `<div class="user-attached-preview">${mediaPreviewParts.join('')}</div>`
+                : '';
+
             appendChatHtml(
-                `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${escapeHtml(msg || '[Visual Frame]')}</div>`,
+                `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${userMediaHtml}<div>${escapeHtml(msg || '[Visual Frame]')}</div></div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
             );
             input.value = '';
@@ -4984,9 +5138,10 @@
                 if (lastError && (lastError.name === 'AbortError' || String(lastError).includes('abort'))) {
                     appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Barge-In</span></div>Stream interrupted via operator voice barge-in.</div>`);
                 } else {
-                    const errDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit).';
-                    const isRateLimit = /429|rate limit|quota/i.test(errDetail);
-                    const isMissingKey = /api\s*key|unauthorized|401|403/i.test(errDetail);
+                    const rawErrDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit).';
+                    const errDetail = sanitizeUiErrorText(rawErrDetail);
+                    const isRateLimit = /429|rate limit|quota/i.test(rawErrDetail);
+                    const isMissingKey = /api\s*key|unauthorized|401|403/i.test(rawErrDetail);
                     if (isRateLimit) {
                         await enqueueRateLimitedTurn({
                             mode: 'chat',
@@ -4998,19 +5153,19 @@
                         });
                     }
                     const reasonText = isMissingKey
-                        ? `Missing or invalid API key (${errDetail}).`
+                        ? `Missing or invalid cloud access key (${errDetail}).`
                         : isRateLimit
                             ? `Cloud rate limit / quota exhausted (${errDetail}).`
                             : (!navigator.onLine
                                 ? 'Device appears offline (no active internet connection).'
                                 : `Network or backend connection error (${errDetail}).`);
                     const nextStepsHtml = isMissingKey
-                        ? '<li>Check or update <code>GROQ_API_KEY</code> / <code>OPENROUTER_API_KEY</code> in your environment configuration and redeploy.</li><li>Use local workspace tools in the meantime.</li>'
+                        ? '<li>Check or update your cloud access keys in environment configuration and redeploy.</li><li>Use local workspace tools in the meantime.</li>'
                         : isRateLimit
-                            ? '<li>Wait a few minutes for the rate-limit cooldown to expire, then retry (queued automatically).</li><li>Switch to another provider key or rely on local workspace data in the meantime.</li>'
+                            ? '<li>Wait a few minutes for the rate-limit cooldown to expire, then retry (queued automatically).</li><li>Switch to local workspace data in the meantime.</li>'
                             : '<li>Check your connection or switch between Wi-Fi and mobile data, then wait a moment and retry.</li><li>Verify the app server is running or use local workspace/cached data while offline.</li>';
                     const engineEl = document.getElementById('telemetryEngine');
-                    if (engineEl) engineEl.textContent = isRateLimit ? 'OFFLINE MODE ACTIVE (429 Rate Limit)' : 'OFFLINE MODE ACTIVE (Network Unreachable)';
+                    if (engineEl) engineEl.textContent = isRateLimit ? 'OFFLINE MODE ACTIVE (Rate Limit)' : 'OFFLINE MODE ACTIVE (Network Unreachable)';
                     appendChatHtml(
                         `<div class="message assistant" style="--msg-accent:#f59e0b;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>OFFLINE MODE ACTIVE</span></div>` +
                         `<p><strong>OFFLINE MODE ACTIVE</strong></p>` +
@@ -5053,10 +5208,11 @@
             const engineEl = document.getElementById('telemetryEngine');
             const latEl = document.getElementById('telemetryLatency');
             const pipeEl = document.getElementById('telemetryPipeline');
-            const activeModeText = data.turn_provider_mode || data.provider_mode || 'Auto Router';
+            const rawModeText = data.turn_provider_mode || data.provider_mode || 'Auto Router';
+            const activeModeText = formatMindscapeModeLabel(rawModeText, 'Auto Router');
             if (engineEl) {
                 engineEl.textContent = activeModeText;
-                engineEl.style.color = /OFFLINE MODE ACTIVE|Rate Limited|Offline Fallback/i.test(activeModeText) ? '#f59e0b' : '';
+                engineEl.style.color = /OFFLINE MODE ACTIVE|Rate Limit|Offline/i.test(rawModeText) ? '#f59e0b' : '';
             }
             if (latEl) latEl.textContent = latencyLabel || '-- ms';
             if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
@@ -6773,6 +6929,23 @@
             return group;
         }
 
+        function showHoloImageModal(src, label) {
+            const modal = document.getElementById('holoImageModal');
+            const img = document.getElementById('holoImageModalImg');
+            const titleEl = document.getElementById('holoImageModalTitle');
+            if (!modal || !img || !src) return;
+            img.src = src;
+            if (titleEl) titleEl.textContent = label || 'Visual Frame Inspection';
+            modal.classList.add('open');
+        }
+
+        function closeHoloImageModal() {
+            const modal = document.getElementById('holoImageModal');
+            const img = document.getElementById('holoImageModalImg');
+            if (modal) modal.classList.remove('open');
+            if (img) img.src = '';
+        }
+
         let activeHoloInspectorCleanup = null;
 
         function closeHoloInspector() {
@@ -8201,7 +8374,7 @@
                 const tEl = document.getElementById('opsHealthTasks');
                 const fEl = document.getElementById('opsHealthFiles');
                 const sEl = document.getElementById('opsHealthSnapshots');
-                if (pEl) pEl.textContent = sys.provider_mode || '--';
+                if (pEl) pEl.textContent = formatMindscapeModeLabel(sys.provider_mode, 'Adaptive Core');
                 if (mEl) mEl.textContent = String(sys.memories ?? 0);
                 if (tEl) tEl.textContent = String(sys.tasks ?? 0);
                 if (fEl) fEl.textContent = String(sys.files ?? 0);
@@ -8608,9 +8781,7 @@
                 }
             }
             if (casEl && Array.isArray(dev.cascade) && dev.cascade.length > 0) {
-                casEl.textContent = dev.cascade
-                    .map(m => String(m.model || m).split('/').pop().replace('gpt-oss-', '').replace('qwen3.8-', 'qwen'))
-                    .join('→');
+                casEl.textContent = lowPowerStealthMode ? 'Stealth Fast-Path' : `${dev.cascade.length}-Tier Adaptive`;
             }
             if (deadEl) {
                 const count = Number(dev.deadlines_count || 0);
@@ -8669,24 +8840,14 @@
                 }
                 const badge = document.getElementById('providerBadge');
                 if (badge) {
-                    badge.title = data.provider_mode || '';
+                    badge.title = formatMindscapeModeLabel(data.provider_mode, 'Mindscape Router');
                     if (data.provider === 'mock') {
-                        badge.innerHTML = `<span class="provider-chip">Offline Mock</span>`;
+                        badge.innerHTML = `<span class="provider-chip">Local Core</span>`;
                     } else {
-                        const chips = [];
-                        if (data.groq_configured) {
-                            chips.push(`<span class="provider-chip provider-chip-live">Groq: active${data.whisper_ready ? ' · Whisper+Vision' : ''}</span>`);
-                        }
-                        if (data.gemini_configured) {
-                            chips.push(`<span class="provider-chip provider-chip-live">Gemini: active</span>`);
-                        }
-                        if (data.openrouter_configured) {
-                            chips.push(`<span class="provider-chip provider-chip-live">OpenRouter: active</span>`);
-                        }
-                        if (chips.length === 0) {
-                            chips.push(`<span class="provider-chip">Local Tactical Mode</span>`);
-                        }
-                        badge.innerHTML = chips.join('<span class="meta-sep">&middot;</span>');
+                        const anyCloud = Boolean(data.groq_configured || data.gemini_configured || data.openrouter_configured);
+                        badge.innerHTML = anyCloud
+                            ? `<span class="provider-chip provider-chip-live">V.I.S.I.O.N. Cloud Core: Active</span>`
+                            : `<span class="provider-chip">Local Tactical Mode</span>`;
                     }
                 }
                 refreshQueueBadges();
@@ -9553,17 +9714,51 @@
 
             const messagesDiv = document.getElementById('messages');
             if (messagesDiv) {
-                messagesDiv.addEventListener('wheel', markManualScroll, { passive: true });
-                messagesDiv.addEventListener('touchmove', markManualScroll, { passive: true });
+                let lastTouchY = null;
+                messagesDiv.addEventListener('scroll', () => {
+                    const distFromBottom = messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight;
+                    if (distFromBottom < 60) {
+                        userManualScrolled = false;
+                        pauseTeleprompterAutoFollow = false;
+                    } else if (Date.now() > programmaticScrollUntil) {
+                        userManualScrolled = true;
+                        pauseTeleprompterAutoFollow = true;
+                    }
+                }, { passive: true });
+                messagesDiv.addEventListener('wheel', (e) => {
+                    if (e.deltaY < 0) {
+                        markManualScroll();
+                    } else if (e.deltaY > 0) {
+                        const distFromBottom = messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight;
+                        if (distFromBottom < 60) {
+                            userManualScrolled = false;
+                            pauseTeleprompterAutoFollow = false;
+                        }
+                    }
+                }, { passive: true });
+                messagesDiv.addEventListener('touchstart', (e) => {
+                    if (e.touches && e.touches[0]) lastTouchY = e.touches[0].clientY;
+                }, { passive: true });
+                messagesDiv.addEventListener('touchmove', (e) => {
+                    if (e.touches && e.touches[0] && lastTouchY !== null) {
+                        const delta = e.touches[0].clientY - lastTouchY;
+                        if (delta > 12) {
+                            markManualScroll();
+                        }
+                        lastTouchY = e.touches[0].clientY;
+                    }
+                }, { passive: true });
                 messagesDiv.addEventListener('pointerdown', (e) => {
                     if (e.target === messagesDiv && e.offsetX > messagesDiv.clientWidth - 2) {
                         markManualScroll();
                     }
                 });
             }
-            window.addEventListener('wheel', markManualScroll, { passive: true });
-            window.addEventListener('touchmove', markManualScroll, { passive: true });
             window.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    closeHoloImageModal();
+                    closeHoloInspector();
+                }
                 const active = document.activeElement;
                 if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
                     return;
@@ -9631,6 +9826,13 @@
             </ol>
             <button type="button" class="btn btn-sm" onclick="closeIosInstallModal()">Got It</button>
         </div>
+    </div>
+    <div id="holoImageModal" role="dialog" aria-modal="true" aria-label="Visual Frame Inspection" onclick="if(event.target===this) closeHoloImageModal()">
+        <div style="display:flex; align-items:center; justify-content:space-between; width:min(94vw, 980px);">
+            <span id="holoImageModalTitle" class="mono" style="font-size:0.84rem; color:var(--text-primary); font-weight:600;">Visual Frame Inspection</span>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="closeHoloImageModal()">Close (Esc)</button>
+        </div>
+        <img id="holoImageModalImg" alt="Enlarged attached frame">
     </div>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>
 
