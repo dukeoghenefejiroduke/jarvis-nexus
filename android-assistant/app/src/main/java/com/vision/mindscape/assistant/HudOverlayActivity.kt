@@ -283,11 +283,16 @@ class HudOverlayActivity : AppCompatActivity() {
         val mentionPrefix = when (wakeAgent) {
             "jarvis" -> "@jarvis"
             "friday" -> "@friday"
+            "edith" -> "@edith"
+            "karen" -> "@karen"
+            "wizey" -> "@wizey"
+            "herbie" -> "@herbie"
+            "tony" -> "@tony_stark_ai"
             else -> ""
         }
         return when {
             rawCommand.isNotEmpty() && mentionPrefix.isNotEmpty() &&
-                !rawCommand.lowercase().startsWith("@$wakeAgent") -> "$mentionPrefix $rawCommand"
+                !rawCommand.lowercase().startsWith(mentionPrefix) -> "$mentionPrefix $rawCommand"
             rawCommand.isNotEmpty() -> rawCommand
             mentionPrefix.isNotEmpty() -> mentionPrefix
             else -> ""

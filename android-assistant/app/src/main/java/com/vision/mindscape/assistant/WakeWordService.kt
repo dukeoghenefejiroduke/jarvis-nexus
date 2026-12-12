@@ -39,7 +39,7 @@ class WakeWordService : Service() {
     private var isLaunchingHud = false
 
     private val wakeRegex = Regex(
-        pattern = """\b(?:hey\s+|ok\s+)?(vision|jarvis|friday)\b[\s,.:;\-]*(.*)""",
+        pattern = """\b(?:hey\s+|ok\s+)?(vision|jarvis|friday|edith|karen|wizey|herbie|tony)\b[\s,.:;\-]*(.*)""",
         option = RegexOption.IGNORE_CASE
     )
 

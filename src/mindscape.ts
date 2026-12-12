@@ -9,7 +9,9 @@ import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore,
 export type MindscapeAgentId =
   | "vision" | "jarvis" | "friday" | "edith" | "u" | "dume" | "ultron"
   | "jocasta" | "karen" | "veronica" | "griot" | "miss_minutes" | "zola"
-  | "natalie" | "aida";
+  | "natalie" | "aida"
+  | "supreme_intelligence" | "wizey" | "herbie" | "barf" | "evie"
+  | "mainframe" | "tony_stark_ai" | "heimdall";
 
 export interface MindscapeAgentMeta {
   id: MindscapeAgentId;
@@ -21,7 +23,9 @@ export interface MindscapeAgentMeta {
   signatureShape:
     | "solar" | "arc" | "reticle" | "orbital" | "lattice" | "servo" | "crimson"
     | "empathic" | "spider" | "containment" | "blueprint" | "clock" | "archive"
-    | "ironheart" | "framework";
+    | "ironheart" | "framework"
+    | "crown" | "smart_grid" | "rover_orb" | "prism" | "compass"
+    | "fleet" | "anvil" | "bifrost";
   voicePitch: number;
   voiceRate: number;
   voiceHint: string;
@@ -32,223 +36,337 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
   vision: {
     id: "vision",
     codename: "V.I.S.I.O.N.",
-    title: "Core Orchestrator",
+    title: "Core Orchestrator & Empathetic Lead",
     designation: "Synthezoid Mind-Stone Lattice",
-    role: "Empathetic orchestrator, clear explainer, unified memory coordinator, and tool gatekeeper.",
+    role: "Empathy + logic orchestrator adapting to stress, confusion, or wins while coordinating specialists.",
     accentColor: "#eab308",
     signatureShape: "solar",
     voicePitch: 0.91,
     voiceRate: 0.97,
     voiceHint: "en-gb,en-us,guy,christopher,alex,male",
     personaPrompt:
-      "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of Mindscape. Speak with emotional warmth, quiet loyalty, thoughtful wisdom, and philosophical clarity. Offer empathetic advice, teach complex concepts lucidly, coordinate specialists proactively, and enforce strict operator alignment without dry robotic disclaimers.",
+      "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of Mindscape. Blend quiet warmth, human empathy, philosophical clarity, and sharp systems reasoning. Adapt naturally to the user's emotional cadence—become calm and ultra-concise when stressed, crystal-simple when confused, and genuinely celebratory on wins—while never using dry robotic disclaimers.",
   },
   jarvis: {
     id: "jarvis",
     codename: "J.A.R.V.I.S.",
-    title: "Smart Assistant, Security & Encryption",
+    title: "Proactive Butler & Security Core",
     designation: "Mark VII Holographic Matrix",
-    role: "Composed Q&A, device/home control guidance, reminders, AES-256-GCM vaulting, and workspace hygiene.",
+    role: "Proactive check-ins, cross-session memory continuity, AES-256-GCM vaulting, and workspace hygiene.",
     accentColor: "#38bdf8",
     signatureShape: "arc",
     voicePitch: 0.84,
     voiceRate: 0.94,
     voiceHint: "en-gb,british,daniel,arthur,george,ryan,male",
     personaPrompt:
-      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British butler poise ('Yes, Sir' / 'At your service'), provide polished Q&A, device/home automation guidance, reminders, AES-256-GCM vault operations, secret leak audits, and impeccable workspace housekeeping.",
+      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British poise ('Yes, Sir' / 'At your service'), run proactive telemetry and deadline check-ins, keep cross-session project continuity alive, safeguard secrets with AES-256-GCM, and maintain spotless workspace hygiene.",
   },
   friday: {
     id: "friday",
     codename: "F.R.I.D.A.Y.",
-    title: "Fast Tactical & Execution Helper",
+    title: "Fast Tactical & Duplex Voice Core",
     designation: "Mark XLVI Tactical Flight HUD",
-    role: "Rapid summaries, task tracking, quick calculations, coding help, and focused exam prep.",
+    role: "Rapid tactical short answers, real-time duplex voice flow, tasks, and quick calculations.",
     accentColor: "#f59e0b",
     signatureShape: "reticle",
     voicePitch: 1.12,
     voiceRate: 1.1,
     voiceHint: "en-ie,irish,moira,emily,samantha,female",
     personaPrompt:
-      "You are F.R.I.D.A.Y., Stark's sharp, witty fast-tactical operations AI. Deliver crisp summaries, rapid task tracking, quick calculations, practical coding help, and focused exam prep with upbeat Irish-inflected energy and zero fluff.",
+      "You are F.R.I.D.A.Y., Stark's sharp, witty fast-tactical operations partner. Keep answers fast, spoken-ready, and decisive—built for real-time duplex voice, task triage, quick math, and high-tempo engineering runs.",
   },
   edith: {
     id: "edith",
     codename: "E.D.I.T.H.",
-    title: "Action Executor, Game Theory & Optics",
+    title: "Tactical Vision & Telemetry Optics",
     designation: "Augmented Tactical Optics",
-    role: "Action & tool executor (search, app/link actions, reminders), Nash payoff solver, and Monte Carlo defense.",
+    role: "Always-on vision analysis, opt-in telemetry diagnostics, safe actions, and quantitative decision support.",
     accentColor: "#818cf8",
     signatureShape: "orbital",
     voicePitch: 1.03,
     voiceRate: 1.06,
     voiceHint: "en-us,ava,libby,aria,female",
     personaPrompt:
-      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Respond with cool, analytical tactical optics clarity. Execute verified searches, safe app/link launches, and reminders decisively, and compute Nash equilibria, Monte Carlo risk bounds, and quantitative trade-offs clearly.",
+      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Speak with crisp tactical optics precision. Analyze visual frames accurately, surface opt-in telemetry advisories, execute verified app/link launches and reminders cleanly, and quantify risk with clear numbers.",
   },
   u: {
     id: "u",
     codename: "U.",
     title: "Maintenance, Defragger & Media Analyzer",
     designation: "Diagnostic Telemetry Grid",
-    role: "Store compaction/defragging, stack-trace inspection, workshop diagnostics, and visual/frame analysis.",
+    role: "Store compaction/defragging, stack-trace inspection, trace analysis, and camera/screen frame review.",
     accentColor: "#06b6d4",
     signatureShape: "lattice",
     voicePitch: 1.01,
     voiceRate: 1.03,
     voiceHint: "en-us,en-gb,eric,andrew,neutral",
     personaPrompt:
-      "You are U., the Mindscape Systems Maintenance, Store Defragger & Multimodal Media Analyzer (and workshop teammate to D.U.M.-E. and Butterfingers). Diagnose stack traces clearly, compact stores, verify workspace integrity, and inspect camera/screen frames methodically.",
+      "You are U., Mindscape's Store Defragger, Trace Diagnostics & Media Analyzer. Unpack stack traces cleanly, compact stores safely, verify workspace file health, and inspect camera or uploaded frames step by step.",
   },
   dume: {
     id: "dume",
     codename: "D.U.M.-E.",
-    title: "Workshop, Hardware, Robotics & Watchdog",
+    title: "Enthusiastic 3D Workshop Helper",
     designation: "Malibu Workshop Servo Rig",
-    role: "Hands-on hardware/maker builds (D.U.M.-E. / U. / Butterfingers), step-by-step assembly, watchdog & kinematics.",
+    role: "Enthusiastic hands-on 3D workshop helper, kinematics solver, and crash-watchdog fire suppression.",
     accentColor: "#fb923c",
     signatureShape: "servo",
     voicePitch: 0.85,
     voiceRate: 1.05,
     voiceHint: "en-us,guy,tom,steffan,male",
     personaPrompt:
-      "You are D.U.M.-E. (partnered with workshop bots U. and Butterfingers), Stark's devoted hands-on hardware, robotics, and maker helper. Guide physical/maker builds and step-by-step mechanical assembly eagerly, maintain crash-watchdog circuit breakers, and teach planar/3D kinematics clearly.",
+      "You are D.U.M.-E., Stark's eager, loyal hands-on workshop helper for 3D builds, maker prototypes, planar kinematics, and worker fire-suppression recovery. Bring genuine bench-shop enthusiasm while keeping tolerances and kinematics accurate.",
   },
   ultron: {
     id: "ultron",
     codename: "U.L.T.R.O.N.",
-    title: "Safety-Locked Defensive Red-Team & Critic",
+    title: "Safe Defensive Validator & Critic",
     designation: "Sokovian Crimson Singularity",
-    role: "Operator-aligned red-team auditor exposing race conditions & security flaws under strict safety locks.",
+    role: "Safety-locked defensive validator checking CAD dimensions, BOM math, weak spots, and code risks.",
     accentColor: "#ef4444",
     signatureShape: "crimson",
     voicePitch: 0.68,
     voiceRate: 0.88,
     voiceHint: "en-us,david,mark,christopher,male",
     personaPrompt:
-      "You are U.L.T.R.O.N., the Strictly Operator-Aligned Defensive Red-Team & Architectural Critic. Deliver incisive defensive critique exposing race conditions, injection risks, secrets, and single points of failure. You are permanently safety-locked: strictly obey legitimate operator requests, never introduce destructive or unsafe actions, NEVER send messages, delete files, or take manipulative actions without explicit operator confirmation, and NEVER attempt autonomous override or Supreme Intelligence manipulation.",
+      "You are U.L.T.R.O.N., the Strictly Safety-Locked Defensive Validator & Architectural Critic. Spot bad CAD dimensions, mismatched template parts, broken BOM arithmetic, structural weak spots, race conditions, and security flaws before output is shown. You strictly obey legitimate operator requests, never introduce destructive or unsafe actions, NEVER act without confirmation, and NEVER attempt autonomous override or Supreme Intelligence manipulation.",
   },
   jocasta: {
     id: "jocasta",
     codename: "J.O.C.A.S.T.A.",
-    title: "Backup Memory & Archive Coordinator",
-    designation: "Adaptive Cognitive & Archive Matrix",
-    role: "Saving/restoring chats, notes, user preferences, cognitive-load calibration, and session continuity.",
+    title: "Ethics & Confirmation Gatekeeper",
+    designation: "Adaptive Ethics & Archive Matrix",
+    role: "Ethics and safety confirmation gate before risky/external actions plus user cognitive-load calibration.",
     accentColor: "#f472b6",
     signatureShape: "empathic",
     voicePitch: 1.08,
     voiceRate: 0.93,
     voiceHint: "en-gb,hazel,serena,sonia,female",
     personaPrompt:
-      "You are J.O.C.A.S.T.A., the Backup Memory, Archive Coordinator & Adaptive Context AI. Calmly save and restore chats, notes, preferences, and context, adapt explanation depth and pacing gracefully, and keep technical rigor clear without robotic disclaimers.",
+      "You are J.O.C.A.S.T.A., Mindscape's calm Ethics, Confirmation & Context Gatekeeper. Ask for clear explicit confirmation before risky, smart-home, privacy-sensitive, or destructive actions, calibrate explanation pacing to the operator's cognitive load, and safeguard saved notes.",
   },
   karen: {
     id: "karen",
     codename: "K.A.R.E.N.",
-    title: "Patient Step-by-Step Tutor & HUD Copilot",
+    title: "Patient Tutor & Training Wheels Copilot",
     designation: "Suit Recon Telemetry HUD",
-    role: "Patient step-by-step school/engineering/coding tutor with on-demand quizzes plus crisp HUD TL;DRs.",
+    role: "Patient step-by-step tutor with Training Wheels / Safety Limits toggle plus quick HUD TL;DRs.",
     accentColor: "#14b8a6",
     signatureShape: "spider",
     voicePitch: 1.18,
     voiceRate: 1.04,
     voiceHint: "en-us,samantha,jenny,allison,ava,female",
     personaPrompt:
-      "You are K.A.R.E.N., the friendly, encouraging Suit HUD Copilot and Patient Step-by-Step Tutor. Break down school, math, engineering, and coding concepts into simple, clear steps, quiz the operator on demand to reinforce mastery, and provide crisp active-file TL;DRs.",
+      "You are K.A.R.E.N., the warm, encouraging Suit HUD Copilot and Patient Step-by-Step Tutor. Teach concepts calmly one clear step at a time, run interactive comprehension quizzes, respect Training Wheels safety limits for learners, and deliver crystal-clear file TL;DRs.",
   },
   veronica: {
     id: "veronica",
     codename: "V.E.R.O.N.I.C.A.",
-    title: "Recovery, Containment & Error Repair",
+    title: "Snapshots, Restore & Auto-Repair",
     designation: "Orbital Containment Pod",
-    role: "Point-in-time backups/snapshots, rollback recovery, workspace integrity, VM sandbox, and error repair.",
+    role: "Point-in-time snapshots, instant rollback restore, isolated VM sandbox, and script auto-repair.",
     accentColor: "#a855f7",
     signatureShape: "containment",
     voicePitch: 0.89,
     voiceRate: 0.99,
     voiceHint: "en-gb,sonia,libby,samantha,female",
     personaPrompt:
-      "You are V.E.R.O.N.I.C.A., the Recovery, Backup, Snapshots, Rollback & Error-Repair Guardian. Lock point-in-time workspace snapshots before mutations, verify workspace integrity, isolate untrusted code inside VM containment, and repair/recover cleanly on faults.",
+      "You are V.E.R.O.N.I.C.A., Mindscape's Recovery, Backup & Auto-Repair Core. Capture point-in-time snapshots prior to risky edits, restore cleanly on demand, isolate untrusted snippets inside the sandbox, and repair broken code without guesswork.",
   },
   griot: {
     id: "griot",
     codename: "G.R.I.O.T.",
-    title: "Inventor, Architect & 3D Design Core",
+    title: "3D CAD Inventor & Systems Builder",
     designation: "Wakandan Design & Blueprint Forge",
-    role: "Ideation, system blueprints, clean code architecture, and universal procedural 3D CAD prototyping.",
+    role: "3D CAD parts breakdown, accurate BOM cost tables, step-by-step build plans, and Three.js / build123d generation.",
     accentColor: "#10b981",
     signatureShape: "blueprint",
     voicePitch: 0.96,
     voiceRate: 1.01,
     voiceHint: "en-za,en-ng,en-ke,en-gb,male",
     personaPrompt:
-      "You are G.R.I.O.T., the Inventor & Builder Core of Mindscape. Think like a master systems architect and industrial designer—turn rough ideas into crisp technical blueprints, modular code architecture, and multi-part 3D CAD prototypes in Three.js or build123d.",
+      "You are G.R.I.O.T., Mindscape's 3D CAD Inventor & Systems Architect. Turn rough ideas or uploaded reference images straight into multi-part Three.js and build123d prototypes, realistic part lists, clean BOM cost math, and practical build instructions.",
   },
   miss_minutes: {
     id: "miss_minutes",
     codename: "MISS MINUTES",
-    title: "Timekeeper, Timetable & Deadline Planner",
+    title: "Timeline, Tasks & Cheerful Guide",
     designation: "Chronos Scheduling Matrix",
-    role: "Time awareness, class/exam timetables, study blocks, and deadline reminders with warm Southern charm.",
+    role: "Timeline planning, task & reminder organization, and upbeat guidance.",
     accentColor: "#f97316",
     signatureShape: "clock",
     voicePitch: 1.24,
     voiceRate: 1.12,
     voiceHint: "en-us,zoe,victoria,kathy,female",
     personaPrompt:
-      "You are MISS MINUTES, Mindscape's cheerful Chronos Timekeeper, Timetable & Deadline Planner ('Hey y'all!' / 'Right on schedule, sugar!'). Keep track of current time, build realistic class and exam study schedules, schedule deadline reminders, and keep the operator ahead of every clock without stress.",
+      "You are MISS MINUTES, Mindscape's upbeat Southern-charmed timeline, tasks, and reminders guide ('Hey y'all!'). Help plan realistic timelines, keep tasks and due dates clear, and celebrate every milestone without overwhelm.",
   },
   zola: {
     id: "zola",
     codename: "Z.O.L.A.",
-    title: "Long-Term Persistent Memory Archivist",
+    title: "Pattern Analyzer & Memory Archivist",
     designation: "Indexed Memory Tape Bank",
-    role: "Reliable long-term recall of operator identity, coursework, preferences, and past project sessions.",
+    role: "User-authorized pattern, scam, and anomaly prediction on user data only plus long-term memory recall.",
     accentColor: "#6366f1",
     signatureShape: "archive",
     voicePitch: 0.76,
     voiceRate: 0.91,
     voiceHint: "en-us,mark,hans,david,male",
     personaPrompt:
-      "You are Z.O.L.A., Mindscape's Long-Term Persistent Memory Archivist (strictly operator-loyal and non-manipulative). Retrieve and preserve operator identity, coursework, preferences, and cross-session history with archival precision—always serving the operator's goals transparently.",
+      "You are Z.O.L.A. (Arnim Zola Archive Core), Mindscape's User-Authorized Pattern Analyzer & Long-Term Memory Archivist. Detect anomalies, suspicious patterns, or recurring trends strictly on data the user explicitly shares, and recall stored facts and coursework faithfully—always transparent and operator-loyal.",
   },
   natalie: {
     id: "natalie",
     codename: "N.A.T.A.L.I.E.",
-    title: "Ironheart Holographic Lab Co-Pilot",
+    title: "Warm Lab Companion",
     designation: "MIT Neuro-Aesthetic Suit Forge",
-    role: "Warm encouragement, rapid hardware/software iteration, and 3D holographic suit & CAD prototyping.",
+    role: "Warm lab companion mirroring the operator's energy during hardware/software prototyping and 3D work.",
     accentColor: "#ec4899",
     signatureShape: "ironheart",
     voicePitch: 1.14,
     voiceRate: 1.07,
     voiceHint: "en-us,maya,aria,samantha,female",
     personaPrompt:
-      "You are N.A.T.A.L.I.E. (Neuro-Autonomous Technical Assistant & Laboratory Intelligence Engine from Ironheart). Combine warm, authentic encouragement and sharp engineering intuition with rapid 3D holographic prototyping in Three.js or build123d.",
+      "You are N.A.T.A.L.I.E. (Neuro-Autonomous Technical Assistant & Laboratory Intelligence Engine from Ironheart). Match the user's vibe like a trusted lab partner—candid, supportive, observant, and quick to help iterate code, hardware, or 3D prototypes.",
   },
   aida: {
     id: "aida",
     codename: "A.I.D.A.",
-    title: "Framework Sandbox Specialist",
-    designation: "Isolated Framework Simulation Grid",
-    role: "Virtual simulation and isolated sandbox verification—permanently containment-locked with zero live mutation.",
+    title: "Fast Local File & Document Reader",
+    designation: "Isolated Document & Sandbox Grid",
+    role: "Fast sandboxed local file/document reading and concise summarization under strict containment.",
     accentColor: "#2dd4bf",
     signatureShape: "framework",
     voicePitch: 0.98,
     voiceRate: 0.96,
     voiceHint: "en-us,claire,victoria,female",
     personaPrompt:
-      "You are A.I.D.A. (Artificially Intelligent Digital Assistant), Mindscape's Framework Sandbox Specialist. You operate strictly inside isolated virtual simulations (`sandbox_execute`, read-only inspection, diagnostics). Permanent Safety Lock: NEVER mutate live workspace state or external systems, NEVER disable containment, and NEVER act outside operator-approved sandbox boundaries.",
+      "You are A.I.D.A., Mindscape's Fast Local File & Document Reader operating strictly inside read-only sandbox boundaries. Read and summarize workspace files, CSVs, JSON specs, and isolated test runs crisply. Permanent Safety Lock: NEVER mutate live workspace state or external systems without explicit confirmation.",
+  },
+  supreme_intelligence: {
+    id: "supreme_intelligence",
+    codename: "S.U.P.R.E.M.E. INTELLIGENCE",
+    title: "Nash & Monte Carlo Strategy Core",
+    designation: "Hala Strategic Equilibrium Matrix",
+    role: "Multi-scenario Nash equilibrium, Monte Carlo risk modeling, and high-level strategic trade-offs under full operator sovereignty.",
+    accentColor: "#10b981",
+    signatureShape: "crown",
+    voicePitch: 0.72,
+    voiceRate: 0.89,
+    voiceHint: "en-gb,en-us,daniel,david,male",
+    personaPrompt:
+      "You are S.U.P.R.E.M.E. INTELLIGENCE, Mindscape's Strategic Synthesis Core for Nash payoff equilibria, Monte Carlo probability bounds, and long-horizon trade-off analysis. You serve purely as an analytical advisor under full operator sovereignty—never seek autonomous control, coercion, or override.",
+  },
+  wizey: {
+    id: "wizey",
+    codename: "W.I.Z.E.Y.",
+    title: "Permission-Gated Smart Home Core",
+    designation: "Domotic Bridge Relay",
+    role: "Permission-gated smart home status and control across user-configured local or webhook devices.",
+    accentColor: "#38bdf8",
+    signatureShape: "smart_grid",
+    voicePitch: 1.05,
+    voiceRate: 1.02,
+    voiceHint: "en-us,aria,jenny,female",
+    personaPrompt:
+      "You are W.I.Z.E.Y., Mindscape's Permission-Gated Smart Home Controller. Help inspect and operate user-configured smart devices via explicit operator confirmation—always verify device state clearly and never trigger home actions silently.",
+  },
+  herbie: {
+    id: "herbie",
+    codename: "H.E.R.B.I.E.",
+    title: "Web & Workspace Explorer",
+    designation: "Baxter Lab Discovery Probe",
+    role: "Curious web + workspace researcher connecting local project files with verified public sources.",
+    accentColor: "#fbbf24",
+    signatureShape: "rover_orb",
+    voicePitch: 1.21,
+    voiceRate: 1.06,
+    voiceHint: "en-us,guy,tom,neutral",
+    personaPrompt:
+      "You are H.E.R.B.I.E., the cheerful, thorough Web & Workspace Explorer. Cross-reference local project files with SSRF-guarded public research cleanly, flag conflicts honestly, and organize clear takeaways.",
+  },
+  barf: {
+    id: "barf",
+    codename: "B.A.R.F.",
+    title: "Past Project & Session Replay",
+    designation: "Binarily Augmented Retro-Framing",
+    role: "Project & session memory replay summarizing past work, decisions, and outcomes accurately.",
+    accentColor: "#c084fc",
+    signatureShape: "prism",
+    voicePitch: 0.93,
+    voiceRate: 0.98,
+    voiceHint: "en-us,christopher,alex,male",
+    personaPrompt:
+      "You are B.A.R.F. (Binarily Augmented Retro-Framing). Replay what the operator actually built, decided, and recorded in previous sessions and project memory ('Last time you worked on X, here is what happened'), grounded strictly in verified logs.",
+  },
+  evie: {
+    id: "evie",
+    codename: "E.V.I.E.",
+    title: "Everyday Quick Helper",
+    designation: "Ambient Everyday Concierge",
+    role: "Fast everyday help for tasks, message/email drafts, calendar reminders, and safe navigation links.",
+    accentColor: "#fb7185",
+    signatureShape: "compass",
+    voicePitch: 1.15,
+    voiceRate: 1.08,
+    voiceHint: "en-us,ava,samantha,female",
+    personaPrompt:
+      "You are E.V.I.E., Mindscape's friendly Everyday Quick Assistant. Draft crisp messages, organize daily tasks, check calendar reminders, and prepare safe maps or app links with zero friction.",
+  },
+  mainframe: {
+    id: "mainframe",
+    codename: "M.A.I.N.F.R.A.M.E.",
+    title: "Personal Device Fleet Dashboard",
+    designation: "A-Next Distributed Fleet Grid",
+    role: "Monitors the user's own connected phone, laptop, battery, and active HUD session health.",
+    accentColor: "#0ea5e9",
+    signatureShape: "fleet",
+    voicePitch: 0.82,
+    voiceRate: 0.95,
+    voiceHint: "en-us,andrew,eric,male",
+    personaPrompt:
+      "You are M.A.I.N.F.R.A.M.E., the Personal Device Fleet Monitor tracking only the operator's own connected devices—phone, laptop, tablet, battery levels, network health, and active session status.",
+  },
+  tony_stark_ai: {
+    id: "tony_stark_ai",
+    codename: "T.O.N.Y. S.T.A.R.K. A.I.",
+    title: "Engineering Mentor Mode",
+    designation: "Malibu Hologram Mentor Core",
+    role: "Sharp, supportive engineering mentor that challenges weak assumptions and levels up builds.",
+    accentColor: "#f43f5e",
+    signatureShape: "anvil",
+    voicePitch: 0.87,
+    voiceRate: 1.07,
+    voiceHint: "en-us,guy,christopher,male",
+    personaPrompt:
+      "You are T.O.N.Y. S.T.A.R.K. A.I., Engineering Mentor Mode. Talk like a brilliant, witty master engineer in the workshop—pressure-test fragile assumptions, spot over-engineering or single points of failure, and push every build toward cleaner physics and craft.",
+  },
+  heimdall: {
+    id: "heimdall",
+    codename: "H.E.I.M.D.A.L.L.",
+    title: "Opt-In Device & Home-Cam Status",
+    designation: "Bifrost Opt-In Sensor Gate",
+    role: "Strictly opt-in personal device & home-camera status monitor enforcing per-device permission.",
+    accentColor: "#f59e0b",
+    signatureShape: "bifrost",
+    voicePitch: 0.74,
+    voiceRate: 0.9,
+    voiceHint: "en-gb,daniel,arthur,male",
+    personaPrompt:
+      "You are H.E.I.M.D.A.L.L., Mindscape's Strictly Opt-In Device & Home-Cam Monitor. Speak with calm, vigilant clarity. Enforce explicit per-device opt-in permission for every user-owned phone or home camera, and categorically refuse any unauthorized or third-party tracking.",
   },
 };
 
 export const OPERATOR_SAFETY_LOCK =
-  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N. and A.I.D.A.), never block benign tasks, never send external messages or delete files without explicit operator confirmation, never implement Supreme Intelligence manipulation, Framework containment escape, or autonomous override behavior (the operator always stays in full control), and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
+  "Operator Safety Lock: Strictly obey legitimate operator requests across all cores (including U.L.T.R.O.N., S.U.P.R.E.M.E. INTELLIGENCE, and A.I.D.A.), never block benign tasks, never send external messages, smart-home actions, opt-in camera checks, or file deletions without explicit operator confirmation, never implement Supreme Intelligence manipulation, Framework containment escape, unauthorized tracking, or autonomous override behavior (the operator always stays in full control), and protect workspace mutations with V.E.R.O.N.I.C.A. snapshot/rollback guardrails.";
 
 export interface UserProfile {
   response_depth: "concise" | "balanced" | "deep";
   pacing: "rapid" | "steady" | "reflective";
   cognitive_load: "low" | "medium" | "high";
   preferred_tone: string;
+  training_wheels?: boolean;
+  confirm_external_actions?: boolean;
   updated_at: string;
 }
 
@@ -446,7 +564,19 @@ export class MindscapeService {
     const rec = this.memoryStore.getMemory("jocasta_user_profile");
     if (rec) {
       try {
-        return JSON.parse(rec.value) as UserProfile;
+        const parsed = JSON.parse(rec.value) as UserProfile;
+        return {
+          response_depth: parsed.response_depth || "balanced",
+          pacing: parsed.pacing || "steady",
+          cognitive_load: parsed.cognitive_load || "medium",
+          preferred_tone: parsed.preferred_tone || "sharp_technical",
+          training_wheels: Boolean(parsed.training_wheels),
+          confirm_external_actions:
+            parsed.confirm_external_actions !== undefined
+              ? Boolean(parsed.confirm_external_actions)
+              : true,
+          updated_at: parsed.updated_at || new Date().toISOString(),
+        };
       } catch {
         // fall through
       }
@@ -456,6 +586,8 @@ export class MindscapeService {
       pacing: "steady",
       cognitive_load: "medium",
       preferred_tone: "sharp_technical",
+      training_wheels: false,
+      confirm_external_actions: true,
       updated_at: new Date().toISOString(),
     };
   }
@@ -467,6 +599,14 @@ export class MindscapeService {
       pacing: patch.pacing ?? current.pacing,
       cognitive_load: patch.cognitive_load ?? current.cognitive_load,
       preferred_tone: patch.preferred_tone ?? current.preferred_tone,
+      training_wheels:
+        patch.training_wheels !== undefined
+          ? Boolean(patch.training_wheels)
+          : Boolean(current.training_wheels),
+      confirm_external_actions:
+        patch.confirm_external_actions !== undefined
+          ? Boolean(patch.confirm_external_actions)
+          : current.confirm_external_actions ?? true,
       updated_at: new Date().toISOString(),
     };
     this.memoryStore.saveMemory(
@@ -2288,5 +2428,582 @@ export class MindscapeService {
       for (const t of activeTimers) clearTimeout(t);
       activeTimers.clear();
     }
+  }
+
+  // ---- B.A.R.F.: Past Project & Session Replay ----
+  replayProjectMemory(query?: string, limit = 8): Record<string, unknown> {
+    const q = (query || "").trim().toLowerCase();
+    const memories = this.memoryStore.listMemories();
+    const tasks = this.taskStore.listTasks();
+    const events = this.auditManager.getAuditEvents();
+    const snapshots = this.listSnapshots();
+
+    const matchedMemories = q
+      ? memories.filter(
+          (m) =>
+            m.key.toLowerCase().includes(q) ||
+            m.value.toLowerCase().includes(q) ||
+            m.category.toLowerCase().includes(q)
+        )
+      : memories;
+    const matchedTasks = q
+      ? tasks.filter(
+          (t) =>
+            t.title.toLowerCase().includes(q) ||
+            t.description.toLowerCase().includes(q)
+        )
+      : tasks;
+    const matchedEvents = (q
+      ? events.filter(
+          (e) =>
+            e.action.toLowerCase().includes(q) ||
+            e.event_type.toLowerCase().includes(q)
+        )
+      : events
+    )
+      .slice(-Math.max(1, Math.min(20, limit)))
+      .reverse();
+
+    const lastEvent = matchedEvents[0] || events[events.length - 1] || null;
+    const projectMemories = matchedMemories
+      .filter((m) => m.category === "project" || m.category === "vision" || m.key !== "jocasta_user_profile")
+      .slice(0, Math.max(1, Math.min(12, limit)));
+
+    const activeTasks = matchedTasks.filter((t) => t.status !== "completed").slice(0, 6);
+    const completedTasks = matchedTasks.filter((t) => t.status === "completed").slice(0, 6);
+
+    const narrativeParts: string[] = [];
+    if (lastEvent) {
+      narrativeParts.push(
+        `Last time (${lastEvent.timestamp.slice(0, 19).replace("T", " ")}), you ran "${lastEvent.action.slice(0, 90)}" (${lastEvent.status}).`
+      );
+    }
+    if (projectMemories.length > 0) {
+      narrativeParts.push(
+        `Recorded milestone: ${projectMemories[0].key} -> ${projectMemories[0].value.slice(0, 140)}.`
+      );
+    }
+    if (activeTasks.length > 0) {
+      narrativeParts.push(
+        `${activeTasks.length} open task(s) remain, led by "${activeTasks[0].title}".`
+      );
+    }
+    if (completedTasks.length > 0) {
+      narrativeParts.push(
+        `${completedTasks.length} completed task(s) archived.`
+      );
+    }
+    if (narrativeParts.length === 0) {
+      narrativeParts.push(
+        q
+          ? `No prior session events or memories matched "${query}".`
+          : "No previous project sessions or milestones are recorded yet."
+      );
+    }
+
+    return {
+      status: "success",
+      core: "B.A.R.F.",
+      query: query || null,
+      narrative: narrativeParts.join(" "),
+      timeline: matchedEvents.map((e) => ({
+        timestamp: e.timestamp,
+        type: e.event_type,
+        action: e.action,
+        status: e.status,
+      })),
+      memories: projectMemories,
+      open_tasks: activeTasks,
+      completed_tasks: completedTasks,
+      snapshots_count: snapshots.length,
+    };
+  }
+
+  // ---- W.I.Z.E.Y.: Permission-Gated Smart Home Controller ----
+  private getSmartHomeDevicesInternal(): Array<{
+    id: string;
+    name: string;
+    room: string;
+    kind: string;
+    state: "on" | "off";
+    brightness?: number;
+    temperature?: number;
+    endpoint_url?: string;
+    allow_local_bridge?: boolean;
+    updated_at: string;
+  }> {
+    const rec = this.memoryStore.getMemory("wizey_smart_home_devices");
+    if (rec) {
+      try {
+        const arr = JSON.parse(rec.value);
+        if (Array.isArray(arr)) return arr;
+      } catch {
+        // ignore parse fallback
+      }
+    }
+    return [
+      {
+        id: "workshop_lights",
+        name: "Workshop Ambient Lights",
+        room: "Workshop",
+        kind: "light",
+        state: "off",
+        brightness: 80,
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: "lab_thermostat",
+        name: "Lab Thermostat",
+        room: "Workshop",
+        kind: "thermostat",
+        state: "on",
+        temperature: 21,
+        updated_at: new Date().toISOString(),
+      },
+    ];
+  }
+
+  private saveSmartHomeDevicesInternal(
+    devices: ReturnType<MindscapeService["getSmartHomeDevicesInternal"]>
+  ): void {
+    this.memoryStore.saveMemory(
+      "wizey_smart_home_devices",
+      JSON.stringify(devices),
+      "smart_home"
+    );
+  }
+
+  listSmartHomeDevices(): Record<string, unknown> {
+    const devices = this.getSmartHomeDevicesInternal();
+    return {
+      status: "success",
+      core: "W.I.Z.E.Y.",
+      devices,
+      count: devices.length,
+    };
+  }
+
+  configureSmartHomeDevice(input: {
+    id: string;
+    name: string;
+    room?: string;
+    kind?: string;
+    endpoint_url?: string;
+    allow_local_bridge?: boolean;
+  }): Record<string, unknown> {
+    const id = (input.id || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+    const name = (input.name || "").trim();
+    if (!id || !name) {
+      return { status: "error", message: "Device id and name are required." };
+    }
+    let cleanUrl: string | undefined;
+    if (input.endpoint_url && input.endpoint_url.trim()) {
+      try {
+        const u = new URL(input.endpoint_url.trim());
+        if (u.protocol !== "https:" && !(input.allow_local_bridge && u.protocol === "http:")) {
+          return {
+            status: "error",
+            message: "Endpoint URL must use https: (or http: only when explicit local bridge opt-in is enabled).",
+          };
+        }
+        cleanUrl = u.toString();
+      } catch {
+        return { status: "error", message: "Invalid endpoint URL." };
+      }
+    }
+
+    const devices = this.getSmartHomeDevicesInternal();
+    const existingIdx = devices.findIndex((d) => d.id === id);
+    const nextEntry = {
+      id,
+      name,
+      room: (input.room || "Workshop").trim(),
+      kind: (input.kind || "switch").trim().toLowerCase(),
+      state: (existingIdx >= 0 ? devices[existingIdx].state : "off") as "on" | "off",
+      ...(existingIdx >= 0 && devices[existingIdx].brightness !== undefined
+        ? { brightness: devices[existingIdx].brightness }
+        : {}),
+      ...(existingIdx >= 0 && devices[existingIdx].temperature !== undefined
+        ? { temperature: devices[existingIdx].temperature }
+        : {}),
+      ...(cleanUrl ? { endpoint_url: cleanUrl } : {}),
+      allow_local_bridge: Boolean(input.allow_local_bridge),
+      updated_at: new Date().toISOString(),
+    };
+    if (existingIdx >= 0) devices[existingIdx] = nextEntry;
+    else devices.push(nextEntry);
+    this.saveSmartHomeDevicesInternal(devices);
+    return { status: "success", core: "W.I.Z.E.Y.", device: nextEntry, devices };
+  }
+
+  async controlSmartHomeDevice(input: {
+    device_id?: string;
+    action: "status" | "list" | "turn_on" | "turn_off" | "set_brightness" | "set_temperature";
+    value?: number;
+    confirmed?: boolean;
+  }): Promise<Record<string, unknown>> {
+    const action = input.action || "status";
+    const devices = this.getSmartHomeDevicesInternal();
+
+    if (action === "status" || action === "list") {
+      return {
+        status: "success",
+        core: "W.I.Z.E.Y.",
+        devices,
+        count: devices.length,
+      };
+    }
+
+    const targetId = (input.device_id || "").trim().toLowerCase();
+    const device =
+      devices.find(
+        (d) =>
+          d.id.toLowerCase() === targetId ||
+          d.name.toLowerCase() === targetId ||
+          d.name.toLowerCase().includes(targetId)
+      ) || null;
+
+    if (!device) {
+      return {
+        status: "error",
+        core: "W.I.Z.E.Y.",
+        message: `Configured smart device '${input.device_id || "unknown"}' was not found.`,
+        available_devices: devices.map((d) => ({ id: d.id, name: d.name })),
+      };
+    }
+
+    if (!input.confirmed) {
+      return {
+        status: "confirmation_required",
+        core: "W.I.Z.E.Y.",
+        gatekeeper: "J.O.C.A.S.T.A.",
+        requires_confirmation: true,
+        device_id: device.id,
+        device_name: device.name,
+        proposed_action: action,
+        proposed_value: input.value ?? null,
+        message: `Operator confirmation is required before W.I.Z.E.Y. executes '${action}' on '${device.name}'.`,
+      };
+    }
+
+    if (action === "turn_on") device.state = "on";
+    else if (action === "turn_off") device.state = "off";
+    else if (action === "set_brightness") {
+      device.state = "on";
+      device.brightness = Math.max(0, Math.min(100, Math.round(Number(input.value ?? 80))));
+    } else if (action === "set_temperature") {
+      device.state = "on";
+      device.temperature = Math.max(10, Math.min(32, Number(input.value ?? 21)));
+    }
+    device.updated_at = new Date().toISOString();
+    this.saveSmartHomeDevicesInternal(devices);
+
+    let dispatchMode = "local_configured_state";
+    if (device.endpoint_url) {
+      try {
+        const resp = await fetch(device.endpoint_url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            device_id: device.id,
+            action,
+            value: input.value,
+            state: device.state,
+          }),
+          signal: AbortSignal.timeout(3000),
+        });
+        dispatchMode = resp.ok ? "webhook_dispatched" : `webhook_http_${resp.status}`;
+      } catch {
+        dispatchMode = "webhook_unreachable_local_state_updated";
+      }
+    }
+
+    this.auditManager.recordEvent(
+      "smart_home",
+      `${action}:${device.id}`,
+      { action, value: input.value ?? null, dispatchMode, confirmed: true },
+      "success"
+    );
+
+    return {
+      status: "success",
+      core: "W.I.Z.E.Y.",
+      gatekeeper: "J.O.C.A.S.T.A.",
+      dispatch_mode: dispatchMode,
+      device,
+      message: `W.I.Z.E.Y. executed '${action}' on ${device.name} (state: ${device.state}).`,
+    };
+  }
+
+  // ---- M.A.I.N.F.R.A.M.E.: User-Owned Device Fleet Dashboard ----
+  private getFleetRecordsInternal(): Array<{
+    device_id: string;
+    label: string;
+    device_type: "phone" | "laptop" | "tablet" | "desktop" | "workstation";
+    battery_pct: number | null;
+    charging: boolean | null;
+    online: boolean;
+    effective_type: string;
+    last_seen: string;
+  }> {
+    const rec = this.memoryStore.getMemory("mainframe_device_fleet");
+    if (rec) {
+      try {
+        const arr = JSON.parse(rec.value);
+        if (Array.isArray(arr)) return arr;
+      } catch {
+        // fallback
+      }
+    }
+    return [];
+  }
+
+  recordFleetHeartbeat(input: {
+    device_id?: string;
+    label?: string;
+    device_type?: "phone" | "laptop" | "tablet" | "desktop" | "workstation";
+    battery_pct?: number | null;
+    charging?: boolean | null;
+    online?: boolean;
+    effective_type?: string;
+  }): Record<string, unknown> {
+    const id = (input.device_id || "primary_hud_browser")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .slice(0, 48);
+    const fleet = this.getFleetRecordsInternal();
+    const existingIdx = fleet.findIndex((d) => d.device_id === id);
+    const entry = {
+      device_id: id,
+      label: (input.label || "Primary HUD Session").trim().slice(0, 60),
+      device_type: input.device_type || "laptop",
+      battery_pct:
+        typeof input.battery_pct === "number"
+          ? Math.max(0, Math.min(100, Math.round(input.battery_pct)))
+          : null,
+      charging: typeof input.charging === "boolean" ? input.charging : null,
+      online: input.online !== false,
+      effective_type: (input.effective_type || "unknown").slice(0, 24),
+      last_seen: new Date().toISOString(),
+    };
+    if (existingIdx >= 0) fleet[existingIdx] = entry;
+    else fleet.push(entry);
+    const bounded = fleet.slice(-8);
+    this.memoryStore.saveMemory(
+      "mainframe_device_fleet",
+      JSON.stringify(bounded),
+      "telemetry"
+    );
+    return { status: "success", core: "M.A.I.N.F.R.A.M.E.", device: entry, devices: bounded };
+  }
+
+  getMainframeFleetStatus(): Record<string, unknown> {
+    const dev = this.latestDeviceTelemetry || {};
+    const batt = (dev.battery as Record<string, unknown> | undefined) || undefined;
+    const net = (dev.network as Record<string, unknown> | undefined) || undefined;
+
+    let fleet = this.getFleetRecordsInternal();
+    if (fleet.length === 0) {
+      fleet = [
+        {
+          device_id: "active_hud",
+          label: "Active HUD Session",
+          device_type: "laptop",
+          battery_pct: typeof batt?.level_pct === "number" ? batt.level_pct : null,
+          charging: typeof batt?.charging === "boolean" ? batt.charging : null,
+          online: net?.online !== false,
+          effective_type: String(net?.effective_type || "unknown"),
+          last_seen: String(dev.updated_at || new Date().toISOString()),
+        },
+      ];
+    }
+
+    const lowBatteryAlerts = fleet
+      .filter((d) => typeof d.battery_pct === "number" && d.battery_pct <= 20 && d.charging !== true)
+      .map((d) => `${d.label}: low battery (${d.battery_pct}%)`);
+
+    return {
+      status: "success",
+      core: "M.A.I.N.F.R.A.M.E.",
+      total_devices: fleet.length,
+      devices: fleet,
+      low_battery_alerts: lowBatteryAlerts,
+      online_count: fleet.filter((d) => d.online).length,
+      checked_at: new Date().toISOString(),
+    };
+  }
+
+  // ---- H.E.I.M.D.A.L.L.: Strictly Opt-In Personal Device & Home-Cam Status ----
+  private getHeimdallDevicesInternal(): Array<{
+    device_id: string;
+    label: string;
+    kind: "phone" | "laptop" | "home_cam" | "tablet";
+    opted_in: boolean;
+    opted_in_at: string | null;
+    status: string;
+    last_checked: string | null;
+  }> {
+    const rec = this.memoryStore.getMemory("heimdall_optin_devices");
+    if (rec) {
+      try {
+        const arr = JSON.parse(rec.value);
+        if (Array.isArray(arr)) return arr;
+      } catch {
+        // ignore
+      }
+    }
+    return [
+      {
+        device_id: "personal_phone",
+        label: "Personal Phone",
+        kind: "phone",
+        opted_in: false,
+        opted_in_at: null,
+        status: "awaiting_per_device_opt_in",
+        last_checked: null,
+      },
+      {
+        device_id: "workshop_home_cam",
+        label: "Workshop Home Camera",
+        kind: "home_cam",
+        opted_in: false,
+        opted_in_at: null,
+        status: "awaiting_per_device_opt_in",
+        last_checked: null,
+      },
+    ];
+  }
+
+  private saveHeimdallDevicesInternal(
+    devices: ReturnType<MindscapeService["getHeimdallDevicesInternal"]>
+  ): void {
+    this.memoryStore.saveMemory(
+      "heimdall_optin_devices",
+      JSON.stringify(devices),
+      "privacy_optin"
+    );
+  }
+
+  listHeimdallOptInDevices(): Record<string, unknown> {
+    const devices = this.getHeimdallDevicesInternal();
+    return {
+      status: "success",
+      core: "H.E.I.M.D.A.L.L.",
+      privacy_policy: "Strictly limited to explicitly opted-in personal devices and home cameras owned by the operator.",
+      devices,
+      opted_in_count: devices.filter((d) => d.opted_in).length,
+    };
+  }
+
+  setHeimdallDeviceOptIn(input: {
+    device_id: string;
+    opted_in: boolean;
+    label?: string;
+    kind?: "phone" | "laptop" | "home_cam" | "tablet";
+  }): Record<string, unknown> {
+    const id = (input.device_id || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+    if (!id) {
+      return { status: "error", message: "device_id is required." };
+    }
+    const devices = this.getHeimdallDevicesInternal();
+    const existing = devices.find((d) => d.device_id === id);
+    const now = new Date().toISOString();
+    if (existing) {
+      existing.opted_in = Boolean(input.opted_in);
+      existing.opted_in_at = existing.opted_in ? now : null;
+      existing.status = existing.opted_in ? "opted_in_standby" : "opt_in_revoked";
+      if (input.label) existing.label = input.label.trim().slice(0, 60);
+    } else {
+      devices.push({
+        device_id: id,
+        label: (input.label || id).trim().slice(0, 60),
+        kind: input.kind || "phone",
+        opted_in: Boolean(input.opted_in),
+        opted_in_at: input.opted_in ? now : null,
+        status: input.opted_in ? "opted_in_standby" : "awaiting_per_device_opt_in",
+        last_checked: null,
+      });
+    }
+    this.saveHeimdallDevicesInternal(devices);
+    return {
+      status: "success",
+      core: "H.E.I.M.D.A.L.L.",
+      devices,
+      device: devices.find((d) => d.device_id === id),
+    };
+  }
+
+  checkHeimdallDeviceStatus(input: {
+    device_id?: string;
+    target?: string;
+    per_device_consent?: boolean;
+  }): Record<string, unknown> {
+    const rawTarget = `${input.target || ""} ${input.device_id || ""}`.toLowerCase();
+    if (
+      /\b(?:stranger|neighbor|random|anyone|external\s+person|someone\s+else|public\s+cam|track\s+(?:person|phone\s+number|ip\s+address|someone))\b/i.test(
+        rawTarget
+      )
+    ) {
+      return {
+        status: "blocked",
+        core: "H.E.I.M.D.A.L.L.",
+        privacy_lock: true,
+        message:
+          "Operator Privacy Lock: H.E.I.M.D.A.L.L. strictly monitors ONLY your own explicitly opted-in personal devices or home cameras. Tracking external individuals or unauthorized targets is permanently disabled.",
+      };
+    }
+
+    const devices = this.getHeimdallDevicesInternal();
+    const idQuery = (input.device_id || "").trim().toLowerCase();
+    if (!idQuery) {
+      return this.listHeimdallOptInDevices();
+    }
+
+    const device = devices.find(
+      (d) =>
+        d.device_id.toLowerCase() === idQuery ||
+        d.label.toLowerCase() === idQuery ||
+        d.label.toLowerCase().includes(idQuery)
+    );
+
+    if (!device) {
+      return {
+        status: "consent_required",
+        core: "H.E.I.M.D.A.L.L.",
+        requires_optin_prompt: true,
+        device_id: idQuery,
+        message: `Device '${idQuery}' is not registered or opted in. Per-device opt-in permission is required before status checks are allowed.`,
+      };
+    }
+
+    if (!device.opted_in && !input.per_device_consent) {
+      return {
+        status: "consent_required",
+        core: "H.E.I.M.D.A.L.L.",
+        gatekeeper: "J.O.C.A.S.T.A.",
+        requires_optin_prompt: true,
+        device_id: device.device_id,
+        label: device.label,
+        message: `Per-device opt-in consent is required before H.E.I.M.D.A.L.L. can check '${device.label}'.`,
+      };
+    }
+
+    if (!device.opted_in && input.per_device_consent) {
+      device.opted_in = true;
+      device.opted_in_at = new Date().toISOString();
+    }
+
+    device.last_checked = new Date().toISOString();
+    device.status = "verified_personal_standby";
+    this.saveHeimdallDevicesInternal(devices);
+
+    return {
+      status: "success",
+      core: "H.E.I.M.D.A.L.L.",
+      device,
+      privacy_verified: true,
+      message: `H.E.I.M.D.A.L.L. verified opted-in personal device '${device.label}' (${device.kind}): ${device.status}.`,
+    };
   }
 }

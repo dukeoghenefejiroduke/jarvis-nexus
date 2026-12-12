@@ -18,6 +18,7 @@ import {
   resolveSafeLaunchTarget,
   safeMathEvaluate,
   selfHealScript,
+  validateAndRepair3dScript,
   webFetchExtract,
   webSearchQuick,
   webWorkflow,
@@ -1500,9 +1501,43 @@ export class ToolRegistry {
           height: args.height !== undefined ? Number(args.height) : undefined,
           depth: args.depth !== undefined ? Number(args.depth) : undefined,
         });
+        const validation = validateAndRepair3dScript(this.fileManager, {
+          prompt: args.prompt
+            ? String(args.prompt)
+            : args.description
+              ? String(args.description)
+              : undefined,
+          shape: args.shape ? String(args.shape) : undefined,
+          framework:
+            typeof generated.framework === "string"
+              ? generated.framework
+              : args.framework
+                ? String(args.framework)
+                : undefined,
+          filename:
+            typeof generated.filename === "string"
+              ? generated.filename
+              : args.filename
+                ? String(args.filename)
+                : undefined,
+          object_type:
+            typeof generated.object_type === "string"
+              ? generated.object_type
+              : undefined,
+          code: typeof generated.code === "string" ? generated.code : undefined,
+          exported_symbols: generated.exported_symbols,
+        });
+        const finalGenerated =
+          validation.repaired && validation.result
+            ? validation.result
+            : {
+                ...generated,
+                ultron_validated: true,
+                ultron_repaired_issues: validation.issues,
+              };
         return guardrailSnapId
-          ? { ...generated, guardrail_snapshot_id: guardrailSnapId }
-          : generated;
+          ? { ...finalGenerated, guardrail_snapshot_id: guardrailSnapId }
+          : finalGenerated;
       }
     );
 
@@ -1540,6 +1575,186 @@ export class ToolRegistry {
           filename: String(args.filename || ""),
           confirm_apply: Boolean(args.confirm_apply),
         })
+    );
+
+    this.register(
+      "barf_replay_project",
+      "B.A.R.F. past project holographic memory replay: recalls prior CAD builds, memories, and pending/completed tasks matching an optional query.",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Optional project or topic filter." },
+          limit: { type: "number", description: "Max items per category (1-15)." },
+        },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.replayProjectMemory(
+          args.query ? String(args.query) : undefined,
+          args.limit !== undefined ? Number(args.limit) : undefined
+        )
+    );
+
+    this.register(
+      "wizie_smart_home",
+      "W.I.Z.E.Y. local/webhook smart-home controller (Home Assistant / MQTT bridge). Requires explicit operator confirmation before mutating any device state.",
+      {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            description: "list | status | turn_on | turn_off | set_brightness | set_temperature | configure",
+          },
+          device_id: { type: "string" },
+          name: { type: "string" },
+          kind: { type: "string" },
+          value: { type: "number" },
+          endpoint_url: { type: "string" },
+          confirmed: {
+            type: "boolean",
+            description: "Must be explicitly true after user confirms state change.",
+          },
+        },
+        required: [],
+      },
+      async (args) => {
+        const action = String(args.action || "list").toLowerCase();
+        const mutating = action !== "list" && action !== "status";
+        if (mutating && isPublicDemo()) {
+          return {
+            status: "error",
+            message: "Smart-home mutations are disabled in Public Demo mode.",
+          };
+        }
+        if (action === "list" || action === "status") {
+          return this.mindscape.listSmartHomeDevices();
+        }
+        if (action === "configure") {
+          return this.mindscape.configureSmartHomeDevice({
+            id: args.device_id
+              ? String(args.device_id)
+              : String(args.name || "smart_device")
+                  .trim()
+                  .toLowerCase()
+                  .replace(/[^a-z0-9_-]+/g, "_"),
+            name: args.name ? String(args.name) : "Smart Device",
+            kind: args.kind
+              ? (String(args.kind) as "light" | "thermostat" | "plug" | "bridge" | "sensor")
+              : "light",
+            endpoint_url: args.endpoint_url ? String(args.endpoint_url) : undefined,
+          });
+        }
+        return this.mindscape.controlSmartHomeDevice({
+          device_id: String(args.device_id || "workshop_lights"),
+          action: action as "turn_on" | "turn_off" | "set_brightness" | "set_temperature",
+          value: args.value !== undefined ? Number(args.value) : undefined,
+          confirmed: Boolean(args.confirmed),
+        });
+      }
+    );
+
+    this.register(
+      "mainframe_fleet_status",
+      "M.A.I.N.F.R.A.M.E. user-owned device fleet dashboard: reports connected devices, battery alerts, and network posture, or records a device heartbeat.",
+      {
+        type: "object",
+        properties: {
+          action: { type: "string", description: "status (default) | heartbeat" },
+          device_id: { type: "string" },
+          label: { type: "string" },
+          device_type: { type: "string" },
+          battery_pct: { type: "number" },
+          charging: { type: "boolean" },
+          online: { type: "boolean" },
+          effective_type: { type: "string" },
+        },
+        required: [],
+      },
+      (args) => {
+        const action = String(args.action || "status").toLowerCase();
+        if (action === "heartbeat") {
+          if (isPublicDemo()) {
+            return {
+              status: "error",
+              message: "Fleet heartbeat recording is disabled in Public Demo mode.",
+            };
+          }
+          return this.mindscape.recordFleetHeartbeat({
+            device_id: args.device_id ? String(args.device_id) : undefined,
+            label: args.label ? String(args.label) : undefined,
+            device_type: args.device_type
+              ? (String(args.device_type) as
+                  | "phone"
+                  | "laptop"
+                  | "tablet"
+                  | "desktop"
+                  | "workstation")
+              : undefined,
+            battery_pct:
+              args.battery_pct !== undefined ? Number(args.battery_pct) : undefined,
+            charging:
+              args.charging !== undefined ? Boolean(args.charging) : undefined,
+            online: args.online !== undefined ? Boolean(args.online) : undefined,
+            effective_type: args.effective_type
+              ? String(args.effective_type)
+              : undefined,
+          });
+        }
+        return this.mindscape.getMainframeFleetStatus();
+      }
+    );
+
+    this.register(
+      "heimdall_optin_status",
+      "H.E.I.M.D.A.L.L. strictly opt-in personal device & home-cam status checker. Enforces per-device opt-in permission and permanently blocks external/third-party tracking.",
+      {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            description: "list | check | grant_optin | revoke_optin",
+          },
+          device_id: { type: "string" },
+          target: { type: "string" },
+          label: { type: "string" },
+          kind: { type: "string" },
+          per_device_consent: { type: "boolean" },
+        },
+        required: [],
+      },
+      (args) => {
+        const action = String(args.action || (args.device_id || args.target ? "check" : "list")).toLowerCase();
+        if (action === "grant_optin" || action === "revoke_optin") {
+          if (isPublicDemo()) {
+            return {
+              status: "error",
+              message: "Opt-in changes are disabled in Public Demo mode.",
+            };
+          }
+          return this.mindscape.setHeimdallDeviceOptIn({
+            device_id: String(args.device_id || ""),
+            opted_in: action === "grant_optin",
+            label: args.label ? String(args.label) : undefined,
+            kind: args.kind
+              ? (String(args.kind) as "phone" | "laptop" | "home_cam" | "tablet")
+              : undefined,
+          });
+        }
+        if (action === "check") {
+          if (args.per_device_consent && isPublicDemo()) {
+            return {
+              status: "error",
+              message: "Opt-in mutations are disabled in Public Demo mode.",
+            };
+          }
+          return this.mindscape.checkHeimdallDeviceStatus({
+            device_id: args.device_id ? String(args.device_id) : undefined,
+            target: args.target ? String(args.target) : undefined,
+            per_device_consent: Boolean(args.per_device_consent),
+          });
+        }
+        return this.mindscape.listHeimdallOptInDevices();
+      }
     );
   }
 }

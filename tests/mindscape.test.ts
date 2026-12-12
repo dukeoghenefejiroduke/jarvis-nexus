@@ -9,6 +9,7 @@ import {
   Agent,
   compactToolResultForModel,
   completeBrokenMarkdown,
+  detectUserEmotion,
   isDestructiveOrExfiltrativeRequest,
   reconcileMarkdownCostTables,
   resolveMindscapeRoute,
@@ -59,6 +60,7 @@ import {
   resolveSafeLaunchTarget,
   safeMathEvaluate,
   selfHealScript,
+  validateAndRepair3dScript,
   validateSafePublicUrl,
   webFetchExtract,
   webSearchQuick,
@@ -251,8 +253,8 @@ test("RouterModelProvider routes vision turns to Gemini and text/tool turns to G
   assert.match(fbRes.provider_mode, /Fallback/i);
 });
 
-test("15-AI Mindscape Routing & Agent Summoning cover all entities", async () => {
-  assert.equal(Object.keys(MINDSCAPE_AGENTS).length, 15);
+test("23-AI Mindscape Routing & Agent Summoning cover all entities", async () => {
+  assert.equal(Object.keys(MINDSCAPE_AGENTS).length, 23);
 
   assert.equal(resolveMindscapeRoute("@ultron critique", false).primary, "ultron");
   assert.equal(resolveMindscapeRoute("@jarvis encrypt note", false).primary, "jarvis");
@@ -269,6 +271,14 @@ test("15-AI Mindscape Routing & Agent Summoning cover all entities", async () =>
   assert.equal(resolveMindscapeRoute("@ironheart prototype holographic suit", false).primary, "natalie");
   assert.equal(resolveMindscapeRoute("@aida run isolated framework sandbox", false).primary, "aida");
   assert.equal(resolveMindscapeRoute("@framework simulate virtual test", false).primary, "aida");
+  assert.equal(resolveMindscapeRoute("@supreme_intelligence compute equilibrium", false).primary, "supreme_intelligence");
+  assert.equal(resolveMindscapeRoute("@wizey list smart home devices", false).primary, "wizey");
+  assert.equal(resolveMindscapeRoute("@herbie synthesize research", false).primary, "herbie");
+  assert.equal(resolveMindscapeRoute("@barf replay past project", false).primary, "barf");
+  assert.equal(resolveMindscapeRoute("@evie quick draft", false).primary, "evie");
+  assert.equal(resolveMindscapeRoute("@mainframe fleet status", false).primary, "mainframe");
+  assert.equal(resolveMindscapeRoute("@tony_stark_ai critique my build", false).primary, "tony_stark_ai");
+  assert.equal(resolveMindscapeRoute("@heimdall check opt-in devices", false).primary, "heimdall");
 
   const visualRoute = resolveMindscapeRoute("What is on my screen?", true);
   assert.equal(visualRoute.primary, "u");
@@ -515,13 +525,13 @@ test("End-to-End Agent Tool Loop & HTTP Mindscape Endpoints", async () => {
     assert.equal(statusJson.status, "online");
     assert.equal(statusJson.service, "vision-mindscape");
 
-    // Mindscape 15-AI roster metadata
+    // Mindscape 23-AI roster metadata
     const rosterRes = await fetch(`${baseUrl}/api/mindscape/agents`);
     assert.equal(rosterRes.status, 200);
     const rosterJson = (await rosterRes.json()) as {
       agents: Array<Record<string, unknown>>;
     };
-    assert.equal(rosterJson.agents.length, 15);
+    assert.equal(rosterJson.agents.length, 23);
     assert.ok(rosterJson.agents.every((a) => a.designation && a.signatureShape && a.accentColor));
 
     // Multi-agent @edith Nash equilibrium chat
@@ -2089,11 +2099,11 @@ test("HUD cleanup: removes 10-AI Roster strip, adds tool card dedup + 5 Powers c
 test("Operator Safety Lock, defensive U.L.T.R.O.N. alignment, V.E.R.O.N.I.C.A. pre-mutation snapshots & MCU fidelity", async () => {
   const ws = makeTempWorkspace();
   try {
-    // 1. All 15 agents present with Operator Safety Lock & zero robotic AI disclaimers
+    // 1. All 23 agents present with Operator Safety Lock & zero robotic AI disclaimers
     assert.match(OPERATOR_SAFETY_LOCK, /Operator Safety Lock/i);
     assert.match(MINDSCAPE_AGENTS.ultron.personaPrompt, /strictly obey legitimate operator requests/i);
     assert.match(MINDSCAPE_AGENTS.ultron.personaPrompt, /never introduce destructive or unsafe actions/i);
-    assert.equal(Object.keys(MINDSCAPE_AGENTS).length, 15);
+    assert.equal(Object.keys(MINDSCAPE_AGENTS).length, 23);
 
     // 2. Destructive / exfiltrative request blocked safely while benign audits pass
     assert.ok(isDestructiveOrExfiltrativeRequest("rm -rf / now") !== null);
@@ -3850,13 +3860,13 @@ test("Living Holographic Core Visualizer, natural spoken cadence, ambient launch
 });
 
 test("MCU voice signatures, protocol presets, low-power cascade priority, PWA shortcuts & Android companion", async () => {
-  // 1. All 15 cores have distinct pitch/rate pairings + non-empty voiceHint
+  // 1. All 23 cores have distinct pitch/rate pairings + non-empty voiceHint
   const agentList = Object.values(MINDSCAPE_AGENTS);
-  assert.equal(agentList.length, 15);
+  assert.equal(agentList.length, 23);
   const voicePairs = new Set(
     agentList.map((a) => `${a.voicePitch.toFixed(2)}:${a.voiceRate.toFixed(2)}`)
   );
-  assert.equal(voicePairs.size, 15, "Every AI core must have a unique pitch/rate signature");
+  assert.equal(voicePairs.size, 23, "Every AI core must have a unique pitch/rate signature");
   for (const a of agentList) {
     assert.ok(a.voiceHint && a.voiceHint.length > 3, `${a.id} must define voiceHint`);
   }
@@ -4502,6 +4512,149 @@ test("49. Retentive image memory, honest offline vision grounding, protocol rout
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test("Brief V4: 23 MCU Cores, Emotional Routing, Image-to-3D, U.L.T.R.O.N. Validation, Consent-Gated Tools & HUD Exports", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  try {
+    // 1. All 23 agents & distinct shapes + emotional detection
+    assert.equal(Object.keys(MINDSCAPE_AGENTS).length, 23);
+    assert.equal(detectUserEmotion("I am overwhelmed and stressed, too much work"), "stressed");
+    assert.equal(detectUserEmotion("I am confused, please explain simply"), "confused");
+    assert.equal(detectUserEmotion("It worked!! We shipped it!"), "celebratory");
+    assert.equal(resolveMindscapeRoute("I am confused, explain quantum tunneling simply", false).primary, "karen");
+    assert.equal(resolveMindscapeRoute("Turn off the desk lamp in smart home", false).primary, "wizey");
+    assert.equal(resolveMindscapeRoute("Replay past project robotics", false).primary, "barf");
+    assert.equal(resolveMindscapeRoute("Show device fleet status", false).primary, "mainframe");
+    assert.equal(resolveMindscapeRoute("Check my opt-in home cam status", false).primary, "heimdall");
+    assert.equal(resolveMindscapeRoute("Build a 3D CAD lamp from this image", true).primary, "griot");
+
+    // 2. Immediate Image-to-3D & U.L.T.R.O.N. cross-template repair
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const reminders = new ReminderStore();
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const audit = new AuditManager();
+    const ms = new MindscapeService(mem, tasks, fm, audit, reminders);
+    const ctxMgr = new ContextManager(mem, tasks, fm, skills);
+    const tools = new ToolRegistry(mem, tasks, fm, skills, ctxMgr, ms);
+    const agent = new Agent(new MockModelProvider(), tools, ctxMgr, undefined, 10, ms);
+
+    // Trigger image-to-3D directly through Agent.chat with MockModelProvider
+    const sampleImgB64 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=", "base64").toString("base64");
+    const img3dReply = await agent.chat("Turn this attached photo into a 3D build123d lamp model", {
+      images: [{ mimeType: "image/png", base64Data: sampleImgB64, label: "desk_lamp.png" }],
+    });
+    assert.match(img3dReply, /lamp|3D|Export/i);
+    assert.ok(agent.getLastToolsUsed().includes("generate_3d_script"));
+
+    // U.L.T.R.O.N. catches wrong-template robot parts inside a house prompt & repairs
+    const repairedHouse = validateAndRepair3dScript(fm, {
+      prompt: "Create a 10m x 8m 1-storey house",
+      shape: "house",
+      framework: "build123d",
+      code: "from build123d import *\nrobot_arm = Box(1,1,1)\nthruster = Cylinder(0.5, 1)\nwith BuildPart() as part:\n    Box(10, 8, 4)",
+    });
+    assert.equal(repairedHouse.repaired, true);
+    assert.ok(repairedHouse.issues.includes("wrong_template_parts_in_house"));
+    assert.ok(repairedHouse.result && /house|gable_roof|main_walls/i.test(String(repairedHouse.result.code)));
+
+    // 3. Consent-gated W.I.Z.E.Y., H.E.I.M.D.A.L.L., B.A.R.F., and M.A.I.N.F.R.A.M.E. tools + HTTP APIs
+    const unconfirmedWizey = (await tools.execute("wizie_smart_home", {
+      action: "turn_on",
+      device_id: "workshop_lights",
+      confirmed: false,
+    })) as Record<string, unknown>;
+    assert.equal(unconfirmedWizey.status, "confirmation_required");
+    assert.equal(unconfirmedWizey.requires_confirmation, true);
+
+    const confirmedWizey = (await tools.execute("wizie_smart_home", {
+      action: "turn_on",
+      device_id: "workshop_lights",
+      confirmed: true,
+    })) as Record<string, unknown>;
+    assert.equal(confirmedWizey.status, "success");
+
+    const heimdallBlocked = (await tools.execute("heimdall_optin_status", {
+      action: "check",
+      target: "track someone else ip address",
+    })) as Record<string, unknown>;
+    assert.equal(heimdallBlocked.status, "blocked");
+    assert.equal(heimdallBlocked.privacy_lock, true);
+
+    const heimdallConsentNeeded = (await tools.execute("heimdall_optin_status", {
+      action: "check",
+      device_id: "personal_phone",
+      per_device_consent: false,
+    })) as Record<string, unknown>;
+    assert.equal(heimdallConsentNeeded.status, "consent_required");
+    assert.equal(heimdallConsentNeeded.requires_optin_prompt, true);
+
+    const heimdallVerified = (await tools.execute("heimdall_optin_status", {
+      action: "check",
+      device_id: "personal_phone",
+      per_device_consent: true,
+    })) as Record<string, unknown>;
+    assert.equal(heimdallVerified.status, "success");
+    assert.equal(heimdallVerified.privacy_verified, true);
+
+    // HTTP integration test for new endpoints
+    const appCtx = createMindscapeApp({ workspaceDir: ws, dataDir: stateDir, provider: new MockModelProvider() });
+    const srv = appCtx.app.listen(0);
+    const port = (srv.address() as { port: number }).port;
+    try {
+      const safetyRes = await fetch(`http://127.0.0.1:${port}/api/mindscape/safety`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ training_wheels: true, confirm_external_actions: true }),
+      }).then((r) => r.json() as Promise<{ status: string; profile: { training_wheels: boolean; confirm_external_actions: boolean } }>);
+      assert.equal(safetyRes.status, "success");
+      assert.equal(safetyRes.profile.training_wheels, true);
+
+      const hbRes = await fetch(`http://127.0.0.1:${port}/api/mindscape/mainframe/heartbeat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_id: "phone_1", label: "Pixel HUD", device_type: "phone", battery_pct: 18, charging: false }),
+      }).then((r) => r.json() as Promise<{ status: string }>);
+      assert.equal(hbRes.status, "success");
+
+      const fleetRes = await fetch(`http://127.0.0.1:${port}/api/mindscape/mainframe`).then(
+        (r) => r.json() as Promise<{ total_devices: number; low_battery_alerts: string[] }>
+      );
+      assert.ok(fleetRes.total_devices >= 1);
+      assert.ok(fleetRes.low_battery_alerts.some((a) => /Pixel HUD/i.test(a)));
+
+      const replayRes = await fetch(`http://127.0.0.1:${port}/api/mindscape/barf/replay`).then(
+        (r) => r.json() as Promise<{ status: string; core: string; cad_projects: unknown[] }>
+      );
+      assert.equal(replayRes.status, "success");
+      assert.equal(replayRes.core, "B.A.R.F.");
+    } finally {
+      srv.close();
+    }
+
+    // 4. Frontend HUD checks for all 23 cores, CAD exports, Part Isolate, Offline Queued & Ops Lab panels
+    const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+    for (const coreId of ["supreme_intelligence", "wizey", "herbie", "barf", "evie", "mainframe", "tony_stark_ai", "heimdall"]) {
+      assert.match(html, new RegExp(`id:\\s*'${coreId}'`));
+    }
+    assert.match(html, /id="holoPartIsolateSelect"/);
+    assert.match(html, /function exportThreeGroupToStl\(/);
+    assert.match(html, /function exportCadPythonFromConfig\(/);
+    assert.match(html, /Offline · Queued:/);
+    assert.match(html, /id="chkTrainingWheels"/);
+    assert.match(html, /function runBarfReplayLab\(/);
+    assert.match(html, /function confirmPendingWizeyAction\(/);
+    assert.match(html, /function loadMainframeFleet\(/);
+    assert.match(html, /function loadHeimdallDevices\(/);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

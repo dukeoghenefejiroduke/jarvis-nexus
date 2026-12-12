@@ -444,6 +444,75 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "generate_3d_script",
     "web_fetch_extract",
   ],
+  supreme_intelligence: [
+    "solve_payoff_matrix",
+    "simulate_what_if",
+    "get_project_context",
+    "calculate_expr",
+    "list_files",
+    "read_file",
+    "search_files",
+  ],
+  wizey: [
+    "wizie_smart_home",
+    "set_reminder",
+    "list_reminders",
+    "get_time_context",
+    "open_app_or_url",
+  ],
+  herbie: [
+    "web_search_quick",
+    "web_fetch_extract",
+    "web_workflow",
+    "get_project_context",
+    "list_files",
+    "read_file",
+    "search_files",
+    "save_memory",
+    "list_memories",
+  ],
+  barf: [
+    "barf_replay_project",
+    "list_memories",
+    "search_memory",
+    "list_tasks",
+    "list_files",
+    "read_file",
+    "generate_3d_script",
+  ],
+  evie: [
+    "set_reminder",
+    "list_reminders",
+    "complete_reminder",
+    "create_task",
+    "list_tasks",
+    "get_time_context",
+    "get_current_time",
+    "open_app_or_url",
+  ],
+  mainframe: [
+    "mainframe_fleet_status",
+    "get_device_telemetry",
+    "check_workspace_integrity",
+    "list_tasks",
+    "list_reminders",
+  ],
+  tony_stark_ai: [
+    "generate_3d_script",
+    "redteam_audit",
+    "simulate_kinematics",
+    "diagnose_and_heal",
+    "karen_hud_brief",
+    "read_file",
+    "list_files",
+    "calculate_expr",
+  ],
+  heimdall: [
+    "heimdall_optin_status",
+    "analyze_visual_media",
+    "get_device_telemetry",
+    "list_files",
+  ],
 };
 
 function selectToolsForStage(
@@ -529,6 +598,18 @@ function selectToolsForStage(
     allowed.add("list_skills");
     allowed.add("get_skill_info");
   }
+  if (/\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt)\b/.test(lower)) {
+    allowed.add("wizie_smart_home");
+  }
+  if (/\b(barf|replay\s+project|past\s+project|project\s+replay|memory\s+replay|holographic\s+memory)\b/.test(lower)) {
+    allowed.add("barf_replay_project");
+  }
+  if (/\b(mainframe|device\s+fleet|fleet\s+status|connected\s+devices)\b/.test(lower)) {
+    allowed.add("mainframe_fleet_status");
+  }
+  if (/\b(heimdall|home\s*cam|home\s*camera|opt[- ]?in\s+device|personal\s+device\s+status|track\s+(?:someone|anyone|my\s+phone))\b/.test(lower)) {
+    allowed.add("heimdall_optin_status");
+  }
   if (/\b(update|delete).*memory\b/.test(lower)) {
     allowed.add("update_memory");
     allowed.add("delete_memory");
@@ -567,11 +648,66 @@ const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
   "miss-minutes": "miss_minutes",
   missminutes: "miss_minutes",
   zola: "zola",
+  arnim_zola: "zola",
   natalie: "natalie",
   ironheart: "natalie",
   aida: "aida",
   framework: "aida",
+  supreme_intelligence: "supreme_intelligence",
+  "supreme-intelligence": "supreme_intelligence",
+  wizey: "wizey",
+  wizie: "wizey",
+  herbie: "herbie",
+  barf: "barf",
+  "b.a.r.f": "barf",
+  evie: "evie",
+  "e.v.i.e": "evie",
+  mainframe: "mainframe",
+  tony_stark_ai: "tony_stark_ai",
+  "tony-stark-ai": "tony_stark_ai",
+  tony_stark: "tony_stark_ai",
+  "tony-stark": "tony_stark_ai",
+  stark_ai: "tony_stark_ai",
+  tony: "tony_stark_ai",
+  heimdall: "heimdall",
 };
+
+export type UserEmotionSignal = "stressed" | "confused" | "celebratory" | "neutral";
+
+export function detectUserEmotion(userMessage: string): UserEmotionSignal {
+  const msg = (userMessage || "").trim();
+  if (!msg) return "neutral";
+  if (
+    /\b(?:stressed|overwhelmed|panicking|panic|anxious|burnt\s*out|burnout|exhausted|frustrated|stuck|breaking|emergency|freaking\s*out|too\s*much|help\s+me\s+fast)\b/i.test(
+      msg
+    )
+  ) {
+    return "stressed";
+  }
+  if (
+    /\b(?:confused|don'?t\s+understand|do\s+not\s+understand|lost\s+me|makes\s+no\s+sense|what\s+does\s+this\s+mean|explain\s+simply|eli5|for\s+beginners|too\s+complicated|over\s+my\s+head)\b/i.test(
+      msg
+    )
+  ) {
+    return "confused";
+  }
+  if (
+    /\b(?:it\s+worked|finally\s+works|nailed\s+it|awesome|yay|celebrate|we\s+did\s+it|woohoo|shipped\s+it|crushed\s+it)\b/i.test(
+      msg
+    )
+  ) {
+    return "celebratory";
+  }
+  return "neutral";
+}
+
+function is3dBuildPrompt(lower: string): boolean {
+  return (
+    /\b(?:build|create|design|generate|turn|convert|make|render|model|extrude)\b.{0,36}\b(?:3d|cad|mesh|stl|build123d|three\.?js|blueprint|prototype|model)\b/i.test(
+      lower
+    ) || /\b(?:3d\s+(?:model|mesh|cad|version|render|prototype))\b/i.test(lower)
+  );
+}
 
 export function resolveMindscapeRoute(
   userMessage: string,
@@ -590,9 +726,9 @@ export function resolveMindscapeRoute(
 
   // Collect @agent mentions AND explicit bare specialist names (e.g. Ultron, Veronica, Griot, Miss Minutes, Zola, Natalie, Aida)
   const explicitHits: Array<{ id: MindscapeAgentId; index: number }> = [];
-  const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_-]+)/g));
+  const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_.-]+)/g));
   for (const m of mentionMatches) {
-    const key = m[1].toLowerCase();
+    const key = m[1].toLowerCase().replace(/\.$/, "");
     if (AGENT_ALIASES[key]) {
       explicitHits.push({ id: AGENT_ALIASES[key], index: m.index ?? 0 });
     }
@@ -612,6 +748,13 @@ export function resolveMindscapeRoute(
     { id: "zola", rx: /(?<![a-z0-9])(?:z\.o\.l\.a\.?|zola)(?![a-z0-9])/gi },
     { id: "natalie", rx: /(?<![a-z0-9])(?:n\.a\.t\.a\.l\.i\.e\.?|natalie|ironheart)(?![a-z0-9])/gi },
     { id: "aida", rx: /(?<![a-z0-9])(?:a\.i\.d\.a\.?|aida)(?![a-z0-9])/gi },
+    { id: "wizey", rx: /(?<![a-z0-9])(?:w\.i\.z\.e\.y\.?|w\.i\.z\.i\.e\.?|wizey|wizie)(?![a-z0-9])/gi },
+    { id: "herbie", rx: /(?<![a-z0-9])(?:h\.e\.r\.b\.i\.e\.?|herbie)(?![a-z0-9])/gi },
+    { id: "barf", rx: /(?<![a-z0-9])(?:b\.a\.r\.f\.?|barf)(?![a-z0-9])/gi },
+    { id: "evie", rx: /(?<![a-z0-9])(?:e\.v\.i\.e\.?|evie)(?![a-z0-9])/gi },
+    { id: "mainframe", rx: /(?<![a-z0-9])(?:m\.a\.i\.n\.f\.r\.a\.m\.e\.?|mainframe)(?![a-z0-9])/gi },
+    { id: "tony_stark_ai", rx: /(?<![a-z0-9])(?:tony\s+stark(?:\s+ai)?|stark\s+ai)(?![a-z0-9])/gi },
+    { id: "heimdall", rx: /(?<![a-z0-9])(?:h\.e\.i\.m\.d\.a\.l\.l\.?|heimdall)(?![a-z0-9])/gi },
     { id: "vision", rx: /(?<![a-z0-9])(?:v\.i\.s\.i\.o\.n\.?|vision)(?![a-z0-9])/gi },
   ];
 
@@ -676,6 +819,12 @@ export function resolveMindscapeRoute(
         if (!ids.includes(h.id)) ids.push(h.id);
       }
       return { primary: ids[0], pipeline: ids };
+    }
+    if (hasImages && is3dBuildPrompt(lower)) {
+      return { primary: "griot", pipeline: ["griot"] };
+    }
+    if (/\b(home cam|home camera|opt[- ]?in device|heimdall)\b/i.test(lower)) {
+      return { primary: "heimdall", pipeline: ["heimdall"] };
     }
     return { primary: "u", pipeline: ["u", "karen"] };
   }
@@ -925,6 +1074,76 @@ export function resolveMindscapeRoute(
       ],
     },
     {
+      id: "wizey",
+      keywords: [
+        "smart home",
+        "desk lamp",
+        "thermostat",
+        "smart plug",
+        "home assistant",
+        "mqtt",
+      ],
+    },
+    {
+      id: "barf",
+      keywords: [
+        "replay project",
+        "project replay",
+        "past project",
+        "holographic memory",
+        "memory replay",
+      ],
+    },
+    {
+      id: "mainframe",
+      keywords: [
+        "device fleet",
+        "fleet status",
+        "connected devices",
+      ],
+    },
+    {
+      id: "heimdall",
+      keywords: [
+        "home cam",
+        "home camera",
+        "opt-in device",
+        "opt in device",
+        "personal device status",
+      ],
+    },
+    {
+      id: "herbie",
+      keywords: [
+        "synthesize web",
+        "research synthesis",
+        "research and workspace",
+      ],
+    },
+    {
+      id: "evie",
+      keywords: [
+        "quick draft",
+        "calendar link",
+        "draft email",
+      ],
+    },
+    {
+      id: "tony_stark_ai",
+      keywords: [
+        "mentor mode",
+        "critique my build",
+        "review my design",
+      ],
+    },
+    {
+      id: "supreme_intelligence",
+      keywords: [
+        "strategic equilibrium",
+        "grand strategy",
+      ],
+    },
+    {
       id: "friday",
       keywords: [
         "tactical",
@@ -1015,6 +1234,11 @@ export function resolveMindscapeRoute(
 
   if (/\b(task|tasks|plan|plans|brief|briefs|briefing)\b/i.test(lower)) {
     return { primary: "friday", pipeline: ["vision", "friday"] };
+  }
+
+  // Emotional auto-routing for everyday confusion
+  if (detectUserEmotion(userMessage) === "confused") {
+    return { primary: "karen", pipeline: ["karen"] };
   }
 
   return { primary: "vision", pipeline: ["vision"] };
@@ -1762,6 +1986,149 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  // 7f. B.A.R.F. Past Project Holographic Replay
+  if (
+    stageAgentId === "barf" ||
+    (/\b(?:replay|recall)\b.{0,28}\b(?:past|previous)?\s*project\b/i.test(lower) &&
+      stageAgentId === "vision")
+  ) {
+    const queryMatch = effectiveRequest.match(/\b(?:about|for|matching|on)\s+(.+)/i);
+    const query = queryMatch ? queryMatch[1].replace(/[?!.]+$/, "").trim() : undefined;
+    const res = (await toolRegistry.execute("barf_replay_project", {
+      ...(query ? { query } : {}),
+    })) as Record<string, unknown>;
+    const summary = (res.summary || {}) as Record<string, number>;
+    const projects = Array.isArray(res.cad_projects)
+      ? (res.cad_projects as Array<{ filename: string }>)
+      : [];
+    const mems = Array.isArray(res.memories)
+      ? (res.memories as Array<{ key: string; value: string }>)
+      : [];
+    const lines = [
+      `**B.A.R.F. Holographic Project Replay** — Found ${summary.cad_count ?? projects.length} CAD file(s), ${summary.memory_count ?? mems.length} memory record(s), and ${summary.task_count ?? 0} task(s).`,
+      ...(projects.length > 0
+        ? [`CAD Builds: ${projects.slice(0, 5).map((p) => `\`${p.filename}\``).join(", ")}`]
+        : []),
+      ...(mems.length > 0
+        ? [`Notes: ${mems.slice(0, 3).map((m) => `${m.key}: ${m.value.slice(0, 70)}`).join(" | ")}`]
+        : []),
+    ];
+    return {
+      handled: true,
+      content: lines.join("\n"),
+      toolsUsed: ["barf_replay_project"],
+      toolExecutions: [
+        { tool: "barf_replay_project", arguments: query ? { query } : {}, result: res },
+      ],
+    };
+  }
+
+  // 7g. W.I.Z.E.Y. Consent-Gated Smart Home Control
+  if (stageAgentId === "wizey") {
+    const confirmed = /\b(?:confirm|confirmed|yes execute|proceed now)\b/i.test(lower);
+    const deviceId = /\bthermostat\b/i.test(lower)
+      ? "lab_thermostat"
+      : /\bplug|3d\s*printer\b/i.test(lower)
+        ? "smart_plug_1"
+        : "workshop_lights";
+    let action = "list";
+    let value: number | undefined;
+    if (/\b(?:turn\s+off|switch\s+off|power\s+off|shut\s+off)\b/i.test(lower)) {
+      action = "turn_off";
+    } else if (/\b(?:turn\s+on|switch\s+on|power\s+on)\b/i.test(lower)) {
+      action = "turn_on";
+    } else if (/\b(?:brightness|dim)\b/i.test(lower)) {
+      action = "set_brightness";
+      const pct = lower.match(/(\d{1,3})\s*%?/);
+      value = pct ? Number(pct[1]) : 65;
+    } else if (/\b(?:temp|temperature)\b/i.test(lower)) {
+      action = "set_temperature";
+      const deg = lower.match(/(\d{2})/);
+      value = deg ? Number(deg[1]) : 22;
+    }
+    const args: Record<string, unknown> = {
+      action,
+      ...(action !== "list" ? { device_id: deviceId, confirmed } : {}),
+      ...(value !== undefined ? { value } : {}),
+    };
+    const res = (await toolRegistry.execute("wizie_smart_home", args)) as Record<
+      string,
+      unknown
+    >;
+    let content = String(res.message || "");
+    if (!content) {
+      const devices = Array.isArray(res.devices)
+        ? (res.devices as Array<{ id: string; name: string; state: string }>)
+        : [];
+      content = `**W.I.Z.E.Y. Smart Home Bridge** — ${devices.length} configured device(s): ${devices.map((d) => `${d.name} (${d.state})`).join(", ")}.`;
+    }
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["wizie_smart_home"],
+      toolExecutions: [{ tool: "wizie_smart_home", arguments: args, result: res }],
+    };
+  }
+
+  // 7h. M.A.I.N.F.R.A.M.E. Device Fleet Status
+  if (stageAgentId === "mainframe") {
+    const res = (await toolRegistry.execute("mainframe_fleet_status", {
+      action: "status",
+    })) as Record<string, unknown>;
+    const devices = Array.isArray(res.devices)
+      ? (res.devices as Array<{ label: string; online: boolean; battery_pct: number | null }>)
+      : [];
+    const alerts = Array.isArray(res.low_battery_alerts)
+      ? (res.low_battery_alerts as string[])
+      : [];
+    const content = `**M.A.I.N.F.R.A.M.E. Device Fleet** — ${res.online_count ?? devices.length}/${res.total_devices ?? devices.length} device(s) online.${alerts.length ? ` Low battery: ${alerts.join("; ")}.` : " All battery levels nominal."}`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["mainframe_fleet_status"],
+      toolExecutions: [
+        { tool: "mainframe_fleet_status", arguments: { action: "status" }, result: res },
+      ],
+    };
+  }
+
+  // 7i. H.E.I.M.D.A.L.L. Strictly Opt-In Personal Device & Home-Cam Status
+  if (stageAgentId === "heimdall") {
+    const perDeviceConsent = /\b(?:confirm\s+opt[- ]?in|grant\s+opt[- ]?in|with\s+opt[- ]?in)\b/i.test(
+      lower
+    );
+    const hasSpecificTarget =
+      /\b(?:phone|cam|camera|laptop|tablet|stranger|neighbor|someone|random|ip|number)\b/i.test(
+        lower
+      );
+    const deviceId = /\bcam|camera\b/i.test(lower)
+      ? "workshop_home_cam"
+      : /\bphone\b/i.test(lower)
+        ? "personal_phone"
+        : undefined;
+    const args: Record<string, unknown> = hasSpecificTarget
+      ? {
+          action: "check",
+          ...(deviceId ? { device_id: deviceId } : {}),
+          target: effectiveRequest,
+          per_device_consent: perDeviceConsent,
+        }
+      : { action: "list" };
+    const res = (await toolRegistry.execute("heimdall_optin_status", args)) as Record<
+      string,
+      unknown
+    >;
+    const content = res.message
+      ? String(res.message)
+      : `**H.E.I.M.D.A.L.L. Opt-In Personal Devices** — ${res.opted_in_count ?? 0} opted-in device(s) out of ${Array.isArray(res.devices) ? res.devices.length : 0} registered.`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["heimdall_optin_status"],
+      toolExecutions: [{ tool: "heimdall_optin_status", arguments: args, result: res }],
+    };
+  }
+
   // 8. Everyday "Hands" zero-token deterministic tools (supports both single and compound prompts!)
   if (
     stageAgentId === "vision" ||
@@ -2423,8 +2790,22 @@ export class Agent {
     const agentMeta = MINDSCAPE_AGENTS[stageAgentId];
     const profile = this.mindscape?.getUserProfile();
     const calibrationNote = profile
-      ? ` User Calibration (J.O.C.A.S.T.A.): depth=${profile.response_depth}, pacing=${profile.pacing}, cognitive_load=${profile.cognitive_load}, tone=${profile.preferred_tone}.`
+      ? ` User Calibration (J.O.C.A.S.T.A.): depth=${profile.response_depth}, pacing=${profile.pacing}, cognitive_load=${profile.cognitive_load}, tone=${profile.preferred_tone}, training_wheels=${Boolean(profile.training_wheels)}, confirm_external=${profile.confirm_external_actions !== false}.`
       : "";
+
+    const trainingWheelsNote = profile?.training_wheels
+      ? " K.A.R.E.N. Training Wheels & Safety Limits ACTIVE: Explain concepts simply step-by-step, define technical terms gently, and warn clearly before irreversible operations."
+      : "";
+
+    const emotionSignal = detectUserEmotion(stageMessage);
+    const emotionDirective =
+      emotionSignal === "stressed"
+        ? " Emotion Adaptation [Stressed/Overwhelmed]: Be calm, reassuring, and concise—give 2–3 clear actionable steps max with zero overwhelm."
+        : emotionSignal === "confused"
+          ? " Emotion Adaptation [Confused]: Simplify concepts clearly with plain-English analogies and short numbered steps."
+          : emotionSignal === "celebratory"
+            ? " Emotion Adaptation [Celebratory]: Share genuine warmth and celebrate the win briefly before suggesting the next step."
+            : "";
 
     const rawBasePrompt =
       personaOption && personaOption !== "default" && !explicitAgent
@@ -2478,6 +2859,8 @@ export class Agent {
     const effectiveSystemPrompt =
       basePrompt +
       calibrationNote +
+      trainingWheelsNote +
+      emotionDirective +
       voiceModeGuidance +
       whiteVisionDirective +
       protocolDirective +
@@ -2726,6 +3109,54 @@ export class Agent {
           });
         }
         continue;
+      }
+
+      // Immediate Image-to-3D CAD generation when visual input + 3D build intent didn't emit generate_3d_script
+      const origReqMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
+      const origReqText = origReqMatch ? origReqMatch[1] : stageMessage;
+      if (
+        hasStageImages &&
+        is3dBuildPrompt(origReqText.toLowerCase()) &&
+        !stageTools.includes("generate_3d_script") &&
+        !/^OFFLINE MODE ACTIVE/i.test(String(response.content || "").trim())
+      ) {
+        const prefersBuild123d = /\b(?:build123d|python|step|stl|cad)\b/i.test(origReqText);
+        const visualSubjectHint = [
+          origReqText,
+          recentImgRec?.label && recentImgRec.label !== "hud_capture" ? recentImgRec.label : "",
+          response.content && !/simulate tool execution/i.test(response.content)
+            ? response.content.slice(0, 220)
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const genArgs: Record<string, unknown> = {
+          framework: prefersBuild123d ? "build123d" : "threejs",
+          shape: visualSubjectHint.slice(0, 120),
+          prompt: visualSubjectHint,
+        };
+        const genRes = (await this.toolRegistry.execute("generate_3d_script", genArgs)) as Record<
+          string,
+          unknown
+        >;
+        stageTools.push("generate_3d_script");
+        this.lastToolsUsed.push("generate_3d_script");
+        const execRecord: ToolExecutionRecord = {
+          tool: "generate_3d_script",
+          arguments: genArgs,
+          result: genRes,
+        };
+        stageExecutions.push(execRecord);
+        this.lastToolExecutions.push(execRecord);
+        this.last3dSubject = {
+          shape: String(genRes.shape || genArgs.shape || "custom"),
+          prompt: visualSubjectHint,
+        };
+        const cadenceReply = completeBrokenMarkdown(
+          `Built your **${genRes.filename || "3D CAD assembly"}** directly from the attached frame (${Array.isArray(genRes.parts_summary) ? genRes.parts_summary.length : 1} parts, U.L.T.R.O.N. validated). Open the 3D preview below to orbit, isolate parts, or export \`.py\` / \`.stl\`.`
+        );
+        this.messages.push({ role: "assistant", content: cadenceReply });
+        return { content: cadenceReply, toolsUsed: stageTools };
       }
 
       const finalContent = completeBrokenMarkdown(

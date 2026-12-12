@@ -3544,6 +3544,21 @@ export function validateAndRepair3dScript(
     issues.push("contradictory_placeholder_geometry");
   }
 
+  // Check cross-template leakage (e.g. house prompt with robot parts, or robot prompt with house roof)
+  if (
+    /\b(?:house|bungalow|cottage|villa|home|building|apartment)\b/i.test(promptText) &&
+    !/\b(?:robot|mech|rover|drone)\b/i.test(promptText) &&
+    /\b(?:robot_arm|gripper|turntable|thruster|rotor_blade|propeller)\b/i.test(code)
+  ) {
+    issues.push("wrong_template_parts_in_house");
+  } else if (
+    /\b(?:robot|drone|vehicle|car|mech|rover)\b/i.test(promptText) &&
+    !/\b(?:house|bungalow|villa|building)\b/i.test(promptText) &&
+    /\b(?:pitched_roof|gable_roof|foundation_plinth|upper_storey_walls)\b/i.test(code)
+  ) {
+    issues.push("wrong_template_parts_in_machine");
+  }
+
   // Check exported Python symbol validity
   if (framework === "build123d" && Array.isArray(input.exported_symbols)) {
     const badSymbol = input.exported_symbols.some((s) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(s || "")));

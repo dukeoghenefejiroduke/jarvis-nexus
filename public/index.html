@@ -2387,7 +2387,7 @@
             </div>
 
             <div class="card">
-                <h2>J.O.C.A.S.T.A. Adaptive Calibration</h2>
+                <h2>J.O.C.A.S.T.A. Adaptive Calibration &amp; Safety Gates</h2>
                 <div class="form-grid">
                     <select id="jocastaDepth">
                         <option value="concise">concise</option>
@@ -2405,11 +2405,55 @@
                         <option value="high">high</option>
                     </select>
                 </div>
-                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                <div style="display:flex; flex-direction:column; gap:6px; margin:8px 0 10px; font-size:0.82rem; color:var(--text-secondary);">
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                        <input type="checkbox" id="chkTrainingWheels" onchange="saveSafetyGates()">
+                        <span>K.A.R.E.N. Training Wheels &amp; Safety Limits (Guided beginner-safe mode)</span>
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                        <input type="checkbox" id="chkConfirmExternal" checked onchange="saveSafetyGates()">
+                        <span>J.O.C.A.S.T.A. Confirmation Gate before smart-home or external actions</span>
+                    </label>
+                </div>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
                     <button class="btn" onclick="saveJocastaProfile()">Save Calibration</button>
                     <button class="btn btn-secondary" onclick="loadJocastaProfile()">Load Profile</button>
                 </div>
                 <pre id="jocastaProfilePre">Load or calibrate cross-session profile.</pre>
+            </div>
+
+            <div class="card">
+                <h2>B.A.R.F. Past Project Replay</h2>
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                    <input type="text" id="barfQueryInput" placeholder="Filter past builds or notes (optional)">
+                    <button class="btn" onclick="runBarfReplayLab()">Replay Projects</button>
+                </div>
+                <pre id="barfReplayPre">Click Replay Projects to recall past CAD files, tasks, and memories.</pre>
+            </div>
+
+            <div class="card">
+                <h2>W.I.Z.E.Y. Smart Home Controller (Consent-Gated)</h2>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn btn-secondary" onclick="loadWizeyDevices()">Refresh Devices</button>
+                </div>
+                <div id="wizieDevicesList" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem; color:var(--text-secondary);">Load devices to inspect or control smart-home endpoints.</div>
+                <div id="wizieConfirmBox" style="display:none; margin-top:10px; padding:10px; border:1px solid var(--accent-border); border-radius:6px; background:var(--bg-inset); font-size:0.82rem;">
+                    <div id="wizieConfirmPrompt" style="margin-bottom:8px; color:var(--text-primary);"></div>
+                    <div style="display:flex; gap:8px;">
+                        <button class="btn btn-sm" onclick="confirmPendingWizeyAction()">Confirm &amp; Execute</button>
+                        <button class="btn btn-secondary btn-sm" onclick="cancelPendingWizeyAction()">Cancel</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>M.A.I.N.F.R.A.M.E. Fleet &amp; H.E.I.M.D.A.L.L. Opt-In Devices</h2>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <button class="btn" onclick="loadMainframeFleet()">Refresh Fleet</button>
+                    <button class="btn btn-secondary" onclick="loadHeimdallDevices()">Opt-In Devices</button>
+                </div>
+                <pre id="mainframeFleetPre" style="margin-bottom:10px;">Click Refresh Fleet to inspect connected device health.</pre>
+                <div id="heimdallDevicesList" style="display:flex; flex-direction:column; gap:8px; font-size:0.8rem; color:var(--text-secondary);">H.E.I.M.D.A.L.L. strictly limits checks to your explicitly opted-in personal devices.</div>
             </div>
         </div>
     </div>
@@ -2512,21 +2556,29 @@
 
     <script>
         const DEFAULT_AGENTS = [
-            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Automatically classifies intent and coordinates across Mindscape intelligences.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
-            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'AES-256-GCM encryption, secret leak auditing, and structured briefings.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
-            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Tactical execution planning and live task situational awareness.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.12, voiceRate: 1.1, voiceHint: 'en-ie,irish,moira,emily,samantha,female' },
-            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Game-theory Nash solver, Monte Carlo risk curves, and defensive hardening.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.03, voiceRate: 1.06, voiceHint: 'en-us,ava,libby,aria,female' },
+            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Empathy + logic orchestrator adapting tone automatically across Mindscape cores.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
+            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'Proactive check-ins, cross-session continuity, AES-256-GCM vault, and workspace hygiene.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
+            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Fast tactical short answers, real-time duplex voice, and live task execution.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.12, voiceRate: 1.1, voiceHint: 'en-ie,irish,moira,emily,samantha,female' },
+            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Always-on vision analysis, quantitative trade-offs, and safe app launches.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.03, voiceRate: 1.06, voiceHint: 'en-us,ava,libby,aria,female' },
             { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store defragging, trace inspection, integrity verification, and frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.01, voiceRate: 1.03, voiceHint: 'en-us,en-gb,eric,andrew,neutral' },
-            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Process crash watchdog, circuit breakers, and 2-link virtual kinematics.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.85, voiceRate: 1.05, voiceHint: 'en-us,guy,tom,steffan,male' },
-            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Adversarial red-team auditor hunting race conditions and exposure.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.68, voiceRate: 0.88, voiceHint: 'en-us,david,mark,christopher,male' },
-            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Cognitive & Archive Matrix', role: 'Backup memory & archive coordinator for saving/restoring chats, notes, and context.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.08, voiceRate: 0.93, voiceHint: 'en-gb,hazel,serena,sonia,female' },
-            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Patient step-by-step tutor for school/engineering/coding concepts & quizzes, plus HUD TL;DRs.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.18, voiceRate: 1.04, voiceHint: 'en-us,samantha,jenny,allison,ava,female' },
-            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback recovery, workspace integrity, and isolated VM sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.89, voiceRate: 0.99, voiceHint: 'en-gb,sonia,libby,samantha,female' },
-            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: 'Inventor & builder core for ideation, blueprints, code architecture, and universal 3D prototyping.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.96, voiceRate: 1.01, voiceHint: 'en-za,en-ng,en-ke,en-gb,male' },
-            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, class/exam scheduling, and deadline reminder specialist.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.24, voiceRate: 1.12, voiceHint: 'en-us,zoe,victoria,kathy,female' },
-            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term persistent memory archivist recalling identity, coursework, preferences, and past sessions.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.76, voiceRate: 0.91, voiceHint: 'en-us,mark,hans,david,male' },
-            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Warm lab co-pilot combining encouragement with rapid 3D holographic suit & CAD prototyping.', accentColor: '#ec4899', signatureShape: 'ironheart', voicePitch: 1.14, voiceRate: 1.07, voiceHint: 'en-us,maya,aria,samantha,female' },
-            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Framework Simulation Grid', role: 'Framework Sandbox Specialist restricted strictly to isolated sandbox & verification runs.', accentColor: '#2dd4bf', signatureShape: 'framework', voicePitch: 0.98, voiceRate: 0.96, voiceHint: 'en-us,claire,victoria,female' }
+            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Enthusiastic 3D workshop helper, kinematics solver, and crash watchdog.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.85, voiceRate: 1.05, voiceHint: 'en-us,guy,tom,steffan,male' },
+            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Safe defensive validator auditing CAD dims, BOM math, weak spots, and race conditions.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.68, voiceRate: 0.88, voiceHint: 'en-us,david,mark,christopher,male' },
+            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Ethics & Confirmation Gatekeeper', role: 'Ethics & external confirmation gatekeeper plus cognitive-load calibration.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.08, voiceRate: 0.93, voiceHint: 'en-gb,hazel,serena,sonia,female' },
+            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Patient step-by-step tutor, Training Wheels safety limits, and clear HUD summaries.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.18, voiceRate: 1.04, voiceHint: 'en-us,samantha,jenny,allison,ava,female' },
+            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback restore, auto-repair, and isolated sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.89, voiceRate: 0.99, voiceHint: 'en-gb,sonia,libby,samantha,female' },
+            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: '3D CAD architect building build123d, Three.js, and photo-to-3D prototypes.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.96, voiceRate: 1.01, voiceHint: 'en-za,en-ng,en-ke,en-gb,male' },
+            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, reminders, deadlines, and Pomodoro pacing.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.24, voiceRate: 1.12, voiceHint: 'en-us,zoe,victoria,kathy,female' },
+            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term memory archivist recalling projects, coursework, and preferences.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.76, voiceRate: 0.91, voiceHint: 'en-us,mark,hans,david,male' },
+            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Holographic suit CAD designer and upbeat hands-on maker mentor.', accentColor: '#ec4899', signatureShape: 'ironheart', voicePitch: 1.14, voiceRate: 1.07, voiceHint: 'en-us,maya,aria,samantha,female' },
+            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Framework Simulation Grid', role: 'Isolated VM simulation core running deterministic verification suites safely.', accentColor: '#2dd4bf', signatureShape: 'framework', voicePitch: 0.98, voiceRate: 0.96, voiceHint: 'en-us,claire,victoria,female' },
+            { id: 'supreme_intelligence', codename: 'SUPREME INTELLIGENCE', designation: 'Hala Strategic Decision Matrix', role: 'Pure analytical decision theory, strategic payoffs, and risk synthesis (advisory only).', accentColor: '#22c55e', signatureShape: 'crown', voicePitch: 0.72, voiceRate: 0.89, voiceHint: 'en-us,david,daniel,male' },
+            { id: 'wizey', codename: 'W.I.Z.E.Y.', designation: 'Local Smart-Home Bridge', role: 'Consent-gated Home Assistant / MQTT bridge for local smart-home devices.', accentColor: '#38bdf8', signatureShape: 'smart_grid', voicePitch: 1.04, voiceRate: 1.0, voiceHint: 'en-us,aria,samantha,female' },
+            { id: 'herbie', codename: 'H.E.R.B.I.E.', designation: 'Baxter Research & Synthesis Droid', role: 'Warm lab companion synthesizing web research and workspace files together.', accentColor: '#60a5fa', signatureShape: 'rover_orb', voicePitch: 1.16, voiceRate: 1.08, voiceHint: 'en-us,jenny,aria,neutral' },
+            { id: 'barf', codename: 'B.A.R.F.', designation: 'Binarily Augmented Retro-Framing', role: 'Past project & holographic memory replay reconstructing build timelines.', accentColor: '#c084fc', signatureShape: 'prism', voicePitch: 0.95, voiceRate: 0.98, voiceHint: 'en-us,guy,daniel,male' },
+            { id: 'evie', codename: 'E.V.I.E.', designation: 'Rapid Drafting & Calendar Aid', role: 'Low-friction drafting, reminder scheduling, and calendar/app launch links.', accentColor: '#fb7185', signatureShape: 'compass', voicePitch: 1.11, voiceRate: 1.09, voiceHint: 'en-us,samantha,ava,female' },
+            { id: 'mainframe', codename: 'M.A.I.N.F.R.A.M.E.', designation: 'Operator Device Fleet Telemetry', role: 'Unified view of user-owned devices, battery alerts, and network health.', accentColor: '#22d3ee', signatureShape: 'fleet', voicePitch: 0.87, voiceRate: 0.97, voiceHint: 'en-us,christopher,alex,male' },
+            { id: 'tony_stark_ai', codename: 'TONY STARK AI', designation: 'Stark Holographic Engineering Mentor', role: 'Sharp, playful engineering mentor critiquing builds and inspiring clean iteration.', accentColor: '#f59e0b', signatureShape: 'anvil', voicePitch: 0.93, voiceRate: 1.06, voiceHint: 'en-us,guy,tom,male' },
+            { id: 'heimdall', codename: 'H.E.I.M.D.A.L.L.', designation: 'Bifrost Personal Opt-In Observatory', role: 'Strictly opt-in personal device & home-cam status monitor honoring privacy.', accentColor: '#facc15', signatureShape: 'bifrost', voicePitch: 0.78, voiceRate: 0.9, voiceHint: 'en-gb,daniel,george,male' }
         ];
 
         let mindscapeAgents = {};
@@ -2744,6 +2796,81 @@
                             <polygon points="60,30 86,60 60,90 34,60" stroke="currentColor" stroke-width="1.5"/>
                         </g>
                         <rect x="52" y="52" width="16" height="16" rx="2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5"/>
+                    `;
+                    break;
+                case 'crown':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,16 98,38 98,82 60,104 22,82 22,38" stroke="currentColor" stroke-width="1.5" stroke-dasharray="10 4"/>
+                        </g>
+                        <polygon points="40,70 46,42 60,54 74,42 80,70" stroke="currentColor" stroke-width="1.6" fill="currentColor" fill-opacity="0.18"/>
+                        <circle cx="60" cy="60" r="5" fill="currentColor"/>
+                    `;
+                    break;
+                case 'smart_grid':
+                    inner = `
+                        <rect x="30" y="30" width="24" height="24" rx="4" stroke="currentColor" stroke-width="1.5"/>
+                        <rect x="66" y="30" width="24" height="24" rx="4" stroke="currentColor" stroke-width="1.5"/>
+                        <rect x="30" y="66" width="24" height="24" rx="4" stroke="currentColor" stroke-width="1.5"/>
+                        <rect x="66" y="66" width="24" height="24" rx="4" stroke="currentColor" stroke-width="1.5"/>
+                        <circle cx="60" cy="60" r="6" fill="currentColor"/>
+                    `;
+                    break;
+                case 'rover_orb':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="38" stroke="currentColor" stroke-width="1.5" stroke-dasharray="14 6"/>
+                        </g>
+                        <rect x="40" y="42" width="40" height="30" rx="8" stroke="currentColor" stroke-width="1.6"/>
+                        <circle cx="52" cy="57" r="4" fill="currentColor"/>
+                        <circle cx="68" cy="57" r="4" fill="currentColor"/>
+                    `;
+                    break;
+                case 'prism':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,20 96,86 24,86" stroke="currentColor" stroke-width="1.5"/>
+                        </g>
+                        <polygon points="60,36 80,76 40,76" stroke="currentColor" stroke-opacity="0.7" stroke-width="1.3" fill="currentColor" fill-opacity="0.15"/>
+                        <circle cx="60" cy="62" r="5" fill="currentColor"/>
+                    `;
+                    break;
+                case 'compass':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="40" stroke="currentColor" stroke-width="1.4" stroke-dasharray="8 6"/>
+                        </g>
+                        <polygon points="60,26 68,60 60,94 52,60" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.22"/>
+                        <circle cx="60" cy="60" r="4" fill="currentColor"/>
+                    `;
+                    break;
+                case 'fleet':
+                    inner = `
+                        <circle cx="60" cy="34" r="10" stroke="currentColor" stroke-width="1.6"/>
+                        <circle cx="34" cy="78" r="10" stroke="currentColor" stroke-width="1.6"/>
+                        <circle cx="86" cy="78" r="10" stroke="currentColor" stroke-width="1.6"/>
+                        <line x1="60" y1="44" x2="40" y2="70" stroke="currentColor" stroke-width="1.4"/>
+                        <line x1="60" y1="44" x2="80" y2="70" stroke="currentColor" stroke-width="1.4"/>
+                        <line x1="44" y1="78" x2="76" y2="78" stroke="currentColor" stroke-width="1.4"/>
+                    `;
+                    break;
+                case 'anvil':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <polygon points="60,20 94,40 94,80 60,100 26,80 26,40" stroke="currentColor" stroke-width="1.5" stroke-dasharray="16 5"/>
+                        </g>
+                        <polygon points="60,36 78,68 42,68" stroke="currentColor" stroke-width="1.7" fill="currentColor" fill-opacity="0.18"/>
+                        <circle cx="60" cy="58" r="6" fill="currentColor"/>
+                    `;
+                    break;
+                case 'bifrost':
+                    inner = `
+                        <g class="holo-spin-slow">
+                            <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 6"/>
+                            <circle cx="60" cy="60" r="28" stroke="currentColor" stroke-opacity="0.7" stroke-width="1.4"/>
+                        </g>
+                        <ellipse cx="60" cy="60" rx="18" ry="9" stroke="currentColor" stroke-width="1.6"/>
+                        <circle cx="60" cy="60" r="4" fill="currentColor"/>
                     `;
                     break;
                 case 'solar':
@@ -4743,7 +4870,11 @@
             const banner = document.getElementById('rateLimitQueueBanner');
             const textEl = document.getElementById('rateLimitQueueText');
             if (pill) {
-                pill.textContent = `Queued: ${count}`;
+                const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
+                const secs = typeof remainingSeconds === 'number' && remainingSeconds > 0
+                    ? Math.ceil(remainingSeconds)
+                    : Math.max(5, Math.ceil((((list[0] && list[0].retryAt) || Date.now() + 30000) - Date.now()) / 1000));
+                pill.textContent = isOff ? `Offline · Queued: ${count}` : `Queued: ${count} (${secs}s)`;
                 pill.style.display = count > 0 ? 'inline-flex' : 'none';
             }
             if (banner) {
@@ -4986,7 +5117,7 @@
             if (tabName === 'memory') loadMemories();
             if (tabName === 'tasks') loadTasks();
             if (tabName === 'files') loadFiles();
-            if (tabName === 'mindscape') { loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); }
+            if (tabName === 'mindscape') { loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); loadWizeyDevices(); loadMainframeFleet(); loadHeimdallDevices(); }
         }
 
         async function sendChat(sendOptions) {
@@ -6948,11 +7079,117 @@
 
         let activeHoloInspectorCleanup = null;
 
+        let activeHoloExportGroup = null;
+        let activeHoloExportCfg = null;
+
+        function exportThreeGroupToStl(groupOrCfg, rawFilename) {
+            let targetGroup = groupOrCfg && groupOrCfg.isObject3D ? groupOrCfg : null;
+            if (!targetGroup && typeof THREE !== 'undefined' && groupOrCfg) {
+                const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+                targetGroup = composeSceneGroupForConfig(groupOrCfg, { wireMat: mat, accentMat: mat, frameMat: mat });
+            }
+            if (!targetGroup || typeof THREE === 'undefined') {
+                showToast('3D mesh export requires scene geometry to be ready.');
+                return false;
+            }
+            targetGroup.updateMatrixWorld(true);
+            const lines = ['solid vision_mindscape'];
+            const vA = new THREE.Vector3();
+            const vB = new THREE.Vector3();
+            const vC = new THREE.Vector3();
+            const cb = new THREE.Vector3();
+            const ab = new THREE.Vector3();
+            targetGroup.traverse((obj) => {
+                if (!obj.isMesh || !obj.geometry) return;
+                const pos = obj.geometry.attributes && obj.geometry.attributes.position;
+                if (!pos) return;
+                const idx = obj.geometry.index;
+                const triTotal = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+                for (let i = 0; i < triTotal; i++) {
+                    const i0 = idx ? idx.getX(i * 3) : i * 3;
+                    const i1 = idx ? idx.getX(i * 3 + 1) : i * 3 + 1;
+                    const i2 = idx ? idx.getX(i * 3 + 2) : i * 3 + 2;
+                    vA.fromBufferAttribute(pos, i0).applyMatrix4(obj.matrixWorld);
+                    vB.fromBufferAttribute(pos, i1).applyMatrix4(obj.matrixWorld);
+                    vC.fromBufferAttribute(pos, i2).applyMatrix4(obj.matrixWorld);
+                    cb.subVectors(vC, vB);
+                    ab.subVectors(vA, vB);
+                    cb.cross(ab).normalize();
+                    lines.push(`  facet normal ${cb.x.toFixed(5)} ${cb.y.toFixed(5)} ${cb.z.toFixed(5)}`);
+                    lines.push('    outer loop');
+                    lines.push(`      vertex ${vA.x.toFixed(5)} ${vA.y.toFixed(5)} ${vA.z.toFixed(5)}`);
+                    lines.push(`      vertex ${vB.x.toFixed(5)} ${vB.y.toFixed(5)} ${vB.z.toFixed(5)}`);
+                    lines.push(`      vertex ${vC.x.toFixed(5)} ${vC.y.toFixed(5)} ${vC.z.toFixed(5)}`);
+                    lines.push('    endloop');
+                    lines.push('  endfacet');
+                }
+            });
+            lines.push('endsolid vision_mindscape');
+            const base = String(rawFilename || 'mindscape_model').replace(/\.(js|py|stl)$/i, '') || 'mindscape_model';
+            const blob = new Blob([lines.join('\n')], { type: 'model/stl' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${base}.stl`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast(`Exported ${base}.stl`);
+            return true;
+        }
+
+        function exportCadPythonFromConfig(cfg) {
+            const safeCfg = cfg || {};
+            const base = String(safeCfg.filename || safeCfg.shapeType || 'mindscape_cad').replace(/\.(js|py|stl)$/i, '') || 'mindscape_cad';
+            let pyCode = '';
+            if (isBuild123dScript(safeCfg.codeText || '')) {
+                pyCode = String(safeCfg.codeText || '');
+            } else {
+                const parts = Array.isArray(safeCfg.partsSummary) && safeCfg.partsSummary.length
+                    ? safeCfg.partsSummary
+                    : [safeCfg.objectKind || safeCfg.shapeType || 'assembly'];
+                pyCode = [
+                    '# Exported from V.I.S.I.O.N. Mindscape 3D Inspector',
+                    'from build123d import *',
+                    '',
+                    'with BuildPart() as part:',
+                    `    # Parts: ${parts.join(', ')}`,
+                    '    Box(2.0, 1.4, 0.8)',
+                    '    with Locations((0, 0, 0.65)):',
+                    '        Box(1.4, 1.0, 0.5)',
+                    '',
+                    `export_stl(part.part, "${base}.stl")`,
+                    `export_step(part.part, "${base}.step")`,
+                ].join('\n');
+            }
+            const blob = new Blob([pyCode], { type: 'text/x-python' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${base}.py`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast(`Exported ${base}.py`);
+            return true;
+        }
+
+        function exportPreviewCanvasCad(canvasId, format) {
+            const cfg = (window.__threePreviewConfigs && window.__threePreviewConfigs[canvasId]) || {};
+            if (format === 'py') return exportCadPythonFromConfig(cfg);
+            if (format === 'stl') return exportThreeGroupToStl(cfg, cfg.filename || cfg.shapeType || 'mindscape_model');
+            return false;
+        }
+
         function closeHoloInspector() {
             if (activeHoloInspectorCleanup) {
                 try { activeHoloInspectorCleanup(); } catch {}
                 activeHoloInspectorCleanup = null;
             }
+            activeHoloExportGroup = null;
+            activeHoloExportCfg = null;
             const modal = document.getElementById('holoInspectorModal');
             if (modal) modal.classList.remove('open');
         }
@@ -7020,6 +7257,8 @@
 
                 const group = composeSceneGroupForConfig(cfg, { wireMat, accentMat, frameMat });
                 scene.add(group);
+                activeHoloExportGroup = group;
+                activeHoloExportCfg = cfg;
 
                 const box = new THREE.Box3().setFromObject(group);
                 const size = new THREE.Vector3();
@@ -7029,10 +7268,18 @@
                 group.position.sub(center);
                 scene.updateMatrixWorld(true);
 
-                // Record per-mesh rest positions & radial explosion vectors for Exploded View
+                // Record per-mesh rest positions & radial explosion vectors for Exploded View + Part Isolate
                 const explodeTargets = [];
+                let partIdx = 0;
                 group.traverse((obj) => {
                     if (obj.isMesh) {
+                        partIdx += 1;
+                        if (!obj.name) obj.name = `part_${partIdx}`;
+                        const partMat = obj.material && typeof obj.material.clone === 'function'
+                            ? obj.material.clone()
+                            : wireMat.clone();
+                        partMat.userData = { origColorHex: partMat.color ? partMat.color.getHex() : 0x38bdf8 };
+                        obj.material = partMat;
                         const worldPos = new THREE.Vector3();
                         obj.getWorldPosition(worldPos);
                         const dir = worldPos.clone();
@@ -7040,6 +7287,8 @@
                         else dir.normalize();
                         explodeTargets.push({
                             mesh: obj,
+                            name: obj.name,
+                            mat: partMat,
                             origPos: obj.position.clone(),
                             dir,
                             dist: Math.max(size.x, size.y, size.z, 1.5) * 0.55
@@ -7050,6 +7299,33 @@
                 const partCount = explodeTargets.length;
                 if (metaEl) {
                     metaEl.textContent = `${partCount} mesh part${partCount === 1 ? '' : 's'} · Interactive Wireframe`;
+                }
+                const isolateSelect = document.getElementById('holoPartIsolateSelect');
+                const applyPartIsolate = (selectedName) => {
+                    explodeTargets.forEach((t) => {
+                        const isTarget = !selectedName || selectedName === '__all__' || t.name === selectedName;
+                        t.mat.transparent = !isTarget;
+                        t.mat.opacity = isTarget ? 1.0 : 0.14;
+                        if (t.mat.color) {
+                            t.mat.color.setHex(
+                                !selectedName || selectedName === '__all__'
+                                    ? (t.mat.userData && t.mat.userData.origColorHex) || 0x38bdf8
+                                    : (isTarget ? 0xfacc15 : 0x334155)
+                            );
+                        }
+                        t.mat.needsUpdate = true;
+                    });
+                    if (metaEl) {
+                        metaEl.textContent = selectedName && selectedName !== '__all__'
+                            ? `Isolated Part: ${selectedName}`
+                            : `${partCount} mesh part${partCount === 1 ? '' : 's'} · All Parts`;
+                    }
+                };
+                if (isolateSelect) {
+                    isolateSelect.innerHTML = `<option value="__all__">All Parts (${partCount})</option>` +
+                        explodeTargets.map((t) => `<option value="${escapeHtml(t.name)}">Part: ${escapeHtml(t.name)}</option>`).join('');
+                    isolateSelect.value = '__all__';
+                    isolateSelect.onchange = () => applyPartIsolate(isolateSelect.value);
                 }
 
                 const maxDim = Math.max(size.x, size.y, size.z, 1.5);
@@ -7144,6 +7420,8 @@
                 const wireBtn = modal.querySelector('[data-holo-act="wireframe"]');
                 const expBtn = modal.querySelector('[data-holo-act="explode"]');
                 const resetBtn = modal.querySelector('[data-holo-act="reset"]');
+                const exportPyBtn = modal.querySelector('[data-holo-act="export-py"]');
+                const exportStlBtn = modal.querySelector('[data-holo-act="export-stl"]');
 
                 const syncBtns = () => {
                     if (rotBtn) rotBtn.classList.toggle('active', isAutoRotating);
@@ -7158,6 +7436,7 @@
                     wireMat.wireframe = isWireframe;
                     accentMat.wireframe = isWireframe;
                     frameMat.wireframe = isWireframe;
+                    explodeTargets.forEach((t) => { t.mat.wireframe = isWireframe; t.mat.needsUpdate = true; });
                     syncBtns();
                 };
                 if (expBtn) expBtn.onclick = () => {
@@ -7172,8 +7451,12 @@
                     targetPanX = 0;
                     targetPanY = 0;
                     isExploded = false;
+                    if (isolateSelect) isolateSelect.value = '__all__';
+                    applyPartIsolate('__all__');
                     syncBtns();
                 };
+                if (exportPyBtn) exportPyBtn.onclick = () => exportCadPythonFromConfig(activeHoloExportCfg || cfg);
+                if (exportStlBtn) exportStlBtn.onclick = () => exportThreeGroupToStl(activeHoloExportGroup || cfg, (activeHoloExportCfg && activeHoloExportCfg.filename) || 'mindscape_model');
 
                 let disposed = false;
                 let frameId = null;
@@ -7607,6 +7890,8 @@
                             <div class="hud-card-actions">
                                 <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>
                                 <button class="btn btn-secondary btn-sm" onclick="downloadHudCode('${uid}')">Download</button>
+                                <button class="btn btn-secondary btn-sm" onclick="exportPreviewCanvasCad('${canvasId}', 'py')">Export .py</button>
+                                <button class="btn btn-secondary btn-sm" onclick="exportPreviewCanvasCad('${canvasId}', 'stl')">Export .stl</button>
                             </div>
                         </div>
                         <div class="hud-card-body">
@@ -7618,6 +7903,8 @@
                                     <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
                                     <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
                                     <button type="button" class="three-btn" data-three-act="inspect" title="Open Full Holographic 3D Inspector">Inspect</button>
+                                    <button type="button" class="three-btn" onclick="exportPreviewCanvasCad('${canvasId}', 'py')" title="Export build123d Python CAD">.py</button>
+                                    <button type="button" class="three-btn" onclick="exportPreviewCanvasCad('${canvasId}', 'stl')" title="Export 3D Printable STL Mesh">.stl</button>
                                 </div>
                             </div>` : ''}
                         </div>
@@ -8478,6 +8765,10 @@
                 if (p.response_depth && document.getElementById('jocastaDepth')) document.getElementById('jocastaDepth').value = p.response_depth;
                 if (p.pacing && document.getElementById('jocastaPacing')) document.getElementById('jocastaPacing').value = p.pacing;
                 if (p.cognitive_load && document.getElementById('jocastaLoad')) document.getElementById('jocastaLoad').value = p.cognitive_load;
+                const twEl = document.getElementById('chkTrainingWheels');
+                if (twEl) twEl.checked = Boolean(p.training_wheels);
+                const ceEl = document.getElementById('chkConfirmExternal');
+                if (ceEl) ceEl.checked = p.confirm_external_actions !== false;
                 if (pre) pre.textContent = JSON.stringify(data, null, 2);
             } catch (err) {
                 if (pre) pre.textContent = 'Profile load error: ' + err.message;
@@ -8488,18 +8779,140 @@
             const response_depth = document.getElementById('jocastaDepth')?.value || 'balanced';
             const pacing = document.getElementById('jocastaPacing')?.value || 'steady';
             const cognitive_load = document.getElementById('jocastaLoad')?.value || 'normal';
+            const training_wheels = Boolean(document.getElementById('chkTrainingWheels')?.checked);
+            const confirm_external_actions = document.getElementById('chkConfirmExternal')?.checked !== false;
             const pre = document.getElementById('jocastaProfilePre');
             try {
                 const data = await apiJson('/api/mindscape/profile', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ response_depth, pacing, cognitive_load })
+                    body: JSON.stringify({ response_depth, pacing, cognitive_load, training_wheels, confirm_external_actions })
                 });
                 if (pre) pre.textContent = JSON.stringify(data, null, 2);
                 showToast('J.O.C.A.S.T.A. calibration saved across sessions.');
             } catch (err) {
                 if (pre) pre.textContent = 'Profile save error: ' + err.message;
                 showToast('Profile save failed: ' + err.message);
+            }
+        }
+
+        async function saveSafetyGates() {
+            const training_wheels = Boolean(document.getElementById('chkTrainingWheels')?.checked);
+            const confirm_external_actions = document.getElementById('chkConfirmExternal')?.checked !== false;
+            try {
+                await apiJson('/api/mindscape/safety', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ training_wheels, confirm_external_actions })
+                });
+                showToast(`Safety gates updated (Training Wheels: ${training_wheels ? 'ON' : 'OFF'}).`);
+            } catch (err) {
+                showToast('Safety gate update failed: ' + err.message);
+            }
+        }
+
+        async function runBarfReplayLab() {
+            const q = document.getElementById('barfQueryInput')?.value.trim() || '';
+            const pre = document.getElementById('barfReplayPre');
+            try {
+                const data = await apiJson('/api/mindscape/barf/replay' + (q ? '?query=' + encodeURIComponent(q) : ''));
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'B.A.R.F. replay error: ' + err.message;
+            }
+        }
+
+        let pendingWizeyAction = null;
+
+        function requestWizeyAction(deviceId, deviceName, action, value) {
+            pendingWizeyAction = { device_id: deviceId, action, ...(value !== undefined ? { value } : {}) };
+            const box = document.getElementById('wizieConfirmBox');
+            const promptEl = document.getElementById('wizieConfirmPrompt');
+            if (promptEl) {
+                promptEl.textContent = `J.O.C.A.S.T.A. Confirmation Gate: Allow W.I.Z.E.Y. to execute "${action}" on "${deviceName}"?`;
+            }
+            if (box) box.style.display = 'block';
+        }
+
+        function cancelPendingWizeyAction() {
+            pendingWizeyAction = null;
+            const box = document.getElementById('wizieConfirmBox');
+            if (box) box.style.display = 'none';
+        }
+
+        async function confirmPendingWizeyAction() {
+            if (!pendingWizeyAction) return;
+            const payload = { ...pendingWizeyAction, confirmed: true };
+            cancelPendingWizeyAction();
+            try {
+                const data = await apiJson('/api/mindscape/wizey', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload)
+                });
+                showToast(data.message || 'Smart home command applied.');
+                loadWizeyDevices();
+            } catch (err) {
+                showToast('W.I.Z.E.Y. error: ' + err.message);
+            }
+        }
+
+        async function loadWizeyDevices() {
+            const listEl = document.getElementById('wizieDevicesList');
+            try {
+                const data = await apiJson('/api/mindscape/wizey');
+                const devices = Array.isArray(data.devices) ? data.devices : [];
+                if (listEl) {
+                    listEl.innerHTML = devices.map(d => `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; background:var(--bg-inset); border-radius:6px;">
+                        <div><strong>${escapeHtml(d.name)}</strong> <span class="mono" style="opacity:0.75;">(${escapeHtml(d.state)})</span></div>
+                        <div style="display:flex; gap:6px;">
+                            <button class="btn btn-sm" onclick="requestWizeyAction('${escapeJsString(d.id)}','${escapeJsString(d.name)}','turn_on')">On</button>
+                            <button class="btn btn-secondary btn-sm" onclick="requestWizeyAction('${escapeJsString(d.id)}','${escapeJsString(d.name)}','turn_off')">Off</button>
+                        </div>
+                    </div>`).join('') || 'No devices configured.';
+                }
+            } catch (err) {
+                if (listEl) listEl.textContent = 'W.I.Z.E.Y. load error: ' + err.message;
+            }
+        }
+
+        async function loadMainframeFleet() {
+            const pre = document.getElementById('mainframeFleetPre');
+            try {
+                const data = await apiJson('/api/mindscape/mainframe');
+                if (pre) pre.textContent = JSON.stringify(data, null, 2);
+            } catch (err) {
+                if (pre) pre.textContent = 'Fleet load error: ' + err.message;
+            }
+        }
+
+        async function toggleHeimdallOptIn(deviceId, grant) {
+            try {
+                await apiJson('/api/mindscape/heimdall', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ device_id: deviceId, action: grant ? 'grant_optin' : 'revoke_optin' })
+                });
+                loadHeimdallDevices();
+                showToast(grant ? `Opt-in granted for ${deviceId}.` : `Opt-in revoked for ${deviceId}.`);
+            } catch (err) {
+                showToast('H.E.I.M.D.A.L.L. opt-in update error: ' + err.message);
+            }
+        }
+
+        async function loadHeimdallDevices() {
+            const listEl = document.getElementById('heimdallDevicesList');
+            try {
+                const data = await apiJson('/api/mindscape/heimdall');
+                const devices = Array.isArray(data.devices) ? data.devices : [];
+                if (listEl) {
+                    listEl.innerHTML = devices.map(d => `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; background:var(--bg-inset); border-radius:6px;">
+                        <div><strong>${escapeHtml(d.label)}</strong> <span class="mono" style="opacity:0.75;">(${d.opted_in ? 'OPTED-IN' : 'LOCKED'})</span></div>
+                        <button class="btn btn-secondary btn-sm" onclick="toggleHeimdallOptIn('${escapeJsString(d.device_id)}', ${d.opted_in ? 'false' : 'true'})">${d.opted_in ? 'Revoke Opt-In' : 'Grant Opt-In'}</button>
+                    </div>`).join('');
+                }
+            } catch (err) {
+                if (listEl) listEl.textContent = 'H.E.I.M.D.A.L.L. load error: ' + err.message;
             }
         }
 
@@ -8824,6 +9237,22 @@
                 } catch {}
             }
             renderDeviceTelemetryPills();
+            try {
+                const d = window.__liveDeviceTelemetry || {};
+                fetch('/api/mindscape/mainframe/heartbeat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        device_id: /Mobi|Android|iPhone/i.test(navigator.userAgent || '') ? 'mobile_hud' : 'desktop_hud',
+                        label: /Mobi|Android|iPhone/i.test(navigator.userAgent || '') ? 'Mobile HUD' : 'Desktop HUD',
+                        device_type: /Mobi|Android|iPhone/i.test(navigator.userAgent || '') ? 'phone' : 'laptop',
+                        battery_pct: d.battery && typeof d.battery.level_pct === 'number' ? d.battery.level_pct : null,
+                        charging: d.battery && typeof d.battery.charging === 'boolean' ? d.battery.charging : null,
+                        online: d.network ? d.network.online !== false : true,
+                        effective_type: d.network && d.network.effective_type ? d.network.effective_type : 'unknown'
+                    })
+                }).catch(() => {});
+            } catch {}
         }
 
         async function loadStatus() {
@@ -9810,6 +10239,11 @@
                 <button type="button" class="three-btn active" data-holo-act="wireframe">Wireframe</button>
                 <button type="button" class="three-btn" data-holo-act="explode">Exploded View</button>
                 <button type="button" class="three-btn" data-holo-act="reset">Reset View</button>
+                <select id="holoPartIsolateSelect" class="three-btn" aria-label="Isolate CAD Part" style="min-width:120px;">
+                    <option value="__all__">All Parts</option>
+                </select>
+                <button type="button" class="three-btn" data-holo-act="export-py">Export .py</button>
+                <button type="button" class="three-btn" data-holo-act="export-stl">Export .stl</button>
                 <span class="holo-inspector-hint">Drag: Orbit &middot; Right/Shift+Drag: Pan &middot; Scroll: Zoom &middot; Esc: Close</span>
             </div>
         </div>

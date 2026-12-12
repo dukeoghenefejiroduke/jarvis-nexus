@@ -1174,6 +1174,146 @@ export function createMindscapeApp(options?: {
     res.json({ status: "success", profile: mindscape.updateUserProfile(patch) });
   });
 
+  app.post("/api/mindscape/safety", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "State modification is disabled in Public Demo mode." });
+      return;
+    }
+    const patch: Partial<UserProfile> = {};
+    if (typeof req.body?.training_wheels === "boolean") {
+      patch.training_wheels = req.body.training_wheels;
+    }
+    if (typeof req.body?.confirm_external_actions === "boolean") {
+      patch.confirm_external_actions = req.body.confirm_external_actions;
+    }
+    res.json({ status: "success", profile: mindscape.updateUserProfile(patch) });
+  });
+
+  app.get("/api/mindscape/barf/replay", (req: Request, res: Response) => {
+    const query = req.query.query ? String(req.query.query) : undefined;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+    res.json(mindscape.replayProjectMemory(query, limit));
+  });
+
+  app.get("/api/mindscape/wizey", (_req: Request, res: Response) => {
+    res.json(mindscape.listSmartHomeDevices());
+  });
+
+  app.post("/api/mindscape/wizey", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "Smart-home mutations are disabled in Public Demo mode." });
+      return;
+    }
+    const action = String(req.body?.action || "list").toLowerCase();
+    if (action === "list" || action === "status") {
+      res.json(mindscape.listSmartHomeDevices());
+      return;
+    }
+    if (action === "configure") {
+      res.json(
+        mindscape.configureSmartHomeDevice({
+          id: req.body?.device_id
+            ? String(req.body.device_id)
+            : String(req.body?.name || "smart_device")
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9_-]+/g, "_"),
+          name: req.body?.name ? String(req.body.name) : "Smart Device",
+          kind: req.body?.kind
+            ? (String(req.body.kind) as "light" | "thermostat" | "plug" | "bridge" | "sensor")
+            : "light",
+          endpoint_url: req.body?.endpoint_url ? String(req.body.endpoint_url) : undefined,
+        })
+      );
+      return;
+    }
+    res.json(
+      await mindscape.controlSmartHomeDevice({
+        device_id: String(req.body?.device_id || "desk_lamp"),
+        action: action as "turn_on" | "turn_off" | "set_brightness" | "set_temperature",
+        value: req.body?.value !== undefined ? Number(req.body.value) : undefined,
+        confirmed: Boolean(req.body?.confirmed),
+      })
+    );
+  });
+
+  app.get("/api/mindscape/mainframe", (_req: Request, res: Response) => {
+    res.json(mindscape.getMainframeFleetStatus());
+  });
+
+  app.post("/api/mindscape/mainframe/heartbeat", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "Fleet heartbeat updates are disabled in Public Demo mode." });
+      return;
+    }
+    res.json(
+      mindscape.recordFleetHeartbeat({
+        device_id: req.body?.device_id ? String(req.body.device_id) : undefined,
+        label: req.body?.label ? String(req.body.label) : undefined,
+        device_type: req.body?.device_type
+          ? (String(req.body.device_type) as
+              | "phone"
+              | "laptop"
+              | "tablet"
+              | "desktop"
+              | "workstation")
+          : undefined,
+        battery_pct:
+          req.body?.battery_pct !== undefined && req.body?.battery_pct !== null
+            ? Number(req.body.battery_pct)
+            : null,
+        charging:
+          typeof req.body?.charging === "boolean" ? req.body.charging : null,
+        online: typeof req.body?.online === "boolean" ? req.body.online : true,
+        effective_type: req.body?.effective_type
+          ? String(req.body.effective_type)
+          : undefined,
+      })
+    );
+  });
+
+  app.get("/api/mindscape/heimdall", (req: Request, res: Response) => {
+    if (req.query.device_id || req.query.target) {
+      res.json(
+        mindscape.checkHeimdallDeviceStatus({
+          device_id: req.query.device_id ? String(req.query.device_id) : undefined,
+          target: req.query.target ? String(req.query.target) : undefined,
+          per_device_consent: req.query.per_device_consent === "true",
+        })
+      );
+      return;
+    }
+    res.json(mindscape.listHeimdallOptInDevices());
+  });
+
+  app.post("/api/mindscape/heimdall", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "Opt-in changes are disabled in Public Demo mode." });
+      return;
+    }
+    const action = String(req.body?.action || "check").toLowerCase();
+    if (action === "grant_optin" || action === "revoke_optin") {
+      res.json(
+        mindscape.setHeimdallDeviceOptIn({
+          device_id: String(req.body?.device_id || ""),
+          opted_in: action === "grant_optin",
+          label: req.body?.label ? String(req.body.label) : undefined,
+          kind: req.body?.kind
+            ? (String(req.body.kind) as "phone" | "laptop" | "home_cam" | "tablet")
+            : undefined,
+        })
+      );
+      return;
+    }
+    res.json(
+      mindscape.checkHeimdallDeviceStatus({
+        device_id: req.body?.device_id ? String(req.body.device_id) : undefined,
+        target: req.body?.target ? String(req.body.target) : undefined,
+        per_device_consent: Boolean(req.body?.per_device_consent),
+      })
+    );
+  });
+
   app.get("/api/mindscape/watchdog", (_req: Request, res: Response) => {
     res.json({ workers: mindscape.watchdog.getStatus() });
   });
