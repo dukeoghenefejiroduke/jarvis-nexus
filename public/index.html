@@ -4805,6 +4805,41 @@
         const RATE_LIMIT_QUEUE_KEY = 'vision_mindscape_rate_limit_queue_v1';
         let rateLimitCountdownTimer = null;
         let rateLimitRetryInFlight = false;
+        const recentOfflineErrorCards = new Map();
+
+        function queuedTurnSignature(entry) {
+            return [
+                entry.mode || 'chat',
+                entry.message || '',
+                entry.prompt || '',
+                entry.image_data || '',
+                Boolean(entry.voice_mode),
+                Boolean(entry.white_vision_mode)
+            ].join('\u001f');
+        }
+
+        function queuedTurnRetryDelayMs(retryAttempts) {
+            const exponent = Math.min(4, Math.max(0, (Number(retryAttempts) || 0) - 1));
+            return Math.min(300000, 45000 * (2 ** exponent));
+        }
+
+        function isTransientNetworkError(error) {
+            return /failed to fetch|fetch failed|networkerror|load failed|network request failed/i.test(
+                String(error && (error.message || error))
+            );
+        }
+
+        function shouldShowOfflineErrorCard(message, reason) {
+            const now = Date.now();
+            const signature = `${String(message || '').trim().toLowerCase()}\u001f${String(reason || '').trim().toLowerCase()}`;
+            for (const [key, shownAt] of recentOfflineErrorCards) {
+                if (now - shownAt > 60000) recentOfflineErrorCards.delete(key);
+            }
+            const lastShown = recentOfflineErrorCards.get(signature);
+            if (lastShown && now - lastShown < 60000) return false;
+            recentOfflineErrorCards.set(signature, now);
+            return true;
+        }
 
         function openQueueIndexedDb() {
             return new Promise((resolve) => {
@@ -4906,7 +4941,7 @@
                 clearInterval(rateLimitCountdownTimer);
                 rateLimitCountdownTimer = null;
             }
-            let remaining = Math.max(5, Math.min(180, Number(delaySeconds) || 45));
+            let remaining = Math.max(5, Math.min(300, Number(delaySeconds) || 45));
             refreshQueueBadges(remaining);
             rateLimitCountdownTimer = setInterval(async () => {
                 remaining -= 1;
@@ -4922,6 +4957,13 @@
 
         async function enqueueRateLimitedTurn(entry) {
             const list = await loadQueuedTurnsAll();
+            const signature = queuedTurnSignature(entry);
+            const existing = list.find((item) => queuedTurnSignature(item) === signature);
+            if (existing) {
+                startRateLimitAutoRetryTimer(Math.ceil(((existing.retryAt || Date.now()) - Date.now()) / 1000));
+                await refreshQueueBadges();
+                return;
+            }
             const delaySec = Math.max(5, Math.min(180, Number(entry.retry_after_seconds) || 45));
             list.push({
                 id: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
@@ -4932,7 +4974,8 @@
                 voice_mode: Boolean(entry.voice_mode),
                 white_vision_mode: Boolean(entry.white_vision_mode),
                 retryAt: Date.now() + delaySec * 1000,
-                createdAt: Date.now()
+                createdAt: Date.now(),
+                retryAttempts: 0
             });
             await saveQueuedTurnsAll(list);
             startRateLimitAutoRetryTimer(delaySec);
@@ -4944,6 +4987,19 @@
             const list = await loadQueuedTurnsAll();
             if (!list.length) {
                 await refreshQueueBadges(0);
+                return;
+            }
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                const retryAt = Date.now() + Math.max(...list.map((item) =>
+                    queuedTurnRetryDelayMs((Number(item.retryAttempts) || 0) + 1)
+                ));
+                const deferred = list.map((item) => ({
+                    ...item,
+                    retryAt,
+                    retryAttempts: (Number(item.retryAttempts) || 0) + 1
+                }));
+                await saveQueuedTurnsAll(deferred);
+                startRateLimitAutoRetryTimer(Math.ceil((retryAt - Date.now()) / 1000));
                 return;
             }
             rateLimitRetryInFlight = true;
@@ -4997,8 +5053,22 @@
                                 { scrollToStart: true, resetManualScroll: true }
                             );
                         }
-                    } catch {
-                        remaining.push({ ...item, retryAt: Date.now() + 45000 });
+                    } catch (error) {
+                        const retryAttempts = (Number(item.retryAttempts) || 0) + 1;
+                        if (isTransientNetworkError(error)) {
+                            const deferred = list.slice(i).map((queued) => ({
+                                ...queued,
+                                retryAttempts: (Number(queued.retryAttempts) || 0) + 1
+                            }));
+                            const retryAt = Date.now() + Math.max(...deferred.map((queued) =>
+                                queuedTurnRetryDelayMs(queued.retryAttempts)
+                            ));
+                            remaining.push(...deferred.map((queued) => ({ ...queued, retryAt })));
+                            break;
+                        } else {
+                            const retryAt = Date.now() + queuedTurnRetryDelayMs(retryAttempts);
+                            remaining.push({ ...item, retryAt, retryAttempts });
+                        }
                     }
                 }
                 await saveQueuedTurnsAll(remaining);
@@ -5264,8 +5334,8 @@
                     if (activeChatAbortController && activeChatAbortController.signal.aborted) {
                         break; // voice barge-in or explicit abort
                     }
-                    if (attempt === 0) {
-                        await new Promise(r => setTimeout(r, 600)); // single retry backoff
+                    if (attempt === 0 && !(navigator.onLine === false && isTransientNetworkError(err))) {
+                        await new Promise(r => setTimeout(r, 1000)); // one bounded retry with backoff
                     }
                 }
             }
@@ -5310,13 +5380,15 @@
                             : '<li>Check your connection or switch between Wi-Fi and mobile data, then wait a moment and retry.</li><li>Verify the app server is running or use local workspace/cached data while offline.</li>';
                     const engineEl = document.getElementById('telemetryEngine');
                     if (engineEl) engineEl.textContent = isRateLimit ? 'OFFLINE MODE ACTIVE (Rate Limit)' : 'OFFLINE MODE ACTIVE (Network Unreachable)';
-                    appendChatHtml(
-                        `<div class="message assistant" style="--msg-accent:#f59e0b;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>OFFLINE MODE ACTIVE</span></div>` +
-                        `<p><strong>OFFLINE MODE ACTIVE</strong></p>` +
-                        `<p><strong>Reason:</strong> ${escapeHtml(reasonText)}</p>` +
-                        `<p><strong>Next Steps:</strong></p><ul>${nextStepsHtml}</ul>` +
-                        `<p><em>(Fabricated AI answers are disabled in Offline Mode.)</em></p></div>`
-                    );
+                    if (shouldShowOfflineErrorCard(msg, reasonText)) {
+                        appendChatHtml(
+                            `<div class="message assistant" style="--msg-accent:#f59e0b;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>OFFLINE MODE ACTIVE</span></div>` +
+                            `<p><strong>OFFLINE MODE ACTIVE</strong></p>` +
+                            `<p><strong>Reason:</strong> ${escapeHtml(reasonText)}</p>` +
+                            `<p><strong>Next Steps:</strong></p><ul>${nextStepsHtml}</ul>` +
+                            `<p><em>(Fabricated AI answers are disabled in Offline Mode.)</em></p></div>`
+                        );
+                    }
                 }
                 if (duplexActive) resumeDuplexRecognitionAfterSpeech(240);
                 return;

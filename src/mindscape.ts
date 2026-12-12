@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { FileManager } from "./fileManager.js";
 import { parseDataUrlImage } from "./geminiProvider.js";
 import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore, TaskRecord, TaskStore } from "./stores.js";
+import { cleanTutorDisplayText } from "./tutorFormatting.js";
 
 export type MindscapeAgentId =
   | "vision" | "jarvis" | "friday" | "edith" | "u" | "dume" | "ultron"
@@ -1801,7 +1802,7 @@ export class MindscapeService {
     }
 
     const buildCurriculum = (rawTopic: string): TutorCurriculum => {
-      const cleanTopic = (rawTopic || "Engineering & Problem Solving").trim();
+      const cleanTopic = cleanTutorDisplayText(rawTopic || "Engineering & Problem Solving");
       const lower = cleanTopic.toLowerCase();
 
       if (/\b(kinematics?|robot|arm|servo|jacobian)\b/.test(lower)) {

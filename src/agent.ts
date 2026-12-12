@@ -10,6 +10,7 @@ import {
 } from "./mindscape.js";
 import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
+import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject } from "./webAndSelfHeal.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
@@ -2108,13 +2109,14 @@ async function tryZeroTokenFastPath(
     const args = { action, ...(topic ? { topic } : {}), ...(answer ? { answer } : {}) };
     const res = (await toolRegistry.execute("karen_tutor", args)) as Record<string, unknown>;
     let content = "";
+    const tutorTopic = cleanTutorDisplayText(res.topic);
     if (res.mode === "quiz") {
       const opts = Array.isArray(res.options) ? (res.options as string[]) : [];
-      content = `**K.A.R.E.N. Step-by-step Tutor (${res.topic})** — Question ${res.quiz_number ?? 1}: ${res.question}\n\n${opts.join("\n")}\n\n${res.prompt_hint || "Reply with A, B, C, or D and we'll verify step by step."}`;
+      content = `**K.A.R.E.N. Step-by-step Tutor (${tutorTopic})** — Question ${res.quiz_number ?? 1}: ${cleanTutorDisplayText(res.question)}\n\n${opts.join("\n")}\n\n${cleanTutorDisplayText(res.prompt_hint || "Reply with A, B, C, or D and we'll verify step by step.")}`;
     } else if (res.mode === "feedback") {
-      content = `**K.A.R.E.N. Quiz Feedback (${res.topic})**: ${res.feedback} (Score: ${res.score}/${res.attempted})`;
+      content = `**K.A.R.E.N. Quiz Feedback (${tutorTopic})**: ${res.feedback} (Score: ${res.score}/${res.attempted})`;
     } else {
-      content = `**K.A.R.E.N. Step ${res.step_number}/${res.total_steps} — ${res.step_title}** (${res.topic}):\n${res.explanation}\n\n*Key takeaway:* ${res.takeaway}`;
+      content = `**K.A.R.E.N. Step ${res.step_number}/${res.total_steps} — ${cleanTutorDisplayText(res.step_title)}** (${tutorTopic}):\n${res.explanation}\n\n*Key takeaway:* ${res.takeaway}${res.prompt_hint ? `\n\n${cleanTutorDisplayText(res.prompt_hint)}` : ""}`;
     }
     return {
       handled: true,

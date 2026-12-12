@@ -3136,6 +3136,13 @@ test("Wake Standby (?wake=1), Vision Frame Scan, Live Device Telemetry, V.E.R.O.
     assert.equal(tWrong.score, 1);
     assert.equal(tWrong.attempted, 2);
 
+    const cleanTutor = ctx.mindscape.runKarenTutor({
+      action: "start",
+      topic: "  `Quantum Mechanics..`  ",
+    }) as { topic: string; step_title: string; prompt_hint: string };
+    assert.equal(cleanTutor.topic, "Quantum Mechanics.");
+    assert.doesNotMatch(`${cleanTutor.topic} ${cleanTutor.step_title} ${cleanTutor.prompt_hint}`, /`|\.\./);
+
     const karenTeach = await ctx.agent.chat("@karen teach me game theory");
     assert.ok(ctx.agent.getLastToolsUsed().includes("karen_tutor"));
     assert.match(karenTeach, /Game Theory|Step 1/i);
@@ -4840,6 +4847,9 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
     assert.match(html, /id="themeSwitcherSelect"\s+class="theme-select"\s+size="1"/);
     assert.match(html, /select\.theme-select\s*\{[\s\S]*width:\s*auto\s*!important/);
     assert.match(html, /select\.theme-select\s*\{[\s\S]*height:\s*32px/);
+    assert.match(html, /function queuedTurnSignature\(/);
+    assert.match(html, /function shouldShowOfflineErrorCard\(/);
+    assert.match(html, /retryAttempts/);
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
     fs.rmSync(stateDir, { recursive: true, force: true });

@@ -11,6 +11,7 @@ import {
   OpenAICompatibleProvider,
   type RateLimitAwareError,
 } from "./groqProvider.js";
+import { cleanTutorDisplayText } from "./tutorFormatting.js";
 
 export interface ToolCall {
   id: string;
@@ -895,20 +896,20 @@ export class MockModelProvider implements BaseModelProvider {
         if (outputData.mode === "quiz") {
           const opts = Array.isArray(outputData.options) ? (outputData.options as string[]) : [];
           return {
-            content: `**K.A.R.E.N. Step-by-step Tutor (${outputData.topic})** — Question ${outputData.quiz_number ?? 1}: ${outputData.question}\n\n${opts.join("\n")}\n\nReply with A, B, C, or D and we'll verify step by step.`,
+            content: `**K.A.R.E.N. Step-by-step Tutor (${cleanTutorDisplayText(outputData.topic)})** — Question ${outputData.quiz_number ?? 1}: ${cleanTutorDisplayText(outputData.question)}\n\n${opts.join("\n")}\n\n${cleanTutorDisplayText(outputData.prompt_hint || "Reply with A, B, C, or D and we'll verify step by step.")}`,
             tool_calls: [],
             provider_mode: "Active (Mock Simulation)",
           };
         }
         if (outputData.mode === "feedback") {
           return {
-            content: `**K.A.R.E.N. Quiz Feedback (${outputData.topic})**: ${outputData.feedback} (Score: ${outputData.score}/${outputData.attempted})`,
+            content: `**K.A.R.E.N. Quiz Feedback (${cleanTutorDisplayText(outputData.topic)})**: ${outputData.feedback} (Score: ${outputData.score}/${outputData.attempted})`,
             tool_calls: [],
             provider_mode: "Active (Mock Simulation)",
           };
         }
         return {
-          content: `**K.A.R.E.N. Step ${outputData.step_number}/${outputData.total_steps} — ${outputData.step_title}** (${outputData.topic}):\n${outputData.explanation}\n\n*Takeaway:* ${outputData.takeaway}`,
+          content: `**K.A.R.E.N. Step ${outputData.step_number}/${outputData.total_steps} — ${cleanTutorDisplayText(outputData.step_title)}** (${cleanTutorDisplayText(outputData.topic)}):\n${outputData.explanation}\n\n*Takeaway:* ${outputData.takeaway}${outputData.prompt_hint ? `\n\n${cleanTutorDisplayText(outputData.prompt_hint)}` : ""}`,
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -2658,12 +2659,7 @@ export class RouterModelProvider implements BaseModelProvider {
             providerName: "Groq Vision",
             apiKey: Config.GROQ_API_KEY,
             baseUrl: Config.GROQ_BASE_URL,
-            models: Array.from(
-              new Set([
-                Config.GROQ_VISION_MODEL || GROQ_VISION_MODEL,
-                "meta-llama/llama-4-scout-17b-16e-instruct",
-              ])
-            ),
+            models: [Config.GROQ_VISION_MODEL || GROQ_VISION_MODEL],
             fastFailOnRateLimit:
               Boolean(deps?.gemini || deps?.openrouterVision) ||
               Boolean(Config.GEMINI_API_KEY || Config.OPENROUTER_API_KEY),
