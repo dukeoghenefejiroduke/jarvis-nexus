@@ -33,6 +33,11 @@ import {
   UserProfile,
 } from "./src/mindscape.js";
 import { getModelProvider, MockModelProvider, RouterModelProvider } from "./src/models.js";
+import {
+  MongoPersistenceManager,
+  type PermissionScope,
+  assertSafeMongoValue,
+} from "./src/mongoPersistence.js";
 import { ProtocolEngine } from "./src/protocols.js";
 import {
   handleCulturalCompare,
@@ -180,6 +185,7 @@ export interface ServerContext {
   agent: Agent;
   protocolEngine: ProtocolEngine;
   telemetryManager: TelemetryManager;
+  mongoPersistence: MongoPersistenceManager;
 }
 
 export function createMindscapeApp(options?: {
@@ -260,6 +266,10 @@ export function createMindscapeApp(options?: {
     mindscape
   );
   const telemetryManager = new TelemetryManager();
+  const mongoPersistence = new MongoPersistenceManager(resolvedStateDir);
+  if (process.env.MONGODB_URI) {
+    void mongoPersistence.init();
+  }
 
   if (options?.seedWorkspace !== false) {
     try {
@@ -314,7 +324,7 @@ export function createMindscapeApp(options?: {
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
@@ -732,6 +742,186 @@ export function createMindscapeApp(options?: {
     }
   });
 
+  app.post("/api/files/upload", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({
+        error: "File uploading is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    try {
+      const filename = String(req.body?.filename || "").trim();
+      if (!filename) {
+        res.status(400).json({ status: "error", message: "Filename is required." });
+        return;
+      }
+      const b64 = String(req.body?.content_base64 || "").trim();
+      const rawText = req.body?.content !== undefined ? String(req.body.content) : null;
+      let buf: Buffer;
+      if (b64) {
+        const cleaned = b64.replace(/^data:[^;]+;base64,/i, "");
+        buf = Buffer.from(cleaned, "base64");
+      } else if (rawText !== null) {
+        buf = Buffer.from(rawText, "utf-8");
+      } else {
+        res.status(400).json({
+          status: "error",
+          message: "Provide content_base64 or text content.",
+        });
+        return;
+      }
+      const saved = fileManager.writeUploadedBuffer(filename, buf);
+      const readResult = fileManager.readFile(saved.filename, 120);
+      res.json({
+        status: "success",
+        filename: saved.filename,
+        size_bytes: saved.size_bytes,
+        extension: saved.extension,
+        extracted_preview: readResult.status === "success" ? String(readResult.content || "") : "",
+        lines_read: readResult.lines_read ?? 0,
+        total_lines: readResult.total_lines ?? 0,
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  // ---- Single-Owner Account Auto-Login, MongoDB Sync & Global Permissions ----
+  const requireOwnerAuth = (req: Request, res: Response): boolean => {
+    const authHeader = String(req.headers.authorization || "");
+    const bearer = authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    if (!mongoPersistence.verifySessionToken(bearer)) {
+      res.status(401).json({
+        status: "error",
+        error: "Valid owner session Bearer token required.",
+      });
+      return false;
+    }
+    return true;
+  };
+
+  app.get("/api/account/status", (_req: Request, res: Response) => {
+    res.json(mongoPersistence.getPublicStatus());
+  });
+
+  app.post("/api/account/auto-login", async (req: Request, res: Response) => {
+    try {
+      assertSafeMongoValue(req.body || {});
+      const result = await mongoPersistence.autoLoginOwner({
+        browser_id: req.body?.browser_id ? String(req.body.browser_id) : undefined,
+        label: req.body?.label ? String(req.body.label) : undefined,
+      });
+      const synced = mongoPersistence.getSyncedSnapshot();
+      if (memoryStore.listMemories().length === 0 && synced.memories.length > 0) {
+        memoryStore.restoreState(synced.memories, true);
+      }
+      if (taskStore.listTasks().length === 0 && synced.tasks.length > 0) {
+        taskStore.restoreState(synced.tasks, true);
+      }
+      if (reminderStore.listReminders().length === 0 && synced.reminders.length > 0) {
+        reminderStore.restoreState(synced.reminders, true);
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/account/register", (req: Request, res: Response) => {
+    res.status(409).json(
+      mongoPersistence.rejectDuplicateAccountCreation(
+        req.body?.username ? String(req.body.username) : undefined
+      )
+    );
+  });
+
+  app.post("/api/account/sync", async (req: Request, res: Response) => {
+    if (!requireOwnerAuth(req, res)) return;
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Sync is disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      const result = await mongoPersistence.syncStores({
+        memories: memoryStore.exportState(),
+        tasks: taskStore.exportState(),
+        reminders: reminderStore.exportState(),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/permissions", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      ...mongoPersistence.getPermissions(),
+    });
+  });
+
+  app.post("/api/permissions/grant", async (req: Request, res: Response) => {
+    if (!requireOwnerAuth(req, res)) return;
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Permission updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      const incoming = (req.body?.permissions || req.body || {}) as Partial<
+        Record<PermissionScope, boolean>
+      >;
+      const result = await mongoPersistence.setPermissions(incoming);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/permissions/family-optin", async (req: Request, res: Response) => {
+    if (!requireOwnerAuth(req, res)) return;
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Opt-in updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      const result = await mongoPersistence.setFamilyMemberOptIn({
+        member_id: String(req.body?.member_id || ""),
+        label: req.body?.label ? String(req.body.label) : undefined,
+        phrase: req.body?.phrase ? String(req.body.phrase) : "",
+        opted_in: req.body?.opted_in !== false,
+      });
+      if (result.status === "error") {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/permissions/revoke-all", async (req: Request, res: Response) => {
+    if (!requireOwnerAuth(req, res)) return;
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Permission revocation is disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      const heimdall = mindscape.listHeimdallOptInDevices() as {
+        devices?: Array<{ device_id: string }>;
+      };
+      for (const dev of heimdall.devices || []) {
+        mindscape.setHeimdallDeviceOptIn({ device_id: dev.device_id, opted_in: false });
+      }
+      const result = await mongoPersistence.revokeAllPermissions();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
   app.get("/api/skills", (_req: Request, res: Response) => {
     res.json({ skills: skillRegistry.listSkills() });
   });
@@ -813,13 +1003,40 @@ export function createMindscapeApp(options?: {
       }
     }
 
-    if (!msg && images.length === 0) {
+    const attachedFiles = Array.isArray(req.body?.attached_files)
+      ? (req.body.attached_files as Array<{ name?: string; content?: string; mime_type?: string }>)
+      : [];
+    const docSnippets: string[] = [];
+    for (const af of attachedFiles.slice(0, 4)) {
+      const fname = String(af?.name || "attached_file.txt").trim();
+      let docText = typeof af?.content === "string" ? af.content.trim() : "";
+      if (!docText && fname) {
+        const readRes = fileManager.readFile(fname, 80);
+        if (readRes.status === "success" && typeof readRes.content === "string") {
+          docText = readRes.content;
+        }
+      }
+      if (docText) {
+        docSnippets.push(`[Attached File: ${fname}]\n${docText.slice(0, 3500)}`);
+      }
+    }
+    const rawCombinedMsg =
+      docSnippets.length > 0
+        ? `${msg || "Summarize and analyze the attached document(s)."}\n\n${docSnippets.join("\n\n")}`
+        : msg;
+    // Trim oversized payloads cleanly so cloud/context providers never fail with 413
+    const combinedMsg =
+      rawCombinedMsg.length > 16000
+        ? `${rawCombinedMsg.slice(0, 15800)}\n...[trimmed oversized content to stay within safe token limits]`
+        : rawCombinedMsg;
+
+    if (!combinedMsg && images.length === 0) {
       res.json({ response: "Please provide a message.", tool_activity: [] });
       return;
     }
 
     const responseText = await agent.chat(
-      msg || "Analyze this visual capture and provide clear HUD observations.",
+      combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
       {
         agent: explicitAgent,
         persona,
@@ -830,9 +1047,16 @@ export function createMindscapeApp(options?: {
         whiteVisionMode,
         lowPowerMode,
         deviceTelemetry,
-        useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && msg.length > 350),
+        useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && combinedMsg.length > 350),
       }
     );
+    if (!isPublicDemo()) {
+      void mongoPersistence.syncStores({
+        memories: memoryStore.exportState(),
+        tasks: taskStore.exportState(),
+        reminders: reminderStore.exportState(),
+      });
+    }
     const toolExecutions = agent.getLastToolExecutions();
     const toolActivity =
       toolExecutions.length > 0
@@ -1478,6 +1702,7 @@ export function createMindscapeApp(options?: {
     agent,
     protocolEngine,
     telemetryManager,
+    mongoPersistence,
   };
 }
 

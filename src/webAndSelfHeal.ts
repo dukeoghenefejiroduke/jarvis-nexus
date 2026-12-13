@@ -307,8 +307,17 @@ export function classify3dObject(text: string): {
     return { kind: "drone", slug: lower.includes("quadcopter") ? "quadcopter" : "drone", chairCount: 0, legCount: 4 };
   }
 
-  // Buildings & residential architecture (check before botanical trees so e.g. 'hand/palm house' never hits tree)
-  if (/\b(house|building|cabin|tower|cottage|villa|architecture|structure|bungalow|mansion|shed|garage|barn|duplex|apartment|shelter|residence|home)\b/.test(lower)) {
+  // Buildings & residential architecture (check before botanical trees so e.g. 'hand/palm house' never hits tree,
+  // and guard 'home' when user actually asked for furniture like 'dining table for home')
+  const mentionsExplicitFurniture =
+    /\b(coffee table|dining table|worktable|workbench|table|desk|armchair|office chair|chairs?|stools?|sofa|couch|bed|wardrobe|cabinet|bookshelf|bookcase|shelving|shelf|desk lamp)\b/.test(
+      lower
+    );
+  const mentionsExplicitBuilding =
+    /\b(house|building|cabin|tower|cottage|villa|architecture|bungalow|mansion|shed|garage|barn|duplex|apartment|shelter|residence)\b/.test(
+      lower
+    );
+  if (mentionsExplicitBuilding || (/\bhome\b/.test(lower) && !mentionsExplicitFurniture)) {
     return { kind: "house", slug: lower.includes("bungalow") ? "bungalow_residence" : "building_structure", chairCount: 0, legCount: 4 };
   }
 
@@ -1466,12 +1475,37 @@ export function generate3dScript(
   const dimensionUnit =
     combinedText.match(/\b(?:\d+(?:\.\d+)?)\s*(mm|cm|m|ft|in)\b/i)?.[1]?.toLowerCase() ||
     "model units";
+  const meterMultiplier =
+    dimensionUnit === "cm"
+      ? 0.01
+      : dimensionUnit === "mm"
+        ? 0.001
+        : dimensionUnit === "ft"
+          ? 0.3048
+          : dimensionUnit === "in"
+            ? 0.0254
+            : 1;
   const designDimensions = {
     ...(dimFlags.hasW ? { width: w } : {}),
     ...(dimFlags.hasD ? { depth: d } : {}),
     ...(dimFlags.hasH ? { height: h } : {}),
     ...(dimFlags.hasR ? { radius: scale } : {}),
     unit: dimensionUnit,
+  };
+  const normalizedDimensionsM = {
+    ...(dimFlags.hasW ? { width_m: Number((w * meterMultiplier).toFixed(4)) } : {}),
+    ...(dimFlags.hasD ? { depth_m: Number((d * meterMultiplier).toFixed(4)) } : {}),
+    ...(dimFlags.hasH ? { height_m: Number((h * meterMultiplier).toFixed(4)) } : {}),
+    ...(dimFlags.hasR ? { radius_m: Number((scale * meterMultiplier).toFixed(4)) } : {}),
+    unit: "m",
+    conversion_formula:
+      dimensionUnit === "cm"
+        ? "cm / 100"
+        : dimensionUnit === "mm"
+          ? "mm / 1000"
+          : dimensionUnit === "m"
+            ? "1:1 meters"
+            : `${dimensionUnit} * ${meterMultiplier}`,
   };
   const dimensionSummary = [
     dimFlags.hasW ? `width ${w}` : "",
@@ -2586,6 +2620,7 @@ export function buildProceduralMesh(THREE) {
         : `from ${pyModule} import part\nfrom build123d import export_step\n\nexport_step(part.part, "${safeSlug}.step")`
       : `import { buildProceduralMesh } from "./${filename}";\n\nconst meshGroup = buildProceduralMesh(THREE);\nscene.add(meshGroup);`;
 
+  const USD_TO_NGN_RATE = 1550;
   const bomItems = (partsSummary.length > 0 ? partsSummary : [safeSlug.replace(/_/g, " ")]).map(
     (partName, idx) => {
       const lowerPart = partName.toLowerCase();
@@ -2604,39 +2639,45 @@ export function buildProceduralMesh(THREE) {
               : 18 + idx * 9;
       const hasRequestedEnvelope = dimFlags.hasW || dimFlags.hasD || dimFlags.hasH;
       const scaleFactor = hasRequestedEnvelope
-        ? Math.max(0.1, Math.min(10, Math.cbrt((w * h * d) / (14 * 8.5 * 9))))
+        ? Math.max(0.1, Math.min(10, Math.cbrt((w * meterMultiplier * h * meterMultiplier * d * meterMultiplier) / (14 * 8.5 * 9)) || 0.35))
         : 1;
       const scaledRate = r2(baseRate * scaleFactor);
       const subtotal = r2(qty * scaledRate);
+      const unitPriceNgn = r2(scaledRate * USD_TO_NGN_RATE);
+      const subtotalNgn = r2(subtotal * USD_TO_NGN_RATE);
       return {
         item: partName,
         qty,
+        unit: "unit",
         unit_price_usd: scaledRate,
         subtotal_usd: subtotal,
+        unit_price_ngn: unitPriceNgn,
+        subtotal_ngn: subtotalNgn,
       };
     }
   );
   const bomTotalUsd = r2(bomItems.reduce((sum, row) => sum + row.subtotal_usd, 0));
+  const bomTotalNgn = r2(bomItems.reduce((sum, row) => sum + row.subtotal_ngn, 0));
   const buildSteps =
     kind === "house"
       ? [
-          `1. Stake the ${dimensionSummary || "specified"} ${dimensionUnit} perimeter and pour the foundation to the exact CAD footprint.`,
-          "2. Erect load-bearing exterior walls and any radiating wings/upper-storey slabs.",
-          "3. Frame pitched roof structure, weatherproofing membrane, and skylights.",
-          "4. Fit entrance door portal, glazed perimeter windows, and finish inspection.",
+          `Stake the ${dimensionSummary || "specified"} ${dimensionUnit} perimeter and pour the foundation to the exact CAD footprint.`,
+          "Erect load-bearing exterior walls and any radiating wings/upper-storey slabs.",
+          "Frame pitched roof structure, weatherproofing membrane, and skylights.",
+          "Fit entrance door portal, glazed perimeter windows, and finish inspection.",
         ]
       : kind === "drone"
         ? [
-            `1. Cut/mold the central avionics hull and X-frame arms to the exact ${dimensionSummary || "specified target span"} ${dimensionUnit} envelope.`,
-            "2. Mount four brushless motor pods cleanly with vibration-damping fasteners.",
-            "3. Install rotor shrouds, balanced propeller blades, and flight controller wiring.",
-            "4. Attach landing skids, calibrate ESCs/IMU, and run bench hover check.",
+            `Cut/mold the central avionics hull and X-frame arms to the exact ${dimensionSummary || "specified target span"} ${dimensionUnit} (${normalizedDimensionsM.width_m ? `${normalizedDimensionsM.width_m} m` : "metric"}) envelope.`,
+            "Mount four brushless motor pods cleanly with vibration-damping fasteners.",
+            "Install rotor shrouds, balanced propeller blades, and flight controller wiring.",
+            "Attach landing skids, calibrate ESCs/IMU, and run bench hover check.",
           ]
         : [
-            `1. Fabricate or 3D-print ${safeSlug} to the exact ${dimensionSummary || "specified"} ${dimensionUnit} dimensions.`,
-            "2. Dry-fit mating interfaces and verify critical dimensions against CAD tolerances.",
-            "3. Fasten secondary modules, accents, and mounting hardware in sequence.",
-            "4. Perform final U.L.T.R.O.N. dimensional, clearance, and functional inspection.",
+            `Fabricate or 3D-print ${safeSlug} to the exact ${dimensionSummary || "specified"} ${dimensionUnit} dimensions.`,
+            "Dry-fit mating interfaces and verify critical dimensions against CAD tolerances.",
+            "Fasten secondary modules, accents, and mounting hardware in sequence.",
+            "Perform final U.L.T.R.O.N. dimensional, clearance, and functional inspection.",
           ];
 
   return {
@@ -2647,10 +2688,13 @@ export function buildProceduralMesh(THREE) {
     ...(kind === "table_set" || kind === "table" ? { leg_count: legCount } : {}),
     ...(kind === "table_set" || kind === "chair" ? { chair_count: chairCount } : {}),
     ...(dimensionSummary ? { design_dimensions: designDimensions } : {}),
+    ...(dimensionSummary ? { normalized_dimensions_m: normalizedDimensionsM } : {}),
     ...(dimensionSummary ? { cost_estimate_basis: `Rough estimate scaled to the requested geometry (${dimensionSummary} ${dimensionUnit}); obtain local supplier quotes before purchasing.` } : {}),
     ...(partsSummary.length > 0 ? { parts_summary: partsSummary } : {}),
     bom_items: bomItems,
     bom_total_usd: bomTotalUsd,
+    bom_total_ngn: bomTotalNgn,
+    currency: "USD / NGN (₦)",
     build_steps: buildSteps,
     exported_symbols: exportedSymbols,
     usage_example: usageExample,

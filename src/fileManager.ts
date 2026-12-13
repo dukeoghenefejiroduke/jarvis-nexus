@@ -78,7 +78,6 @@ export class FileManager {
       ".gif",
       ".ico",
       ".webp",
-      ".pdf",
       ".zip",
       ".tar",
       ".gz",
@@ -186,6 +185,79 @@ export class FileManager {
     return true;
   }
 
+  writeUploadedBuffer(filename: string, buffer: Buffer): { filename: string; size_bytes: number; extension: string } {
+    const baseName = path.basename((filename || "uploaded_file.txt").trim()).replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const safeName = baseName || "uploaded_file.txt";
+    const safePath = this.sanitizePath(safeName);
+    if (buffer.byteLength > this.maxFileSizeBytes) {
+      throw new Error(`Uploaded file '${safeName}' exceeds maximum allowed size (${Math.round(this.maxFileSizeBytes / (1024 * 1024))}MB).`);
+    }
+    const ext = path.extname(safePath).toLowerCase();
+    const allowedUploadExts = new Set([".txt", ".md", ".csv", ".json", ".js", ".py", ".ts", ".pdf"]);
+    if (!allowedUploadExts.has(ext)) {
+      throw new Error(`Unsupported upload extension '${ext}'. Supported: .pdf, .txt, .md, .csv, .json, .js, .py, .ts`);
+    }
+    fs.mkdirSync(path.dirname(safePath), { recursive: true });
+    fs.writeFileSync(safePath, buffer);
+    return {
+      filename: safeName,
+      size_bytes: buffer.byteLength,
+      extension: ext,
+    };
+  }
+
+  extractPdfText(bufferOrPath: Buffer | string): string {
+    const buf = typeof bufferOrPath === "string" ? fs.readFileSync(bufferOrPath) : bufferOrPath;
+    const latin = buf.toString("latin1");
+    const chunks: string[] = [];
+
+    // 1. Extract literal text operators (...) inside PDF text blocks
+    const tjMatches = latin.match(/\((?:\\.|[^\\()]){2,240}\)\s*(?:Tj|TJ|'|")/g) || [];
+    for (const m of tjMatches) {
+      const inner = m
+        .replace(/^\(/, "")
+        .replace(/\)\s*(?:Tj|TJ|'|")$/, "")
+        .replace(/\\n/g, "\n")
+        .replace(/\\r/g, "")
+        .replace(/\\t/g, " ")
+        .replace(/\\([()\\])/g, "$1")
+        .replace(/[^\x20-\x7E\n]/g, " ")
+        .trim();
+      if (inner.length >= 2) {
+        chunks.push(inner);
+      }
+      if (chunks.join(" ").length > 16000) break;
+    }
+
+    // 2. Fallback: look for parentheses-delimited strings if minimal TJ tokens found
+    if (chunks.length < 3) {
+      const parenMatches = latin.match(/\([A-Za-z0-9 ,.;:!?'"@#$%&*/+-]{3,160}\)/g) || [];
+      for (const m of parenMatches) {
+        const inner = m.slice(1, -1).trim();
+        if (inner && !chunks.includes(inner)) {
+          chunks.push(inner);
+        }
+        if (chunks.join(" ").length > 12000) break;
+      }
+    }
+
+    // 3. Last-resort printable UTF-8 lines for uncompressed/simple PDFs
+    if (chunks.length === 0) {
+      const utf = buf.toString("utf-8");
+      const printableLines = utf
+        .split(/\r?\n/)
+        .map((l) => l.replace(/[^\x20-\x7E]/g, " ").trim())
+        .filter((l) => l.length >= 4 && !/^(?:%PDF|obj|endobj|stream|endstream|xref|trailer|startxref|<<|>>|\/[A-Z])/.test(l));
+      chunks.push(...printableLines.slice(0, 80));
+    }
+
+    return chunks
+      .join("\n")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
   deleteFile(filename: string): boolean {
     try {
       const safePath = this.sanitizePath(filename);
@@ -247,17 +319,22 @@ export class FileManager {
         };
       }
       const ext = path.extname(safePath).toLowerCase();
-      if (![".txt", ".md", ".csv", ".json", ".js", ".py", ".ts"].includes(ext)) {
+      if (![".txt", ".md", ".csv", ".json", ".js", ".py", ".ts", ".pdf"].includes(ext)) {
         return {
           status: "error",
-          message: `Unsupported file extension '${ext}'. Supported: .txt, .md, .csv, .json, .js, .py, .ts`,
+          message: `Unsupported file extension '${ext}'. Supported: .pdf, .txt, .md, .csv, .json, .js, .py, .ts`,
         };
       }
-      const allLines = fs.readFileSync(safePath, "utf-8").split(/\r?\n/);
+      const rawText =
+        ext === ".pdf"
+          ? this.extractPdfText(safePath) || `[PDF Document: ${filename} (${stat.size} bytes) — compressed or scanned image PDF without embedded plain-text streams]`
+          : fs.readFileSync(safePath, "utf-8");
+      const allLines = rawText.split(/\r?\n/);
       const bounded = this.boundLinesOutput(allLines, maxLines);
       return {
         status: "success",
         filename,
+        file_type: ext.replace(".", ""),
         lines_read: bounded.linesRead,
         total_lines: allLines.length,
         truncated: bounded.truncated,

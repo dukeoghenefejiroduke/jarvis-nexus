@@ -1544,6 +1544,32 @@ export class ToolRegistry {
           ultron_validated: true,
           ultron_repaired_issues: validation.issues,
         };
+        try {
+          const dDims = (finalGenerated.design_dimensions || {}) as Record<string, unknown>;
+          const dStr = ["width", "depth", "height", "radius"]
+            .filter((k) => typeof dDims[k] === "number")
+            .map((k) => `${k} ${dDims[k]} ${dDims.unit || "units"}`)
+            .join(" x ");
+          this.memoryStore.saveMemory(
+            "barf_last_project",
+            JSON.stringify({
+              project_name: String(finalGenerated.shape || finalGenerated.object_type || "3D CAD Project"),
+              object_type: String(finalGenerated.object_type || "custom"),
+              filename: String(finalGenerated.filename || ""),
+              dimensions: dStr || "default proportions",
+              normalized_dimensions_m: finalGenerated.normalized_dimensions_m || null,
+              bom_total_usd: finalGenerated.bom_total_usd ?? null,
+              bom_total_ngn: finalGenerated.bom_total_ngn ?? null,
+              next_steps: Array.isArray(finalGenerated.build_steps)
+                ? finalGenerated.build_steps.slice(0, 3)
+                : ["Verify CAD dimensions and fabricate parts."],
+              updated_at: new Date().toISOString(),
+            }),
+            "project"
+          );
+        } catch {
+          // ignore non-critical memory record error
+        }
         return guardrailSnapId
           ? { ...finalGenerated, guardrail_snapshot_id: guardrailSnapId }
           : finalGenerated;

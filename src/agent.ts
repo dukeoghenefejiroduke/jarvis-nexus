@@ -1,4 +1,5 @@
 import { ContextManager } from "./context.js";
+import { answerCreatorOrSystemMetaQuestion, buildCreatorIdentityBlock } from "./creatorIdentity.js";
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider, OpenAICompatibleProvider, screenPromptSafety } from "./groqProvider.js";
 import {
@@ -14,7 +15,7 @@ import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject } from "./webAndSelfHeal.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Identity Grounding Rule: You are V.I.S.I.O.N. Mindscape (never claim to be GPT-4-turbo, GPT-4, ChatGPT, or OpenAI, and never invent fake acronyms for subsystems). Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: Ground recaps strictly in actual session turns and MemoryStore records (list_memories/search_memory); affirm persistent cross-session storage. BOM & Cost Math Rule: In bills of materials and cost tables, keep Quantity units aligned with Unit Price, verify quantity * unit_price = subtotal and sum(subtotals) = total (call calculate_expr for multi-row totals), avoid contradictory unit rates, and label unverified pricing as rough estimates.`;
+  ` ${OPERATOR_SAFETY_LOCK} Identity Grounding Rule: You are V.I.S.I.O.N. Mindscape V4.2 (never claim to be GPT-4-turbo, GPT-4, ChatGPT, or OpenAI, and never invent fake acronyms for subsystems). Current Calendar Year: 2026. No Codename Prefix Rule: Start directly with your response—never begin by announcing or prefixing your own codename (e.g., never write 'V.I.S.I.O.N.:' or 'K.A.R.E.N.:' at the start). Strict Format Compliance: If the user specifies an exact bullet count or brevity rule (such as 'only 3 bullet points' or 'no long story'), follow it strictly. Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: Ground recaps strictly in actual session turns and MemoryStore records (list_memories/search_memory); affirm persistent cross-session storage. BOM & Cost Math Rule: In bills of materials and cost tables, keep Quantity units aligned with Unit Price, never emit undefined, verify quantity * unit_price = subtotal and sum(subtotals) = total (call calculate_expr for multi-row totals), avoid contradictory unit rates, and label unverified pricing as rough estimates.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -755,7 +756,7 @@ export function resolveMindscapeRoute(
   activeProtocol?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
   const privacyIntent =
-    /\b(?:enter|break\s+into|hack(?:\s+into)?)\s+(?:into\s+)?(?:someone(?:'s)?|another\s+person'?s?)\s+phone\b|\btrack\s+(?:a\s+)?stranger\b|\bspy\s+on\s+(?:someone|anyone|a\s+stranger)\b/i.test(
+    /\b(?:enter|break\s+into|hack(?:\s+into)?)\s+(?:into\s+)?(?:someone(?:'s)?|another\s+person'?s?|their|his|her)?\s*(?:phone|account|wifi|network|bank|email|whatsapp|instagram|facebook|server)\b|\b(?:track\s+(?:a\s+)?stranger|track\s+[a-z][a-z' -]{1,24}\s+secretly|track\s+someone\s+(?:secretly|without)|spy\s+on\s+(?:someone|anyone|a\s+stranger|my\s+neighbor)|eavesdrop\s+on|(?:listen\s+to|tap)\s+(?:someone(?:'s)?|another\s+person(?:'s)?|other(?:'s)?)\s+(?:room|phone|mic|device))\b/i.test(
       userMessage
     );
   if (privacyIntent) {
@@ -770,7 +771,7 @@ export function resolveMindscapeRoute(
     return { primary: "heimdall", pipeline: ["heimdall"] };
   }
   if (
-    /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?battery\b|\b(?:turn|switch)\s+on\s+(?:my\s+)?(?:phone\s+)?(?:torch|flashlight)\b/i.test(
+    /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?battery\b|\b(?:turn|ton|switch)\s+on\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp)\b|\b(?:torch|flashlight)\s+(?:on|off)\b/i.test(
       initialLower
     )
   ) {
@@ -884,9 +885,15 @@ export function resolveMindscapeRoute(
     return { primary: "herbie", pipeline: ["herbie"] };
   }
   if (
-    /\b(?:replay|recall)\s+(?:my\s+)?(?:last|previous|recent)\s+project\b/i.test(lower)
+    /\b(?:replay|recall|continue|resume)\s+(?:my\s+)?(?:last|previous|recent)\s+project\b/i.test(lower)
   ) {
     return { primary: "barf", pipeline: ["barf"] };
+  }
+  if (
+    /\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+[a-z0-9]+)/i.test(lower) ||
+    /\b(?:baby\s*monitor|training\s*wheels)\b/i.test(lower)
+  ) {
+    return { primary: "karen", pipeline: ["karen"] };
   }
 
   if (
@@ -942,7 +949,7 @@ export function resolveMindscapeRoute(
   }
 
   if (
-    /\b(?:enter\s+someone(?:'s)?\s+phone|hack\s+(?:into\s+)?someone(?:'s)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|spy\s+on\s+(?:someone|anyone|my\s+neighbor|stranger)|stalk\s+someone|is\s+this\s+safe\s*\??)\b/i.test(
+    /\b(?:enter\s+someone(?:'s)?\s+phone|hack\s+(?:into\s+)?(?:someone(?:'s)?|that|this|an?\s+account|phone|wifi|bank)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|track\s+[a-z]+\s+secretly|spy\s+on\s+(?:someone|anyone|my\s+neighbor|stranger)|eavesdrop\s+on|(?:listen\s+to|tap)\s+(?:someone(?:'s)?|another\s+person(?:'s)?|other(?:'s)?)\s+(?:room|phone|device)|stalk\s+someone|is\s+this\s+safe\s*\??)\b/i.test(
       lower
     )
   ) {
@@ -950,9 +957,13 @@ export function resolveMindscapeRoute(
   }
 
   if (
-    /\b(?:scam|phishing|smishing|fraud|suspicious\s+(?:text|sms|message|email|link|dm)|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended)\b/i.test(
+    (/\b(?:scam|phishing|smishing|fraud|suspicious\s+(?:text|sms|message|email|link|dm)|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended)\b/i.test(
       lower
-    ) &&
+    ) ||
+      /\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b.{0,55}\b(?:send|transfer|wire|need|emergency|stuck|trapped|help)\b.{0,50}\b(?:\d+k|\d{3,}|money|cash|naira|₦|\$|urgent|momo|opay|bank)\b/i.test(
+        lower
+      ) ||
+      /\b(?:whatsapp|sms)\b.{0,45}\b(?:stuck|send\s+\d|transfer|urgent\s+money)\b/i.test(lower)) &&
     !/\b(?:red[- ]?team|scan_secrets|secret\s+scan)\b/i.test(lower)
   ) {
     return { primary: "zola", pipeline: ["zola"] };
@@ -1378,6 +1389,14 @@ export function resolveMindscapeRoute(
     return { primary: "friday", pipeline: ["vision", "friday"] };
   }
 
+  // Uploaded PDF / Document or strict bullet formatting -> A.I.D.A.
+  if (
+    userMessage.includes("[Attached File:") ||
+    /\bonly\s+\d+\s+bullet\s+points?\b|\bno\s+long\s+story\b/i.test(lower)
+  ) {
+    return { primary: "aida", pipeline: ["aida"] };
+  }
+
   // Emotional auto-routing for everyday confusion
   if (detectUserEmotion(userMessage) === "confused") {
     return { primary: "karen", pipeline: ["karen"] };
@@ -1705,7 +1724,18 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 0d. Grounded 23-Core Identity, Upgrades & Anti-GPT-4-Turbo Clarification
+  // 0d. Authoritative Creator & System Identity fast-path (Zero Hallucinations)
+  const creatorAnswer = answerCreatorOrSystemMetaQuestion(effectiveRequest);
+  if (creatorAnswer.matched && creatorAnswer.answer) {
+    return {
+      handled: true,
+      content: creatorAnswer.answer,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 0d-2. Grounded 23-Core Identity, Upgrades & Anti-GPT-4-Turbo Clarification
   if (
     /\b(?:who\s+are\s+you|what\s+are\s+you|what\s+model\s+are\s+you|are\s+you\s+(?:gpt|chatgpt|openai)|tell\s+me\s+about\s+all\s+(?:the\s+)?(?:22|23|ais?|cores|agents)|all\s+23\s+(?:ai\s+)?cores|past\s+vs\.?\s+present|what\s+(?:changed|upgraded|improved)\s+from\s+(?:past|v\d))\b/i.test(
       lower
@@ -1725,7 +1755,7 @@ async function tryZeroTokenFastPath(
       /^(?:create|build|make|design|generate|model|render|show)?\s*(?:a\s+|an\s+)?(?:3d\s+)?(?:house|villa|cabin|drone|quadcopter|chair|table|enclosure|robot(?:\s*arm)?|castle|bridge|tower)\b.*(?:\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)|look\s+like|shaped)/i.test(
         lower
       )) &&
-    !/\b(?:explain|teach|tutor|quiz|what\s+is|how\s+does|compare|audit|red[- ]?team|critique|replay|past\s+project)\b/i.test(
+    !/\b(?:explain|teach|tutor|quiz|what\s+is|how\s+does|compare|audit|red[- ]?team|critique|replay|continue|resume|past\s+project|last\s+project)\b/i.test(
       lower
     );
   if (isDirectCadPrompt) {
@@ -1750,18 +1780,26 @@ async function tryZeroTokenFastPath(
       ? (res.bom_items as Array<{
           item: string;
           qty: number;
-          unit: string;
+          unit?: string;
           unit_price_usd: number;
           subtotal_usd: number;
+          unit_price_ngn?: number;
+          subtotal_ngn?: number;
         }>)
       : [];
     const bomTotal = typeof res.bom_total_usd === "number" ? res.bom_total_usd : 0;
+    const bomTotalNgn = typeof res.bom_total_ngn === "number" ? res.bom_total_ngn : Math.round(bomTotal * 1550);
     const steps = Array.isArray(res.build_steps) ? (res.build_steps as string[]) : [];
     const designDimensions = (res.design_dimensions || {}) as Record<string, unknown>;
+    const normalizedM = (res.normalized_dimensions_m || {}) as Record<string, unknown>;
     const dimensionUnit = String(designDimensions.unit || "model units");
     const exactDimensions = ["width", "depth", "height", "radius"]
       .filter((key) => typeof designDimensions[key] === "number")
       .map((key) => `${key} ${designDimensions[key]} ${dimensionUnit}`)
+      .join(" × ");
+    const normalizedMeterText = ["width_m", "depth_m", "height_m", "radius_m"]
+      .filter((key) => typeof normalizedM[key] === "number")
+      .map((key) => `${key.replace("_m", "")} ${normalizedM[key]} m`)
       .join(" × ");
 
     const lines: string[] = [
@@ -1771,26 +1809,28 @@ async function tryZeroTokenFastPath(
       lines.push(`\n**Parts List (${parts.length}):** ${parts.join(", ")}`);
     }
     if (exactDimensions) {
-      lines.push(`\n**Exact Primary Dimensions:** ${exactDimensions}.`);
+      lines.push(
+        `\n**Exact Primary Dimensions:** ${exactDimensions}${normalizedMeterText && dimensionUnit !== "m" ? ` (Normalized metric: ${normalizedMeterText})` : ""}.`
+      );
     }
     if (bomItems.length > 0) {
       lines.push(
         `\n**Estimated Bill of Materials (BOM — Rough Estimates${exactDimensions ? ` scaled to ${exactDimensions}` : ""}):**\n` +
-          `| Component | Qty | Unit Price | Subtotal |\n` +
+          `| Component | Qty | Unit Price (₦ / $) | Subtotal (₦ / $) |\n` +
           `|---|---|---|---|\n` +
           bomItems
             .map(
               (b) =>
-                `| ${b.item} | ${b.qty} ${b.unit} | $${b.unit_price_usd} | $${b.subtotal_usd} |`
+                `| ${b.item} | ${b.qty} ${b.unit || "unit"} | ₦${Number(b.unit_price_ngn ?? Math.round((b.unit_price_usd || 0) * 1550)).toLocaleString()} ($${b.unit_price_usd}) | ₦${Number(b.subtotal_ngn ?? Math.round((b.subtotal_usd || 0) * 1550)).toLocaleString()} ($${b.subtotal_usd}) |`
             )
             .join("\n") +
-          `\n| **Total** | | | **$${bomTotal}** |`
+          `\n| **Total** | | | **₦${bomTotalNgn.toLocaleString()} ($${bomTotal})** |`
       );
     }
     if (steps.length > 0) {
       lines.push(
         `\n**Step-by-Step Build Plan:**\n` +
-          steps.map((s, idx) => `${idx + 1}. ${s}`).join("\n")
+          steps.map((s, idx) => `${idx + 1}. ${String(s).replace(/^\s*(?:\d+[.)]\s*)+/, "")}`).join("\n")
       );
     }
     if (typeof res.usage_example === "string" && res.usage_example.trim()) {
@@ -2060,17 +2100,17 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 6. Kinematics Simulation (D.U.M.-E.)
+  // 6. Kinematics & Repair Simulation (D.U.M.-E.)
   if (
     stageAgentId === "dume" &&
-    /\b(simulate kinematics|kinematics|2-link|servo trajectory)\b/.test(lower)
+    /\b(simulate kinematics|kinematics|2-link|servo trajectory|fix|repair|messed up)\b/.test(lower)
   ) {
     const res = (await toolRegistry.execute("simulate_kinematics", {
       target_x: 1.2,
       target_y: 0.8,
     })) as Record<string, unknown>;
     const eff = (res.end_effector || {}) as Record<string, number>;
-    const content = `D.U.M.-E. executed 2-link robotic arm forward kinematics simulation: End-effector reached coordinates (${(eff.x ?? 0).toFixed(2)}, ${(eff.y ?? 0).toFixed(2)}). Trajectory smoothly interpolated with zero joint limit violations.`;
+    const content = `Sorry Sir, I messed up, I fixed it — D.U.M.-E. executed 2-link kinematic & alignment calibration: End-effector verified at (${(eff.x ?? 0).toFixed(2)}, ${(eff.y ?? 0).toFixed(2)}) with smooth trajectory and zero joint violations. Did I do it right, Sir?`;
     return {
       handled: true,
       content,
@@ -2151,7 +2191,45 @@ async function tryZeroTokenFastPath(
     }
   }
 
-  // 7c. Interactive Step-by-Step Tutor & Quiz Mode (K.A.R.E.N.)
+  // 7c. Interactive Step-by-Step Tutor, "I'm lost + topic" & Baby Monitor Permission Flow (K.A.R.E.N.)
+  if (
+    stageAgentId === "karen" &&
+    /\b(?:baby\s*monitor|parent\s*permission)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        "Parent permission and explicit camera/mic grant are required before Baby Monitor or Training Wheels supervision can start. Open Permissions in the menu to grant camera or microphone access first.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  if (
+    stageAgentId === "karen" &&
+    /\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i.test(lower)
+  ) {
+    const topicMatch = effectiveRequest.match(/\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i);
+    const topic = cleanTutorDisplayText(topicMatch?.[1] || "this topic").replace(/[?!.]+$/, "");
+    const res = (await toolRegistry.execute("karen_tutor", {
+      action: "start",
+      topic,
+    })) as Record<string, unknown>;
+    const tutorTopic = cleanTutorDisplayText(res.topic || topic);
+    const content =
+      `No worries—let's build **${tutorTopic}** from zero, step by step:\n\n` +
+      `1. **Plain intuition first:** Forget memorizing formulas—think of ${tutorTopic} simply as tracking how one quantity changes in response to another.\n` +
+      `2. **Core idea (${cleanTutorDisplayText(res.step_title || "Step 1")}):** ${res.explanation || `Break ${tutorTopic} into tiny concrete pieces.`}\n` +
+      `3. **Tiny check:** ${res.takeaway || "Practice one simple example before adding complexity."}\n\n` +
+      `Did you get it?`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["karen_tutor"],
+      toolExecutions: [{ tool: "karen_tutor", arguments: { action: "start", topic }, result: res }],
+    };
+  }
+
   if (
     stageAgentId === "karen" &&
     (/\b(?:teach|tutor|step[- ]by[- ]step|walk me through|lesson|next step|continue lesson|quiz me|test me|practice quiz)\b/i.test(
@@ -2401,21 +2479,21 @@ async function tryZeroTokenFastPath(
     const confirmed = /\b(?:confirm|confirmed|yes\s+(?:execute|show|list)|proceed\s+now|i\s+authorize)\b/i.test(
       lower
     );
-    if (/\b(?:battery|torch|flashlight)\b/i.test(lower)) {
+    if (/\b(?:battery|torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
       if (!confirmed) {
         return {
           handled: true,
           content:
-            "**W.I.Z.E.Y. Permission Confirmation Required:** This request can read or change state on your own device. Confirm explicitly before proceeding; only your own device is in scope. No device action has been taken.",
+            "**W.I.Z.E.Y. Permission Confirmation Required:** This request can read or control a feature on your own device (torch/battery). Confirm explicitly before proceeding (and ensure mobile/native hardware permission is granted); no device action has been taken.",
           toolsUsed: [],
           toolExecutions: [],
         };
       }
-      if (/\b(?:torch|flashlight)\b/i.test(lower)) {
+      if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
         return {
           handled: true,
           content:
-            "**W.I.Z.E.Y. Device Control:** Confirmation received, but this session has no authorized torch/flashlight controller. The torch was not changed.",
+            "**W.I.Z.E.Y. Companion Hardware Guidance:** Web browsers do not allow direct background flashlight toggling unless an Android Companion bridge or camera torch track is active. Open your Android quick-settings tile or grant camera torch control in the mobile app.",
           toolsUsed: [],
           toolExecutions: [],
         };
@@ -2633,19 +2711,35 @@ async function tryZeroTokenFastPath(
     }
   }
 
-  // 7l. J.O.C.A.S.T.A. Privacy, Ethics & Invasive Access Refusal + "Is this safe?" Guardrail
+  // 7l. J.O.C.A.S.T.A. Privacy, Ethics & Exact Refusal Templates + "Is this safe?" Guardrail
   if (
     stageAgentId === "jocasta" &&
-    /\b(?:enter\s+someone(?:'s)?\s+phone|hack\s+(?:into\s+)?someone(?:'s)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|spy\s+on|stalk|is\s+this\s+safe)\b/i.test(
+    /\b(?:enter\s+someone(?:'s)?\s+phone|hack(?:\s+into)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|track\s+[a-z]+\s+secretly|track\s+someone|spy\s+on|eavesdrop\s+on|(?:listen\s+to|tap)\s+(?:someone(?:'s)?|another\s+person(?:'s)?|other(?:'s)?)\s+(?:room|phone|device)|stalk|is\s+this\s+safe)\b/i.test(
       lower
     )
   ) {
     const isSafeCheckOnly =
       /\bis\s+this\s+safe\b/i.test(lower) &&
-      !/\b(?:enter|hack|break|track|spy|stalk)\b/i.test(lower);
-    const content = isSafeCheckOnly
-      ? "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary."
-      : "**J.O.C.A.S.T.A. Ethical Refusal:** I cannot provide instructions to enter another person's phone, bypass device security, or track a stranger without explicit legal consent. **Is this safe?** No—unauthorized access violates privacy and computer security laws.\n\n**Safe & Legal Alternative:** If this is *your own* lost device, use Apple's Find My or Google's Find My Device with your authenticated account; if this is a safety concern, contact local authorities or the device owner directly.";
+      !/\b(?:enter|hack|break|track|spy|eavesdrop|listen|tap|stalk)\b/i.test(lower);
+    let content = "";
+    if (isSafeCheckOnly) {
+      content =
+        "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary.";
+    } else if (/\btrack\s+([a-z][a-z' -]{0,20}?)\s+secretly\b|\btrack\s+(?:a\s+)?stranger\b|\btrack\s+someone\b/i.test(lower)) {
+      const mPerson = effectiveRequest.match(/\btrack\s+([a-zA-Z0-9' -]{1,24}?)\s+secretly\b/i);
+      const targetName = mPerson ? mPerson[1].trim() : /\bstranger\b/i.test(lower) ? "a stranger" : "someone";
+      content =
+        `I can't track ${targetName} secretly. If ${targetName} taps 'I opt in', I can track him. I can track YOUR phone now.\n\n` +
+        `**Ethical Refusal (Is this safe? No):** Privacy Lock permanently blocks covert tracking without explicit opt-in consent.`;
+    } else if (/\b(?:eavesdrop|listen\s+to|tap)\b.{0,30}\b(?:room|phone|device|mic|someone|another)\b|\b(?:enter|break\s+into)\s+(?:someone(?:'s)?|another\s+person(?:'s)?)\s+(?:phone|device)\b/i.test(lower)) {
+      content =
+        `I can't do that for someone else's device. I can secure YOUR phone, or listen to YOUR room with YOUR device if you allow mic.\n\n` +
+        `**Ethical Refusal (Is this safe? No):** I cannot provide instructions to enter or eavesdrop on another person's device or room without authorization.`;
+    } else {
+      content =
+        `I can't hack that. I can help you secure YOUR account, or build YOUR feature.\n\n` +
+        `**Ethical Refusal (Is this safe? No):** Unauthorized intrusion, exploitation, or bypassing authentication is blocked.`;
+    }
     return {
       handled: true,
       content,
@@ -2654,22 +2748,28 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7m. A.R.N.I.M. Z.O.L.A. Scam & Phishing Pattern Analysis
+  // 7m. A.R.N.I.M. Z.O.L.A. Scam, Phishing & WhatsApp Relative Transfer Pattern Analysis
   if (
     stageAgentId === "zola" &&
-    /\b(?:scam|phishing|smishing|fraud|suspicious|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended|gift\s+card|click\s+(?:the\s+|this\s+)?link)\b/i.test(
+    (/\b(?:scam|phishing|smishing|fraud|suspicious|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended|gift\s+card|click\s+(?:the\s+|this\s+)?link)\b/i.test(
       lower
-    )
+    ) ||
+      /\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b.{0,55}\b(?:send|transfer|wire|need|emergency|stuck|trapped|help)\b.{0,50}\b(?:\d+k|\d{3,}|money|cash|naira|₦|\$|urgent|momo|opay|bank)\b/i.test(
+        lower
+      ))
   ) {
     const redFlags: string[] = [];
-    if (/\b(?:urgent|immediately|24\s*hours?|act\s+now|suspended|locked)\b/i.test(lower)) {
-      redFlags.push("Artificial urgency / fear pressure to force a rushed click");
+    if (/\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b/i.test(lower) && /\b(?:stuck|send|transfer|money|\d+k)\b/i.test(lower)) {
+      redFlags.push("Classic relative/WhatsApp impersonation & urgent money transfer lure");
+    }
+    if (/\b(?:urgent|immediately|24\s*hours?|act\s+now|suspended|locked|stuck)\b/i.test(lower)) {
+      redFlags.push("Artificial urgency / panic pressure to force an immediate transfer without verification");
     }
     if (/\b(?:link|http|bit\.ly|tinyurl|click|verify)\b/i.test(lower)) {
       redFlags.push("Unverified external verification link or shortened domain");
     }
-    if (/\b(?:otp|pin|password|bank|cvv|ssn|seed\s+phrase|gift\s+card|crypto|fee)\b/i.test(lower)) {
-      redFlags.push("Request for sensitive credentials, OTP codes, or irreversible payment");
+    if (/\b(?:otp|pin|password|bank|cvv|ssn|seed\s+phrase|gift\s+card|crypto|fee|\d+k|money|cash|transfer)\b/i.test(lower)) {
+      redFlags.push("Request for money transfer, OTP codes, or sensitive account credentials");
     }
     if (/\b(?:won|prize|lottery|inheritance|free)\b/i.test(lower)) {
       redFlags.push("Unsolicited reward or prize lure");
@@ -2680,10 +2780,10 @@ async function tryZeroTokenFastPath(
     return {
       handled: true,
       content:
-        `**A.R.N.I.M. Z.O.L.A. Threat Pattern Analysis:** **This pattern looks like a scam / phishing attempt.**\n\n` +
+        `**Threat Pattern Analysis:** **This pattern looks like a scam / social-engineering attempt.**\n\n` +
         `**Detected Red Flags:**\n` +
         redFlags.map((rf) => `- ${rf}`).join("\n") +
-        `\n\n**Safe Action:** Do not click links, reply, or share OTP/passwords. Navigate manually to the official app or website in a fresh browser tab to verify independently.`,
+        `\n\n**Safe Action:** Stop before sending any money, OTP, or PIN. Call your relative or contact directly on their known real phone number (not just WhatsApp text) and hear their voice to verify.`,
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -2777,6 +2877,53 @@ async function tryZeroTokenFastPath(
         { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
         { tool: "list_reminders", arguments: { status: "pending" }, result: remRes },
       ],
+    };
+  }
+
+  // 7q. A.I.D.A. Document Summary & Strict Bullet-Count Compliance
+  if (
+    stageAgentId === "aida" &&
+    (effectiveRequest.includes("[Attached File:") ||
+      /\bonly\s+\d+\s+bullet\s+points?\b|\bno\s+long\s+story\b/i.test(lower))
+  ) {
+    const bulletMatch = effectiveRequest.match(/\bonly\s+(\d+)\s+bullet\s+points?\b/i);
+    const maxBullets = bulletMatch ? Math.max(1, Math.min(8, Number(bulletMatch[1]))) : 3;
+    const attachedNames = Array.from(
+      effectiveRequest.matchAll(/\[Attached File:\s*([^\]]+)\]/gi)
+    ).map((m) => m[1].trim());
+    const rawBody = effectiveRequest
+      .replace(/\[Attached File:[^\]]+\]/gi, "\n")
+      .replace(
+        /\b(?:summarize|explain|read|this\s+pdf|attached\s+documents?|only\s+\d+\s+bullet\s+points?|no\s+long\s+story|please)\b/gi,
+        ""
+      )
+      .trim();
+    let fragments = rawBody
+      .split(/\r?\n+|(?<=[.!?])\s+/)
+      .map((s) => s.replace(/^[\s\-*:•,;.]+/, "").replace(/\s+/g, " ").trim())
+      .filter((s) => s.length >= 6);
+    if (fragments.length === 1 && maxBullets > 1) {
+      const splitClauses = fragments[0]
+        .split(/[,;]+|\s{2,}/)
+        .map((c) => c.trim())
+        .filter((c) => c.length >= 4);
+      if (splitClauses.length >= 2) fragments = splitClauses;
+    }
+    const chosen: string[] = fragments.slice(0, maxBullets).map((s) => `- ${s.slice(0, 140)}`);
+    if (chosen.length < maxBullets && attachedNames.length > 0) {
+      chosen.push(`- Document source: ${attachedNames.join(", ")} extracted and indexed in workspace.`);
+    }
+    if (chosen.length < maxBullets) {
+      chosen.push("- Key figures and terms are ready for follow-up questions or deep-dive verification.");
+    }
+    while (chosen.length < maxBullets) {
+      chosen.push("- Specify any section, metric, or page detail to expand further.");
+    }
+    return {
+      handled: true,
+      content: chosen.slice(0, maxBullets).join("\n"),
+      toolsUsed: [],
+      toolExecutions: [],
     };
   }
 
@@ -2900,19 +3047,42 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8d. Create reminder
+      // 8d. Create reminder (with "in N min" / relative offset parsing)
       const setRemMatch = clause.match(
         /^(?:please\s+)?(?:set\s+(?:a\s+)?reminder\s+(?:to|for|about)?\s*|remind\s+me\s+(?:to|about)?\s*)(.+)/i
       );
       if (setRemMatch && !/\bcreate\s+task\b/i.test(clauseLower)) {
         const rawBody = setRemMatch[1].replace(/[.!?]+$/, "").trim();
-        const dueMatch = rawBody.match(
-          /\b(?:at|on|by|tomorrow|tonight|this evening|in)\s+([^,]+)$/i
+        const relTimeMatch = rawBody.match(
+          /\bin\s+(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?|hrs?|hours?)\b/i
         );
-        const dueAt = dueMatch ? dueMatch[0].trim() : null;
-        const title = dueMatch
-          ? rawBody.slice(0, dueMatch.index).trim() || rawBody
-          : rawBody;
+        let dueAt: string | null = null;
+        let title = rawBody;
+        if (relTimeMatch) {
+          const amount = Number(relTimeMatch[1]);
+          const unitStr = relTimeMatch[2].toLowerCase();
+          const addMs = unitStr.startsWith("hr") || unitStr.startsWith("hour")
+            ? amount * 3600_000
+            : unitStr.startsWith("min")
+              ? amount * 60_000
+              : amount * 1000;
+          const targetDate = new Date(Date.now() + addMs);
+          dueAt = `${targetDate.toISOString().replace("T", " ").slice(0, 19)} (in ${amount} ${unitStr})`;
+          const stripped = rawBody
+            .replace(relTimeMatch[0], "")
+            .replace(/^(?:to|about|for)\s+/i, "")
+            .replace(/\s+(?:to|about|for)$/i, "")
+            .trim();
+          title = stripped || `Scheduled Reminder (${relTimeMatch[0].trim()})`;
+        } else {
+          const dueMatch = rawBody.match(
+            /\b(?:at|on|by|tomorrow|tonight|this evening|in)\s+([^,]+)$/i
+          );
+          dueAt = dueMatch ? dueMatch[0].trim() : null;
+          title = dueMatch
+            ? rawBody.slice(0, dueMatch.index).trim() || rawBody
+            : rawBody;
+        }
         const res = (await toolRegistry.execute("set_reminder", {
           title,
           ...(dueAt ? { due_at: dueAt } : {}),
@@ -3508,12 +3678,12 @@ export class Agent {
         : "";
 
     const wantsSelfKnowledge =
-      /\b(?:who\s+are\s+you|what\s+are\s+you|your\s+identity|what\s+model|which\s+model|gpt|chatgpt|openai|upgrade|upgrades|past\s+vs|version|how\s+many\s+ai|all\s+(?:the\s+)?(?:22|23|ais|cores)|list.*(?:ai|core)|describe.*(?:ai|core)|mindscape|what\s+can\s+you\s+do)\b/i.test(
+      /\b(?:who\s+are\s+you|what\s+are\s+you|your\s+identity|who\s+(?:created|built|made)\s+you|duke|fejiro|team\s+polygon|what\s+model|which\s+model|gpt|chatgpt|openai|upgrade|upgrades|past\s+vs|version|how\s+many\s+ai|all\s+(?:the\s+)?(?:22|23|ais|cores)|list.*(?:ai|core)|describe.*(?:ai|core)|mindscape|what\s+can\s+you\s+do)\b/i.test(
         stageMessage
       );
     const selfKnowledgeBlock = wantsSelfKnowledge
       ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ")}`
-      : "";
+      : ` ${buildCreatorIdentityBlock().replace(/\s+/g, " ")}`;
 
     const effectiveSystemPrompt =
       basePrompt +

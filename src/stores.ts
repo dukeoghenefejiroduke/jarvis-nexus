@@ -444,6 +444,27 @@ export class ReminderStore {
     const normPriority = VALID_PRIORITIES.has(priority.toLowerCase())
       ? priority.toLowerCase()
       : "medium";
+    const normTitle = cleanTitle.toLowerCase().replace(/\s+/g, " ");
+
+    // Suppress duplicate pending reminders with identical normalized title
+    for (const existing of this.reminders.values()) {
+      if (
+        existing.status === "pending" &&
+        existing.title.toLowerCase().replace(/\s+/g, " ") === normTitle
+      ) {
+        if (dueAt && dueAt.trim()) {
+          existing.due_at = dueAt.trim();
+        }
+        existing.priority = normPriority;
+        existing.category = (category || existing.category || "general")
+          .trim()
+          .toLowerCase();
+        existing.updated_at = now;
+        this.saveToDisk();
+        return { ...existing };
+      }
+    }
+
     const id = this.nextId++;
     const rec: ReminderRecord = {
       id,

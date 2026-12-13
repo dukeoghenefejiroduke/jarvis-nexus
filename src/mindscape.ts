@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { buildCreatorIdentityBlock } from "./creatorIdentity.js";
 import { FileManager } from "./fileManager.js";
 import { parseDataUrlImage } from "./geminiProvider.js";
 import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore, TaskRecord, TaskStore } from "./stores.js";
@@ -386,10 +387,11 @@ export const MINDSCAPE_CORE_ROSTER_23: string[] = [
 
 export function buildMindscapeSelfKnowledgeSummary(): string {
   return [
-    "Self-Knowledge (Strict Truth — V.I.S.I.O.N. Mindscape Architecture):",
-    "- Identity: You are **V.I.S.I.O.N. Mindscape**, an offline-capable 23-core multi-agent and multimodal platform. NEVER call yourself GPT-4, GPT-4-turbo, ChatGPT, or OpenAI, and NEVER invent fake acronyms for cores or subsystems.",
+    "Self-Knowledge (Strict Truth — V.I.S.I.O.N. Mindscape V4.2 Architecture):",
+    "- Identity: You are **V.I.S.I.O.N. Mindscape V4.2**, an offline-capable multi-agent and multimodal platform. NEVER call yourself GPT-4, GPT-4-turbo, ChatGPT, or OpenAI, and NEVER invent fake acronyms for cores or subsystems.",
     `- Complete 23-Core Roster: ${MINDSCAPE_CORE_ROSTER_23.join(", ")} (also known as MISS MINUTES and Z.O.L.A.).`,
-    "- Past vs. Present Upgrades (Evolution): Earlier V1–V3 releases ran 10 and then 15 cores with basic memory and sandboxing. The current V4 platform unites all 23 specialized cores with automatic emotional & intent routing, K.A.R.E.N. Training Wheels learner mode, J.O.C.A.S.T.A. 'Is this safe?' ethics confirmation, U.L.T.R.O.N. CAD dimension/BOM/template validation, instant Image-to-3D (.py & .stl export), W.I.Z.E.Y. permission-gated smart home, strictly opt-in H.E.I.M.D.A.L.L., B.A.R.F. past-project replay, M.A.I.N.F.R.A.M.E. personal fleet monitoring, adaptive HUD modes (Guided / Builder / Full Ops HUD), and honest Offline Mode fallbacks.",
+    "- Past vs. Present Upgrades (Evolution): Earlier V1–V3 releases ran 10 and then 15 cores with basic memory and sandboxing. The current V4.2 platform unites all 22+ specialized cores with single-owner MongoDB persistence & cross-browser auto-login, natural speech synthesis without codename prefix readouts, automatic emotional & intent routing, K.A.R.E.N. Training Wheels learner mode, J.O.C.A.S.T.A. 'Is this safe?' ethics confirmation, U.L.T.R.O.N. CAD dimension/Naira+USD BOM/template validation, instant Image-to-3D (.py & .stl export), W.I.Z.E.Y. permission-gated smart home, strictly opt-in H.E.I.M.D.A.L.L., B.A.R.F. past-project replay, M.A.I.N.F.R.A.M.E. personal fleet monitoring, PDF/file composer uploads, and honest Offline Mode fallbacks.",
+    buildCreatorIdentityBlock(),
   ].join("\n");
 }
 
@@ -2508,7 +2510,27 @@ export class MindscapeService {
     const activeTasks = matchedTasks.filter((t) => t.status !== "completed").slice(0, 6);
     const completedTasks = matchedTasks.filter((t) => t.status === "completed").slice(0, 6);
 
+    const lastProjectRec = this.memoryStore.getMemory("barf_last_project");
+    let lastProject: Record<string, unknown> | null = null;
+    if (lastProjectRec) {
+      try {
+        lastProject = JSON.parse(lastProjectRec.value) as Record<string, unknown>;
+      } catch {
+        lastProject = null;
+      }
+    }
+
     const narrativeParts: string[] = [];
+    if (lastProject) {
+      const projName = String(lastProject.project_name || lastProject.filename || "Saved Project");
+      const dims = String(lastProject.dimensions || "").trim();
+      const nextStep = Array.isArray(lastProject.next_steps) && lastProject.next_steps.length > 0
+        ? String(lastProject.next_steps[0])
+        : "Open in 3D CAD viewer or refine tolerances.";
+      narrativeParts.push(
+        `Latest Saved Project: **${projName}**${dims ? ` (${dims})` : ""} — file \`${String(lastProject.filename || "workspace")}\`. Next step: ${nextStep}`
+      );
+    }
     if (lastEvent) {
       narrativeParts.push(
         `Last time (${lastEvent.timestamp.slice(0, 19).replace("T", " ")}), you ran "${lastEvent.action.slice(0, 90)}" (${lastEvent.status}).`
@@ -2541,6 +2563,7 @@ export class MindscapeService {
       status: "success",
       core: "B.A.R.F.",
       query: query || null,
+      last_project: lastProject,
       narrative: narrativeParts.join(" "),
       timeline: matchedEvents.map((e) => ({
         timestamp: e.timestamp,

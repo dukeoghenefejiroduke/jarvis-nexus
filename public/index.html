@@ -1679,7 +1679,64 @@
             background: var(--bg-surface);
         }
 
-        .chat-input-area input {
+        .composer-file-chips {
+            display: none;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 4px 12px 6px 0;
+        }
+        .composer-file-chips.visible {
+            display: flex;
+        }
+        .composer-file-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 8px;
+            background: var(--bg-inset);
+            border: 1px solid var(--accent-border);
+            border-radius: 6px;
+            font-size: 0.74rem;
+            color: var(--text-primary);
+            max-width: 240px;
+        }
+        .composer-file-chip-name {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .composer-attach-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 36px;
+            height: 36px;
+            padding: 0 10px;
+            font-size: 1rem;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+        .global-perm-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 10px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 0.82rem;
+        }
+        .global-perm-row input[type="checkbox"] {
+            width: auto;
+        }
+        .side-menu-divider {
+            height: 1px;
+            background: var(--border);
+            margin: 6px 0;
+        }
+
+        .chat-input-area input[type="text"] {
             flex: 1;
             min-width: 0;
             background: var(--bg-inset);
@@ -2301,7 +2358,11 @@
                         <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry Queued Now</button>
                     </div>
 
+                    <div id="composerFileChips" class="composer-file-chips" aria-label="Attached Documents"></div>
+
                     <div class="chat-input-area">
+                        <input type="file" id="composerFileInput" accept=".pdf,.txt,.md,.csv,.json,.js,.py,.ts,image/*" multiple style="display:none;" onchange="handleComposerFilesSelected(event)">
+                        <button type="button" id="composerAttachBtn" class="btn btn-secondary composer-attach-btn" onclick="document.getElementById('composerFileInput').click()" title="Upload PDF, document, or image" aria-label="Attach PDF or file">+</button>
                         <input type="text" id="chatInput" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
                         <button id="sendBtn" class="btn">Send</button>
                         <button id="clearBtn" class="btn btn-secondary">Clear</button>
@@ -2538,8 +2599,8 @@
             <div class="card">
                 <h2>Upload Files</h2>
                 <div style="display:flex; flex-direction:column; gap:10px;">
-                    <input type="file" id="deviceFileInput" multiple>
-                    <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected</button>
+                    <input type="file" id="deviceFileInput" accept=".pdf,.txt,.md,.csv,.json,.js,.py,.ts" multiple>
+                    <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected (PDF &amp; Docs)</button>
                 </div>
             </div>
             <div class="card">
@@ -2609,6 +2670,9 @@
         let activeChatAbortController = null;
         let attachedImageData = '';
         let attachedImageLabel = 'hud_capture';
+        let attachedComposerFiles = [];
+        let ownerSessionToken = null;
+        let ownerAccountState = null;
         let activeMediaStream = null;
         let lastVoiceAudioUrl = '';
 
@@ -5203,13 +5267,101 @@
             if (tabName === 'mindscape') { loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); loadWizeyDevices(); loadMainframeFleet(); loadHeimdallDevices(); }
         }
 
+        async function handleComposerFilesSelected(event) {
+            const files = event && event.target && event.target.files ? Array.from(event.target.files) : [];
+            if (!files.length) return;
+            for (const file of files) {
+                if (file.type && file.type.startsWith('image/')) {
+                    await new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.onerror = () => resolve();
+                        reader.onload = async (ev) => {
+                            const rawUrl = String((ev.target && ev.target.result) || '');
+                            if (rawUrl) {
+                                const compressed = await compressImageDataUrl(rawUrl, 1024, 0.78);
+                                setAttachedImage(compressed, `Uploaded ${file.name}`);
+                            }
+                            resolve();
+                        };
+                        reader.readAsDataURL(file);
+                    });
+                    continue;
+                }
+                await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onerror = () => resolve();
+                    reader.onload = async (ev) => {
+                        try {
+                            const dataUrl = String((ev.target && ev.target.result) || '');
+                            const res = await fetch('/api/files/upload', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    filename: file.name,
+                                    content_base64: dataUrl
+                                })
+                            });
+                            const uploaded = await res.json().catch(() => ({}));
+                            if (res.ok && uploaded && uploaded.status === 'success') {
+                                attachedComposerFiles = attachedComposerFiles.filter(f => f.name !== (uploaded.filename || file.name));
+                                attachedComposerFiles.push({
+                                    name: uploaded.filename || file.name,
+                                    mime_type: file.type || 'application/octet-stream',
+                                    size_bytes: uploaded.size_bytes || file.size,
+                                    content: String(uploaded.extracted_preview || '')
+                                });
+                                showToast(`Attached ${uploaded.filename || file.name}`);
+                            } else {
+                                showToast('Upload notice: ' + ((uploaded && (uploaded.message || uploaded.error)) || 'Could not process file'));
+                            }
+                        } catch (err) {
+                            showToast('File upload error: ' + err.message);
+                        }
+                        resolve();
+                    };
+                    reader.readAsDataURL(file);
+                });
+            }
+            renderComposerFileChips();
+            if (event && event.target) event.target.value = '';
+            const input = document.getElementById('chatInput');
+            if (input && !duplexActive) {
+                input.placeholder = attachedComposerFiles.length > 0
+                    ? `Ask about ${attachedComposerFiles[0].name} (or press Send to summarize)...`
+                    : 'Ask anything — AI auto-selects the right Mindscape specialist...';
+                input.focus();
+            }
+        }
+
+        function removeComposerAttachedFile(idx) {
+            attachedComposerFiles.splice(idx, 1);
+            renderComposerFileChips();
+        }
+
+        function renderComposerFileChips() {
+            const box = document.getElementById('composerFileChips');
+            if (!box) return;
+            if (!attachedComposerFiles.length) {
+                box.innerHTML = '';
+                box.classList.remove('visible');
+                return;
+            }
+            box.classList.add('visible');
+            box.innerHTML = attachedComposerFiles.map((f, idx) => {
+                const isPdf = /\.pdf$/i.test(f.name);
+                const badge = isPdf ? 'PDF' : 'DOC';
+                return `<span class="composer-file-chip"><span class="mono" style="color:var(--accent); font-weight:700;">${badge}</span><span class="composer-file-chip-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span><button type="button" class="retained-img-forget" onclick="removeComposerAttachedFile(${idx})" aria-label="Remove attached file">✕</button></span>`;
+            }).join('');
+        }
+
         async function sendChat(sendOptions) {
             const opts = (sendOptions && typeof sendOptions === 'object' && !('preventDefault' in sendOptions)) ? sendOptions : {};
             const isVoiceTurn = Boolean(opts.fromVoice || duplexActive);
             const input = document.getElementById('chatInput');
             if (!input) return;
-            const msg = input.value.trim();
-            if (!msg && !attachedImageData) return;
+            const rawMsg = input.value.trim();
+            if (!rawMsg && !attachedImageData && attachedComposerFiles.length === 0) return;
+            const msg = rawMsg || (attachedComposerFiles.length > 0 ? `Summarize and explain ${attachedComposerFiles.map(f => f.name).join(', ')}` : '');
             window.__lastSubmittedPrompt = msg;
 
             const messagesDiv = document.getElementById('messages');
@@ -5227,6 +5379,9 @@
             const imgTag = attachedImageData
                 ? '<span class="meta-sep">&middot;</span><span>Frame Attached</span>'
                 : (activeRetainedImageId ? '<span class="meta-sep">&middot;</span><span>Frame Pinned</span>' : '');
+            const filesTag = attachedComposerFiles.length > 0
+                ? `<span class="meta-sep">&middot;</span><span>${attachedComposerFiles.length} File(s)</span>`
+                : '';
             const mediaPreviewParts = [];
             if (userPreviewSrc) {
                 mediaPreviewParts.push(`<img src="${escapeHtml(userPreviewSrc)}" alt="${escapeHtml(userPreviewLabel)}" title="Click to inspect full image" onclick="showHoloImageModal(this.src, '${escapeJsString(userPreviewLabel)}')">`);
@@ -5234,12 +5389,13 @@
             if (userAudioSrc) {
                 mediaPreviewParts.push(`<audio class="user-audio-player" controls preload="metadata" src="${escapeHtml(userAudioSrc)}"></audio>`);
             }
-            const userMediaHtml = mediaPreviewParts.length
-                ? `<div class="user-attached-preview">${mediaPreviewParts.join('')}</div>`
+            const filePreviewChips = attachedComposerFiles.map(f => `<span class="composer-file-chip" style="margin-right:6px;"><span class="mono" style="color:var(--accent); font-weight:700;">FILE</span><span class="composer-file-chip-name">${escapeHtml(f.name)}</span></span>`).join('');
+            const userMediaHtml = (mediaPreviewParts.length || filePreviewChips)
+                ? `<div class="user-attached-preview">${mediaPreviewParts.join('')}${filePreviewChips}</div>`
                 : '';
 
             appendChatHtml(
-                `<div class="message user"><div class="meta">OPERATOR${imgTag}</div>${userMediaHtml}<div>${escapeHtml(msg || '[Visual Frame]')}</div></div>`,
+                `<div class="message user"><div class="meta">OPERATOR${imgTag}${filesTag}</div>${userMediaHtml}<div>${escapeHtml(msg || '[Visual Frame]')}</div></div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
             );
             input.value = '';
@@ -5263,6 +5419,14 @@
                 ? await compressImageDataUrl(attachedImageData, 1024, 0.78)
                 : '';
             const outgoingLabel = attachedImageLabel || 'hud_capture';
+            const outgoingFiles = attachedComposerFiles.map(f => ({
+                name: f.name,
+                mime_type: f.mime_type,
+                content: f.content
+            }));
+            attachedComposerFiles = [];
+            renderComposerFileChips();
+
             const payload = {
                 message: msg,
                 persona: 'default',
@@ -5274,6 +5438,7 @@
                 image_data: outgoingImageData || undefined,
                 image_label: outgoingImageData ? outgoingLabel : undefined,
                 active_image_id: !outgoingImageData && activeRetainedImageId ? activeRetainedImageId : undefined,
+                attached_files: outgoingFiles.length > 0 ? outgoingFiles : undefined,
                 device_telemetry: window.__liveDeviceTelemetry || undefined
             };
             if (attachedImageData) {
@@ -9223,10 +9388,10 @@
                     reader.onerror = () => resolve();
                     reader.onload = async function(e) {
                         try {
-                            const res = await fetch('/api/files/create', {
+                            const res = await fetch('/api/files/upload', {
                                 method: 'POST',
                                 headers: {'Content-Type': 'application/json'},
-                                body: JSON.stringify({filename: file.name, content: String(e.target.result || '')})
+                                body: JSON.stringify({filename: file.name, content_base64: String(e.target.result || '')})
                             });
                             if (res.ok) {
                                 const data = await res.json();
@@ -9235,7 +9400,7 @@
                         } catch {}
                         resolve();
                     };
-                    reader.readAsText(file);
+                    reader.readAsDataURL(file);
                 });
             }
             showToast(`Uploaded ${uploadedCount} file(s).`);
@@ -9431,6 +9596,12 @@
             const opts = options || {};
             let text = String(rawText || '');
 
+            // Strip leading persona codename prefixes so TTS speaks naturally without reading badges aloud
+            text = text.replace(
+                /^\s*(?:[A-Z](?:\.[A-Z])+\.?|MISS\s+MINUTES|SUPREME\s+INTELLIGENCE|TONY\s+STARK\s+A\.?I\.?|D\.?U\.?M\.?-?E\.?)(?:\s+(?:Tactical\s+Alert|Day\s+Plan|Next\s+Up|Diagnostics|Privacy\s+Gate|Ethics[^:]*|Threat\s+Pattern\s+Analysis|Strategic\s+Matrix))?\s*[:—-]\s*/gim,
+                ''
+            );
+
             // Strip emojis and pictographs so speech synthesis never reads symbol names
             text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '');
 
@@ -9466,6 +9637,15 @@
                 .replace(/\bN\.A\.T\.A\.L\.I\.E\.?/g, 'Natalie')
                 .replace(/\bA\.I\.D\.A\.?/g, 'Aida')
                 .replace(/\bD\.U\.M\.-E\.?/g, 'Dummy')
+                .replace(/\bG\.R\.I\.O\.T\.?/g, 'Griot')
+                .replace(/\bZ\.O\.L\.A\.?/g, 'Zola')
+                .replace(/\bW\.I\.Z\.E\.Y\.?/g, 'Wizey')
+                .replace(/\bH\.E\.R\.B\.I\.E\.?/g, 'Herbie')
+                .replace(/\bB\.A\.R\.F\.?/g, 'Barf')
+                .replace(/\bE\.V\.I\.E\.?/g, 'Evie')
+                .replace(/\bM\.A\.I\.N\.F\.R\.A\.M\.E\.?/g, 'Mainframe')
+                .replace(/\bH\.E\.I\.M\.D\.A\.L\.L\.?/g, 'Heimdall')
+                .replace(/\bM\.I\.S\.S\.\s*M\.I\.N\.U\.T\.E\.S\.?/g, 'Miss Minutes')
                 .replace(/\bOFFLINE MODE ACTIVE\b/g, 'Offline mode active.')
                 .replace(/\b(?:As an AI(?: language model)?|I am an AI(?: assistant)?|I don't have feelings or consciousness)[,.:\s]*/gi, '')
                 // Remove raw stack traces or Node internal errors
@@ -10160,6 +10340,181 @@
             }
         }
 
+        const GLOBAL_PERMISSION_SCOPES = [
+            { id: 'camera', label: 'Camera / Vision Capture' },
+            { id: 'mic', label: 'Microphone / Duplex Voice' },
+            { id: 'location', label: 'Device Location' },
+            { id: 'torch', label: 'Device Torch / Flashlight' },
+            { id: 'smart_home', label: 'Smart Home Controls' },
+            { id: 'drone', label: 'Local Telemetry / Drone Bridge' },
+            { id: 'file_scan', label: 'Uploaded File & PDF Inspection' }
+        ];
+
+        function updateOwnerStatusUi() {
+            const labelEl = document.getElementById('ownerAccountStatusLabel');
+            if (!labelEl) return;
+            const ownerName = ownerAccountState && ((ownerAccountState.account && ownerAccountState.account.owner_name) || ownerAccountState.owner_name);
+            const backendMode = ownerAccountState && (ownerAccountState.persistence_mode || ownerAccountState.storage_backend);
+            if (ownerName) {
+                const mode = backendMode === 'mongodb' ? 'Cloud Sync Active' : 'Local Sync Active';
+                labelEl.textContent = `${ownerName} · ${mode}`;
+            } else {
+                labelEl.textContent = 'Single-Owner Profile: Standby';
+            }
+        }
+
+        async function initOwnerAutoLogin() {
+            try {
+                const res = await fetch('/api/account/auto-login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        browser_id: /Mobi|Android|iPhone/i.test(navigator.userAgent || '') ? 'mobile_browser' : 'desktop_browser',
+                        label: navigator.platform || 'Web Browser'
+                    })
+                });
+                const data = await res.json().catch(() => null);
+                const tok = data && (data.token || data.session_token);
+                if (res.ok && tok) {
+                    ownerSessionToken = String(tok);
+                    ownerAccountState = data;
+                    updateOwnerStatusUi();
+                    applyPermissionsToModal((data.account && data.account.permissions) || data.permissions || {});
+                }
+            } catch {}
+        }
+
+        async function syncOwnerAccountNow() {
+            if (!ownerSessionToken) await initOwnerAutoLogin();
+            if (!ownerSessionToken) return showToast('Owner session unavailable.');
+            try {
+                const res = await fetch('/api/account/sync', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${ownerSessionToken}`
+                    },
+                    body: JSON.stringify({})
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.status === 'success') {
+                    showToast(`Profile synced (${data.persistence_mode || data.backend || 'ok'}).`);
+                } else {
+                    showToast('Sync failed: ' + (data.message || data.error || 'Unknown error'));
+                }
+            } catch (err) {
+                showToast('Sync error: ' + err.message);
+            }
+        }
+
+        function applyPermissionsToModal(perms) {
+            const box = document.getElementById('globalPermissionsList');
+            if (!box) return;
+            box.innerHTML = GLOBAL_PERMISSION_SCOPES.map(s => {
+                const checked = Boolean(perms && perms[s.id]);
+                return `<label class="global-perm-row"><span>${escapeHtml(s.label)}</span><input type="checkbox" data-perm-scope="${escapeHtml(s.id)}" ${checked ? 'checked' : ''}></label>`;
+            }).join('');
+        }
+
+        async function openGlobalPermissionsModal() {
+            const modal = document.getElementById('globalPermissionsModal');
+            if (!modal) return;
+            try {
+                const data = await fetch('/api/permissions').then(r => r.json()).catch(() => ({}));
+                applyPermissionsToModal(data.permissions || {});
+            } catch {}
+            const drawer = document.getElementById('sideMenuDrawer');
+            if (drawer && drawer.classList.contains('open')) drawer.classList.remove('open');
+            modal.style.display = 'flex';
+        }
+
+        function closeGlobalPermissionsModal() {
+            const modal = document.getElementById('globalPermissionsModal');
+            if (modal) modal.style.display = 'none';
+        }
+
+        async function saveGlobalPermissions() {
+            if (!ownerSessionToken) await initOwnerAutoLogin();
+            if (!ownerSessionToken) return showToast('Owner session required.');
+            const inputs = document.querySelectorAll('#globalPermissionsList input[data-perm-scope]');
+            const permissions = {};
+            inputs.forEach(inp => {
+                permissions[inp.getAttribute('data-perm-scope')] = Boolean(inp.checked);
+            });
+            try {
+                const res = await fetch('/api/permissions/grant', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${ownerSessionToken}`
+                    },
+                    body: JSON.stringify({ permissions })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.status === 'success') {
+                    showToast('Global permissions updated.');
+                    closeGlobalPermissionsModal();
+                } else {
+                    showToast('Permission update failed: ' + (data.message || data.error || 'Error'));
+                }
+            } catch (err) {
+                showToast('Permission save error: ' + err.message);
+            }
+        }
+
+        async function submitFamilyTrackingOptIn() {
+            if (!ownerSessionToken) await initOwnerAutoLogin();
+            if (!ownerSessionToken) return showToast('Owner session required.');
+            const memberId = (document.getElementById('familyMemberIdInput')?.value || '').trim();
+            const label = (document.getElementById('familyMemberLabelInput')?.value || '').trim();
+            const phrase = (document.getElementById('familyOptInPhraseInput')?.value || '').trim();
+            if (!memberId) return showToast('Enter a member ID.');
+            try {
+                const res = await fetch('/api/permissions/family-optin', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${ownerSessionToken}`
+                    },
+                    body: JSON.stringify({ member_id: memberId, label, phrase, opted_in: true })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.status === 'success') {
+                    showToast(`Family opt-in saved for ${label || memberId}.`);
+                    const phraseEl = document.getElementById('familyOptInPhraseInput');
+                    if (phraseEl) phraseEl.value = '';
+                } else {
+                    showToast(data.message || data.error || 'Opt-in phrase "I opt in" required.');
+                }
+            } catch (err) {
+                showToast('Family opt-in error: ' + err.message);
+            }
+        }
+
+        async function revokeAllPermissions() {
+            if (!ownerSessionToken) await initOwnerAutoLogin();
+            if (!ownerSessionToken) return showToast('Owner session required.');
+            try {
+                const res = await fetch('/api/permissions/revoke-all', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${ownerSessionToken}`
+                    },
+                    body: JSON.stringify({})
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.status === 'success') {
+                    applyPermissionsToModal(data.permissions || {});
+                    showToast('All permissions & device opt-ins revoked.');
+                } else {
+                    showToast('Revoke failed: ' + (data.message || data.error || 'Error'));
+                }
+            } catch (err) {
+                showToast('Revoke error: ' + err.message);
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', async () => {
             updateHudSfxButton();
             registerMindscapeServiceWorker();
@@ -10170,6 +10525,7 @@
             try { savedExp = localStorage.getItem('vision_experience_mode') || 'guided'; } catch {}
             setHudExperienceMode(savedExp, false);
             loadRetainedImagesFromStorage();
+            await initOwnerAutoLogin();
             try {
                 const srvMem = await fetch('/api/vision/memory').then(r => r.json()).catch(() => null);
                 if (srvMem && Array.isArray(srvMem.retained_images) && srvMem.retained_images.length > 0) {
@@ -10364,10 +10720,41 @@
             </div>
             <div class="side-menu-links">
                 <button type="button" id="sideNavChatBtn" class="side-menu-link active" onclick="switchTabModal('chat', this)">HUD (Main Stage)</button>
-                <button type="button" id="sideNavMindscapeBtn" class="side-menu-link" onclick="switchTabModal('mindscape', this)">Ops Lab & Diagnostics</button>
+                <button type="button" id="sideNavMindscapeBtn" class="side-menu-link" onclick="switchTabModal('mindscape', this)">Ops Lab &amp; Diagnostics</button>
                 <button type="button" id="sideNavMemBtn" class="side-menu-link" onclick="switchTabModal('memory', this)">Memory Bank</button>
-                <button type="button" id="sideNavTasksBtn" class="side-menu-link" onclick="switchTabModal('tasks', this)">Tasks & Reminders</button>
+                <button type="button" id="sideNavTasksBtn" class="side-menu-link" onclick="switchTabModal('tasks', this)">Tasks &amp; Reminders</button>
                 <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Workspace Files</button>
+                <div class="side-menu-divider"></div>
+                <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Global Permissions &amp; Opt-In</button>
+                <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Owner Profile</button>
+                <button type="button" id="revokeAllPermsBtn" class="side-menu-link" style="color:#fca5a5;" onclick="revokeAllPermissions()">Revoke All Permissions</button>
+            </div>
+            <div id="ownerAccountStatusLabel" style="margin-top:auto; font-size:0.74rem; color:var(--text-secondary); padding-top:8px; border-top:1px solid var(--border);">Single-Owner Profile: Standby</div>
+        </div>
+    </div>
+
+    <!-- Global Permissions & Family Opt-In Modal -->
+    <div id="globalPermissionsModal" role="dialog" aria-modal="true" aria-label="Global Permissions and Family Opt-In" onclick="if(event.target===this) closeGlobalPermissionsModal()" style="position:fixed; inset:0; background:rgba(2,6,23,0.8); z-index:3200; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:460px; width:100%; margin:0; max-height:90vh; overflow-y:auto; border-color:var(--accent-border);">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                <h2 style="margin:0;">Global Permissions</h2>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeGlobalPermissionsModal()">Close</button>
+            </div>
+            <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">Manage device capabilities for the single verified owner session.</p>
+            <div id="globalPermissionsList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+                <button type="button" class="btn btn-sm" onclick="saveGlobalPermissions()">Save Permissions</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="revokeAllPermissions()">Revoke All Permissions</button>
+            </div>
+            <div style="border-top:1px solid var(--border); padding-top:12px;">
+                <h3 style="font-size:0.88rem; margin:0 0 6px 0;">Opt-In Family Tracking</h3>
+                <p style="font-size:0.76rem; color:var(--text-secondary); margin-bottom:8px;">Strict mutual consent only. Type <strong class="mono">I opt in</strong> below to register an explicit family device consent.</p>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <input type="text" id="familyMemberIdInput" placeholder="Member ID (e.g. family_home_tablet)">
+                    <input type="text" id="familyMemberLabelInput" placeholder="Display Name (optional)">
+                    <input type="text" id="familyOptInPhraseInput" placeholder='Type exact consent phrase: I opt in'>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="submitFamilyTrackingOptIn()">Submit Family Opt-In</button>
+                </div>
             </div>
         </div>
     </div>
