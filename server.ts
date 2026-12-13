@@ -1231,6 +1231,7 @@ export function createMindscapeApp(options?: {
         ? { retry_after_seconds: rateLimitMeta.retry_after_seconds }
         : {}),
       auto_launch_actions: autoLaunchActions,
+      device_bridge_actions: agent.getLastDeviceActions(),
       active_agent: activeAgent,
       agent_codename: agentMeta.codename,
       agent_designation: agentMeta.designation,
@@ -1238,6 +1239,7 @@ export function createMindscapeApp(options?: {
       signature_shape: agentMeta.signatureShape,
       voice_pitch: effectiveVoicePitch,
       voice_rate: effectiveVoiceRate,
+      voice_timbre: agentMeta.voiceTimbre,
       voice_hint: agentMeta.voiceHint,
       agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
       pipeline: pipeline.map((id) => ({
@@ -1525,6 +1527,13 @@ export function createMindscapeApp(options?: {
     res.json(mindscape.replayProjectMemory(query, limit));
   });
 
+  app.get("/api/mindscape/relationship", (_req: Request, res: Response) => {
+    res.json({
+      core: "N.A.T.A.L.I.E.",
+      relationship: contextManager.getRelationshipSnapshot(),
+    });
+  });
+
   app.get("/api/mindscape/wizey", (_req: Request, res: Response) => {
     res.json(mindscape.listSmartHomeDevices());
   });
@@ -1549,10 +1558,12 @@ export function createMindscapeApp(options?: {
                 .toLowerCase()
                 .replace(/[^a-z0-9_-]+/g, "_"),
           name: req.body?.name ? String(req.body.name) : "Smart Device",
+          room: req.body?.room ? String(req.body.room) : "Workshop",
           kind: req.body?.kind
             ? (String(req.body.kind) as "light" | "thermostat" | "plug" | "bridge" | "sensor")
             : "light",
           endpoint_url: req.body?.endpoint_url ? String(req.body.endpoint_url) : undefined,
+          allow_local_bridge: Boolean(req.body?.allow_local_bridge),
         })
       );
       return;

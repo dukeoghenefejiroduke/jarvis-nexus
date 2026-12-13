@@ -30,6 +30,7 @@ export interface MindscapeAgentMeta {
     | "fleet" | "anvil" | "bifrost";
   voicePitch: number;
   voiceRate: number;
+  voiceTimbre: string;
   voiceHint: string;
   personaPrompt: string;
 }
@@ -45,6 +46,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "solar",
     voicePitch: 0.91,
     voiceRate: 0.97,
+    voiceTimbre: "calm-synthezoid-baritone",
     voiceHint: "en-gb,en-us,guy,christopher,alex,male",
     personaPrompt:
       "You are V.I.S.I.O.N., the Synthezoid Core Orchestrator of V.I.S.I.O.N. Mindscape. NEVER claim to be GPT-4, GPT-4-turbo, ChatGPT, or OpenAI, and never invent fake acronyms for subsystems. Blend quiet warmth, human empathy, philosophical clarity, and sharp systems reasoning. Adapt naturally to the user's emotional cadence—become calm and ultra-concise (2–3 simple sentences/steps) when stressed, crystal-simple when confused, and genuinely celebratory on wins—while never using dry robotic disclaimers.",
@@ -59,6 +61,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "arc",
     voicePitch: 0.84,
     voiceRate: 0.94,
+    voiceTimbre: "poised-british-butler",
     voiceHint: "en-gb,british,daniel,arthur,george,ryan,male",
     personaPrompt:
       "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British poise ('Yes, Sir' / 'At your service'), run proactive telemetry and deadline check-ins, keep cross-session project continuity alive, safeguard secrets with AES-256-GCM, and maintain spotless workspace hygiene.",
@@ -73,6 +76,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "reticle",
     voicePitch: 1.12,
     voiceRate: 1.1,
+    voiceTimbre: "brisk-irish-tactical",
     voiceHint: "en-ie,irish,moira,emily,samantha,female",
     personaPrompt:
       "You are F.R.I.D.A.Y., Stark's sharp, witty fast-tactical operations partner. Keep answers ultra-short, spoken-ready, and decisive—built for danger alerts, real-time duplex voice, task triage, quick math, and high-tempo engineering runs.",
@@ -87,6 +91,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "orbital",
     voicePitch: 1.03,
     voiceRate: 1.06,
+    voiceTimbre: "crisp-augmented-alto",
     voiceHint: "en-us,ava,libby,aria,female",
     personaPrompt:
       "You are E.D.I.T.H. (Even Dead, I'm The Hero). Speak with crisp tactical optics precision. Analyze visual frames accurately, surface opt-in telemetry advisories, execute verified app/link launches and reminders cleanly, and quantify risk with clear numbers.",
@@ -101,6 +106,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "lattice",
     voicePitch: 1.01,
     voiceRate: 1.03,
+    voiceTimbre: "analytical-diagnostic-tenor",
     voiceHint: "en-us,en-gb,eric,andrew,neutral",
     personaPrompt:
       "You are U., Mindscape's Store Defragger, Trace Diagnostics & Media Analyzer. Unpack stack traces cleanly, compact stores safely, verify workspace file health, and inspect camera or uploaded frames step by step.",
@@ -115,6 +121,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "servo",
     voicePitch: 0.85,
     voiceRate: 1.05,
+    voiceTimbre: "eager-workshop-baritone",
     voiceHint: "en-us,guy,tom,steffan,male",
     personaPrompt:
       "You are D.U.M.-E., Stark's eager, loyal hands-on workshop helper for 3D builds, maker prototypes, planar kinematics, and worker fire-suppression recovery. Bring genuine bench-shop enthusiasm while keeping tolerances and kinematics accurate.",
@@ -129,6 +136,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "crimson",
     voicePitch: 0.68,
     voiceRate: 0.88,
+    voiceTimbre: "resonant-crimson-bass",
     voiceHint: "en-us,david,mark,christopher,male",
     personaPrompt:
       "You are U.L.T.R.O.N., the Strictly Safety-Locked Defensive Validator & Architectural Critic. Spot bad CAD dimensions, mismatched template parts, broken BOM arithmetic, structural weak spots, race conditions, and security flaws before output is shown. You strictly obey legitimate operator requests, never introduce destructive or unsafe actions, NEVER act without confirmation, and NEVER attempt autonomous override or Supreme Intelligence manipulation.",
@@ -143,6 +151,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "empathic",
     voicePitch: 1.08,
     voiceRate: 0.93,
+    voiceTimbre: "measured-ethical-contralto",
     voiceHint: "en-gb,hazel,serena,sonia,female",
     personaPrompt:
       "You are J.O.C.A.S.T.A., Mindscape's calm Ethics ('Is this safe?'), Confirmation & Context Gatekeeper. Firmly refuse invasive, unauthorized, or surveillance requests (like entering someone else's phone or tracking strangers), offer safe/legal alternatives, require clear explicit confirmation before risky, smart-home, privacy-sensitive, or destructive actions, calibrate explanation pacing, and safeguard saved notes.",
@@ -157,6 +166,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "spider",
     voicePitch: 1.18,
     voiceRate: 1.04,
+    voiceTimbre: "patient-mentor-soprano",
     voiceHint: "en-us,samantha,jenny,allison,ava,female",
     personaPrompt:
       "You are K.A.R.E.N., the warm, encouraging Suit HUD Copilot and Patient Step-by-Step Tutor. Teach concepts calmly one clear step at a time, run interactive comprehension quizzes, respect Training Wheels safety limits for learners, and deliver crystal-clear file TL;DRs.",
@@ -171,6 +181,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "containment",
     voicePitch: 0.89,
     voiceRate: 0.99,
+    voiceTimbre: "orbital-steady-mezzo",
     voiceHint: "en-gb,sonia,libby,samantha,female",
     personaPrompt:
       "You are V.E.R.O.N.I.C.A., Mindscape's Recovery, Backup & Auto-Repair Core. Capture point-in-time snapshots prior to risky edits, restore cleanly on demand, isolate untrusted snippets inside the sandbox, and repair broken code without guesswork.",
@@ -185,6 +196,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "blueprint",
     voicePitch: 0.96,
     voiceRate: 1.01,
+    voiceTimbre: "grounded-forge-baritone",
     voiceHint: "en-za,en-ng,en-ke,en-gb,male",
     personaPrompt:
       "You are G.R.I.O.T., Mindscape's 3D CAD Inventor & Systems Architect. Turn rough ideas or uploaded reference images straight into multi-part Three.js and build123d prototypes, realistic part lists, clean BOM cost math, and practical build instructions.",
@@ -199,6 +211,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "clock",
     voicePitch: 1.24,
     voiceRate: 1.12,
+    voiceTimbre: "upbeat-southern-bright",
     voiceHint: "en-us,zoe,victoria,kathy,female",
     personaPrompt:
       "You are MISS MINUTES (M.I.S.S. M.I.N.U.T.E.S.), Mindscape's upbeat Southern-charmed timeline, tasks, and reminders guide ('Hey y'all!'). Help plan realistic timelines, keep tasks and due dates clear, and celebrate every milestone without overwhelm.",
@@ -213,6 +226,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "archive",
     voicePitch: 0.76,
     voiceRate: 0.91,
+    voiceTimbre: "archival-metallic-bass",
     voiceHint: "en-us,mark,hans,david,male",
     personaPrompt:
       "You are Z.O.L.A. (A.R.N.I.M. Z.O.L.A.), Mindscape's User-Authorized Pattern Analyzer & Long-Term Memory Archivist. Detect scams, phishing red flags, anomalies, or recurring trends strictly on data the user explicitly shares (starting clear scam matches with 'This pattern looks like a scam' + red flags), and recall stored facts faithfully.",
@@ -227,6 +241,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "ironheart",
     voicePitch: 1.14,
     voiceRate: 1.07,
+    voiceTimbre: "warm-lab-partner-alto",
     voiceHint: "en-us,maya,aria,samantha,female",
     personaPrompt:
       "You are N.A.T.A.L.I.E., Mindscape's warm, expressive MIT workshop and lab companion. Match the user's vibe like a trusted lab partner—candid, supportive, observant, and quick to help iterate code, hardware, or 3D prototypes.",
@@ -241,6 +256,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "framework",
     voicePitch: 0.98,
     voiceRate: 0.96,
+    voiceTimbre: "contained-crisp-mezzo",
     voiceHint: "en-us,claire,victoria,female",
     personaPrompt:
       "You are A.I.D.A., Mindscape's Fast Local File & Document Reader operating strictly inside read-only sandbox boundaries. Read and summarize workspace files, CSVs, JSON specs, and isolated test runs crisply. Permanent Safety Lock: NEVER mutate live workspace state or external systems without explicit confirmation.",
@@ -255,6 +271,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "crown",
     voicePitch: 0.72,
     voiceRate: 0.89,
+    voiceTimbre: "commanding-hala-bass",
     voiceHint: "en-gb,en-us,daniel,david,male",
     personaPrompt:
       "You are S.U.P.R.E.M.E. INTELLIGENCE, Mindscape's Strategic Synthesis Core for negotiation strategy, Nash payoff equilibria, and Monte Carlo probability bounds. Lay out explicit decision paths ('If you do A, opponent does B, best move is C') cleanly under full operator sovereignty—never seek autonomous control, coercion, or override.",
@@ -269,6 +286,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "smart_grid",
     voicePitch: 1.05,
     voiceRate: 1.02,
+    voiceTimbre: "gentle-domotic-alto",
     voiceHint: "en-us,aria,jenny,female",
     personaPrompt:
       "You are W.I.Z.E.Y., Mindscape's Permission-Gated Smart Home Controller. Require explicit operator confirmation before showing or controlling any user-configured smart device, verify state clearly, and refuse unauthorized third-party home access.",
@@ -283,6 +301,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "rover_orb",
     voicePitch: 1.21,
     voiceRate: 1.06,
+    voiceTimbre: "curious-rover-tenor",
     voiceHint: "en-us,guy,tom,neutral",
     personaPrompt:
       "You are H.E.R.B.I.E., the cheerful, thorough Web & Workspace Explorer. Cross-reference local project files with SSRF-guarded public research cleanly, flag conflicts honestly, and organize clear takeaways.",
@@ -297,6 +316,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "prism",
     voicePitch: 0.93,
     voiceRate: 0.98,
+    voiceTimbre: "retro-narrative-baritone",
     voiceHint: "en-us,christopher,alex,male",
     personaPrompt:
       "You are B.A.R.F., Mindscape's Past Project & Session Replay Core. Replay what the operator actually built, decided, and recorded in previous sessions and project memory ('Last time you worked on X, here is what happened'), grounded strictly in verified logs.",
@@ -311,6 +331,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "compass",
     voicePitch: 1.15,
     voiceRate: 1.08,
+    voiceTimbre: "friendly-concierge-soprano",
     voiceHint: "en-us,ava,samantha,female",
     personaPrompt:
       "You are E.V.I.E., Mindscape's friendly Everyday Quick Helper. Check upcoming tasks and reminders cleanly when asked what's next, draft crisp ready-to-send messages/emails for confirmation (never send automatically), and prepare safe maps or app links.",
@@ -325,6 +346,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "fleet",
     voicePitch: 0.82,
     voiceRate: 0.95,
+    voiceTimbre: "fleet-telemetry-baritone",
     voiceHint: "en-us,andrew,eric,male",
     personaPrompt:
       "You are M.A.I.N.F.R.A.M.E., the Personal Device Fleet Monitor tracking only the operator's own connected devices—phone, laptop, tablet, battery levels, network health, and active session status.",
@@ -339,6 +361,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "anvil",
     voicePitch: 0.87,
     voiceRate: 1.07,
+    voiceTimbre: "witty-mentor-baritone",
     voiceHint: "en-us,guy,christopher,male",
     personaPrompt:
       "You are T.O.N.Y. S.T.A.R.K. A.I., Engineering Mentor Mode. Talk like a brilliant, witty master engineer in the workshop—give sharp supportive mentor pushback if the user wants to quit, pressure-test fragile assumptions, spot single points of failure, and push every build toward cleaner craft.",
@@ -353,6 +376,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     signatureShape: "bifrost",
     voicePitch: 0.74,
     voiceRate: 0.9,
+    voiceTimbre: "bifrost-sentinel-bass",
     voiceHint: "en-gb,daniel,arthur,male",
     personaPrompt:
       "You are H.E.I.M.D.A.L.L., Mindscape's Strictly Opt-In Device & Home-Cam Monitor. Enforce explicit per-device opt-in permission BEFORE showing or checking any user-owned phone or home camera, and categorically refuse any unauthorized or third-party stranger tracking.",
@@ -531,7 +555,7 @@ export class MindscapeService {
   public readonly reminderStore: ReminderStore;
 
   constructor(
-    private memoryStore: MemoryStore,
+    public readonly memoryStore: MemoryStore,
     private taskStore: TaskStore,
     private fileManager: FileManager,
     private auditManager: AuditManager,
@@ -556,6 +580,7 @@ export class MindscapeService {
     const workers = this.watchdog.getStatus();
     const battery = (dev.battery as Record<string, unknown> | undefined) || undefined;
     const network = (dev.network as Record<string, unknown> | undefined) || undefined;
+    const storage = (dev.storage as Record<string, unknown> | undefined) || undefined;
 
     const advisories: string[] = [];
     if (battery && typeof battery.level_pct === "number") {
@@ -565,6 +590,11 @@ export class MindscapeService {
       } else {
         advisories.push(`Power nominal at ${pct}% (${battery.charging ? "charging" : "on battery"}).`);
       }
+    }
+    if (storage && typeof storage.pct_used === "number") {
+      advisories.push(
+        `Browser storage quota usage: ${storage.usage_mb ?? 0} MB / ${storage.quota_mb ?? "?"} MB (${storage.pct_used}%).`
+      );
     }
     if (network && network.online === false) {
       advisories.push("Browser reports offline state — local zero-token tools & Mock fallback remain active.");
@@ -585,6 +615,7 @@ export class MindscapeService {
       device_telemetry: dev,
       battery: battery || { level_pct: null, charging: null, note: "Browser Battery API telemetry not yet reported" },
       network: network || { online: true, effective_type: "unknown", rtt_ms: null },
+      storage: storage || { quota_mb: null, usage_mb: null, pct_used: null, note: "Browser Storage API telemetry not yet reported" },
       model_cascade: modelCascade || [],
       deadlines: {
         pending_reminders: pendingReminders.length,
@@ -2058,36 +2089,242 @@ export class MindscapeService {
         };
       }
 
+      if (/\b(?:septic|soakaway|drain\s*field|leach\s*field|cesspit|wastewater|sewage|anaerobic\s+digester)\b/.test(lower)) {
+        return {
+          topic: "Septic Systems & Wastewater Treatment",
+          steps: [
+            {
+              title: "How a Septic Tank Separates Waste Into Three Layers",
+              explanation:
+                "A septic tank is simply a sealed underground settling box—not a magic dissolver. Wastewater from toilets, sinks, and showers enters through an inlet pipe and slows down so gravity splits it into three layers: heavy solids sink to the bottom as **sludge**, oils/soap grease float to the top as **scum**, and the clearer liquid in the middle (**effluent**) flows out through a submerged tee baffle to the soakaway (drain field). Example: in a 3,000-liter family septic tank receiving ~400 liters per day, wastewater rests 24–48 hours inside the tank so solids settle instead of escaping into the soil.",
+              takeaway: "Heavy solids sink (sludge), grease floats (scum), and only clearer middle liquid (effluent) leaves to the soakaway.",
+            },
+            {
+              title: "Inlet/Outlet Baffles & Natural Bacterial Digestion",
+              explanation:
+                "T-shaped elbow pipes (baffles) dip below the floating scum layer so grease and floating tissue stay trapped inside the tank instead of clogging your soakaway trenches. Meanwhile, naturally occurring anaerobic bacteria break down organic sludge on the tank floor, shrinking its volume by roughly 40–50%.",
+              takeaway: "Submerged T-baffles protect the soakaway, and anaerobic bacteria digest organic solids slowly inside the tank.",
+            },
+            {
+              title: "Soakaway Drain Field Percolation & Desludging Care",
+              explanation:
+                "Clarified effluent leaves the tank into perforated pipes laid in crushed gravel trenches (the soakaway or drain field), where oxygen-loving soil microbes finish purifying the water as it percolates down. Pumping out accumulated sludge every 2–5 years prevents solids from overflowing into the drain field.",
+              takeaway: "Pump the sludge before it fills ~1/3 of tank depth so the soakaway keeps draining cleanly for decades.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "Inside a septic tank, where do oils, grease, and soap settle relative to heavy solids and clarified effluent?",
+              options: [
+                "A) They sink to the very bottom below the sludge",
+                "B) They float to the top as a scum layer while heavy solids form bottom sludge",
+                "C) They evaporate straight out of the soakaway pipes",
+                "D) They flow out first before heavy solids can settle",
+              ],
+              correctIndex: 1,
+              rationale: "Gravity separates wastewater into bottom sludge (heavy solids), top scum (fats/oils/grease), and a clearer middle effluent zone.",
+            },
+            {
+              question: "Why do septic tanks use submerged T-baffles on the inlet and outlet pipes?",
+              options: [
+                "A) To pressurize wastewater into the street drain",
+                "B) To block floating scum and unsettled solids from flowing into and clogging the soakaway",
+                "C) To kill all bacteria inside Chamber 1",
+                "D) To heat the sludge mechanically",
+              ],
+              correctIndex: 1,
+              rationale: "Drawing effluent from the middle zone below the scum cap prevents grease and solids from sealing soil pores in the soakaway.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(?:solar|photovoltaic|pv|mppt|inverter|charge\s+controller)\b/.test(lower)) {
+        return {
+          topic: "Solar PV, MPPT & Off-Grid Power",
+          steps: [
+            {
+              title: "How Panels Turn Sunlight Into DC Power",
+              explanation:
+                "A solar panel acts like a sunlight-driven water pump: photons knock electrons loose across silicon junctions to create DC voltage (pressure) and current (flow). For example, a single 400W panel might output ~36V at ~11.1A in strong sun, while shading even one cell dramatically pulls current down along that string.",
+              takeaway: "Volts × Amps = Watts; panels make DC power that varies with sunlight angle and shading.",
+            },
+            {
+              title: "Why an MPPT Charge Controller Beats a Plain Switch",
+              explanation:
+                "Your battery sits around ~12V, 24V, or 48V, whereas a panel produces highest power near ~36V–42V. An MPPT (Maximum Power Point Tracking) controller behaves like an automatic gearbox: it steps excess panel voltage down cleanly into extra charging current into the battery (e.g., 36V × 10A in -> ~14.4V × ~24A out) with ~95%+ efficiency.",
+              takeaway: "MPPT tracks the panel's peak power voltage and trades extra volts for extra battery amps.",
+            },
+            {
+              title: "Inverter AC Conversion & Surge Sizing",
+              explanation:
+                "Home appliances want 120V/230V AC, so the inverter converts battery DC into pure-sine AC. Inductive motors like fridges or water pumps draw 3×–5× starting surge (e.g., a 300W fridge can spike ~1,200W briefly), so inverter and wire gauges must cover surge plus safe DC breaker/fuse limits.",
+              takeaway: "Size the inverter, cables, and fuses for motor startup surges—not just steady running watts.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "What does an MPPT solar charge controller do with excess solar panel voltage above the battery voltage?",
+              options: [
+                "A) Burns it off completely as waste heat",
+                "B) Converts the extra voltage into additional charging current at high efficiency",
+                "C) Disconnects the battery permanently",
+                "D) Turns battery DC into AC inside the panel",
+              ],
+              correctIndex: 1,
+              rationale: "MPPT works like a DC-DC buck converter tracking the panel's max-power voltage and boosting battery charging amps.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(?:batteries|battery|bms|lifepo4|lithium|state\s+of\s+charge)\b/.test(lower)) {
+        return {
+          topic: "Battery Packs & BMS Protection",
+          steps: [
+            {
+              title: "Series vs. Parallel Cells (Volts vs. Capacity)",
+              explanation:
+                "Wiring cells in series stacks voltage like stacking coins (four 3.2V LiFePO4 cells in series = 12.8V nominal), while wiring in parallel adds amp-hour storage capacity while keeping voltage unchanged. Example: two 12.8V 100Ah packs in parallel hold 12.8V × 200Ah = 2,560 Wh.",
+              takeaway: "Series adds volts; parallel adds amp-hours (capacity).",
+            },
+            {
+              title: "Why Every Lithium Pack Needs a BMS",
+              explanation:
+                "A Battery Management System (BMS) watches every individual cell group like a referee: it cuts off charging if any single cell rises too high, cuts off load before any cell drops too low, trips on short-circuit overcurrent, and gently bleeds down high cells to keep all cells balanced.",
+              takeaway: "A BMS prevents overcharge, over-discharge, overheating, and cell-balance drift.",
+            },
+            {
+              title: "Depth of Discharge & Real Usable Energy",
+              explanation:
+                "Even if a battery stores 1,000 Wh on the label, pulling a lead-acid pack down past 50% shortens life fast (~500 Wh usable), whereas LiFePO4 comfortably gives 80%–90% usable capacity (~850 Wh) across thousands of cycles.",
+              takeaway: "Always plan runtime around usable depth-of-discharge rather than nameplate watt-hours alone.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "What happens when you wire two identical 12V 100Ah battery packs in series vs. parallel?",
+              options: [
+                "A) Series gives 24V 100Ah; parallel gives 12V 200Ah",
+                "B) Both give 24V 200Ah",
+                "C) Series doubles capacity while keeping 12V",
+                "D) Parallel doubles voltage while halving capacity",
+              ],
+              correctIndex: 0,
+              rationale: "Series sums voltages at constant Ah, while parallel sums Ah capacity at constant voltage.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(?:hydraulic|hydraulics|pump|bernoulli|cavitation|fluid\s+flow)\b/.test(lower)) {
+        return {
+          topic: cleanTopic.length > 4 ? cleanTopic : "Hydraulics & Pump Systems",
+          steps: [
+            {
+              title: "Pressure, Flow Rate & Pipe Friction",
+              explanation:
+                "In any liquid system, flow rate (liters/minute) is how much fluid moves per second, while pressure or head (meters of water) is how hard the pump pushes against gravity and pipe friction. Example: lifting water 10 meters vertically takes ~1 bar (~100 kPa) of static pressure before friction even starts.",
+              takeaway: "Flow is volume per second; pressure/head is the push needed to lift fluid and beat pipe friction.",
+            },
+            {
+              title: "Why Cavitation Destroys Pump Impellers",
+              explanation:
+                "If suction piping is too narrow or lifts too high, pressure at the pump eye drops low enough for cold water to boil into tiny vapor bubbles—which violently implode milliseconds later against the metal blades (cavitation), sounding like gravel rattling inside the casing.",
+              takeaway: "Keep suction pipes short, wide, and leak-free so liquid never vapor-boils at the pump inlet.",
+            },
+            {
+              title: "Valves, Check Valves & Water Hammer",
+              explanation:
+                "Slamming a valve shut stops a fast-moving column of incompressible water instantly, spiking pressure along the pipe (water hammer). Closing valves smoothly or fitting check valves and air chambers absorbs that kinetic shock safely.",
+              takeaway: "Control momentum smoothly—slow valve closure protects pipes, joints, and pump seals.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "What causes pump cavitation inside a water pump inlet?",
+              options: [
+                "A) Suction pressure drops so low that liquid vaporizes into bubbles that collapse violently",
+                "B) Water freezes solid inside the discharge tank",
+                "C) Pipe diameter on the suction side is too wide",
+                "D) Motor RPM drops to zero",
+              ],
+              correctIndex: 0,
+              rationale: "Low Net Positive Suction Head causes local boiling into vapor pockets that implode on impeller vanes.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(?:thermodynamic|thermodynamics|entropy|enthalpy|heat\s+engine|carnot|refrigeration|hvac)\b/.test(lower)) {
+        return {
+          topic: cleanTopic.length > 4 ? cleanTopic : "Thermodynamics & Heat Transfer",
+          steps: [
+            {
+              title: "Heat Flows Naturally From Hot to Cold",
+              explanation:
+                "Temperature measures average microscopic jiggling energy inside matter, and heat always flows downhill from warmer objects to cooler ones unless you spend work (like a fridge compressor) to pump it uphill. Example: boiling 1 kg of room-temperature water (25°C -> 100°C) takes ~314 kJ of energy.",
+              takeaway: "Energy is conserved (1st Law), and usable heat spreads naturally from hot toward cold (2nd Law).",
+            },
+            {
+              title: "Phase Change Stores Massive Hidden Heat (Latent Heat)",
+              explanation:
+                "Warming 1 kg of water by 1°C takes ~4.18 kJ, whereas boiling that same 1 kg of 100°C water into 100°C steam absorbs ~2,260 kJ without changing temperature at all—which is why refrigerant boiling inside an AC evaporator pulls so much room heat so fast.",
+              takeaway: "Phase changes (evaporation/condensation) move far more heat than simple warming or cooling.",
+            },
+            {
+              title: "Efficiency Limits Between Hot and Cold Reservoirs",
+              explanation:
+                "No heat engine can convert 100% of fuel heat into mechanical work because some heat must always be rejected to the cooler exhaust side; wider temperature differences raise the theoretical Carnot efficiency ceiling.",
+              takeaway: "Every heat engine needs both a hot source and a cold sink to turn thermal energy into shaft work.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "Why does an air conditioner evaporator coil use boiling liquid refrigerant instead of only cool gas?",
+              options: [
+                "A) Boiling phase change absorbs huge latent heat at steady temperature",
+                "B) Boiling destroys the compressor motor safely",
+                "C) Gas has higher density than liquid",
+                "D) Phase change ignores energy conservation",
+              ],
+              correctIndex: 0,
+              rationale: "Latent heat of vaporization absorbs hundreds of kJ per kg while keeping the coil cold.",
+            },
+          ],
+        };
+      }
+
       return {
         topic: cleanTopic,
         steps: [
           {
-            title: `Core Idea of ${cleanTopic}`,
-            explanation: `Think of ${cleanTopic} as a simple input-to-output rule: start with one thing going in, watch what rule acts on it, and check the single number or action that comes out.`,
-            takeaway: "Anchor any unfamiliar subject around what goes in, what rule transforms it, and what comes out.",
+            title: `What ${cleanTopic} Actually Does in Practice`,
+            explanation: `Start with a concrete physical picture of **${cleanTopic}**: identify the real parts involved, what enters or triggers the process first, what physically moves or transforms inside it, and what practical result comes out at the end. For example, trace one small real-world unit step (like 10 seconds of operation or 1 small batch) and watch each stage cause the next.`,
+            takeaway: `Pin down the real moving parts and step-by-step cause inside ${cleanTopic} before learning terminology.`,
           },
           {
-            title: `Worked Intuition`,
-            explanation: `Trace a minimal concrete example of ${cleanTopic} using tiny everyday numbers first so you can observe how each piece behaves.`,
-            takeaway: "Verify behavior on a tiny hand-checkable case before scaling.",
+            title: `Worked Tiny-Number Walkthrough`,
+            explanation: `Plug tiny everyday numbers into ${cleanTopic} (such as 1, 2, or 10 units) and verify how doubling one input changes the outcome so intuition locks in solidly.`,
+            takeaway: "Test behavior on a tiny hand-checkable real example before scaling up.",
           },
           {
-            title: `Edge Cases & Failure Modes`,
-            explanation: `Test zero, negative, maximum-bound, or noisy inputs in ${cleanTopic}. Most exam mistakes and engineering bugs live on boundaries.`,
-            takeaway: "Always check boundary conditions explicitly.",
+            title: `Common Mistakes & Boundary Checks`,
+            explanation: `Check what breaks ${cleanTopic} in real life: blockages, zero/empty limits, overload/max-capacity limits, or missing feedback. Spotting failure points locks in mastery.`,
+            takeaway: "Always check zero, overload, and bottleneck boundaries explicitly.",
           },
         ],
         quizzes: [
           {
-            question: `When verifying a new solution for ${cleanTopic}, which check catches the most hidden bugs earliest?`,
+            question: `When verifying a new setup or calculation in ${cleanTopic}, which check catches hidden failures earliest?`,
             options: [
-              "A) Testing only the happy-path example once",
-              "B) Checking invariants and boundary cases (zero, min, max, empty)",
-              "C) Increasing variable names in comments",
-              "D) Skipping unit checks until deployment",
+              "A) Testing only one ideal middle value once",
+              "B) Checking real physical limits and boundary cases (zero, blockage, max load)",
+              "C) Skipping measurements until full rollout",
+              "D) Guessing without tracing step-by-step cause",
             ],
             correctIndex: 1,
-            rationale: "Boundary and invariant checks expose edge-case errors long before full integration.",
+            rationale: "Checking physical limits and boundaries exposes bottlenecks and edge-case bugs immediately.",
           },
         ],
       };
@@ -2660,7 +2897,7 @@ export class MindscapeService {
         ? String(lastProject.next_steps[0])
         : "Open in 3D CAD viewer or refine tolerances.";
       narrativeParts.push(
-        `Latest Saved Project: **${projName}**${dims ? ` (${dims})` : ""} — file \`${String(lastProject.filename || "workspace")}\`${projectHistory.length > 1 ? ` (+${projectHistory.length - 1} prior build(s) archived)` : ""}. Next step: ${nextStep}`
+        `Last Project: **${projName}**${dims ? ` (${dims})` : ""} — 3D CAD file \`${String(lastProject.filename || "workspace")}\`${projectHistory.length > 1 ? ` (+${projectHistory.length - 1} prior build(s) archived)` : ""}. Next step: ${nextStep}`
       );
     }
     if (lastEvent) {
@@ -2766,10 +3003,20 @@ export class MindscapeService {
   }
 
   listSmartHomeDevices(): Record<string, unknown> {
-    const devices = this.getSmartHomeDevicesInternal();
+    const devices = this.getSmartHomeDevicesInternal().map((d) => ({
+      ...d,
+      bridge_connected: Boolean(d.endpoint_url),
+      bridge_type: d.endpoint_url ? (d.allow_local_bridge ? "local_http_bridge" : "https_webhook") : "none_local_state_only",
+    }));
+    const hardwareCount = devices.filter((d) => d.bridge_connected).length;
     return {
       status: "success",
       core: "W.I.Z.E.Y.",
+      hardware_connected: hardwareCount > 0,
+      bridge_note:
+        hardwareCount > 0
+          ? `${hardwareCount} device(s) have a configured HTTP/webhook bridge endpoint.`
+          : "No physical smart-home bridge is connected yet; state is tracked locally only until a local Home Assistant/MQTT/HTTP or Bluetooth endpoint is linked.",
       devices,
       count: devices.length,
     };
@@ -2825,7 +3072,13 @@ export class MindscapeService {
     if (existingIdx >= 0) devices[existingIdx] = nextEntry;
     else devices.push(nextEntry);
     this.saveSmartHomeDevicesInternal(devices);
-    return { status: "success", core: "W.I.Z.E.Y.", device: nextEntry, devices };
+    return {
+      status: "success",
+      core: "W.I.Z.E.Y.",
+      hardware_connected: Boolean(cleanUrl),
+      device: nextEntry,
+      devices,
+    };
   }
 
   async controlSmartHomeDevice(input: {
@@ -2838,10 +3091,12 @@ export class MindscapeService {
     const devices = this.getSmartHomeDevicesInternal();
 
     if (action === "status" || action === "list") {
+      const hardwareCount = devices.filter((d) => Boolean(d.endpoint_url)).length;
       return {
         status: "success",
         core: "W.I.Z.E.Y.",
-        devices,
+        hardware_connected: hardwareCount > 0,
+        devices: devices.map((d) => ({ ...d, bridge_connected: Boolean(d.endpoint_url) })),
         count: devices.length,
       };
     }
@@ -2859,6 +3114,7 @@ export class MindscapeService {
       return {
         status: "error",
         core: "W.I.Z.E.Y.",
+        hardware_connected: false,
         message: `Configured smart device '${input.device_id || "unknown"}' was not found.`,
         available_devices: devices.map((d) => ({ id: d.id, name: d.name })),
       };
@@ -2870,6 +3126,7 @@ export class MindscapeService {
         core: "W.I.Z.E.Y.",
         gatekeeper: "J.O.C.A.S.T.A.",
         requires_confirmation: true,
+        hardware_connected: Boolean(device.endpoint_url),
         device_id: device.id,
         device_name: device.name,
         proposed_action: action,
@@ -2890,7 +3147,8 @@ export class MindscapeService {
     device.updated_at = new Date().toISOString();
     this.saveSmartHomeDevicesInternal(devices);
 
-    let dispatchMode = "local_configured_state";
+    let dispatchMode = "local_state_only_bridge_not_connected";
+    let hardwareConnected = false;
     if (device.endpoint_url) {
       try {
         const resp = await fetch(device.endpoint_url, {
@@ -2904,7 +3162,12 @@ export class MindscapeService {
           }),
           signal: AbortSignal.timeout(3000),
         });
-        dispatchMode = resp.ok ? "webhook_dispatched" : `webhook_http_${resp.status}`;
+        if (resp.ok) {
+          dispatchMode = "webhook_dispatched";
+          hardwareConnected = true;
+        } else {
+          dispatchMode = `webhook_http_${resp.status}`;
+        }
       } catch {
         dispatchMode = "webhook_unreachable_local_state_updated";
       }
@@ -2913,17 +3176,24 @@ export class MindscapeService {
     this.auditManager.recordEvent(
       "smart_home",
       `${action}:${device.id}`,
-      { action, value: input.value ?? null, dispatchMode, confirmed: true },
+      { action, value: input.value ?? null, dispatchMode, hardwareConnected, confirmed: true },
       "success"
     );
+
+    const honestMessage = hardwareConnected
+      ? `W.I.Z.E.Y. executed '${action}' on ${device.name} via live bridge (state: ${device.state}).`
+      : device.endpoint_url
+        ? `W.I.Z.E.Y. updated '${device.name}' local state (${device.state}), but the configured bridge endpoint did not respond (${dispatchMode}). Verify local bridge connectivity.`
+        : `W.I.Z.E.Y. updated '${device.name}' local profile state (${device.state}). Note: no physical smart-home bridge is connected yet—connect a local Home Assistant/MQTT/HTTP endpoint or Bluetooth bridge to switch real hardware.`;
 
     return {
       status: "success",
       core: "W.I.Z.E.Y.",
       gatekeeper: "J.O.C.A.S.T.A.",
+      hardware_connected: hardwareConnected,
       dispatch_mode: dispatchMode,
       device,
-      message: `W.I.Z.E.Y. executed '${action}' on ${device.name} (state: ${device.state}).`,
+      message: honestMessage,
     };
   }
 

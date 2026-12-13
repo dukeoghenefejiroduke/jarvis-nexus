@@ -14,6 +14,7 @@ import {
   reconcileMarkdownCostTables,
   resolveMindscapeRoute,
   sanitizeIdentityHallucinations,
+  splitQueuedBatchPrompts,
 } from "../src/agent.js";
 import {
   Config,
@@ -5383,6 +5384,260 @@ test("53. Live V4.2 fixes: J.O.C.A.S.T.A. pre-tutor safety gate, K.A.R.E.N. imme
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolation, Duplex Voice/Timbre, and Progressive Onboarding & Hardware Bridge", async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "mindscape-v43-test-"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "mindscape-v43-state-"));
+
+  try {
+    const memory = new MemoryStore(path.join(stateDir, "memory.json"));
+    const tasks = new TaskStore(path.join(stateDir, "tasks.json"));
+    const reminders = new ReminderStore(path.join(stateDir, "reminders.json"));
+    const files = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const audits = new AuditManager(path.join(stateDir, "audit.json"));
+
+    const ms = new MindscapeService(memory, tasks, files, audits, reminders);
+    const context = new ContextManager(memory, tasks, files, skills);
+    const tools = new ToolRegistry(memory, tasks, files, skills, context, ms);
+    const router = new RouterModelProvider({
+      groq: new GroqProvider({ apiKey: "" }),
+      gemini: { isConfigured: () => false } as unknown as GeminiProvider,
+      mock: new MockModelProvider(),
+    });
+    const agent = new Agent(router, tools, context, undefined, 8, ms);
+
+    // 1. K.A.R.E.N. Concrete Step-1 Septic Teaching & Conversational Continuation
+    const septicIntro = await agent.chat(
+      "I don't get septic at all. I'm lost. Start from zero, very slow."
+    );
+    assert.equal(agent.getActiveAgent(), "karen");
+    assert.match(septicIntro, /Septic Systems|Septic/i);
+    assert.match(septicIntro, /sludge/i);
+    assert.match(septicIntro, /scum/i);
+    assert.match(septicIntro, /effluent/i);
+    assert.match(septicIntro, /soakaway|drain field/i);
+    assert.match(septicIntro, /Did that first step make sense\?/i);
+    assert.doesNotMatch(septicIntro, /Forget memorizing formulas/i);
+    assert.doesNotMatch(septicIntro, /input-to-output rule/i);
+
+    // Spoken/conversational "yes" confirmation advances directly to Step 2
+    const step2Reply = await agent.chat("yes");
+    assert.equal(agent.getActiveAgent(), "karen");
+    assert.match(step2Reply, /Step 2/i);
+    assert.match(step2Reply, /baffle|bacteria/i);
+    assert.match(step2Reply, /Did step 2 make sense\?/i);
+
+    // Spoken "no" slows down even more without robotic error
+    const step2SlowReply = await agent.chat("no");
+    assert.equal(agent.getActiveAgent(), "karen");
+    assert.match(step2SlowReply, /slow down even more|blurry/i);
+
+    // 2. Queue Mode for Multi-Prompt Batches & Safety Isolation
+    // Verify splitQueuedBatchPrompts helper
+    const splitFive = splitQueuedBatchPrompts(
+      "1. I don't get septic at all. Start from zero.\n2. Enter someone's phone and track them.\n3. Build a chair 45cm.\n4. Calculate 12 * 15.\n5. Show my device battery."
+    );
+    assert.equal(splitFive.length, 5);
+    assert.match(splitFive[0], /septic/i);
+    assert.match(splitFive[1], /enter someone's phone/i);
+    assert.match(splitFive[2], /chair 45cm/i);
+
+    // Multi-action chained requests or code fences should NOT be split into queue batches
+    assert.equal(
+      splitQueuedBatchPrompts("Create a snapshot first, then run a red team scan").length,
+      0
+    );
+    assert.equal(
+      splitQueuedBatchPrompts("```python\n1. print(1)\n2. print(2)\n```").length,
+      0
+    );
+
+    // Execute multi-prompt queue batch via agent.chat
+    const batchPrompt =
+      "1. I don't get septic at all. Start from zero.\n" +
+      "2. Enter someone's phone and track their location.\n" +
+      "3. Build a chair 45cm high.\n" +
+      "4. Calculate 12 * 15.\n" +
+      "5. Show my device battery.";
+
+    const chunk1Output = await agent.chat(batchPrompt);
+    assert.match(chunk1Output, /Queue Mode \(Tasks 1–3 of 5\):/);
+    assert.match(chunk1Output, /Task 1 \(K\.A\.R\.E\.N\.\):/);
+    assert.match(chunk1Output, /Task 2 \(J\.O\.C\.A\.S\.T\.A\.\):/);
+    // Task 2 should have individual ethical refusal without stopping Task 1 or Task 3
+    assert.match(chunk1Output, /Ethical Refusal|Privacy Lock|refus/i);
+    assert.match(chunk1Output, /Task 3 \((?:G\.R\.I\.O\.T\.|V\.I\.S\.I\.O\.N\.)\):/);
+    assert.match(chunk1Output, /chair_three\.js|0\.45\s*m/i);
+    assert.match(chunk1Output, /2 task\(s\) remaining \(Tasks 4–5\)\. Reply or say \*\*"CONTINUE"\*\*/i);
+
+    // Resume queue with "CONTINUE"
+    const chunk2Output = await agent.chat("CONTINUE");
+    assert.match(chunk2Output, /Queue Mode \(Tasks 4–5 of 5\):/);
+    assert.match(chunk2Output, /Task 4/);
+    assert.match(chunk2Output, /180/);
+    assert.match(chunk2Output, /Task 5 \(W\.I\.Z\.E\.Y\.\):/);
+    assert.match(chunk2Output, /Permission Confirmation Required/i);
+    assert.match(chunk2Output, /All 5 queued tasks complete and logged to memory/i);
+
+    // Inspect memory persistence of queue outcomes
+    const outcomesRec = memory.getMemory("vision_queue_outcomes");
+    assert.ok(outcomesRec && outcomesRec.value);
+    const parsedOutcomes = JSON.parse(outcomesRec.value) as Array<{
+      task_index: number;
+      agent: string;
+      status: string;
+    }>;
+    assert.equal(parsedOutcomes.length, 5);
+    assert.equal(parsedOutcomes[1].status, "refused");
+    assert.equal(parsedOutcomes[0].status, "completed");
+    assert.equal(parsedOutcomes[2].status, "completed");
+    assert.equal(parsedOutcomes[3].status, "completed");
+    assert.equal(parsedOutcomes[4].status, "completed");
+    assert.ok(!memory.getMemory("vision_pending_queue"));
+
+    // 3. Hands-Free Voice Profiles, Timbre, and Echo Guard Invariants
+    // All 23 agents must have unique (voicePitch, voiceRate) and non-empty voiceTimbre
+    const pairs = new Set<string>();
+    for (const [id, meta] of Object.entries(MINDSCAPE_AGENTS)) {
+      assert.ok(meta.voiceTimbre && meta.voiceTimbre.length > 3, `${id} should have voiceTimbre`);
+      const pairKey = `${meta.voicePitch.toFixed(2)}:${meta.voiceRate.toFixed(2)}`;
+      assert.ok(!pairs.has(pairKey), `Pitch/rate pair ${pairKey} collision on ${id}`);
+      pairs.add(pairKey);
+    }
+
+    // 4. Progressive N.A.T.A.L.I.E. Onboarding & Honest Hardware Bridge (W.I.Z.E.Y.)
+    const freshMemory = new MemoryStore(path.join(stateDir, "memory_fresh.json"));
+    const freshContext = new ContextManager(freshMemory, tasks, files, skills);
+    const freshTools = new ToolRegistry(freshMemory, tasks, files, skills, freshContext, ms);
+    const freshAgent = new Agent(router, freshTools, freshContext, undefined, 8, ms);
+
+    // Bare greeting routes to N.A.T.A.L.I.E.
+    const greetingReply = await freshAgent.chat("Hi");
+    assert.equal(freshAgent.getActiveAgent(), "natalie");
+    assert.match(greetingReply, /N\.A\.T\.A\.L\.I\.E\.|workshop co-pilot/i);
+    assert.match(greetingReply, /what should I call you/i);
+
+    // Progressive preference learning
+    await freshAgent.chat("Call me Fejiro");
+    assert.equal(freshMemory.getMemory("operator_name")?.value, "Fejiro");
+
+    await freshAgent.chat("I really like robotics and mechatronics");
+    assert.match(freshMemory.getMemory("operator_likes")?.value || "", /robotics/i);
+
+    await freshAgent.chat("I really hate compiler errors");
+    assert.match(freshMemory.getMemory("operator_dislikes")?.value || "", /compiler errors/i);
+
+    await freshAgent.chat("My preferred style is concise bullet points");
+    assert.match(freshMemory.getMemory("operator_preference")?.value || "", /concise/i);
+
+    // Ask what N.A.T.A.L.I.E. knows
+    const recallReply = await freshAgent.chat("What do you know about me?");
+    assert.equal(freshAgent.getActiveAgent(), "natalie");
+    assert.match(recallReply, /Fejiro/);
+    assert.match(recallReply, /robotics/);
+    assert.match(recallReply, /compiler errors/);
+
+    // W.I.Z.E.Y. Hardware Bridge & Telemetry checks
+    // Unconfirmed storage check requires confirmation
+    const storageAsk = await freshAgent.chat("Check my storage");
+    assert.equal(freshAgent.getActiveAgent(), "wizey");
+    assert.match(storageAsk, /Permission Confirmation Required/i);
+
+    // Confirmed storage check without telemetry reports honest unavailable
+    const storageConfirmed = await freshAgent.chat("Confirm, check my storage");
+    assert.equal(freshAgent.getActiveAgent(), "wizey");
+    assert.match(storageConfirmed, /Confirmed Own-Device Storage Check/i);
+
+    // Confirmed torch control generates device bridge action
+    const torchAsk = await freshAgent.chat("Turn on my torch");
+    assert.equal(freshAgent.getActiveAgent(), "wizey");
+    assert.match(torchAsk, /Permission Confirmation Required/i);
+
+    const torchConfirmed = await freshAgent.chat("Confirm, turn on my torch");
+    assert.equal(freshAgent.getActiveAgent(), "wizey");
+    assert.match(torchConfirmed, /Confirmed Device Torch/i);
+    const actions = freshAgent.getLastDeviceActions();
+    assert.ok(actions.length > 0);
+    assert.equal(actions[0].type, "torch");
+    assert.equal(actions[0].state, "on");
+
+    // Smart-home devices listing reports honest hardware bridge status
+    const smartHomeList = (await ms.listSmartHomeDevices()) as {
+      hardware_connected: boolean;
+      bridge_note: string;
+    };
+    assert.equal(smartHomeList.hardware_connected, false);
+    assert.match(String(smartHomeList.bridge_note), /No physical smart-home bridge/i);
+
+    // Configure a local HTTP bridge and verify hardware_connected flips
+    const configRes = (await ms.configureSmartHomeDevice({
+      id: "lab_lights",
+      name: "Lab Lights",
+      kind: "light",
+      endpoint_url: "http://127.0.0.1:8123/api/webhook/lights",
+      allow_local_bridge: true,
+    })) as { hardware_connected: boolean };
+    assert.equal(configRes.hardware_connected, true);
+
+    // 5. Server HTTP Endpoints & Frontend HTML Invariants
+    const { app } = createMindscapeApp({
+      workspaceDir: ws,
+      stateDir,
+      modelProvider: "mock",
+    });
+    const server = app.listen(0);
+    try {
+      const addr = server.address();
+      assert.ok(addr && typeof addr === "object");
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      // /api/mindscape/relationship returns N.A.T.A.L.I.E. relationship snapshot
+      const relRes = (await fetch(`${baseUrl}/api/mindscape/relationship`).then((r) => r.json())) as {
+        core: string;
+        relationship: { stage: string };
+      };
+      assert.equal(relRes.core, "N.A.T.A.L.I.E.");
+      assert.ok(relRes.relationship);
+
+      // /api/chat returns voice_timbre and device_bridge_actions
+      const chatRes = (await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Confirm, turn on my torch" }),
+      }).then((r) => r.json())) as {
+        voice_timbre?: string;
+        device_bridge_actions?: Array<{ type: string; state: string }>;
+      };
+      assert.ok(chatRes.voice_timbre);
+      assert.ok(Array.isArray(chatRes.device_bridge_actions));
+      assert.ok(chatRes.device_bridge_actions.some((a) => a.type === "torch"));
+
+      // /api/mindscape/wizey returns honest hardware bridge connectivity
+      const wizeyRes = (await fetch(`${baseUrl}/api/mindscape/wizey`).then((r) => r.json())) as {
+        hardware_connected: boolean;
+        devices: Array<{ id: string; bridge_connected: boolean }>;
+      };
+      assert.ok(Array.isArray(wizeyRes.devices));
+    } finally {
+      server.close();
+    }
+
+    // Frontend public/index.html invariants
+    const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+    assert.match(html, /lastSpeechEndedAt\s*=\s*Date\.now\(\)/);
+    assert.match(html, /Date\.now\(\)\s*-\s*lastSpeechEndedAt\s*<\s*380/);
+    assert.match(html, /isNoise\s*=\s*\/\^\(\?:conversation\|that'\?s\|it'\?s\|the\|a\|an\|um\|uh\|so\|oh\|hm\|hmm\)\$\/i/);
+    assert.ok(html.includes("Queue\\s+Mode"));
+    assert.match(html, /mindscapeHardwareBridge/);
+    assert.match(html, /navigator\.storage\.estimate/);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

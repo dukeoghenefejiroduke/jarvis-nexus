@@ -2749,6 +2749,7 @@
         let screenWakeLock = null;
         let lastSpokenNudgeKey = '';
         let lastBargeInAt = 0;
+        let lastSpeechEndedAt = 0;
         let speechWatchdogTimer = null;
         let speechKeepAliveTimer = null;
 
@@ -3922,7 +3923,7 @@
             const clean = String(transcript || '').trim();
             if (!clean) return;
             const lowerClean = clean.toLowerCase();
-            const isNoise = /^(?:conversation|that'?s|it'?s|the|a|an|um|uh|so|oh|yes|ok|hm|hmm|yeah|right|cool)$/i.test(lowerClean);
+            const isNoise = /^(?:conversation|that'?s|it'?s|the|a|an|um|uh|so|oh|hm|hmm)$/i.test(lowerClean);
             if (isNoise && !isHandsFreeStopCommand(clean)) {
                 return;
             }
@@ -4365,7 +4366,11 @@
                 };
                 duplexRecognition.onresult = function(event) {
                     speechRecErrorCount = 0;
-                    if (duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking)) {
+                    if (
+                        duplexSpeakingNow ||
+                        ('speechSynthesis' in window && window.speechSynthesis.speaking) ||
+                        (Date.now() - lastSpeechEndedAt < 380)
+                    ) {
                         return;
                     }
                     const last = event.results[event.results.length - 1];
@@ -5717,20 +5722,25 @@
                 }
             }
 
+            if (Array.isArray(data.device_bridge_actions) && data.device_bridge_actions.length > 0 && window.mindscapeHardwareBridge) {
+                window.mindscapeHardwareBridge.executeActions(data.device_bridge_actions);
+            }
+
             loadProactiveNudges({ speakIfDue: false });
             playHudConfirmPing();
 
             speakText(data.response || 'No response', {
                 voicePitch: data.voice_pitch,
                 voiceRate: data.voice_rate,
-                voiceHint: data.voice_hint || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceHint)
+                voiceHint: data.voice_hint || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceHint),
+                voiceTimbre: data.voice_timbre || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceTimbre)
             }, {
                 messageEl: renderedMsgEl,
                 codename,
                 has3dCad: generated3dEntries.length > 0,
                 onComplete: () => {
                     if (duplexActive && !duplexStoppingAfterSpeech) {
-                        resumeDuplexRecognitionAfterSpeech(240);
+                        resumeDuplexRecognitionAfterSpeech(260);
                     }
                 }
             });
@@ -9526,6 +9536,21 @@
                 effective_type: conn && conn.effectiveType ? conn.effectiveType : 'unknown',
                 rtt_ms: conn && typeof conn.rtt === 'number' ? conn.rtt : null
             };
+            if (navigator && navigator.storage && typeof navigator.storage.estimate === 'function') {
+                try {
+                    navigator.storage.estimate().then(function(est) {
+                        const quotaMb = est && typeof est.quota === 'number' ? Math.round(est.quota / (1024 * 1024)) : null;
+                        const usageMb = est && typeof est.usage === 'number' ? Math.round((est.usage / (1024 * 1024)) * 10) / 10 : null;
+                        const pctUsed = quotaMb && usageMb !== null ? Math.round((usageMb / quotaMb) * 1000) / 10 : null;
+                        window.__liveDeviceTelemetry.storage = {
+                            quota_mb: quotaMb,
+                            usage_mb: usageMb,
+                            pct_used: pctUsed
+                        };
+                        renderDeviceTelemetryPills();
+                    }).catch(function() {});
+                } catch {}
+            }
             renderDeviceTelemetryPills();
         }
 
@@ -9662,11 +9687,14 @@
             const opts = options || {};
             let text = String(rawText || '');
 
-            // Strip leading persona codename prefixes so TTS speaks naturally without reading badges aloud
-            text = text.replace(
-                /^\s*(?:[A-Z](?:\.[A-Z])+\.?|MISS\s+MINUTES|SUPREME\s+INTELLIGENCE|TONY\s+STARK\s+A\.?I\.?|D\.?U\.?M\.?-?E\.?)(?:\s+(?:Tactical\s+Alert|Day\s+Plan|Next\s+Up|Diagnostics|Privacy\s+Gate|Ethics[^:]*|Threat\s+Pattern\s+Analysis|Strategic\s+Matrix))?\s*[:—-]\s*/gim,
-                ''
-            );
+            // Strip Queue Mode / Task labels and leading persona codename prefixes so TTS speaks naturally
+            text = text
+                .replace(/^\s*Queue\s+Mode(?:\s*\([^)]*\))?\s*[:—-]\s*/gim, '')
+                .replace(/^\s*(?:#{1,4}\s*)?Task\s+\d+(?:\s*\([^)]*\))?\s*[:—-]\s*/gim, '')
+                .replace(
+                    /^\s*(?:#{1,4}\s*)?(?:[A-Z](?:\.[A-Z])+\.?|MISS\s+MINUTES|SUPREME\s+INTELLIGENCE|TONY\s+STARK\s+A\.?I\.?|D\.?U\.?M\.?-?E\.?)(?:\s+(?:Tactical\s+Alert|Day\s+Plan|Next\s+Up|Diagnostics|Privacy\s+Gate|Ethics[^:]*|Threat\s+Pattern\s+Analysis|Strategic\s+Matrix))?\s*[:—-]\s*/gim,
+                    ''
+                );
 
             // Strip emojis and pictographs so speech synthesis never reads symbol names
             text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '');
@@ -9712,6 +9740,8 @@
                 .replace(/\bM\.A\.I\.N\.F\.R\.A\.M\.E\.?/g, 'Mainframe')
                 .replace(/\bH\.E\.I\.M\.D\.A\.L\.L\.?/g, 'Heimdall')
                 .replace(/\bM\.I\.S\.S\.\s*M\.I\.N\.U\.T\.E\.S\.?/g, 'Miss Minutes')
+                .replace(/\bT\.O\.N\.Y\.?\s*S\.T\.A\.R\.K\.?\s*A\.?I\.?/g, 'Tony Stark AI')
+                .replace(/\bS\.U\.P\.R\.E\.M\.E\.?\s*I\.?N\.?T\.?E\.?L\.?L\.?I\.?G\.?E\.?N\.?C\.?E\.?/g, 'Supreme Intelligence')
                 .replace(/\bOFFLINE MODE ACTIVE\b/g, 'Offline mode active.')
                 .replace(/\b(?:As an AI(?: language model)?|I am an AI(?: assistant)?|I don't have feelings or consciousness)[,.:\s]*/gi, '')
                 // Remove raw stack traces or Node internal errors
@@ -9776,6 +9806,61 @@
             }
             return voices.find(v => v.default) || voices[0];
         }
+
+        window.mindscapeHardwareBridge = window.mindscapeHardwareBridge || {
+            torchTrack: null,
+            torchStream: null,
+            async executeActions(actions) {
+                if (!Array.isArray(actions) || actions.length === 0) return;
+                for (const act of actions) {
+                    if (!act || typeof act !== 'object') continue;
+                    if (act.type === 'torch') {
+                        const wantOn = act.state === 'on';
+                        try {
+                            if (!wantOn && this.torchTrack) {
+                                try {
+                                    await this.torchTrack.applyConstraints({ advanced: [{ torch: false }] });
+                                } catch {}
+                                try { this.torchTrack.stop(); } catch {}
+                                if (this.torchStream) {
+                                    this.torchStream.getTracks().forEach(t => t.stop());
+                                }
+                                this.torchTrack = null;
+                                this.torchStream = null;
+                                showToast('Hardware camera torch disabled.');
+                                continue;
+                            }
+                            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                                showToast('Camera torch API unavailable in this browser.');
+                                continue;
+                            }
+                            const stream = this.torchStream || await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                            const track = stream.getVideoTracks()[0];
+                            const caps = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
+                            if (!track || !caps || !caps.torch) {
+                                stream.getTracks().forEach(t => t.stop());
+                                this.torchStream = null;
+                                this.torchTrack = null;
+                                showToast('Hardware torch control is not supported by this browser or camera.');
+                                continue;
+                            }
+                            await track.applyConstraints({ advanced: [{ torch: wantOn }] });
+                            this.torchStream = stream;
+                            this.torchTrack = track;
+                            showToast(`Device camera torch turned ${wantOn ? 'ON' : 'OFF'}.`);
+                        } catch {
+                            showToast('Camera torch permission denied or unsupported on this device.');
+                        }
+                    } else if (act.type === 'bluetooth_scan') {
+                        if (!navigator.bluetooth || typeof navigator.bluetooth.requestDevice !== 'function') {
+                            showToast('Web Bluetooth API is unavailable in this browser.');
+                        } else {
+                            showToast('Bluetooth permission prompt requires a direct tap in browser settings or system Bluetooth menu.');
+                        }
+                    }
+                }
+            }
+        };
 
         function speakText(text, voiceProfile, options) {
             const opts = options || {};
@@ -9855,6 +9940,7 @@
                 if (sessionId !== activeSpeechSessionId) return;
                 clearSpeechHighlights();
                 duplexSpeakingNow = false;
+                lastSpeechEndedAt = Date.now();
                 stopSyntheticAudioPulse();
                 syncIdleOrStandbyCoreState();
                 if (onComplete) onComplete();

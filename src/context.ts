@@ -11,7 +11,7 @@ import {
 
 export class ContextManager {
   constructor(
-    private memoryStore: MemoryStore,
+    public readonly memoryStore: MemoryStore,
     private taskStore: TaskStore,
     private fileManager: FileManager,
     private skillRegistry: SkillRegistry,
@@ -117,9 +117,9 @@ export class ContextManager {
     if (!trimmed) return [];
     const savedKeys: string[] = [];
 
-    // 1. Operator Name / Identity ("My name is...", "Call me...")
+    // 1. Operator Name / Identity ("My name is...", "Call me...", "I'm ...")
     const nameMatch = trimmed.match(
-      /(?:^|[.!?]\s+)(?:my name is|call me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40}?)(?:[.!?,]|$)/i
+      /(?:^|[.!?]\s+)(?:my name is|call me|you can call me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40}?)(?:[.!?,]|$)/i
     );
     if (nameMatch) {
       const nameVal = nameMatch[1].trim();
@@ -152,9 +152,9 @@ export class ContextManager {
       savedKeys.push(safeKey);
     }
 
-    // 4. Operator preferences
+    // 4. Operator preferences, style, likes, and dislikes (progressive N.A.T.A.L.I.E. relationship memory)
     const prefMatch = trimmed.match(
-      /(?:i prefer|always keep responses?|my preferred style is)\s+([^.!?]{3,120})/i
+      /(?:i prefer|always keep responses?|my preferred style is|keep explanations?|talk to me)\s+([^.!?]{3,120})/i
     );
     if (prefMatch && !trimmed.endsWith("?")) {
       this.memoryStore.saveMemory(
@@ -165,10 +165,51 @@ export class ContextManager {
       savedKeys.push("operator_preference");
     }
 
-    // 5. Rolling session topic context (skip meta recall questions)
+    const likesMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:really\s+)?(?:like|love|enjoy)|my\s+favorite\s+(?:is|are))\s+([^.!?]{2,120})/i
+    );
+    if (
+      likesMatch &&
+      !trimmed.endsWith("?") &&
+      !/\b(?:to\s+build\s+a|would\s+like\s+to|like\s+to\s+know|like\s+a\s+3d)\b/i.test(trimmed)
+    ) {
+      const newLike = likesMatch[1].trim();
+      const prevRec = this.memoryStore.getMemory("operator_likes");
+      const prevItems = prevRec?.value
+        ? prevRec.value.split(/;\s*/).map((s) => s.trim()).filter(Boolean)
+        : [];
+      if (!prevItems.some((item) => item.toLowerCase() === newLike.toLowerCase())) {
+        const merged = [...prevItems, newLike].slice(-5).join("; ");
+        this.memoryStore.saveMemory("operator_likes", merged, "preference");
+        savedKeys.push("operator_likes");
+      }
+    }
+
+    const dislikesMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:really\s+)?(?:hate|dislike|don't like|do not like|can't stand))\s+([^.!?]{2,120})/i
+    );
+    if (dislikesMatch && !trimmed.endsWith("?")) {
+      const newDislike = dislikesMatch[1].trim();
+      const prevRec = this.memoryStore.getMemory("operator_dislikes");
+      const prevItems = prevRec?.value
+        ? prevRec.value.split(/;\s*/).map((s) => s.trim()).filter(Boolean)
+        : [];
+      if (!prevItems.some((item) => item.toLowerCase() === newDislike.toLowerCase())) {
+        const merged = [...prevItems, newDislike].slice(-5).join("; ");
+        this.memoryStore.saveMemory("operator_dislikes", merged, "preference");
+        savedKeys.push("operator_dislikes");
+      }
+    }
+
+    // Track interaction count for progressive onboarding -> familiarity
+    const turnsRec = this.memoryStore.getMemory("relationship_turns");
+    const nextTurns = (Number(turnsRec?.value || 0) || 0) + 1;
+    this.memoryStore.saveMemory("relationship_turns", String(nextTurns), "session");
+
+    // 5. Rolling session topic context (skip meta recall questions & bare greetings)
     if (
       trimmed.length >= 6 &&
-      !/^(what is my name|who am i|what time|hi|hello|hey)\b/i.test(trimmed)
+      !/^(what is my name|who am i|what time|hi|hello|hey|nice to meet you|continue)\b/i.test(trimmed)
     ) {
       this.memoryStore.saveMemory(
         "last_session_topic",
@@ -179,6 +220,42 @@ export class ContextManager {
     }
 
     return savedKeys;
+  }
+
+  getRelationshipSnapshot(): {
+    name: string | null;
+    preference: string | null;
+    likes: string[];
+    dislikes: string[];
+    turns: number;
+    stage: "new" | "warming_up" | "familiar";
+    recentProjects: Array<{ id: string; topic: string; agent?: string; is_cad?: boolean; updated_at: string }>;
+  } {
+    const name =
+      this.memoryStore.getMemory("operator_name")?.value ||
+      this.memoryStore.getMemory("user_name")?.value ||
+      null;
+    const preference = this.memoryStore.getMemory("operator_preference")?.value || null;
+    const likesRaw = this.memoryStore.getMemory("operator_likes")?.value || "";
+    const dislikesRaw = this.memoryStore.getMemory("operator_dislikes")?.value || "";
+    const turns = Number(this.memoryStore.getMemory("relationship_turns")?.value || 0) || 0;
+    const likes = likesRaw ? likesRaw.split(/;\s*/).map((s) => s.trim()).filter(Boolean) : [];
+    const dislikes = dislikesRaw ? dislikesRaw.split(/;\s*/).map((s) => s.trim()).filter(Boolean) : [];
+    const stage: "new" | "warming_up" | "familiar" =
+      turns >= 6 || (Boolean(name) && (likes.length > 0 || dislikes.length > 0 || Boolean(preference)))
+        ? "familiar"
+        : turns >= 2 || Boolean(name)
+          ? "warming_up"
+          : "new";
+    return {
+      name,
+      preference,
+      likes,
+      dislikes,
+      turns,
+      stage,
+      recentProjects: this.getRecentProjects(),
+    };
   }
 
   getRecentProjects(): Array<{
@@ -226,7 +303,7 @@ export class ContextManager {
     const clean = (topic || "").replace(/\s+/g, " ").trim().slice(0, 140);
     if (
       clean.length < 6 ||
-      /^(what is my name|who am i|what time|hi|hello|hey|status|clear|stop|help)\b/i.test(clean)
+      /^(what is my name|who am i|what time|hi|hello|hey|status|clear|stop|help|continue)\b/i.test(clean)
     ) {
       return this.getRecentProjects();
     }
@@ -303,16 +380,16 @@ export class ContextManager {
 
   buildOperatorContextSnippet(reminderStore?: ReminderStore): string {
     const parts: string[] = [];
-    const nameRec =
-      this.memoryStore.getMemory("operator_name") ||
-      this.memoryStore.getMemory("user_name");
-    if (nameRec?.value) parts.push(`operator="${nameRec.value}"`);
+    const rel = this.getRelationshipSnapshot();
+    if (rel.name) parts.push(`operator="${rel.name}"`);
+    parts.push(`relationship=${rel.stage}`);
 
     const coursesRec = this.memoryStore.getMemory("operator_courses");
     if (coursesRec?.value) parts.push(`courses="${coursesRec.value}"`);
 
-    const prefRec = this.memoryStore.getMemory("operator_preference");
-    if (prefRec?.value) parts.push(`preference="${prefRec.value.slice(0, 70)}"`);
+    if (rel.preference) parts.push(`style="${rel.preference.slice(0, 70)}"`);
+    if (rel.likes.length > 0) parts.push(`likes="${rel.likes.join(", ").slice(0, 70)}"`);
+    if (rel.dislikes.length > 0) parts.push(`dislikes="${rel.dislikes.join(", ").slice(0, 70)}"`);
 
     const courseworkRecs = this.memoryStore
       .listMemories("course")
@@ -362,7 +439,7 @@ export class ContextManager {
     }
 
     if (parts.length === 0) return "";
-    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 480)}]`;
+    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 520)}]`;
   }
 
   getRelevantTasks(

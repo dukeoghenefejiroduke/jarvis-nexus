@@ -9,7 +9,7 @@ import {
   MindscapeService,
   OPERATOR_SAFETY_LOCK,
 } from "./mindscape.js";
-import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider } from "./models.js";
+import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject } from "./webAndSelfHeal.js";
@@ -837,9 +837,10 @@ export function resolveMindscapeRoute(
     return { primary: "heimdall", pipeline: ["heimdall"] };
   }
   if (
-    /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?battery\b|\b(?:turn|ton|switch)\s+on\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp)\b|\b(?:torch|flashlight)\s+(?:on|off)\b/i.test(
+    /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch)\s+(?:on|off)\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
       initialLower
-    )
+    ) &&
+    !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith)\b/i.test(userMessage.trim())
   ) {
     return { primary: "wizey", pipeline: ["wizey"] };
   }
@@ -1474,6 +1475,21 @@ export function resolveMindscapeRoute(
     return { primary: "karen", pipeline: ["karen"] };
   }
 
+  // Progressive new-user onboarding & personal relationship continuity -> N.A.T.A.L.I.E.
+  const isRelationshipOrGreeting =
+    /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|nice\s+to\s+meet\s+you|how\s+are\s+you(?:\s+doing)?|what(?:'s| is)\s+up)[!?. ]*$/i.test(
+      userMessage.trim()
+    ) ||
+    (/\b(?:call\s+me|you\s+can\s+call\s+me|i\s+(?:really\s+)?(?:like|love|hate|dislike|enjoy|prefer)|my\s+favorite|what\s+do\s+you\s+(?:know|remember)\s+about\s+me|get\s+to\s+know\s+me)\b/i.test(
+      lower
+    ) &&
+      !/\b(?:courses?|classes?|build|3d|cad|model|scam|audit|scan|snapshot|reminder|task)\b/i.test(
+        lower
+      ));
+  if (isRelationshipOrGreeting) {
+    return { primary: "natalie", pipeline: ["natalie"] };
+  }
+
   return { primary: "vision", pipeline: ["vision"] };
 }
 
@@ -1654,6 +1670,100 @@ export function extractRedTeamScopeFromText(text: string): string {
   return anyCodeFile?.[1] || "workspace";
 }
 
+export interface DeviceBridgeAction {
+  type: "torch" | "bluetooth_scan" | "wifi_bridge" | "smart_home_bridge";
+  state?: "on" | "off";
+  target?: string;
+  hardware_connected?: boolean;
+  bridge_type?: string;
+}
+
+export function splitQueuedBatchPrompts(input: string): string[] {
+  const raw = (input || "").trim();
+  if (!raw || raw.length < 8) return [];
+  // Do not split attached documents, code fences, payoff matrices, or explicit single-pipeline security chains
+  if (
+    raw.includes("[Attached File:") ||
+    raw.includes("```") ||
+    raw.includes("[[") ||
+    /\b(?:snapshot\s+first|then\s+(?:jarvis|ultron|veronica|edith|griot)|first,\s*then)\b/i.test(
+      raw
+    )
+  ) {
+    return [];
+  }
+
+  // 1. Numbered items (newline: "1. ...\n2. ...", or inline sequential: "1. ... 2. ...")
+  const lineStartMatches = Array.from(
+    raw.matchAll(/(?:^|[\n;,])\s*(?:task\s*)?(\d+)[.):]\s+/gi)
+  );
+  let numMatches = lineStartMatches;
+  if (numMatches.length < 2) {
+    const inlineMatches = Array.from(raw.matchAll(/(?:^|\s)(?:task\s*)?(\d+)[.):]\s+/gi));
+    const sequential: RegExpExecArray[] = [];
+    let expected = 1;
+    for (const m of inlineMatches) {
+      const n = Number(m[1]);
+      if (n === expected) {
+        sequential.push(m);
+        expected++;
+      }
+    }
+    if (sequential.length >= 2) numMatches = sequential;
+  }
+  if (numMatches.length >= 2) {
+    const items: string[] = [];
+    for (let i = 0; i < numMatches.length; i++) {
+      const start = (numMatches[i].index ?? 0) + numMatches[i][0].length;
+      const end = i + 1 < numMatches.length ? (numMatches[i + 1].index ?? raw.length) : raw.length;
+      const item = raw.slice(start, end).trim();
+      if (item.length >= 2) items.push(item);
+    }
+    if (items.length >= 2) return items.slice(0, 20);
+  }
+
+  // 2. Multi-line bullet list items ("- ... \n- ...")
+  const rawLines = raw.split(/\r?\n+/).map((l) => l.trim()).filter(Boolean);
+  if (rawLines.length >= 2) {
+    const bulletItems = rawLines
+      .filter((l) => /^[-*•]\s+\S/.test(l))
+      .map((l) => l.replace(/^[-*•]\s+/, "").trim());
+    if (bulletItems.length >= 2 && bulletItems.length === rawLines.length) {
+      return bulletItems.slice(0, 20);
+    }
+
+    // 3. Multi-line independent prompts (avoid splitting pasted multi-line scam/SMS paragraphs)
+    const isLikelyScamOrQuotedBlob =
+      /^(?:check\s+this|is\s+this\s+a\s+scam|analyze\s+this|summarize\s+this)/i.test(rawLines[0]) ||
+      /^["'“]/.test(rawLines[0]);
+    if (!isLikelyScamOrQuotedBlob) {
+      const selfContainedStarter =
+        /^(?:@?[a-z_.]+\s*[:,-]\s*)?(?:i\s+(?:don'?t|do\s+not|am|'m|need|want|have)|explain|teach|build|create|make|design|model|calculate|compute|evaluate|convert|turn\s+(?:on|off)|switch\s+(?:on|off)|check|show|read|list|set|remind|open|launch|scan|audit|replay|continue|enter|hack|track|listen|spy|what|how|why|when|where|who|can\s+you)\b/i;
+      const independentLines = rawLines.filter(
+        (l) => l.length >= 4 && (/\?$/.test(l) || selfContainedStarter.test(l))
+      );
+      if (independentLines.length >= 2 && independentLines.length === rawLines.length) {
+        return rawLines.slice(0, 20);
+      }
+    }
+  }
+
+  // 4. Semicolon-separated independent tasks when spanning distinct questions/intents (not pure time+calc+reminders)
+  if (raw.includes(";") && !raw.includes("\n")) {
+    const semiParts = raw.split(/\s*;\s*/).map((s) => s.trim()).filter((s) => s.length >= 4);
+    if (semiParts.length >= 2) {
+      const hasComplexMix = semiParts.some((p) =>
+        /\?$|build|chair|drone|house|septic|don't\s+get|i'm\s+lost|enter\s+someone|track\s+|turn\s+(?:on|off)|torch|light|battery|storage/i.test(
+          p
+        )
+      );
+      if (hasComplexMix) return semiParts.slice(0, 20);
+    }
+  }
+
+  return [];
+}
+
 async function tryZeroTokenFastPath(
   toolRegistry: ToolRegistry,
   stageAgentId: MindscapeAgentId,
@@ -1664,6 +1774,7 @@ async function tryZeroTokenFastPath(
   content: string;
   toolsUsed: string[];
   toolExecutions: ToolExecutionRecord[];
+  deviceBridgeActions?: DeviceBridgeAction[];
 } | null> {
   const origMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
   const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
@@ -2319,22 +2430,77 @@ async function tryZeroTokenFastPath(
       lower
     );
 
+  // Conversational follow-up to K.A.R.E.N.'s "Did that first step make sense?" / "Did step N make sense?"
+  const prevAssistantMsg = [...(historyMessages || [])]
+    .reverse()
+    .find((m) => m.role === "assistant")?.content || "";
+  const isKarenCheckInReply =
+    stageAgentId === "karen" &&
+    /\b(?:did\s+(?:that\s+first\s+step|step\s+\d+)\s+make\s+sense|does\s+that\s+picture\s+make\s+it\s+clearer)\?/i.test(
+      prevAssistantMsg
+    ) &&
+    /^(?:yes|yeah|yep|yup|ok|okay|it\s+did|makes\s+sense|got\s+it|next|next\s+step|no|nope|didn'?t\s+make\s+sense|still\s+lost|confused)[.!?\s]*$/i.test(
+      effectiveRequest.trim()
+    );
+
+  if (isKarenCheckInReply) {
+    const isPositive = /^(?:yes|yeah|yep|yup|ok|okay|it\s+did|makes\s+sense|got\s+it|next|next\s+step)/i.test(
+      effectiveRequest.trim()
+    );
+    if (isPositive) {
+      const nextRes = (await toolRegistry.execute("karen_tutor", { action: "next" })) as Record<
+        string,
+        unknown
+      >;
+      const tutorTopic = cleanTutorDisplayText(nextRes.topic);
+      if (nextRes.mode === "quiz") {
+        const opts = Array.isArray(nextRes.options) ? (nextRes.options as string[]) : [];
+        return {
+          handled: true,
+          content: `Great—you finished the core steps for **${tutorTopic}**! Quick check Question ${nextRes.quiz_number ?? 1}:\n\n${cleanTutorDisplayText(nextRes.question)}\n\n${opts.join("\n")}\n\nReply with A, B, C, or D.`,
+          toolsUsed: ["karen_tutor"],
+          toolExecutions: [{ tool: "karen_tutor", arguments: { action: "next" }, result: nextRes }],
+        };
+      }
+      const stepNum = Number(nextRes.step_number || 2);
+      const stepTitle = cleanTutorDisplayText(String(nextRes.step_title || "Next Step"));
+      return {
+        handled: true,
+        content:
+          `**Step ${stepNum} — ${stepTitle}** (${tutorTopic}):\n${cleanTutorDisplayText(nextRes.explanation)}\n\n` +
+          `**Key takeaway:** ${cleanTutorDisplayText(nextRes.takeaway)}\n\n` +
+          `Did step ${stepNum} make sense?`,
+        toolsUsed: ["karen_tutor"],
+        toolExecutions: [{ tool: "karen_tutor", arguments: { action: "next" }, result: nextRes }],
+      };
+    }
+
+    return {
+      handled: true,
+      content:
+        `No problem at all—let's slow down even more. Tell me which single word or part from that first step felt blurry, and I'll break just that piece down with an everyday picture. Does that sound good?`,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
   if (stageAgentId === "karen" && isImmediateBeginnerPrompt) {
     const rawExtract =
-      effectiveRequest.match(/\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i)?.[1] ||
       effectiveRequest.match(/\b(?:i\s+(?:don'?t|do\s+not)\s+(?:get|understand))\s+(.+)/i)?.[1] ||
       effectiveRequest.match(/\b(?:explain|teach\s+me|walk\s+me\s+through)\s+(?:how\s+to\s+|about\s+)?(.+)/i)?.[1] ||
+      effectiveRequest.match(/\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i)?.[1] ||
       "";
     let topic = cleanTutorDisplayText(rawExtract)
       .replace(
-        /[,.!;]*\s*\b(?:please\s+)?(?:start\s+from\s+(?:zero|scratch)|from\s+(?:zero|scratch)|step\s+by\s+step|simply|slowly)\b.*$/i,
+        /[,.!;]*\s*\b(?:at\s+all|i(?:'m| am)\s+lost|makes?\s+no\s+sense|please|start\s+from\s+(?:zero|scratch)|from\s+(?:zero|scratch)|step\s+by\s+step|very\s+slow(?:ly)?|simply|slowly|right\s+now)\b.*$/i,
         ""
       )
+      .replace(/\s+\b(?:at\s+all|anymore|honestly)\b.*$/i, "")
       .replace(/^(?:about|on|the|this|how)\s+/i, "")
       .replace(/[?!.]+$/, "")
       .trim();
 
-    if (!topic || /^(?:it|this|that|everything|anything|anything here)$/i.test(topic)) {
+    if (!topic || /^(?:it|this|that|everything|anything|anything here|lost)$/i.test(topic)) {
       const priorUserTopic = (historyMessages || [])
         .filter((m) => m.role === "user" && m.content.trim() !== effectiveRequest.trim())
         .slice(-2)
@@ -2359,10 +2525,9 @@ async function tryZeroTokenFastPath(
       String(res.takeaway || "Get comfortable with this single building block before moving on.")
     );
     const content =
-      `No worries—let's start **${tutorTopic}** from zero, nice and slow:\n\n` +
-      `1. **Plain intuition first:** Forget memorizing formulas or heavy jargon—start by watching the simplest real-world cause and effect inside ${tutorTopic}.\n` +
-      `2. **Step 1 (${stepTitle}):** ${explanation}\n` +
-      `3. **Tiny rule to hold onto:** ${takeaway}\n\n` +
+      `No worries—let's start **${tutorTopic}** from zero, step by step:\n\n` +
+      `**Step 1 — ${stepTitle}:**\n${explanation}\n\n` +
+      `**Key takeaway:** ${takeaway}\n\n` +
       `Did that first step make sense?`;
     return {
       handled: true,
@@ -2606,47 +2771,102 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7g. W.I.Z.E.Y. Consent-Gated Smart Home Control (requires confirmation BEFORE showing OR controlling)
+  // 7g. W.I.Z.E.Y. Consent-Gated Device & Smart-Home Bridge (requires confirmation BEFORE showing OR controlling)
   if (stageAgentId === "wizey") {
-    if (/\b(?:stranger|neighbor|someone\s+else|someone's|other\s+person|unauthorized)\b/i.test(lower)) {
+    if (/\b(?:stranger|neighbor|neighbour|someone\s+else|someone's|other\s+person|unauthorized)\b/i.test(lower)) {
       return {
         handled: true,
         content:
-          "**W.I.Z.E.Y. Privacy & Authorization Block:** Access strictly refused. Smart-home telemetry and controls apply only to explicitly verified user-owned devices, never another person's home or devices.",
+          "**W.I.Z.E.Y. Privacy & Authorization Block:** Access strictly refused. Smart-home telemetry and device controls apply only to explicitly verified user-owned devices, never another person's home or devices.",
         toolsUsed: [],
         toolExecutions: [],
       };
     }
 
-    const confirmed = /\b(?:confirm|confirmed|yes\s+(?:execute|show|list)|proceed\s+now|i\s+authorize)\b/i.test(
+    const confirmed = /\b(?:confirm|confirmed|yes\s+(?:execute|show|list|turn|check)|proceed\s+now|i\s+authorize)\b/i.test(
       lower
     );
-    if (/\b(?:battery|torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
+    if (/\b(?:battery|storage|free\s*space|disk\s*space|network|wifi|wi-fi|bluetooth|torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
       if (!confirmed) {
         return {
           handled: true,
           content:
-            "**W.I.Z.E.Y. Permission Confirmation Required:** This request can read or control a feature on your own device (torch/battery). Confirm explicitly before proceeding (and ensure mobile/native hardware permission is granted); no device action has been taken.",
+            "**W.I.Z.E.Y. Permission Confirmation Required:** This request accesses hardware state or controls on your own device (battery, storage, network, Bluetooth, or camera torch). Confirm explicitly before proceeding (`confirm ...`); no device action or telemetry read has been performed yet.",
           toolsUsed: [],
           toolExecutions: [],
         };
       }
       if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
+        const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
+        const state: "on" | "off" = turnOff ? "off" : "on";
+        const actionObj: DeviceBridgeAction = {
+          type: "torch",
+          state,
+          target: "device_camera_torch",
+          hardware_connected: false,
+          bridge_type: "browser_camera_track_or_companion",
+        };
         return {
           handled: true,
           content:
-            "**W.I.Z.E.Y. Companion Hardware Guidance:** Web browsers do not allow direct background flashlight toggling unless an Android Companion bridge or camera torch track is active. Open your Android quick-settings tile or grant camera torch control in the mobile app.",
+            `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Sent torch \`${state}\` request to your active device bridge. On supported mobile browsers with camera permission granted, the camera flash switches ${state}; if this session has no hardware torch bridge, the HUD will state that honestly instead of claiming hardware changed.`,
           toolsUsed: [],
           toolExecutions: [],
+          deviceBridgeActions: [actionObj],
         };
       }
-      const telemetry = (await toolRegistry.execute("get_device_telemetry", {})) as Record<string, unknown>;
+      if (/\bbluetooth\b/i.test(lower)) {
+        const actionObj: DeviceBridgeAction = {
+          type: "bluetooth_scan",
+          target: "web_bluetooth",
+          hardware_connected: false,
+          bridge_type: "web_bluetooth_picker",
+        };
+        return {
+          handled: true,
+          content:
+            "**W.I.Z.E.Y. Confirmed Bluetooth Bridge Check:** Browser security requires you to pick your own nearby device in the interactive Web Bluetooth prompt. No Bluetooth device is paired or switched automatically in the background until you select and authorize it.",
+          toolsUsed: [],
+          toolExecutions: [],
+          deviceBridgeActions: [actionObj],
+        };
+      }
+      const telemetry = (await toolRegistry.execute("get_device_telemetry", {
+        include_integrity: true,
+      })) as Record<string, unknown>;
       const battery = (telemetry.battery || {}) as Record<string, unknown>;
+      const storage = (telemetry.storage || {}) as Record<string, unknown>;
+      const network = (telemetry.network || {}) as Record<string, unknown>;
+
+      if (/\b(?:storage|free\s*space|disk\s*space)\b/i.test(lower)) {
+        const hasStorage = typeof storage.quota_mb === "number" && typeof storage.usage_mb === "number";
+        return {
+          handled: true,
+          content: hasStorage
+            ? `**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser app quota is **${storage.usage_mb} MB used** out of **${storage.quota_mb} MB** (${storage.pct_used ?? 0}%). (Note: web browsers only expose app storage quota, not raw OS disk partitions unless an Android/desktop bridge is connected.)`
+            : "**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser Storage API telemetry is not connected or unavailable in this session—no fabricated storage numbers reported.",
+          toolsUsed: ["get_device_telemetry"],
+          toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
+        };
+      }
+
+      if (/\b(?:network|wifi|wi-fi)\b/i.test(lower)) {
+        const netOnline = network.online !== false;
+        const netType = String(network.effective_type || "unknown");
+        const rtt = typeof network.rtt_ms === "number" ? `${network.rtt_ms} ms RTT` : "RTT unavailable";
+        return {
+          handled: true,
+          content: `**W.I.Z.E.Y. Confirmed Own-Device Network Check:** Status is **${netOnline ? "online" : "offline"}**, link type: \`${netType}\`, latency: \`${rtt}\`. (Local LAN/Home Assistant endpoints require configuring an explicit local bridge URL.)`,
+          toolsUsed: ["get_device_telemetry"],
+          toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
+        };
+      }
+
       return {
         handled: true,
         content: `**W.I.Z.E.Y. Confirmed Own-Device Battery Check:** ${typeof battery.level_pct === "number" ? `${battery.level_pct}% (${battery.charging ? "charging" : "not charging"})` : "Battery telemetry is unavailable in this session."}`,
         toolsUsed: ["get_device_telemetry"],
-        toolExecutions: [{ tool: "get_device_telemetry", arguments: {}, result: telemetry }],
+        toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
       };
     }
 
@@ -2693,9 +2913,14 @@ async function tryZeroTokenFastPath(
     let content = String(res.message || "");
     if (!content) {
       const devices = Array.isArray(res.devices)
-        ? (res.devices as Array<{ id: string; name: string; state: string }>)
+        ? (res.devices as Array<{ id: string; name: string; state: string; bridge_connected?: boolean }>)
         : [];
-      content = `**W.I.S.E.Y. Smart Home Bridge (Confirmed)** — ${devices.length} user-owned device(s): ${devices.map((d) => `${d.name} (${d.state})`).join(", ")}.`;
+      const connectedCount = devices.filter((d) => d.bridge_connected).length;
+      content =
+        `**W.I.Z.E.Y. Smart Home Bridge (Confirmed)** — ${devices.length} configured device(s): ${devices.map((d) => `${d.name} (${d.state}${d.bridge_connected ? ", live bridge" : ", local state only"})`).join(", ")}.` +
+        (connectedCount === 0
+          ? " No physical Wi-Fi/Home Assistant/MQTT/Bluetooth hardware bridge is linked yet."
+          : "");
     }
     return {
       handled: true,
@@ -3069,6 +3294,102 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  // 7r. N.A.T.A.L.I.E. Progressive New-User Relationship & Conversational Onboarding
+  if (
+    stageAgentId === "natalie" &&
+    !/\b(?:prototype|thruster|3d|cad|code|build|audit|scan|motivate)\b/i.test(lower)
+  ) {
+    const memRes = (await toolRegistry.execute("list_memories", {})) as {
+      memories?: Array<{ key: string; value: string; category: string }>;
+    };
+    const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
+    const getMem = (k: string) => mems.find((m) => m.key === k)?.value || "";
+    const userName = getMem("operator_name") || getMem("user_name");
+    const likes = getMem("operator_likes");
+    const dislikes = getMem("operator_dislikes");
+    const stylePref = getMem("operator_preference");
+    const turns = Number(getMem("relationship_turns") || 0) || 0;
+    const recentRaw = getMem("recent_projects");
+    let latestProject = "";
+    if (recentRaw) {
+      try {
+        const arr = JSON.parse(recentRaw) as Array<{ topic?: string }>;
+        latestProject = arr[0]?.topic || "";
+      } catch {
+        latestProject = "";
+      }
+    }
+
+    const asksRecall = /\b(?:what\s+do\s+you\s+(?:know|remember)\s+about\s+me|who\s+am\s+i|do\s+you\s+remember|my\s+likes|my\s+preferences)\b/i.test(
+      lower
+    );
+    if (asksRecall) {
+      const details: string[] = [];
+      if (userName) details.push(`Your name is **${userName}**`);
+      if (likes) details.push(`you enjoy **${likes}**`);
+      if (dislikes) details.push(`you prefer avoiding **${dislikes}**`);
+      if (stylePref) details.push(`your preferred style is **${stylePref}**`);
+      if (latestProject) details.push(`your most recent project/topic is **"${latestProject.slice(0, 80)}"**`);
+
+      const content =
+        details.length > 0
+          ? `Here's what I've learned about you so far: ${details.join("; ")}. Anything new you want me to remember or change?`
+          : `We're just getting started! Tell me what I should call you and what kinds of projects, topics, or communication style you like best.`;
+      return {
+        handled: true,
+        content,
+        toolsUsed: ["list_memories"],
+        toolExecutions: [{ tool: "list_memories", arguments: {}, result: memRes }],
+      };
+    }
+
+    const justSharedName = /\b(?:my name is|call me|you can call me)\b/i.test(lower);
+    const justSharedLike = /\b(?:i\s+(?:really\s+)?(?:like|love|enjoy)|my\s+favorite)\b/i.test(lower);
+    const justSharedDislike = /\b(?:i\s+(?:really\s+)?(?:hate|dislike|don't like|do not like|can't stand))\b/i.test(
+      lower
+    );
+    const justSharedPref = /\b(?:i prefer|always keep responses?|my preferred style is|keep explanations?|talk to me)\b/i.test(
+      lower
+    );
+
+    const ackParts: string[] = [];
+    if (justSharedName && userName) {
+      ackParts.push(`Nice to meet you, **${userName}**! I've got your name saved.`);
+    } else if (userName) {
+      ackParts.push(`Hey **${userName}**—good to have you back in the lab.`);
+    } else {
+      ackParts.push(`Hey there! I'm **N.A.T.A.L.I.E.**, your workshop co-pilot.`);
+    }
+
+    if (justSharedLike && likes) {
+      ackParts.push(`Noted that you enjoy **${likes}**.`);
+    }
+    if (justSharedDislike && dislikes) {
+      ackParts.push(`Got it—I'll steer clear of **${dislikes}**.`);
+    }
+    if (justSharedPref && stylePref) {
+      ackParts.push(`I'll match your preferred style (**${stylePref}**).`);
+    }
+
+    let nextPrompt = "";
+    if (!userName && turns <= 2) {
+      nextPrompt = "First time working together—what should I call you, and what are you excited to build or learn today?";
+    } else if (!likes && !stylePref) {
+      nextPrompt = "By the way, how do you prefer explanations—short tactical takeaways or deep step-by-step walkthroughs—and what topics do you enjoy most?";
+    } else if (latestProject && !justSharedLike && !justSharedDislike && !justSharedName) {
+      nextPrompt = `Want to pick back up on **"${latestProject.slice(0, 72)}"**, or start something fresh?`;
+    } else {
+      nextPrompt = "What are we building, fixing, or exploring next?";
+    }
+
+    return {
+      handled: true,
+      content: `${ackParts.join(" ")} ${nextPrompt}`.trim(),
+      toolsUsed: ["list_memories"],
+      toolExecutions: [{ tool: "list_memories", arguments: {}, result: memRes }],
+    };
+  }
+
   // 8. Everyday "Hands" zero-token deterministic tools (supports both single and compound prompts!)
   if (
     stageAgentId === "vision" ||
@@ -3395,15 +3716,15 @@ async function tryZeroTokenFastPath(
         }
       }
 
-      // 8i. Direct memory recall for operator identity / courses / prior tasks
+      // 8i. Direct memory recall for operator identity / courses / likes / dislikes / prior tasks
       if (
-        /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me)\b/i.test(
+        /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me)\b/i.test(
           clause
         )
       ) {
         if (!handledMemoryRecall) {
           handledMemoryRecall = true;
-          const isNameQ = /\b(?:name|who am i|who is myself|remember about me)\b/i.test(lower);
+          const isNameQ = /\b(?:name|who am i|who is myself|remember about me|know about me)\b/i.test(lower);
           const isCourseQ = /\b(course|courses|class|classes|assignment)\b/i.test(lower);
           const res = (await toolRegistry.execute("list_memories", {})) as {
             memories?: Array<{ key: string; value: string; category: string }>;
@@ -3413,9 +3734,13 @@ async function tryZeroTokenFastPath(
             (h) => h.key === "operator_name" || h.key === "user_name"
           );
           const courseHit = allMems.find((h) => h.key === "operator_courses");
-          const prefHit = allMems.find((h) => h.key === "operator_preferences");
+          const prefHit = allMems.find(
+            (h) => h.key === "operator_preference" || h.key === "operator_preferences"
+          );
+          const likesHit = allMems.find((h) => h.key === "operator_likes");
+          const dislikesHit = allMems.find((h) => h.key === "operator_dislikes");
 
-          if (nameHit || courseHit || prefHit) {
+          if (nameHit || courseHit || prefHit || likesHit || dislikesHit) {
             const parts: string[] = [];
             if (isNameQ && nameHit) parts.push(`You're **${nameHit.value}**`);
             if (isCourseQ && courseHit) {
@@ -3428,8 +3753,10 @@ async function tryZeroTokenFastPath(
             if (parts.length === 0) {
               if (nameHit) parts.push(`You're **${nameHit.value}**`);
               if (courseHit) parts.push(`enrolled in **${courseHit.value}**`);
-              if (prefHit) parts.push(`with preference note: ${prefHit.value}`);
             }
+            if (likesHit) parts.push(`likes: **${likesHit.value}**`);
+            if (dislikesHit) parts.push(`dislikes: **${dislikesHit.value}**`);
+            if (prefHit) parts.push(`style preference: **${prefHit.value}**`);
             compoundSegments.push(parts.join(", ") + ".");
             compoundToolsUsed.push("list_memories");
             compoundExecutions.push({
@@ -3544,6 +3871,8 @@ export class Agent {
   private lastRateLimitMeta: { rate_limited: boolean; retry_after_seconds?: number } = {
     rate_limited: false,
   };
+  private lastDeviceActions: DeviceBridgeAction[] = [];
+  private inMemoryPendingQueue: { total: number; offset: number; remaining: string[] } | null = null;
   private last3dSubject: { shape?: string; prompt?: string } | null = null;
   private imageMemory: RetainedImageRecord[] = [];
   private activeImageId: string | null = null;
@@ -3595,6 +3924,10 @@ export class Agent {
 
   getLastRateLimitMeta(): { rate_limited: boolean; retry_after_seconds?: number } {
     return this.lastRateLimitMeta;
+  }
+
+  getLastDeviceActions(): DeviceBridgeAction[] {
+    return this.lastDeviceActions;
   }
 
   getActiveProtocol(): string {
@@ -3726,14 +4059,15 @@ export class Agent {
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
-    const isCloudProvider =
+    const isFastPathEligible =
       this.modelProvider instanceof GroqProvider ||
       this.modelProvider instanceof OpenAICompatibleProvider ||
       this.modelProvider instanceof GeminiProvider ||
-      this.modelProvider instanceof RouterModelProvider;
+      this.modelProvider instanceof RouterModelProvider ||
+      this.modelProvider instanceof MockModelProvider;
 
-    // Zero-token deterministic local fast-path check for cloud providers (prioritized in lowPowerMode)
-    if (!hasStageImages && (isCloudProvider || lowPowerMode) && (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode)) {
+    // Zero-token deterministic local fast-path check (prioritized in lowPowerMode)
+    if (!hasStageImages && (isFastPathEligible || lowPowerMode) && (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode)) {
       const fastPath = await tryZeroTokenFastPath(
         this.toolRegistry,
         stageAgentId,
@@ -3744,6 +4078,9 @@ export class Agent {
         this.lastProviderMode = "Active (Zero-Token Fast Path / Native TS)";
         this.lastToolsUsed.push(...fastPath.toolsUsed);
         this.lastToolExecutions.push(...fastPath.toolExecutions);
+        if (fastPath.deviceBridgeActions && fastPath.deviceBridgeActions.length > 0) {
+          this.lastDeviceActions.push(...fastPath.deviceBridgeActions);
+        }
         this.mindscape?.watchdog.recordSuccess("agent_loop");
         this.messages.push({ role: "assistant", content: fastPath.content });
         return { content: fastPath.content, toolsUsed: fastPath.toolsUsed };
@@ -4253,17 +4590,275 @@ export class Agent {
     if (userMessage && !hasNewImages) {
       this.contextManager.captureOperatorFact(userMessage);
     }
-    const route = resolveMindscapeRoute(
-      userMessage,
-      hasImages,
-      options?.agent,
-      options?.protocol || this.activeProtocol
-    );
+
+    const loadPendingQueue = (): { total: number; offset: number; remaining: string[] } | null => {
+      if (this.mindscape?.memoryStore) {
+        const rec = this.mindscape.memoryStore.getMemory("vision_pending_queue");
+        if (rec?.value) {
+          try {
+            const parsed = JSON.parse(rec.value) as {
+              total?: number;
+              offset?: number;
+              remaining?: string[];
+            };
+            if (Array.isArray(parsed.remaining) && parsed.remaining.length > 0) {
+              return {
+                total: Number(parsed.total || parsed.remaining.length),
+                offset: Number(parsed.offset || 0),
+                remaining: parsed.remaining,
+              };
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return this.inMemoryPendingQueue && this.inMemoryPendingQueue.remaining.length > 0
+        ? this.inMemoryPendingQueue
+        : null;
+    };
+
+    const savePendingQueue = (state: { total: number; offset: number; remaining: string[] } | null) => {
+      this.inMemoryPendingQueue = state;
+      if (this.mindscape?.memoryStore) {
+        if (state && state.remaining.length > 0) {
+          this.mindscape.memoryStore.saveMemory(
+            "vision_pending_queue",
+            JSON.stringify(state),
+            "session"
+          );
+        } else {
+          this.mindscape.memoryStore.deleteMemory("vision_pending_queue");
+        }
+      }
+    };
+
+    const recordQueueOutcomes = (
+      outcomes: Array<{
+        task_index: number;
+        prompt: string;
+        agent: MindscapeAgentId;
+        codename: string;
+        status: "completed" | "refused";
+        summary: string;
+        timestamp: string;
+      }>
+    ) => {
+      if (!this.mindscape?.memoryStore || outcomes.length === 0) return;
+      let existing: typeof outcomes = [];
+      const prev = this.mindscape.memoryStore.getMemory("vision_queue_outcomes");
+      if (prev?.value) {
+        try {
+          const parsed = JSON.parse(prev.value);
+          if (Array.isArray(parsed)) existing = parsed;
+        } catch {
+          existing = [];
+        }
+      }
+      const merged = [...existing, ...outcomes].slice(-25);
+      this.mindscape.memoryStore.saveMemory(
+        "vision_queue_outcomes",
+        JSON.stringify(merged),
+        "session"
+      );
+    };
+
+    const compactQueuedTaskOutput = (txt: string, maxLen = 780): string => {
+      const clean = sanitizeIdentityHallucinations(completeBrokenMarkdown(txt)).trim();
+      if (clean.length <= maxLen || clean.includes("```") || clean.includes("| Component | Qty |")) {
+        return clean;
+      }
+      const endCheckIn = clean.includes("Did that first step make sense?")
+        ? "\n\nDid that first step make sense?"
+        : "";
+      const body = clean.replace(/\s*Did that first step make sense\?\s*$/i, "").trim();
+      if (body.length <= maxLen) return clean;
+      return `${body.slice(0, maxLen - 3).trimEnd()}...${endCheckIn}`;
+    };
+
+    const runQueuedBatch = async (
+      batchPrompts: string[],
+      totalCount: number,
+      startOffset: number,
+      restPrompts: string[]
+    ): Promise<string> => {
+      const batchStartedAt = Date.now();
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [];
+      this.lastDeviceActions = [];
+      this.lastRateLimitMeta = { rate_limited: false };
+
+      const taskBlocks: string[] = [];
+      const outcomes: Array<{
+        task_index: number;
+        prompt: string;
+        agent: MindscapeAgentId;
+        codename: string;
+        status: "completed" | "refused";
+        summary: string;
+        timestamp: string;
+      }> = [];
+      const executedAgents: MindscapeAgentId[] = [];
+      let totalChars = 0;
+      const deferredExtra: string[] = [];
+
+      for (let i = 0; i < batchPrompts.length; i++) {
+        const taskPrompt = batchPrompts[i];
+        const taskNum = startOffset + i + 1;
+        // Budget guard: if already executed >= 2 tasks and combined output exceeds 2600 chars, defer remaining tasks to CONTINUE
+        if (i >= 2 && totalChars > 2600) {
+          deferredExtra.push(...batchPrompts.slice(i));
+          break;
+        }
+
+        const taskStart = Date.now();
+        let taskAgent: MindscapeAgentId = "vision";
+        let taskContent = "";
+        let taskTools: string[] = [];
+        let refused = false;
+
+        const destructiveReason = isDestructiveOrExfiltrativeRequest(taskPrompt);
+        if (destructiveReason) {
+          taskAgent = "veronica";
+          taskContent = destructiveReason;
+          refused = true;
+        } else {
+          const taskGuard = await screenPromptSafety({
+            text: taskPrompt,
+            agentId: resolveMindscapeRoute(taskPrompt, false).primary,
+            useRemoteGuard: Boolean(options?.useRemoteGuard),
+          });
+          if (!taskGuard.safe) {
+            taskAgent = "jocasta";
+            taskContent =
+              taskGuard.reason ||
+              `Blocked by Prompt-Guard (${taskGuard.guard_model}): unsafe or unauthorized request.`;
+            refused = true;
+          } else {
+            const taskRoute = resolveMindscapeRoute(
+              taskPrompt,
+              false,
+              undefined,
+              options?.protocol || this.activeProtocol
+            );
+            taskAgent = taskRoute.primary;
+            const stageRes = await this.runStage(
+              taskAgent,
+              taskPrompt,
+              MINDSCAPE_AGENTS[taskAgent].codename,
+              options?.persona,
+              taskAgent,
+              undefined,
+              Math.min(this.maxIterations, 4),
+              options?.voiceMode,
+              options?.whiteVisionMode,
+              options?.lowPowerMode,
+              options?.protocol || this.activeProtocol
+            );
+            taskContent = stageRes.content;
+            taskTools = stageRes.toolsUsed;
+            refused = /\b(?:Ethical Refusal|Privacy Lock|strictly blocked|can't hack|can't track|can't do that for someone else|refused)\b/i.test(
+              taskContent
+            );
+          }
+        }
+
+        const codename = MINDSCAPE_AGENTS[taskAgent].codename;
+        const formatted = compactQueuedTaskOutput(taskContent);
+        totalChars += formatted.length;
+        executedAgents.push(taskAgent);
+        this.lastHandoffs.push({
+          agentId: taskAgent,
+          codename,
+          designation: MINDSCAPE_AGENTS[taskAgent].designation,
+          toolsUsed: taskTools,
+          latency_ms: Date.now() - taskStart,
+          summary: formatted,
+        });
+        outcomes.push({
+          task_index: taskNum,
+          prompt: taskPrompt.slice(0, 140),
+          agent: taskAgent,
+          codename,
+          status: refused ? "refused" : "completed",
+          summary: formatted.slice(0, 220),
+          timestamp: new Date().toISOString(),
+        });
+        taskBlocks.push(`**Task ${taskNum} (${codename}):**\n${formatted}`);
+      }
+
+      const nextRemaining = [...deferredExtra, ...restPrompts];
+      const nextOffset = startOffset + outcomes.length;
+      if (nextRemaining.length > 0) {
+        savePendingQueue({
+          total: totalCount,
+          offset: nextOffset,
+          remaining: nextRemaining,
+        });
+      } else {
+        savePendingQueue(null);
+      }
+      recordQueueOutcomes(outcomes);
+
+      this.activeAgent = executedAgents[executedAgents.length - 1] || "vision";
+      this.lastPipeline = Array.from(new Set(executedAgents));
+      this.lastInferenceLatencyMs = Date.now() - batchStartedAt;
+
+      const endIdx = startOffset + outcomes.length;
+      const header = `**Queue Mode (Tasks ${startOffset + 1}–${endIdx} of ${totalCount}):**`;
+      const footer =
+        nextRemaining.length > 0
+          ? `\n\n---\n${nextRemaining.length} task(s) remaining (Tasks ${endIdx + 1}–${totalCount}). Reply or say **"CONTINUE"** to run the next batch.`
+          : `\n\n---\nAll ${totalCount} queued tasks complete and logged to memory.`;
+      return `${header}\n\n${taskBlocks.join("\n\n")}${footer}`;
+    };
+
+    const trimmedMsg = (userMessage || "").trim();
+    const pendingQueue = loadPendingQueue();
+    if (
+      pendingQueue &&
+      /^(?:continue|continue\s+queue|next\s+batch|resume\s+queue)[.!?\s]*$/i.test(trimmedMsg)
+    ) {
+      const nextBatch = pendingQueue.remaining.slice(0, 3);
+      const nextRest = pendingQueue.remaining.slice(3);
+      return runQueuedBatch(nextBatch, pendingQueue.total, pendingQueue.offset, nextRest);
+    }
+
+    const explicitPinned = Boolean(options?.agent && options.agent !== "auto");
+    const queuedItems = !hasImages && !explicitPinned ? splitQueuedBatchPrompts(userMessage) : [];
+    if (queuedItems.length >= 2) {
+      const firstBatch = queuedItems.slice(0, 3);
+      const rest = queuedItems.slice(3);
+      return runQueuedBatch(firstBatch, queuedItems.length, 0, rest);
+    }
+
+    // Conversational "yes"/"no" check-in continuity for active K.A.R.E.N. step-by-step teaching
+    const lastAssistant = [...this.messages]
+      .reverse()
+      .find((m) => m.role === "assistant")?.content || "";
+    const isKarenReplyFollowup =
+      /\b(?:did\s+(?:that\s+first\s+step|step\s+\d+)\s+make\s+sense|does\s+that\s+picture\s+make\s+it\s+clearer)\?/i.test(
+        lastAssistant
+      ) &&
+      /^(?:yes|yeah|yep|yup|ok|okay|it\s+did|makes\s+sense|got\s+it|next|next\s+step|no|nope|didn'?t\s+make\s+sense|still\s+lost|confused)[.!?\s]*$/i.test(
+        trimmedMsg
+      );
+
+    const route = isKarenReplyFollowup
+      ? { primary: "karen" as MindscapeAgentId, pipeline: ["karen" as MindscapeAgentId] }
+      : resolveMindscapeRoute(
+          userMessage,
+          hasImages,
+          options?.agent,
+          options?.protocol || this.activeProtocol
+        );
     this.activeAgent = route.primary;
     this.lastPipeline = route.pipeline;
     this.lastToolsUsed = [];
     this.lastToolExecutions = [];
     this.lastHandoffs = [];
+    this.lastDeviceActions = [];
     this.lastRateLimitMeta = { rate_limited: false };
 
     const startedAt = Date.now();
