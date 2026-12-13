@@ -36,6 +36,7 @@ import { getModelProvider, MockModelProvider, RouterModelProvider } from "./src/
 import {
   MongoPersistenceManager,
   type PermissionScope,
+  type ProjectBuildRecord,
   assertSafeMongoValue,
 } from "./src/mongoPersistence.js";
 import { ProtocolEngine } from "./src/protocols.js";
@@ -267,8 +268,102 @@ export function createMindscapeApp(options?: {
   );
   const telemetryManager = new TelemetryManager();
   const mongoPersistence = new MongoPersistenceManager(resolvedStateDir);
+
+  const extractProjectsFromMemoryStore = (): ProjectBuildRecord[] => {
+    const out: ProjectBuildRecord[] = [];
+    const pushParsed = (obj: unknown) => {
+      if (!obj || typeof obj !== "object") return;
+      const rec = obj as Record<string, unknown>;
+      if (!rec.filename && !rec.project_name) return;
+      out.push({
+        project_name: String(rec.project_name || rec.filename || "Saved Project"),
+        object_type: String(rec.object_type || "custom"),
+        ...(typeof rec.framework === "string" ? { framework: rec.framework } : {}),
+        filename: String(rec.filename || ""),
+        dimensions: String(rec.dimensions || "default proportions"),
+        normalized_dimensions_m:
+          rec.normalized_dimensions_m && typeof rec.normalized_dimensions_m === "object"
+            ? (rec.normalized_dimensions_m as Record<string, unknown>)
+            : null,
+        bom_total_usd: typeof rec.bom_total_usd === "number" ? rec.bom_total_usd : null,
+        bom_total_ngn: typeof rec.bom_total_ngn === "number" ? rec.bom_total_ngn : null,
+        next_steps: Array.isArray(rec.next_steps) ? rec.next_steps.map(String) : [],
+        updated_at: String(rec.updated_at || new Date().toISOString()),
+      });
+    };
+    const histRec = memoryStore.getMemory("barf_project_history");
+    if (histRec?.value) {
+      try {
+        const arr = JSON.parse(histRec.value);
+        if (Array.isArray(arr)) arr.forEach(pushParsed);
+      } catch {
+        // ignore invalid json
+      }
+    }
+    const lastRec = memoryStore.getMemory("barf_last_project");
+    if (lastRec?.value) {
+      try {
+        pushParsed(JSON.parse(lastRec.value));
+      } catch {
+        // ignore invalid json
+      }
+    }
+    return out;
+  };
+
+  const hydrateStoresFromPersistence = () => {
+    const synced = mongoPersistence.getSyncedSnapshot();
+    if (memoryStore.listMemories().length === 0 && synced.memories.length > 0) {
+      memoryStore.restoreState(synced.memories, true);
+    } else if (synced.memories.length > 0) {
+      for (const mem of synced.memories) {
+        if (!memoryStore.getMemory(mem.key)) {
+          memoryStore.saveMemory(mem.key, mem.value, mem.category);
+        }
+      }
+    }
+    if (taskStore.listTasks().length === 0 && synced.tasks.length > 0) {
+      taskStore.restoreState(synced.tasks, true);
+    }
+    if (reminderStore.listReminders().length === 0 && synced.reminders.length > 0) {
+      reminderStore.restoreState(synced.reminders, true);
+    }
+    if (
+      Array.isArray(synced.projects) &&
+      synced.projects.length > 0 &&
+      !memoryStore.getMemory("barf_last_project")
+    ) {
+      memoryStore.saveMemory(
+        "barf_last_project",
+        JSON.stringify(synced.projects[0]),
+        "project"
+      );
+      memoryStore.saveMemory(
+        "barf_project_history",
+        JSON.stringify(synced.projects),
+        "project"
+      );
+    }
+  };
+
+  const syncStoresToPersistence = async () => {
+    if (isPublicDemo()) return null;
+    return mongoPersistence.syncStores({
+      memories: memoryStore.exportState(),
+      tasks: taskStore.exportState(),
+      reminders: reminderStore.exportState(),
+      projects: extractProjectsFromMemoryStore(),
+    });
+  };
+
+  // Hydrate initial local account state (and connect to MongoDB when configured)
+  hydrateStoresFromPersistence();
   if (process.env.MONGODB_URI) {
-    void mongoPersistence.init();
+    void mongoPersistence.init().then((res) => {
+      if (res.mode === "mongodb") {
+        hydrateStoresFromPersistence();
+      }
+    });
   }
 
   if (options?.seedWorkspace !== false) {
@@ -557,7 +652,9 @@ export function createMindscapeApp(options?: {
     const key = String(req.body?.key || "");
     const value = String(req.body?.value || "");
     const category = String(req.body?.category || "general");
-    res.json({ success: memoryStore.saveMemory(key, value, category) });
+    const ok = memoryStore.saveMemory(key, value, category);
+    if (ok) void syncStoresToPersistence();
+    res.json({ success: ok });
   });
 
   app.delete("/api/memories", (req: Request, res: Response) => {
@@ -569,7 +666,9 @@ export function createMindscapeApp(options?: {
       return;
     }
     const key = String(req.query.key || "");
-    res.json({ success: key ? memoryStore.deleteMemory(key) : false });
+    const ok = key ? memoryStore.deleteMemory(key) : false;
+    if (ok) void syncStoresToPersistence();
+    res.json({ success: ok });
   });
 
   app.get("/api/tasks", (_req: Request, res: Response) => {
@@ -601,6 +700,7 @@ export function createMindscapeApp(options?: {
     }
     try {
       const taskId = taskStore.createTask(title, description, priority, status);
+      void syncStoresToPersistence();
       res.json({ task_id: taskId });
     } catch (err) {
       res.json({ error: safeExceptionMessage(err) });
@@ -613,7 +713,9 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.body?.id);
-    res.json({ success: id ? taskStore.completeTask(id) : false });
+    const ok = id ? taskStore.completeTask(id) : false;
+    if (ok) void syncStoresToPersistence();
+    res.json({ success: ok });
   });
 
   app.delete("/api/tasks", (req: Request, res: Response) => {
@@ -625,7 +727,9 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.query.id);
-    res.json({ success: id ? taskStore.deleteTask(id) : false });
+    const ok = id ? taskStore.deleteTask(id) : false;
+    if (ok) void syncStoresToPersistence();
+    res.json({ success: ok });
   });
 
   // ---- Reminders & Proactive Nudges ----
@@ -651,6 +755,7 @@ export function createMindscapeApp(options?: {
         req.body?.priority ? String(req.body.priority) : "medium",
         req.body?.category ? String(req.body.category) : "general"
       );
+      void syncStoresToPersistence();
       res.json({ status: "success", reminder });
     } catch (err) {
       res.status(400).json({ error: safeExceptionMessage(err) });
@@ -664,6 +769,7 @@ export function createMindscapeApp(options?: {
     }
     const id = Number(req.body?.id);
     const updated = id ? reminderStore.completeReminder(id) : null;
+    if (updated) void syncStoresToPersistence();
     res.json({
       status: updated ? "success" : "error",
       success: Boolean(updated),
@@ -680,7 +786,9 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.query.id);
-    res.json({ success: id ? reminderStore.deleteReminder(id) : false });
+    const ok = id ? reminderStore.deleteReminder(id) : false;
+    if (ok) void syncStoresToPersistence();
+    res.json({ success: ok });
   });
 
   app.get("/api/mindscape/nudges", (_req: Request, res: Response) => {
@@ -806,6 +914,21 @@ export function createMindscapeApp(options?: {
     res.json(mongoPersistence.getPublicStatus());
   });
 
+  app.get("/api/projects", (_req: Request, res: Response) => {
+    const fromMemory = extractProjectsFromMemoryStore();
+    const persisted = mongoPersistence.listSavedProjects();
+    const dedup = new Map<string, ProjectBuildRecord>();
+    for (const p of [...fromMemory, ...persisted]) {
+      const key = `${p.filename}::${p.project_name.toLowerCase()}`;
+      if (!dedup.has(key)) dedup.set(key, p);
+    }
+    res.json({
+      status: "success",
+      persistence_mode: mongoPersistence.getPersistenceMode(),
+      projects: Array.from(dedup.values()).slice(0, 30),
+    });
+  });
+
   app.post("/api/account/auto-login", async (req: Request, res: Response) => {
     try {
       assertSafeMongoValue(req.body || {});
@@ -813,16 +936,7 @@ export function createMindscapeApp(options?: {
         browser_id: req.body?.browser_id ? String(req.body.browser_id) : undefined,
         label: req.body?.label ? String(req.body.label) : undefined,
       });
-      const synced = mongoPersistence.getSyncedSnapshot();
-      if (memoryStore.listMemories().length === 0 && synced.memories.length > 0) {
-        memoryStore.restoreState(synced.memories, true);
-      }
-      if (taskStore.listTasks().length === 0 && synced.tasks.length > 0) {
-        taskStore.restoreState(synced.tasks, true);
-      }
-      if (reminderStore.listReminders().length === 0 && synced.reminders.length > 0) {
-        reminderStore.restoreState(synced.reminders, true);
-      }
+      hydrateStoresFromPersistence();
       res.json(result);
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
@@ -844,11 +958,7 @@ export function createMindscapeApp(options?: {
       return;
     }
     try {
-      const result = await mongoPersistence.syncStores({
-        memories: memoryStore.exportState(),
-        tasks: taskStore.exportState(),
-        reminders: reminderStore.exportState(),
-      });
+      const result = await syncStoresToPersistence();
       res.json(result);
     } catch (err) {
       res.status(500).json({ status: "error", message: safeExceptionMessage(err) });
@@ -1051,11 +1161,7 @@ export function createMindscapeApp(options?: {
       }
     );
     if (!isPublicDemo()) {
-      void mongoPersistence.syncStores({
-        memories: memoryStore.exportState(),
-        tasks: taskStore.exportState(),
-        reminders: reminderStore.exportState(),
-      });
+      void syncStoresToPersistence();
     }
     const toolExecutions = agent.getLastToolExecutions();
     const toolActivity =

@@ -1705,6 +1705,12 @@
             text-overflow: ellipsis;
             white-space: nowrap;
         }
+        .composer-attach-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            flex-shrink: 0;
+        }
         .composer-attach-btn {
             display: inline-flex;
             align-items: center;
@@ -1715,6 +1721,48 @@
             font-size: 1rem;
             font-weight: 700;
             flex-shrink: 0;
+        }
+        .composer-attach-menu {
+            position: absolute;
+            left: 0;
+            bottom: calc(100% + 8px);
+            min-width: 210px;
+            max-width: min(260px, 84vw);
+            display: none;
+            flex-direction: column;
+            gap: 4px;
+            padding: 6px;
+            background: var(--bg-surface);
+            border: 1px solid var(--accent-border);
+            border-radius: 10px;
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+            z-index: 60;
+        }
+        .composer-attach-menu.open {
+            display: flex;
+        }
+        .composer-attach-item {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 8px;
+            width: 100%;
+            padding: 8px 10px;
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            color: var(--text-primary);
+            font-size: 0.8rem;
+            font-weight: 500;
+            text-align: left;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .composer-attach-item:hover,
+        .composer-attach-item:focus-visible {
+            border-color: var(--accent);
+            background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+            outline: none;
         }
         .global-perm-row {
             display: flex;
@@ -2263,13 +2311,6 @@
 
                 <div class="control-strip">
                     <div class="control-group">
-                        <button class="btn btn-secondary btn-sm" onclick="startCameraFeed()">Camera</button>
-                        <button class="btn btn-secondary btn-sm" onclick="startScreenShare()">Screen</button>
-                        <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-block;">
-                            Image <input type="file" id="visionUploadInput" accept="image/*" style="display:none;" onchange="handleVisionFileUpload(event)">
-                        </label>
-                    </div>
-                    <div class="control-group">
                         <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
                             <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Out
                         </label>
@@ -2362,7 +2403,16 @@
 
                     <div class="chat-input-area">
                         <input type="file" id="composerFileInput" accept=".pdf,.txt,.md,.csv,.json,.js,.py,.ts,image/*" multiple style="display:none;" onchange="handleComposerFilesSelected(event)">
-                        <button type="button" id="composerAttachBtn" class="btn btn-secondary composer-attach-btn" onclick="document.getElementById('composerFileInput').click()" title="Upload PDF, document, or image" aria-label="Attach PDF or file">+</button>
+                        <input type="file" id="composerImageInput" accept="image/*" style="display:none;" onchange="handleVisionFileUpload(event)">
+                        <div class="composer-attach-wrap" id="composerAttachWrap">
+                            <button type="button" id="composerAttachBtn" class="btn btn-secondary composer-attach-btn" onclick="toggleComposerAttachMenu()" title="Attach PDF, image, camera, or screen" aria-label="Open media and file attach menu" aria-expanded="false" aria-controls="composerAttachMenu">+</button>
+                            <div id="composerAttachMenu" class="composer-attach-menu" role="menu" aria-label="Upload or capture input">
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); document.getElementById('composerFileInput').click()">Upload PDF / Document</button>
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); document.getElementById('composerImageInput').click()">Upload Image</button>
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startCameraFeed()">Live Camera</button>
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startScreenShare()">Screen Share</button>
+                            </div>
+                        </div>
                         <input type="text" id="chatInput" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
                         <button id="sendBtn" class="btn">Send</button>
                         <button id="clearBtn" class="btn btn-secondary">Clear</button>
@@ -5352,6 +5402,22 @@
                 const badge = isPdf ? 'PDF' : 'DOC';
                 return `<span class="composer-file-chip"><span class="mono" style="color:var(--accent); font-weight:700;">${badge}</span><span class="composer-file-chip-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span><button type="button" class="retained-img-forget" onclick="removeComposerAttachedFile(${idx})" aria-label="Remove attached file">✕</button></span>`;
             }).join('');
+        }
+
+        function closeComposerAttachMenu() {
+            const menu = document.getElementById('composerAttachMenu');
+            const btn = document.getElementById('composerAttachBtn');
+            if (menu) menu.classList.remove('open');
+            if (btn) btn.setAttribute('aria-expanded', 'false');
+        }
+
+        function toggleComposerAttachMenu(forceOpen) {
+            const menu = document.getElementById('composerAttachMenu');
+            const btn = document.getElementById('composerAttachBtn');
+            if (!menu) return;
+            const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !menu.classList.contains('open');
+            menu.classList.toggle('open', nextOpen);
+            if (btn) btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
         }
 
         async function sendChat(sendOptions) {
@@ -10581,6 +10647,15 @@
                     if (e.key === 'Enter') sendChat();
                 });
             }
+            document.addEventListener('click', (e) => {
+                const wrap = document.getElementById('composerAttachWrap');
+                if (wrap && !wrap.contains(e.target)) {
+                    closeComposerAttachMenu();
+                }
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') closeComposerAttachMenu();
+            });
 
             const messagesDiv = document.getElementById('messages');
             if (messagesDiv) {

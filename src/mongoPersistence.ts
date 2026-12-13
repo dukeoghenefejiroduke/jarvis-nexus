@@ -31,6 +31,19 @@ export interface FamilyOptInRecord {
   opted_in_at: string | null;
 }
 
+export interface ProjectBuildRecord {
+  project_name: string;
+  object_type: string;
+  framework?: string;
+  filename: string;
+  dimensions: string;
+  normalized_dimensions_m?: Record<string, unknown> | null;
+  bom_total_usd?: number | null;
+  bom_total_ngn?: number | null;
+  next_steps: string[];
+  updated_at: string;
+}
+
 export interface OwnerAccountState {
   account_id: "owner_primary";
   owner_name: string;
@@ -50,6 +63,7 @@ export interface OwnerAccountState {
   synced_memories: MemoryRecord[];
   synced_tasks: TaskRecord[];
   synced_reminders: ReminderRecord[];
+  synced_projects: ProjectBuildRecord[];
   last_synced_at: string | null;
 }
 
@@ -57,6 +71,7 @@ export interface StoreSyncSnapshot {
   memories: MemoryRecord[];
   tasks: TaskRecord[];
   reminders: ReminderRecord[];
+  projects?: ProjectBuildRecord[];
 }
 
 function defaultPermissions(): Record<PermissionScope, boolean> {
@@ -88,6 +103,7 @@ function createInitialAccountState(): OwnerAccountState {
     synced_memories: [],
     synced_tasks: [],
     synced_reminders: [],
+    synced_projects: [],
     last_synced_at: null,
   };
 }
@@ -168,6 +184,9 @@ export class MongoPersistenceManager {
           synced_reminders: Array.isArray(parsed.synced_reminders)
             ? parsed.synced_reminders
             : [],
+          synced_projects: Array.isArray(parsed.synced_projects)
+            ? parsed.synced_projects.slice(0, 30)
+            : [],
         };
       }
     } catch {
@@ -221,6 +240,10 @@ export class MongoPersistenceManager {
                 ...defaultPermissions(),
                 ...(rest.permissions || {}),
               },
+              synced_memories: Array.isArray(rest.synced_memories) ? rest.synced_memories : [],
+              synced_tasks: Array.isArray(rest.synced_tasks) ? rest.synced_tasks : [],
+              synced_reminders: Array.isArray(rest.synced_reminders) ? rest.synced_reminders : [],
+              synced_projects: Array.isArray(rest.synced_projects) ? rest.synced_projects.slice(0, 30) : [],
             };
             this.saveLocalAccount(this.state);
           } else {
@@ -326,6 +349,10 @@ export class MongoPersistenceManager {
       family_opt_in_count: Object.values(this.state.family_opt_ins).filter(
         (f) => f.opted_in
       ).length,
+      synced_memory_count: this.state.synced_memories.length,
+      synced_task_count: this.state.synced_tasks.length,
+      synced_reminder_count: this.state.synced_reminders.length,
+      synced_project_count: this.state.synced_projects.length,
       last_login_at: this.state.last_login_at,
       last_synced_at: this.state.last_synced_at,
       ...(this.mongoLastError ? { sync_note: "Local persistence active." } : {}),
@@ -460,11 +487,46 @@ export class MongoPersistenceManager {
     };
   }
 
+  listSavedProjects(): ProjectBuildRecord[] {
+    return this.state.synced_projects.map((p) => ({
+      ...p,
+      next_steps: Array.isArray(p.next_steps) ? [...p.next_steps] : [],
+    }));
+  }
+
+  async recordProjectBuild(project: ProjectBuildRecord): Promise<Record<string, unknown>> {
+    assertSafeMongoValue(project);
+    const deduped = this.state.synced_projects.filter(
+      (p) =>
+        !(
+          p.filename === project.filename &&
+          p.project_name.toLowerCase() === project.project_name.toLowerCase()
+        )
+    );
+    this.state.synced_projects = [project, ...deduped].slice(0, 30);
+    this.state.last_synced_at = new Date().toISOString();
+    await this.persist();
+    return {
+      status: "success",
+      persistence_mode: this.getPersistenceMode(),
+      project_count: this.state.synced_projects.length,
+    };
+  }
+
   async syncStores(snapshot: StoreSyncSnapshot): Promise<Record<string, unknown>> {
     assertSafeMongoValue(snapshot);
     this.state.synced_memories = snapshot.memories.slice(0, 400);
     this.state.synced_tasks = snapshot.tasks.slice(0, 400);
     this.state.synced_reminders = snapshot.reminders.slice(0, 400);
+    if (Array.isArray(snapshot.projects)) {
+      const merged = new Map<string, ProjectBuildRecord>();
+      for (const proj of [...snapshot.projects, ...this.state.synced_projects]) {
+        if (!proj || typeof proj !== "object") continue;
+        const key = `${String(proj.filename || "")}::${String(proj.project_name || "").toLowerCase()}`;
+        if (!merged.has(key)) merged.set(key, proj);
+      }
+      this.state.synced_projects = Array.from(merged.values()).slice(0, 30);
+    }
     this.state.last_synced_at = new Date().toISOString();
     await this.persist();
     return {
@@ -475,6 +537,7 @@ export class MongoPersistenceManager {
         memories: this.state.synced_memories.length,
         tasks: this.state.synced_tasks.length,
         reminders: this.state.synced_reminders.length,
+        projects: this.state.synced_projects.length,
       },
     };
   }
@@ -484,6 +547,10 @@ export class MongoPersistenceManager {
       memories: this.state.synced_memories.map((m) => ({ ...m })),
       tasks: this.state.synced_tasks.map((t) => ({ ...t })),
       reminders: this.state.synced_reminders.map((r) => ({ ...r })),
+      projects: this.state.synced_projects.map((p) => ({
+        ...p,
+        next_steps: Array.isArray(p.next_steps) ? [...p.next_steps] : [],
+      })),
     };
   }
 

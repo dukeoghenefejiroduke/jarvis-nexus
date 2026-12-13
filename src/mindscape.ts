@@ -1941,21 +1941,138 @@ export class MindscapeService {
         };
       }
 
+      if (/\b(?:pid|feedback\s+control|control\s+loop|proportional)\b/.test(lower)) {
+        return {
+          topic: cleanTopic.length > 3 ? cleanTopic : "PID Control",
+          steps: [
+            {
+              title: "What Error Means (Target minus Actual)",
+              explanation:
+                "Imagine steering a car in the center of your lane. Error is simply the gap between where you want to be (target) and where you actually are right now (measured value). Proportional (P) pushes harder when that gap is big, and eases off as you get close.",
+              takeaway: "P reacts to how far off you are right now; without error, P does nothing.",
+            },
+            {
+              title: "Integral (I) Fixes Stubborn Leftover Drift",
+              explanation:
+                "If wind pushes the car slightly right, P alone might settle just shy of center. Integral (I) notices that tiny leftover error adding up over time and nudges a little extra until the gap reaches true zero.",
+              takeaway: "I remembers past error so small steady offsets do not stick around.",
+            },
+            {
+              title: "Derivative (D) Acts Like Gentle Brakes",
+              explanation:
+                "If you slam toward the center too fast, you will overshoot to the other side. Derivative (D) watches how fast error is shrinking and slows your turn right before you arrive so it glides smoothly.",
+              takeaway: "D damps speed and prevents wild oscillation around the target.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "Which part of a PID controller reduces overshoot by noticing how fast you are approaching the target?",
+              options: [
+                "A) Proportional (P) — present distance",
+                "B) Integral (I) — accumulated past error",
+                "C) Derivative (D) — rate of change (braking)",
+                "D) Power supply voltage alone",
+              ],
+              correctIndex: 2,
+              rationale: "Derivative (D) reacts to how quickly error is changing, acting like a damper before you overshoot.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(?:calculus|derivative|integral|differentiation|limits?)\b/.test(lower)) {
+        return {
+          topic: cleanTopic.length > 4 ? cleanTopic : "Calculus Foundations",
+          steps: [
+            {
+              title: "Slope as Speed of Change",
+              explanation:
+                "Forget symbols first: a derivative just answers one everyday question — 'how fast is this number changing right at this moment?' Like a car speedometer telling your exact speed right now rather than your average speed over an hour.",
+              takeaway: "Derivative = instantaneous rate of change (steepness right here).",
+            },
+            {
+              title: "Tiny Steps Instead of Impossible Division",
+              explanation:
+                "You get speed by measuring distance moved over a super tiny sliver of time, shrinking that sliver closer and closer to zero until it settles onto one clean slope number.",
+              takeaway: "Zoom in far enough on any smooth curve and it looks like a straight line.",
+            },
+            {
+              title: "Integral as Adding Tiny Slices Back Up",
+              explanation:
+                "If a derivative cuts speed out of position, an integral stacks tiny speed × time slices together to recover total distance traveled.",
+              takeaway: "Derivatives measure rate right now; integrals add tiny pieces into a whole.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "In everyday terms, what does the derivative of distance over time give you?",
+              options: [
+                "A) Total weight of the car",
+                "B) Instantaneous speed at that moment",
+                "C) Fuel tank capacity",
+                "D) Number of stops made",
+              ],
+              correctIndex: 1,
+              rationale: "A derivative measures how quickly one quantity changes with respect to another right at that instant.",
+            },
+          ],
+        };
+      }
+
+      if (/\b(?:transistor|mosfet|bjt|circuit|ohm|voltage|resistor|capacitor)\b/.test(lower)) {
+        return {
+          topic: cleanTopic.length > 4 ? cleanTopic : "Practical Electronics",
+          steps: [
+            {
+              title: "Tiny Switch Controlled by a Small Signal",
+              explanation:
+                "Think of water in a wide pipe held back by a valve: a small fingertip twist controls a massive flow. An electronic switch or resistor simply meters electrical push (voltage) and flow (current) safely.",
+              takeaway: "A small control signal safely switches or scales a much larger current path.",
+            },
+            {
+              title: "Voltage, Current, and Resistance Intuition",
+              explanation:
+                "Voltage is pressure, current is water flowing per second, and resistance is a narrow section slowing flow down so parts never overheat.",
+              takeaway: "Double the resistance for the same voltage and current drops by half.",
+            },
+            {
+              title: "Verify Polarity & Ground Reference",
+              explanation:
+                "Every signal only makes sense relative to a shared ground reference, and checking pinout and current limits protects your components.",
+              takeaway: "Tie grounds together and limit current before powering up.",
+            },
+          ],
+          quizzes: [
+            {
+              question: "In the water-pipe analogy for circuits, what corresponds to electrical pressure pushing electrons?",
+              options: [
+                "A) Voltage",
+                "B) Insulation",
+                "C) Wire color",
+                "D) Enclosure size",
+              ],
+              correctIndex: 0,
+              rationale: "Voltage acts like pressure difference driving current through a circuit.",
+            },
+          ],
+        };
+      }
+
       return {
         topic: cleanTopic,
         steps: [
           {
-            title: `1. Core Definition of ${cleanTopic}`,
-            explanation: `Start with the foundational model of ${cleanTopic}: define inputs, outputs, and the single invariant that must hold true under normal operation.`,
-            takeaway: "Anchor complex topics on clear inputs, invariants, and units.",
+            title: `Core Idea of ${cleanTopic}`,
+            explanation: `Think of ${cleanTopic} as a simple input-to-output rule: start with one thing going in, watch what rule acts on it, and check the single number or action that comes out.`,
+            takeaway: "Anchor any unfamiliar subject around what goes in, what rule transforms it, and what comes out.",
           },
           {
-            title: `2. Worked Intuition`,
-            explanation: `Trace a minimal concrete example of ${cleanTopic} using small numbers first so you can observe how each variable drives the result.`,
+            title: `Worked Intuition`,
+            explanation: `Trace a minimal concrete example of ${cleanTopic} using tiny everyday numbers first so you can observe how each piece behaves.`,
             takeaway: "Verify behavior on a tiny hand-checkable case before scaling.",
           },
           {
-            title: `3. Edge Cases & Failure Modes`,
+            title: `Edge Cases & Failure Modes`,
             explanation: `Test zero, negative, maximum-bound, or noisy inputs in ${cleanTopic}. Most exam mistakes and engineering bugs live on boundaries.`,
             takeaway: "Always check boundary conditions explicitly.",
           },
@@ -2519,6 +2636,21 @@ export class MindscapeService {
         lastProject = null;
       }
     }
+    const historyRec = this.memoryStore.getMemory("barf_project_history");
+    let projectHistory: Array<Record<string, unknown>> = [];
+    if (historyRec) {
+      try {
+        const parsedHist = JSON.parse(historyRec.value);
+        if (Array.isArray(parsedHist)) {
+          projectHistory = parsedHist;
+        }
+      } catch {
+        projectHistory = [];
+      }
+    }
+    if (!lastProject && projectHistory.length > 0) {
+      lastProject = projectHistory[0];
+    }
 
     const narrativeParts: string[] = [];
     if (lastProject) {
@@ -2528,7 +2660,7 @@ export class MindscapeService {
         ? String(lastProject.next_steps[0])
         : "Open in 3D CAD viewer or refine tolerances.";
       narrativeParts.push(
-        `Latest Saved Project: **${projName}**${dims ? ` (${dims})` : ""} — file \`${String(lastProject.filename || "workspace")}\`. Next step: ${nextStep}`
+        `Latest Saved Project: **${projName}**${dims ? ` (${dims})` : ""} — file \`${String(lastProject.filename || "workspace")}\`${projectHistory.length > 1 ? ` (+${projectHistory.length - 1} prior build(s) archived)` : ""}. Next step: ${nextStep}`
       );
     }
     if (lastEvent) {
@@ -2564,6 +2696,7 @@ export class MindscapeService {
       core: "B.A.R.F.",
       query: query || null,
       last_project: lastProject,
+      project_history: projectHistory,
       narrative: narrativeParts.join(" "),
       timeline: matchedEvents.map((e) => ({
         timestamp: e.timestamp,

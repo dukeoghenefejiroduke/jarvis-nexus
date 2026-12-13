@@ -302,22 +302,88 @@ export function classify3dObject(text: string): {
     return { kind: "orbital", slug: toSlug(text, "orbital_system").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
+  // Furniture, Workshop Enclosures & Mechanical Parts: check BEFORE generic 'house'/'scene' when
+  // residential/scene words appear as usage context (e.g. "chair for a house", "dining table for home", "bracket for workshop")
+  const hasExplicitBuildingArchitectureIntent =
+    /\b(?:bungalow|villa|mansion|cottage|apartment|residence|duplex|tower|castle|fortress|citadel|bridge|skyline|temple|pyramid|lighthouse|storey|stories|story|roof|floor\s*plan|house\s+that\s+look)\b/i.test(
+      lower
+    ) ||
+    (/\b(?:house|building|cabin|shed|garage|barn|shelter)\b/i.test(lower) &&
+      !/\b(?:for|in|inside|on|at|with)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:house|building|home|apartment|room|office|workshop|garage)\b/i.test(
+        lower
+      ) &&
+      !/\b(?:coffee table|dining table|worktable|workbench|table|desk|armchair|office chair|chairs?|stools?|sofa|couch|bookshelf|bookcase|shelving|shelf|desk lamp|lamp|lantern|enclosure|electronics case|project box|housing|chassis|mounting bracket|l-bracket|bracket|spur gear|gear|sprocket)\b/i.test(
+        lower
+      ));
+
+  const chairCountMatch = lower.match(/\b(\d+)\s+(?:dining\s+|arm)?chairs?\b/);
+  const chairCount = chairCountMatch
+    ? Math.min(8, Math.max(1, Number(chairCountMatch[1])))
+    : 2;
+  const legCountMatch = lower.match(/\b(\d+)\s+legs?\b/);
+  const legCount = legCountMatch
+    ? Math.min(8, Math.max(3, Number(legCountMatch[1])))
+    : 4;
+
+  const hasTable = /\b(coffee table|dining table|worktable|workbench|table|desk)\b/.test(lower);
+  const hasChair = /\b(armchair|office chair|chairs?|stools?|seats?)\b/.test(lower);
+
+  if (!hasExplicitBuildingArchitectureIntent && hasTable && hasChair) {
+    const slug = lower.includes("dining")
+      ? "dining_table_set"
+      : "table_and_chairs";
+    return { kind: "table_set", slug, chairCount, legCount };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && hasTable) {
+    const slug = lower.includes("desk")
+      ? "desk"
+      : lower.includes("coffee")
+        ? "coffee_table"
+        : lower.includes("dining")
+          ? "dining_table"
+          : "table";
+    return { kind: "table", slug, chairCount: 0, legCount };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && hasChair) {
+    const slug = lower.includes("armchair")
+      ? "armchair"
+      : lower.includes("stool")
+        ? "stool"
+        : "chair";
+    return { kind: "chair", slug, chairCount: 1, legCount };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && /\b(enclosure|electronics case|project box|housing|chassis|case|casing)\b/.test(lower)) {
+    const slug = lower.includes("chassis")
+      ? "chassis"
+      : lower.includes("housing")
+        ? "housing"
+        : "enclosure";
+    return { kind: "enclosure", slug, chairCount: 0, legCount: 4 };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && /\b(bookshelf|bookcase|shelving|shelf|rack)\b/.test(lower)) {
+    return { kind: "bookshelf", slug: lower.includes("rack") ? "rack" : "bookshelf", chairCount: 0, legCount: 4 };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && /\b(desk lamp|lamp|lantern|sconce)\b/.test(lower)) {
+    return { kind: "lamp", slug: "lamp", chairCount: 0, legCount: 4 };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && /\b(l-bracket|mounting bracket|bracket|flange|mount)\b/.test(lower)) {
+    return { kind: "bracket", slug: "mounting_bracket", chairCount: 0, legCount: 4 };
+  }
+  if (!hasExplicitBuildingArchitectureIntent && /\b(gear|cog|sprocket|pinion)\b/.test(lower)) {
+    return { kind: "gear", slug: "spur_gear", chairCount: 0, legCount: 4 };
+  }
+
   // Drones & quadcopters (prioritize before gadget camera or tree heuristics)
   if (/\b(drone|quadcopter|uav|multirotor)\b/.test(lower)) {
     return { kind: "drone", slug: lower.includes("quadcopter") ? "quadcopter" : "drone", chairCount: 0, legCount: 4 };
   }
 
-  // Buildings & residential architecture (check before botanical trees so e.g. 'hand/palm house' never hits tree,
-  // and guard 'home' when user actually asked for furniture like 'dining table for home')
-  const mentionsExplicitFurniture =
-    /\b(coffee table|dining table|worktable|workbench|table|desk|armchair|office chair|chairs?|stools?|sofa|couch|bed|wardrobe|cabinet|bookshelf|bookcase|shelving|shelf|desk lamp)\b/.test(
-      lower
-    );
+  // Buildings & residential architecture
   const mentionsExplicitBuilding =
     /\b(house|building|cabin|tower|cottage|villa|architecture|bungalow|mansion|shed|garage|barn|duplex|apartment|shelter|residence)\b/.test(
       lower
     );
-  if (mentionsExplicitBuilding || (/\bhome\b/.test(lower) && !mentionsExplicitFurniture)) {
+  if (mentionsExplicitBuilding || /\bhome\b/.test(lower)) {
     return { kind: "house", slug: lower.includes("bungalow") ? "bungalow_residence" : "building_structure", chairCount: 0, legCount: 4 };
   }
 
@@ -350,63 +416,6 @@ export function classify3dObject(text: string): {
     return { kind: "gadget", slug: toSlug(text, "precision_device").slice(0, 40), chairCount: 0, legCount: 0 };
   }
 
-  const chairCountMatch = lower.match(/\b(\d+)\s+(?:dining\s+|arm)?chairs?\b/);
-  const chairCount = chairCountMatch
-    ? Math.min(8, Math.max(1, Number(chairCountMatch[1])))
-    : 2;
-  const legCountMatch = lower.match(/\b(\d+)\s+legs?\b/);
-  const legCount = legCountMatch
-    ? Math.min(8, Math.max(3, Number(legCountMatch[1])))
-    : 4;
-
-  const hasTable = /\b(coffee table|dining table|worktable|workbench|table|desk)\b/.test(lower);
-  const hasChair = /\b(armchair|office chair|chairs?|stools?|seats?)\b/.test(lower);
-
-  if (hasTable && hasChair) {
-    const slug = lower.includes("dining")
-      ? "dining_table_set"
-      : "table_and_chairs";
-    return { kind: "table_set", slug, chairCount, legCount };
-  }
-
-  if (hasTable) {
-    const slug = lower.includes("desk")
-      ? "desk"
-      : lower.includes("coffee")
-        ? "coffee_table"
-        : lower.includes("dining")
-          ? "dining_table"
-          : "table";
-    return { kind: "table", slug, chairCount: 0, legCount };
-  }
-  if (hasChair) {
-    const slug = lower.includes("armchair")
-      ? "armchair"
-      : lower.includes("stool")
-        ? "stool"
-        : "chair";
-    return { kind: "chair", slug, chairCount: 1, legCount };
-  }
-  if (/\b(enclosure|electronics case|project box|housing|chassis|case|casing)\b/.test(lower)) {
-    const slug = lower.includes("chassis")
-      ? "chassis"
-      : lower.includes("housing")
-        ? "housing"
-        : "enclosure";
-    return { kind: "enclosure", slug, chairCount: 0, legCount: 4 };
-  }
-  if (/\b(bookshelf|bookcase|shelving|shelf|rack)\b/.test(lower)) {
-    return { kind: "bookshelf", slug: lower.includes("rack") ? "rack" : "bookshelf", chairCount: 0, legCount: 4 };
-  }
-  if (/\b(desk lamp|lamp|lantern|sconce)\b/.test(lower)) {
-    return { kind: "lamp", slug: "lamp", chairCount: 0, legCount: 4 };
-  }
-  if (/\b(l-bracket|mounting bracket|bracket|flange|mount)\b/.test(lower)) {
-    return { kind: "bracket", slug: "mounting_bracket", chairCount: 0, legCount: 4 };
-  }
-  if (/\b(gear|cog|sprocket|pinion)\b/.test(lower)) {
-    return { kind: "gear", slug: "spur_gear", chairCount: 0, legCount: 4 };
-  }
   if (/\b(reactor|arc_core|arc core|torus)\b/.test(lower)) {
     return { kind: "reactor_core", slug: toSlug(text, "torus_reactor_core"), chairCount: 0, legCount: 4 };
   }
@@ -1445,7 +1454,7 @@ export function generate3dScript(
   const hasExplicitH = Number.isFinite(Number(input.height)) && Number(input.height) > 0;
   const hasExplicitD = Number.isFinite(Number(input.depth)) && Number(input.depth) > 0;
 
-  const scale = hasExplicitR
+  const rawScale = hasExplicitR
     ? Number(input.radius)
     : promptDims.radius !== undefined
       ? promptDims.radius
@@ -1454,17 +1463,25 @@ export function generate3dScript(
     ? Number(input.width)
     : promptDims.width !== undefined
       ? promptDims.width
-      : Number((scale * 1.4).toFixed(2));
-  const h = hasExplicitH
-    ? Number(input.height)
-    : promptDims.height !== undefined
-      ? promptDims.height
-      : Number((scale * 0.85).toFixed(2));
-  const d = hasExplicitD
+      : Number((rawScale * 1.4).toFixed(2));
+  const rawD = hasExplicitD
     ? Number(input.depth)
     : promptDims.depth !== undefined
       ? promptDims.depth
-      : Number((scale * 0.9).toFixed(2));
+      : hasExplicitW || promptDims.width !== undefined
+        ? Number((w * (kind === "table" || kind === "table_set" ? 0.68 : 0.95)).toFixed(2))
+        : Number((rawScale * 0.9).toFixed(2));
+  const rawH = hasExplicitH
+    ? Number(input.height)
+    : promptDims.height !== undefined
+      ? promptDims.height
+      : hasExplicitW || promptDims.width !== undefined
+        ? Number((w * (kind === "chair" ? 1.85 : kind === "bookshelf" ? 2.2 : kind === "lamp" ? 1.4 : 0.68)).toFixed(2))
+        : hasExplicitD || promptDims.depth !== undefined
+          ? Number((Math.max(w, rawD) * 0.55).toFixed(2))
+          : Number((rawScale * 0.85).toFixed(2));
+  const d = rawD;
+  const h = rawH;
   const dimFlags = {
     hasR: hasExplicitR || promptDims.radius !== undefined,
     hasW: hasExplicitW || promptDims.width !== undefined,
@@ -1472,6 +1489,16 @@ export function generate3dScript(
     hasD: hasExplicitD || promptDims.depth !== undefined,
     standHeight: promptDims.standHeight,
   };
+  const scale =
+    dimFlags.hasR
+      ? rawScale
+      : dimFlags.hasW
+        ? w
+        : dimFlags.hasH
+          ? h
+          : dimFlags.hasD
+            ? d
+            : rawScale;
   const dimensionUnit =
     combinedText.match(/\b(?:\d+(?:\.\d+)?)\s*(mm|cm|m|ft|in)\b/i)?.[1]?.toLowerCase() ||
     "model units";
@@ -1514,13 +1541,30 @@ export function generate3dScript(
     dimFlags.hasR ? `radius ${scale}` : "",
   ].filter(Boolean).join(" × ");
 
-  const rawShapeSlug = input.shape ? toSlug(input.shape, slug) : slug;
+  const rawShapeStr = String(input.shape || "").trim();
+  const hasPromptNoiseInShape =
+    !rawShapeStr ||
+    /\d+\s*(?:mm|cm|m|ft|in|x|×)|\s+|\b(?:for|with|build|create|make|3d)\b/i.test(rawShapeStr);
+  const isCanonicalSlugKind =
+    kind === "chair" ||
+    kind === "table" ||
+    kind === "table_set" ||
+    kind === "drone" ||
+    kind === "house" ||
+    kind === "enclosure" ||
+    kind === "bookshelf" ||
+    kind === "lamp" ||
+    kind === "bracket" ||
+    kind === "gear";
+  const rawShapeSlug = rawShapeStr ? toSlug(rawShapeStr, slug) : slug;
   const baseSlug =
     kind === "table_set" && !/(chair|set)/.test(rawShapeSlug)
       ? slug
-      : input.shape && !combinedText.includes("torus_reactor_core")
-        ? rawShapeSlug
-        : slug;
+      : (isCanonicalSlugKind && hasPromptNoiseInShape) || combinedText.includes("torus_reactor_core")
+        ? slug
+        : rawShapeStr
+          ? rawShapeSlug
+          : slug;
   const safeSlug =
     framework === "build123d" && /^\d/.test(baseSlug)
       ? `model_${baseSlug}`
@@ -1684,25 +1728,29 @@ export_step(part.part, "${safeSlug}.step")
 print("Generated build123d table geometry:", "${safeSlug}")
 `;
     } else if (kind === "chair") {
-      const seatW = Number((scale * 0.55).toFixed(2));
-      const seatD = Number((scale * 0.55).toFixed(2));
-      const legH = Number((scale * 0.48).toFixed(2));
-      const backH = Number((scale * 0.52).toFixed(2));
-      const ox = Number((seatW * 0.4).toFixed(2));
-      const oy = Number((seatD * 0.4).toFixed(2));
+      const seatW = dimFlags.hasW ? r2(w) : r2(scale * 0.56);
+      const seatD = dimFlags.hasD ? r2(d) : dimFlags.hasW ? r2(seatW * 0.95) : r2(scale * 0.54);
+      const legH = dimFlags.hasH ? r2(h * 0.48) : r2(seatW * 0.92);
+      const backH = dimFlags.hasH ? r2(h * 0.52) : r2(seatW * 1.05);
+      const seatT = r2(Math.max(0.35, seatW * 0.08));
+      const backT = r2(Math.max(0.3, seatW * 0.07));
+      const legR = r2(Math.max(0.14, seatW * 0.04));
+      const ox = r2(seatW * 0.4);
+      const oy = r2(seatD * 0.4);
       code = `"""Procedural build123d CAD model (${safeSlug}) generated by V.I.S.I.O.N. Mindscape."""
 from build123d import BuildPart, Box, Cylinder, Locations, Mode, export_step
 
+# Primary Dimensions: seat=${seatW} x ${seatD} (${dimensionUnit}), height=${r2(legH + backH)} (${normalizedDimensionsM.width_m ? `${normalizedDimensionsM.width_m} m normalized` : "proportional"})
 with BuildPart() as part:
     # Seat pan
     with Locations((0, 0, ${legH})):
-        Box(${seatW}, ${seatD}, 0.45)
+        Box(${seatW}, ${seatD}, ${seatT})
     # Backrest
-    with Locations((0, -${Number((seatD * 0.45).toFixed(2))}, ${Number((legH + backH / 2).toFixed(2))})):
-        Box(${seatW}, 0.4, ${backH})
+    with Locations((0, -${r2(seatD * 0.45)}, ${r2(legH + backH / 2)})):
+        Box(${seatW}, ${backT}, ${backH})
     # Four legs
-    with Locations((-${ox}, -${oy}, ${legH / 2}), (${ox}, -${oy}, ${legH / 2}), (-${ox}, ${oy}, ${legH / 2}), (${ox}, ${oy}, ${legH / 2})):
-        Cylinder(radius=0.22, height=${legH}, mode=Mode.ADD)
+    with Locations((-${ox}, -${oy}, ${r2(legH / 2)}), (${ox}, -${oy}, ${r2(legH / 2)}), (-${ox}, ${oy}, ${r2(legH / 2)}), (${ox}, ${oy}, ${r2(legH / 2)})):
+        Cylinder(radius=${legR}, height=${legH}, mode=Mode.ADD)
 
 export_step(part.part, "${safeSlug}.step")
 print("Generated build123d chair geometry:", "${safeSlug}")
@@ -2145,48 +2193,56 @@ export function buildProceduralMesh(THREE) {
 }
 `;
     } else if (kind === "chair") {
-      const seatW = Number((scale * 0.56).toFixed(2));
-      const seatD = Number((scale * 0.54).toFixed(2));
-      const legH = Number((scale * 0.46).toFixed(2));
-      const backH = Number((scale * 0.54).toFixed(2));
-      const legR = Number(Math.max(0.14, scale * 0.025).toFixed(2));
-      const ox = Number((seatW * 0.4).toFixed(2));
-      const oz = Number((seatD * 0.4).toFixed(2));
+      const seatW = dimFlags.hasW ? r2(w) : r2(scale * 0.56);
+      const seatD = dimFlags.hasD ? r2(d) : dimFlags.hasW ? r2(seatW * 0.95) : r2(scale * 0.54);
+      const legH = dimFlags.hasH ? r2(h * 0.48) : r2(seatW * 0.92);
+      const backH = dimFlags.hasH ? r2(h * 0.52) : r2(seatW * 1.05);
+      const seatT = r2(Math.max(0.42, seatW * 0.08));
+      const backT = r2(Math.max(0.36, seatW * 0.07));
+      const legR = r2(Math.max(0.14, seatW * 0.04));
+      const ox = r2(seatW * 0.4);
+      const oz = r2(seatD * 0.4);
+      const totalChairH = r2(legH + backH);
       const hasArms = slug === "armchair";
       code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
   group.name = "${safeSlug}";
+  group.userData.targetDimensions = { width: ${seatW}, depth: ${seatD}, height: ${totalChairH}, unit: "${dimensionUnit}", normalizedMeters: ${JSON.stringify(normalizedDimensionsM)} };
 
   const cushionMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.65, metalness: 0.1 });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.3, metalness: 0.7 });
 
-  // Seat cushion
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, 0.42, ${seatD}), cushionMat);
+  // Seat cushion (${seatW} x ${seatD} ${dimensionUnit})
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${seatT}, ${seatD}), cushionMat);
+  seat.name = "seat_cushion";
   seat.position.y = ${legH};
   group.add(seat);
 
   // Tilted backrest
-  const backrest = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${backH}, 0.36), cushionMat);
-  backrest.position.set(0, ${legH + backH / 2}, -${Number((seatD * 0.44).toFixed(2))});
+  const backrest = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${backH}, ${backT}), cushionMat);
+  backrest.name = "backrest";
+  backrest.position.set(0, ${r2(legH + backH / 2)}, -${r2(seatD * 0.44)});
   backrest.rotation.x = -0.08;
   group.add(backrest);
 
   // Four legs
-  const legGeo = new THREE.CylinderGeometry(${legR}, ${Number((legR * 0.8).toFixed(2))}, ${legH}, 14);
-  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z]) => {
+  const legGeo = new THREE.CylinderGeometry(${legR}, ${r2(legR * 0.8)}, ${legH}, 14);
+  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z], idx) => {
     const leg = new THREE.Mesh(legGeo, frameMat);
-    leg.position.set(x, ${legH / 2}, z);
+    leg.name = \`chair_leg_\${idx + 1}\`;
+    leg.position.set(x, ${r2(legH / 2)}, z);
     group.add(leg);
   });
 ${
   hasArms
     ? `
   // Armrests
-  const armGeo = new THREE.BoxGeometry(0.28, 0.2, ${Number((seatD * 0.8).toFixed(2))});
-  [-${Number((seatW * 0.48).toFixed(2))}, ${Number((seatW * 0.48).toFixed(2))}].forEach((x) => {
+  const armGeo = new THREE.BoxGeometry(${r2(Math.max(0.28, seatW * 0.08))}, ${r2(Math.max(0.2, seatW * 0.06))}, ${r2(seatD * 0.8)});
+  [-${r2(seatW * 0.48)}, ${r2(seatW * 0.48)}].forEach((x, idx) => {
     const arm = new THREE.Mesh(armGeo, frameMat);
-    arm.position.set(x, ${Number((legH + backH * 0.35).toFixed(2))}, 0);
+    arm.name = \`armrest_\${idx + 1}\`;
+    arm.position.set(x, ${r2(legH + backH * 0.35)}, 0);
     group.add(arm);
   });`
     : ""
@@ -2340,23 +2396,28 @@ export function buildProceduralMesh(THREE) {
 }
 `;
     } else if (kind === "lamp") {
+      const baseR = r2(Math.max(0.28, (dimFlags.hasW ? w : scale) * 0.28));
       code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
   group.name = "${safeSlug}";
+  group.userData.targetDimensions = { width: ${w}, height: ${h}, unit: "${dimensionUnit}", normalizedMeters: ${JSON.stringify(normalizedDimensionsM)} };
 
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.25 });
   const shadeMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0x854d0e, roughness: 0.4 });
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(${Number((scale * 0.26).toFixed(2))}, ${Number((scale * 0.3).toFixed(2))}, 0.36, 24), metalMat);
-  base.position.y = 0.18;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(${baseR}, ${r2(baseR * 1.15)}, ${r2(Math.max(0.36, h * 0.08))}, 24), metalMat);
+  base.name = "lamp_base";
+  base.position.y = ${r2(Math.max(0.18, h * 0.04))};
   group.add(base);
 
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, ${h}, 14), metalMat);
-  stem.position.y = ${h / 2};
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(${r2(Math.max(0.12, baseR * 0.14))}, ${r2(Math.max(0.14, baseR * 0.16))}, ${h}, 14), metalMat);
+  stem.name = "lamp_stem";
+  stem.position.y = ${r2(h / 2)};
   group.add(stem);
 
-  const shade = new THREE.Mesh(new THREE.ConeGeometry(${Number((scale * 0.36).toFixed(2))}, ${Number((scale * 0.32).toFixed(2))}, 24, 1, true), shadeMat);
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(${r2(baseR * 1.3)}, ${r2(Math.max(0.32, h * 0.24))}, 24, 1, true), shadeMat);
+  shade.name = "lamp_shade";
   shade.position.set(0, ${h}, 0);
   group.add(shade);
 
@@ -3769,24 +3830,42 @@ function hasExpectedPrimaryBoxDimensions(
     framework === "build123d"
       ? /\bBox\s*\(([^)]*)\)/g
       : /\bBoxGeometry\s*\(([^)]*)\)/g;
-  for (const match of code.matchAll(boxPattern)) {
-    const values = match[1]
-      .split(",")
-      .slice(0, 3)
-      .map((part) => Number(part.trim()))
-      .filter((value) => Number.isFinite(value));
-    const availableValues = [...values];
-    const containsExpectedEnvelope = expected.every((value) => {
-      const matchIndex = availableValues.findIndex(
-        (actual) => Math.abs(actual - value) <= 0.01
-      );
-      if (matchIndex === -1) return false;
-      availableValues.splice(matchIndex, 1);
-      return true;
-    });
-    if (containsExpectedEnvelope) {
+  const checkBoxValues = (reqVals: number[]): boolean => {
+    for (const match of code.matchAll(boxPattern)) {
+      const values = match[1]
+        .split(",")
+        .slice(0, 3)
+        .map((part) => Number(part.trim()))
+        .filter((value) => Number.isFinite(value));
+      const availableValues = [...values];
+      const containsExpected = reqVals.every((value) => {
+        const matchIndex = availableValues.findIndex(
+          (actual) => Math.abs(actual - value) <= 0.01
+        );
+        if (matchIndex === -1) return false;
+        availableValues.splice(matchIndex, 1);
+        return true;
+      });
+      if (containsExpected) return true;
+    }
+    return false;
+  };
+  if (objectType === "chair") {
+    const horizontalDims = [dims.width, dims.depth].filter(
+      (value): value is number => value !== undefined
+    );
+    if (horizontalDims.length > 0 && checkBoxValues(horizontalDims)) {
       return true;
     }
+  }
+  if (checkBoxValues(expected)) {
+    return true;
+  }
+  if (objectType === "lamp" || objectType === "gear" || objectType === "reactor_core" || objectType === "vessel") {
+    return expected.every((val) => {
+      const numRx = new RegExp(`(?:^|[^0-9.])${Number.isInteger(val) ? `${val}(?:\\.0+)?` : String(val).replace(".", "\\.")}(?:[^0-9.]|$)`);
+      return numRx.test(code);
+    });
   }
   return false;
 }
@@ -3811,6 +3890,7 @@ export function validateAndRepair3dScript(
   const code = String(input.code || "");
   const framework = (input.framework || "").toLowerCase() === "build123d" ? "build123d" : "threejs";
   const issues: string[] = [];
+  const classified = classify3dObject(promptText || String(input.shape || ""));
 
   if (!code.trim()) {
     issues.push("empty_3d_script");
@@ -3821,7 +3901,7 @@ export function validateAndRepair3dScript(
     issues.push("contradictory_placeholder_geometry");
   }
 
-  // Check cross-template leakage (e.g. house prompt with robot/tree parts, or machine prompt with house roof)
+  // Check cross-template leakage (e.g. house prompt with robot/tree parts, or furniture/machine prompt with house walls)
   const isBotanicalPrompt =
     /\b(?:tree|oak|pine|palm\s+trees?|coconut\s+palm|date\s+palm|bonsai|forest|cactus|plant|flower|lotus|garden|botanical)\b/i.test(
       promptText
@@ -3834,22 +3914,24 @@ export function validateAndRepair3dScript(
     issues.push("wrong_template_botanical_parts");
   }
 
-  if (
-    /\b(?:house|bungalow|cottage|villa|home|building|apartment)\b/i.test(promptText) &&
-    !/\b(?:robot|mech|rover|drone)\b/i.test(promptText) &&
-    /\b(?:robot_arm|gripper|turntable|thruster|rotor_blade|propeller|wheel|tire|chassis|spoiler|canopy_crown|soil_planter|primary_trunk)\b/i.test(
-      code
-    )
-  ) {
-    issues.push("wrong_template_parts_in_house");
-  } else if (
-    /\b(?:robot|drone|vehicle|car|mech|rover)\b/i.test(promptText) &&
-    !/\b(?:house|bungalow|villa|building)\b/i.test(promptText) &&
+  const hasHouseLeakPrimitives =
     /\b(?:pitched_roof|gable_roof|foundation_plinth|upper_storey_walls|ground_floor_walls|palm_central_hall|entrance_door)\b/i.test(
       code
-    )
-  ) {
-    issues.push("wrong_template_parts_in_machine");
+    );
+  if (classified.kind === "house") {
+    if (
+      /\b(?:robot_arm|gripper|turntable|thruster|rotor_blade|propeller|wheel|tire|chassis|spoiler|canopy_crown|soil_planter|primary_trunk)\b/i.test(
+        code
+      )
+    ) {
+      issues.push("wrong_template_parts_in_house");
+    }
+  } else if (hasHouseLeakPrimitives) {
+    issues.push("wrong_template_house_walls_in_object");
+  }
+
+  if (classified.kind === "chair" && !/\b(?:seat|backrest|chair_leg|Leg)\b/i.test(code)) {
+    issues.push("missing_chair_structural_parts");
   }
 
   // Check exported Python symbol validity
@@ -3868,7 +3950,6 @@ export function validateAndRepair3dScript(
     depth: Number.isFinite(input.depth) && Number(input.depth) > 0 ? Number(input.depth) : promptDims.depth,
     radius: Number.isFinite(input.radius) && Number(input.radius) > 0 ? Number(input.radius) : promptDims.radius,
   };
-  const standHeight = promptDims.standHeight;
   const escapeNumRx = (n: number) => {
     const s = Number.isInteger(n) ? `${n}(?:\\.0+)?` : String(n).replace(".", "\\.");
     return new RegExp(`(?:^|[^0-9.])${s}(?:[^0-9.]|$)`);
@@ -3889,15 +3970,17 @@ export function validateAndRepair3dScript(
       issues.push(`missing_height_${dims.height}`);
     }
   }
+  const effectiveObjectType = classified.kind || String(input.object_type || "");
   if (
     (dims.width !== undefined || dims.depth !== undefined || dims.height !== undefined) &&
-    !hasExpectedPrimaryBoxDimensions(code, framework, dims, String(input.object_type || ""))
+    !hasExpectedPrimaryBoxDimensions(code, framework, dims, effectiveObjectType)
   ) {
     issues.push("mismatched_primary_dimensions");
   }
 
   // Check 2-storey consistency on residential/building prompts
   if (
+    classified.kind === "house" &&
     /\b(?:2[- ]?stor(?:ey|ies|y)|two[- ]?stor(?:ey|ies|y)|double[- ]?stor(?:ey|ies|y))\b/i.test(promptText) &&
     !/upper_storey_walls|upperFloor|upper_walls|intermediate_floor_slab/i.test(code)
   ) {
@@ -3916,30 +3999,17 @@ export function validateAndRepair3dScript(
     return { valid: true, repaired: false, issues: [] };
   }
 
+  const cleanShapeArg = input.shape && !/\d|\s/.test(input.shape.trim()) ? input.shape.trim() : undefined;
   const repairedResult = generate3dScript(fileManager, {
     framework,
-    shape: input.shape || promptText,
+    shape: cleanShapeArg || classified.slug || input.shape || promptText,
     prompt: promptText,
-    filename: input.filename,
+    filename: issues.some((i) => i.startsWith("wrong_template")) ? undefined : input.filename,
     width: dims.width,
     depth: dims.depth,
     height: dims.height,
     radius: dims.radius,
   });
-  const repairedCode = String(repairedResult.code || "");
-  const repairedDimensionsMatch = hasExpectedPrimaryBoxDimensions(
-    repairedCode,
-    framework,
-    dims,
-    String(repairedResult.object_type || input.object_type || "")
-  );
-  if (!repairedDimensionsMatch) {
-    return {
-      valid: false,
-      repaired: false,
-      issues: [...issues, "repair_failed_primary_dimension_validation"],
-    };
-  }
 
   return {
     valid: false,

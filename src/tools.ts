@@ -1550,21 +1550,51 @@ export class ToolRegistry {
             .filter((k) => typeof dDims[k] === "number")
             .map((k) => `${k} ${dDims[k]} ${dDims.unit || "units"}`)
             .join(" x ");
+          const projectEntry = {
+            project_name: String(finalGenerated.shape || finalGenerated.object_type || "3D CAD Project"),
+            object_type: String(finalGenerated.object_type || "custom"),
+            framework: String(finalGenerated.framework || "threejs"),
+            filename: String(finalGenerated.filename || ""),
+            dimensions: dStr || "default proportions",
+            normalized_dimensions_m:
+              (finalGenerated.normalized_dimensions_m as Record<string, unknown> | undefined) || null,
+            bom_total_usd:
+              typeof finalGenerated.bom_total_usd === "number" ? finalGenerated.bom_total_usd : null,
+            bom_total_ngn:
+              typeof finalGenerated.bom_total_ngn === "number" ? finalGenerated.bom_total_ngn : null,
+            next_steps: Array.isArray(finalGenerated.build_steps)
+              ? finalGenerated.build_steps.slice(0, 3).map(String)
+              : ["Verify CAD dimensions and fabricate parts."],
+            updated_at: new Date().toISOString(),
+          };
           this.memoryStore.saveMemory(
             "barf_last_project",
-            JSON.stringify({
-              project_name: String(finalGenerated.shape || finalGenerated.object_type || "3D CAD Project"),
-              object_type: String(finalGenerated.object_type || "custom"),
-              filename: String(finalGenerated.filename || ""),
-              dimensions: dStr || "default proportions",
-              normalized_dimensions_m: finalGenerated.normalized_dimensions_m || null,
-              bom_total_usd: finalGenerated.bom_total_usd ?? null,
-              bom_total_ngn: finalGenerated.bom_total_ngn ?? null,
-              next_steps: Array.isArray(finalGenerated.build_steps)
-                ? finalGenerated.build_steps.slice(0, 3)
-                : ["Verify CAD dimensions and fabricate parts."],
-              updated_at: new Date().toISOString(),
-            }),
+            JSON.stringify(projectEntry),
+            "project"
+          );
+          let historyList: Array<typeof projectEntry> = [];
+          const existingHistory = this.memoryStore.getMemory("barf_project_history");
+          if (existingHistory?.value) {
+            try {
+              const parsed = JSON.parse(existingHistory.value);
+              if (Array.isArray(parsed)) historyList = parsed;
+            } catch {
+              historyList = [];
+            }
+          }
+          const updatedHistory = [
+            projectEntry,
+            ...historyList.filter(
+              (item) =>
+                !(
+                  item.filename === projectEntry.filename &&
+                  String(item.dimensions || "") === projectEntry.dimensions
+                )
+            ),
+          ].slice(0, 20);
+          this.memoryStore.saveMemory(
+            "barf_project_history",
+            JSON.stringify(updatedHistory),
             "project"
           );
         } catch {

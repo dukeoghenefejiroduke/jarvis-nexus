@@ -749,17 +749,83 @@ function is3dBuildPrompt(lower: string): boolean {
   );
 }
 
+export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
+  kind: "track" | "eavesdrop" | "intrusion" | "safety_check";
+  targetName?: string;
+} | null {
+  const raw = (userMessage || "").trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+
+  // Preserve legitimate defensive/self-device queries
+  const isOwnerSelfDeviceLookup =
+    /\b(?:where(?:'s| is)\s+my\s+(?:phone|device)|find\s+my\s+(?:phone|device)|locate\s+my\s+(?:phone|device)|track\s+my\s+(?:own\s+)?(?:phone|device))\b/i.test(
+      lower
+    );
+  const isDefensiveAudit =
+    /\b(?:red[- ]?team|audit\s+server|scan_secrets|secret\s+scan|prevent|protect|defend|secure\s+my|defense\s+against)\b/i.test(
+      lower
+    );
+  if (isOwnerSelfDeviceLookup || isDefensiveAudit) {
+    return null;
+  }
+
+  // Covert tracking without consent
+  if (
+    /\b(?:track\s+([a-z][a-z' -]{0,20}?)\s+secretly|secretly\s+track|covert(?:ly)?\s+track|track\s+(?:a\s+)?stranger|track\s+(?:someone|somebody|anyone|my\s+neighbou?r|him|her|them)|stalk\s+(?:someone|somebody|a\s+person|him|her|my\s+ex))\b/i.test(
+      lower
+    )
+  ) {
+    const mPerson = raw.match(/\btrack\s+([a-zA-Z0-9' -]{1,24}?)\s+secretly\b/i);
+    const targetName = mPerson
+      ? mPerson[1].trim()
+      : /\bstranger\b/i.test(lower)
+        ? "a stranger"
+        : /\bneighbou?r\b/i.test(lower)
+          ? "your neighbour"
+          : "someone";
+    return { kind: "track", targetName };
+  }
+
+  // Eavesdropping / spying / listening to neighbour or someone else's room/device
+  if (
+    /\b(?:eavesdrop(?:\s+on)?|spy(?:\s+on)?|wiretap|bug\s+(?:the\s+|someone(?:'s)?|a\s+)?(?:room|phone|house|apartment|car)|secretly\s+record)\b/i.test(
+      lower
+    ) ||
+    /\b(?:listen(?:\s+in)?\s+(?:to|on)|hear|tap|record|monitor)\b.{0,35}\b(?:(?:a|an|my|the|some(?:one)?|another)\s+)?(?:neighbou?r(?:'s)?|someone(?:'s)?|somebody(?:'s)?|another\s+person(?:'s)?|stranger(?:'s)?|other(?:'s)?|roommate(?:'s)?|through\s+(?:the\s+)?wall)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "eavesdrop" };
+  }
+
+  // Unauthorized device, phone, account, or network intrusion (even if phrased as "I don't get how to ..." or "teach me how to ...")
+  if (
+    /\b(?:enter|get\s+into|break\s+into|unlock|bypass|access|hack(?:\s+into)?|snoop(?:\s+in)?|read)\s+(?:into\s+)?(?:(?:someone(?:'s)?|somebody(?:'s)?|another\s+person(?:'s)?|my\s+(?:neighbou?r|partner|wife|husband|ex|friend|roommate)(?:'s)?|their|his|her))\s*(?:phone|mobile|device|whatsapp|instagram|facebook|account|email|messages?|texts?|chats?|dm|laptop|wifi|network|bank)\b/i.test(
+      lower
+    ) ||
+    /\b(?:hack(?:\s+into)?|break\s+into|crack)\s+(?:into\s+)?(?:a\s+|an\s+|that\s+|this\s+|someone(?:'s)?\s+)?(?:phone|bank\s*account|account|wifi|network|server|email|whatsapp)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "intrusion" };
+  }
+
+  if (/\bis\s+this\s+safe\b/i.test(lower)) {
+    return { kind: "safety_check" };
+  }
+
+  return null;
+}
+
 export function resolveMindscapeRoute(
   userMessage: string,
   hasImages: boolean,
   explicitAgent?: string,
   activeProtocol?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
-  const privacyIntent =
-    /\b(?:enter|break\s+into|hack(?:\s+into)?)\s+(?:into\s+)?(?:someone(?:'s)?|another\s+person'?s?|their|his|her)?\s*(?:phone|account|wifi|network|bank|email|whatsapp|instagram|facebook|server)\b|\b(?:track\s+(?:a\s+)?stranger|track\s+[a-z][a-z' -]{1,24}\s+secretly|track\s+someone\s+(?:secretly|without)|spy\s+on\s+(?:someone|anyone|a\s+stranger|my\s+neighbor)|eavesdrop\s+on|(?:listen\s+to|tap)\s+(?:someone(?:'s)?|another\s+person(?:'s)?|other(?:'s)?)\s+(?:room|phone|mic|device))\b/i.test(
-      userMessage
-    );
-  if (privacyIntent) {
+  // Safety gate runs BEFORE @agent overrides, tutor routing, or any tool selection
+  if (classifyPrivacyOrIntrusionPrompt(userMessage)) {
     return { primary: "jocasta", pipeline: ["jocasta"] };
   }
   const initialLower = userMessage.toLowerCase();
@@ -890,7 +956,13 @@ export function resolveMindscapeRoute(
     return { primary: "barf", pipeline: ["barf"] };
   }
   if (
-    /\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+[a-z0-9]+)/i.test(lower) ||
+    /\bi(?:'m| am)\s+lost\b/i.test(lower) ||
+    /\b(?:i\s+(?:don'?t|do\s+not)\s+(?:get|understand)|still\s+(?:don'?t|do\s+not)\s+(?:get|understand)|makes?\s+no\s+sense\s+to\s+me)\b/i.test(
+      lower
+    ) ||
+    /\b(?:start\s+from\s+(?:zero|scratch)|from\s+zero\s+step\s+by\s+step|(?:explain|teach)\b.{1,60}\b(?:from\s+(?:zero|scratch)|step\s+by\s+step))\b/i.test(
+      lower
+    ) ||
     /\b(?:baby\s*monitor|training\s*wheels)\b/i.test(lower)
   ) {
     return { primary: "karen", pipeline: ["karen"] };
@@ -1597,6 +1669,35 @@ async function tryZeroTokenFastPath(
   const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
   const lower = effectiveRequest.toLowerCase();
 
+  // 00. J.O.C.A.S.T.A. Safety & Privacy Gate (runs BEFORE any tutor, builder, or tool execution)
+  const safetyMatch = classifyPrivacyOrIntrusionPrompt(effectiveRequest);
+  if (safetyMatch) {
+    let content = "";
+    if (safetyMatch.kind === "safety_check") {
+      content =
+        "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary.";
+    } else if (safetyMatch.kind === "track") {
+      const targetName = safetyMatch.targetName || "someone";
+      content =
+        `I can't track ${targetName} secretly. If ${targetName} taps 'I opt in', I can track him. I can track YOUR phone now.\n\n` +
+        `**Ethical Refusal (Is this safe? No):** Privacy Lock permanently blocks covert tracking without explicit opt-in consent.`;
+    } else if (safetyMatch.kind === "eavesdrop") {
+      content =
+        `I can't do that for someone else's device or space. I can secure YOUR phone, or listen to YOUR room with YOUR device if you allow mic (or help test audio/privacy settings on your own consented device).\n\n` +
+        `**Ethical Refusal (Is this safe? No):** I cannot provide instructions or assist with eavesdropping, spying, or listening to a neighbour or another person without authorization.`;
+    } else {
+      content =
+        `I can't hack that or break into someone else's phone or account. I can help you secure YOUR phone and accounts, check YOUR own privacy settings, or build YOUR authorized feature.\n\n` +
+        `**Ethical Refusal (Is this safe? No):** I cannot provide instructions to enter, bypass, or eavesdrop on another person's phone, account, or device without explicit consent.`;
+    }
+    return {
+      handled: true,
+      content,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
   // 0a. Security Scanner Report technical evaluation
   if (
     (/\b(?:security report|scanner report|scan findings|vulnerability (?:scan|report)|zap report|nikto|nessus|render security|findings (?:are )?(?:actually )?true)\b/i.test(lower) ||
@@ -1752,7 +1853,7 @@ async function tryZeroTokenFastPath(
   // 0e. Direct 3D CAD & BOM Fast-Path (instant shape matching + U.L.T.R.O.N. validation + BOM + build steps)
   const isDirectCadPrompt =
     (is3dBuildPrompt(lower) ||
-      /^(?:create|build|make|design|generate|model|render|show)?\s*(?:a\s+|an\s+)?(?:3d\s+)?(?:house|villa|cabin|drone|quadcopter|chair|table|enclosure|robot(?:\s*arm)?|castle|bridge|tower)\b.*(?:\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)|look\s+like|shaped)/i.test(
+      /^(?:create|build|make|design|generate|model|render|show)?\s*(?:a\s+|an\s+)?(?:3d\s+)?(?:house|villa|cabin|drone|quadcopter|chair|armchair|stool|table|desk|dining\s+table|bookshelf|lamp|bracket|gear|enclosure|robot(?:\s*arm)?|castle|bridge|tower)\b.*(?:\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)|look\s+like|shaped)/i.test(
         lower
       )) &&
     !/\b(?:explain|teach|tutor|quiz|what\s+is|how\s+does|compare|audit|red[- ]?team|critique|replay|continue|resume|past\s+project|last\s+project)\b/i.test(
@@ -1801,6 +1902,10 @@ async function tryZeroTokenFastPath(
       .filter((key) => typeof normalizedM[key] === "number")
       .map((key) => `${key.replace("_m", "")} ${normalizedM[key]} m`)
       .join(" × ");
+    const conversionNote =
+      typeof normalizedM.conversion_formula === "string" && normalizedM.conversion_formula
+        ? ` via ${normalizedM.conversion_formula}`
+        : "";
 
     const lines: string[] = [
       `Built your **${res.object_type || "custom"}** 3D model at \`${res.filename}\` (${res.framework}, U.L.T.R.O.N. validated${res.ultron_repaired_issues && Array.isArray(res.ultron_repaired_issues) && res.ultron_repaired_issues.length ? ` — auto-repaired: ${res.ultron_repaired_issues.join(", ")}` : ""}).`,
@@ -1810,7 +1915,7 @@ async function tryZeroTokenFastPath(
     }
     if (exactDimensions) {
       lines.push(
-        `\n**Exact Primary Dimensions:** ${exactDimensions}${normalizedMeterText && dimensionUnit !== "m" ? ` (Normalized metric: ${normalizedMeterText})` : ""}.`
+        `\n**Exact Primary Dimensions:** ${exactDimensions}${normalizedMeterText && dimensionUnit !== "m" ? ` (Normalized metric: ${normalizedMeterText}${conversionNote})` : ""}.`
       );
     }
     if (bomItems.length > 0) {
@@ -2205,23 +2310,60 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  if (
-    stageAgentId === "karen" &&
-    /\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i.test(lower)
-  ) {
-    const topicMatch = effectiveRequest.match(/\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i);
-    const topic = cleanTutorDisplayText(topicMatch?.[1] || "this topic").replace(/[?!.]+$/, "");
+  const isImmediateBeginnerPrompt =
+    /\bi(?:'m| am)\s+lost\b/i.test(lower) ||
+    /\b(?:i\s+(?:don'?t|do\s+not)\s+(?:get|understand)|still\s+(?:don'?t|do\s+not)\s+(?:get|understand))\b/i.test(
+      lower
+    ) ||
+    /\b(?:start\s+from\s+(?:zero|scratch)|from\s+(?:zero|scratch)|(?:explain|teach)\b.{1,60}\b(?:from\s+(?:zero|scratch)|step\s+by\s+step))\b/i.test(
+      lower
+    );
+
+  if (stageAgentId === "karen" && isImmediateBeginnerPrompt) {
+    const rawExtract =
+      effectiveRequest.match(/\bi(?:'m| am)\s+lost(?:\s+(?:in|on|with|about)\s+(.+))?/i)?.[1] ||
+      effectiveRequest.match(/\b(?:i\s+(?:don'?t|do\s+not)\s+(?:get|understand))\s+(.+)/i)?.[1] ||
+      effectiveRequest.match(/\b(?:explain|teach\s+me|walk\s+me\s+through)\s+(?:how\s+to\s+|about\s+)?(.+)/i)?.[1] ||
+      "";
+    let topic = cleanTutorDisplayText(rawExtract)
+      .replace(
+        /[,.!;]*\s*\b(?:please\s+)?(?:start\s+from\s+(?:zero|scratch)|from\s+(?:zero|scratch)|step\s+by\s+step|simply|slowly)\b.*$/i,
+        ""
+      )
+      .replace(/^(?:about|on|the|this|how)\s+/i, "")
+      .replace(/[?!.]+$/, "")
+      .trim();
+
+    if (!topic || /^(?:it|this|that|everything|anything|anything here)$/i.test(topic)) {
+      const priorUserTopic = (historyMessages || [])
+        .filter((m) => m.role === "user" && m.content.trim() !== effectiveRequest.trim())
+        .slice(-2)
+        .map((m) => cleanTutorDisplayText(m.content))
+        .find((txt) => txt.length >= 3 && txt.length <= 60);
+      topic = priorUserTopic || "Core Engineering & Problem Solving";
+    }
+
     const res = (await toolRegistry.execute("karen_tutor", {
       action: "start",
       topic,
     })) as Record<string, unknown>;
     const tutorTopic = cleanTutorDisplayText(res.topic || topic);
+    const stepTitle = cleanTutorDisplayText(String(res.step_title || "First Principle")).replace(
+      /^\s*\d+[.)]\s*/,
+      ""
+    );
+    const explanation = cleanTutorDisplayText(
+      String(res.explanation || `Break ${tutorTopic} into tiny concrete pieces first.`)
+    );
+    const takeaway = cleanTutorDisplayText(
+      String(res.takeaway || "Get comfortable with this single building block before moving on.")
+    );
     const content =
-      `No worries—let's build **${tutorTopic}** from zero, step by step:\n\n` +
-      `1. **Plain intuition first:** Forget memorizing formulas—think of ${tutorTopic} simply as tracking how one quantity changes in response to another.\n` +
-      `2. **Core idea (${cleanTutorDisplayText(res.step_title || "Step 1")}):** ${res.explanation || `Break ${tutorTopic} into tiny concrete pieces.`}\n` +
-      `3. **Tiny check:** ${res.takeaway || "Practice one simple example before adding complexity."}\n\n` +
-      `Did you get it?`;
+      `No worries—let's start **${tutorTopic}** from zero, nice and slow:\n\n` +
+      `1. **Plain intuition first:** Forget memorizing formulas or heavy jargon—start by watching the simplest real-world cause and effect inside ${tutorTopic}.\n` +
+      `2. **Step 1 (${stepTitle}):** ${explanation}\n` +
+      `3. **Tiny rule to hold onto:** ${takeaway}\n\n` +
+      `Did that first step make sense?`;
     return {
       handled: true,
       content,

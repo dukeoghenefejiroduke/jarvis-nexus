@@ -331,6 +331,24 @@ export class ContextManager {
       );
     }
 
+    const lastCad = this.memoryStore.getMemory("barf_last_project");
+    if (lastCad?.value) {
+      try {
+        const parsed = JSON.parse(lastCad.value) as {
+          project_name?: string;
+          filename?: string;
+          dimensions?: string;
+        };
+        if (parsed?.filename || parsed?.project_name) {
+          parts.push(
+            `last_3d_build="${parsed.project_name || parsed.filename} (${parsed.dimensions || "default"}) -> ${parsed.filename || ""}"`
+          );
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+
     const recentProjects = this.getRecentProjects();
     if (recentProjects.length > 0) {
       parts.push(
@@ -344,7 +362,7 @@ export class ContextManager {
     }
 
     if (parts.length === 0) return "";
-    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 420)}]`;
+    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 480)}]`;
   }
 
   getRelevantTasks(
