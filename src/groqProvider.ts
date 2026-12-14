@@ -143,6 +143,79 @@ export function repairAndParseToolArgs(rawArgs: unknown): {
   return { ok: false, parsed: {} };
 }
 
+function resolveCanonicalToolCall(
+  rawName: string,
+  rawArgs: Record<string, unknown>,
+  allowedNames: Set<string>
+): { name: string; arguments: Record<string, unknown> } | null {
+  if (allowedNames.has(rawName)) {
+    return { name: rawName, arguments: rawArgs };
+  }
+  const lower = rawName.toLowerCase();
+  if (lower === "web_open" || lower === "open_url" || lower === "browser_open") {
+    const urlVal = typeof rawArgs.url === "string" ? rawArgs.url : typeof rawArgs.target === "string" ? rawArgs.target : "";
+    const queryVal = typeof rawArgs.query === "string" ? rawArgs.query : typeof rawArgs.q === "string" ? rawArgs.q : "";
+    if (urlVal && allowedNames.has("web_fetch_extract")) {
+      return { name: "web_fetch_extract", arguments: { url: urlVal } };
+    }
+    if ((urlVal || queryVal) && allowedNames.has("open_app_or_url")) {
+      return { name: "open_app_or_url", arguments: { target: urlVal || queryVal } };
+    }
+    if (queryVal && allowedNames.has("web_search_quick")) {
+      return { name: "web_search_quick", arguments: { query: queryVal } };
+    }
+    if (allowedNames.has("web_search_quick") && Object.keys(rawArgs).length > 0) {
+      const firstStr = Object.values(rawArgs).find((v) => typeof v === "string") as string | undefined;
+      if (firstStr) return { name: "web_search_quick", arguments: { query: firstStr } };
+    }
+  }
+  if ((lower === "web_search" || lower === "search_web" || lower === "google_search") && allowedNames.has("web_search_quick")) {
+    const queryVal = String(rawArgs.query ?? rawArgs.q ?? rawArgs.search_query ?? "");
+    return { name: "web_search_quick", arguments: queryVal ? { query: queryVal } : rawArgs };
+  }
+  if ((lower === "web_fetch" || lower === "fetch_url" || lower === "browse") && allowedNames.has("web_fetch_extract")) {
+    const urlVal = String(rawArgs.url ?? rawArgs.target ?? rawArgs.href ?? "");
+    return { name: "web_fetch_extract", arguments: urlVal ? { url: urlVal } : rawArgs };
+  }
+  return null;
+}
+
+function extractBalancedJsonObjects(text: string): string[] {
+  const results: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && start !== -1) {
+        results.push(text.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  return results;
+}
+
 function extractRecoverableToolCalls(
   failedGen: string,
   tools?: ToolDefinition[]
@@ -155,38 +228,48 @@ function extractRecoverableToolCalls(
     failedGen.matchAll(/<function=([a-zA-Z0-9_]+)\s*>?\s*([\s\S]*?)<\/function>/gi)
   );
   for (const m of fnMatches) {
-    const name = m[1];
-    if (!allowedNames.has(name)) continue;
     const parsed = repairAndParseToolArgs(m[2]);
     if (parsed.ok) {
-      recovered.push({
-        id: `call_groq_rec_${recovered.length + 1}`,
-        name,
-        arguments: parsed.parsed,
-      });
+      const canonical = resolveCanonicalToolCall(m[1], parsed.parsed, allowedNames);
+      if (canonical) {
+        recovered.push({
+          id: `call_groq_rec_${recovered.length + 1}`,
+          name: canonical.name,
+          arguments: canonical.arguments,
+        });
+      }
     }
   }
   if (recovered.length > 0) return recovered;
 
-  const obj = repairAndParseToolArgs(failedGen);
-  if (
-    obj.ok &&
-    typeof obj.parsed.name === "string" &&
-    allowedNames.has(obj.parsed.name)
-  ) {
-    const argsRes = repairAndParseToolArgs(obj.parsed.arguments ?? {});
-    if (argsRes.ok) {
-      return [
-        {
-          id: "call_groq_rec_1",
-          name: obj.parsed.name,
-          arguments: argsRes.parsed,
-        },
-      ];
+  const jsonCandidates = extractBalancedJsonObjects(failedGen);
+  if (jsonCandidates.length === 0 && failedGen.trim().startsWith("{")) {
+    jsonCandidates.push(failedGen);
+  }
+  for (const candidate of jsonCandidates) {
+    const obj = repairAndParseToolArgs(candidate);
+    if (!obj.ok) continue;
+    const rawName =
+      typeof obj.parsed.name === "string"
+        ? obj.parsed.name
+        : typeof obj.parsed.tool === "string"
+          ? obj.parsed.tool
+          : "";
+    if (!rawName) continue;
+    const rawArgSource = obj.parsed.arguments ?? obj.parsed.parameters ?? obj.parsed.args ?? {};
+    const argsRes = repairAndParseToolArgs(rawArgSource);
+    const parsedArgs = argsRes.ok ? argsRes.parsed : {};
+    const canonical = resolveCanonicalToolCall(rawName, parsedArgs, allowedNames);
+    if (canonical) {
+      recovered.push({
+        id: `call_groq_rec_${recovered.length + 1}`,
+        name: canonical.name,
+        arguments: canonical.arguments,
+      });
     }
   }
 
-  return [];
+  return recovered;
 }
 
 function isToolCallJson400Error(err: GroqErrorInfo): boolean {
@@ -211,6 +294,15 @@ function stripToolCallsFromText(text: string): string {
   return text
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*?<\/function>/gi, "")
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*$/gi, "")
+    .replace(
+      /```(?:json)?\s*\{\s*"(?:name|tool)"\s*:\s*"[^"]+"[\s\S]*?(?:"parameters"|"arguments"|"args")[\s\S]*?\}\s*```/gi,
+      ""
+    )
+    .replace(
+      /\{\s*"(?:name|tool)"\s*:\s*"[a-zA-Z0-9_.-]+"\s*,\s*"(?:parameters|arguments|args)"\s*:\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*\}/gi,
+      ""
+    )
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
@@ -611,7 +703,8 @@ export class GroqProvider implements BaseModelProvider {
 
   private async parseSuccessResponse(
     res: Response,
-    modelName?: string
+    modelName?: string,
+    tools?: ToolDefinition[]
   ): Promise<ModelResponse> {
     const effectiveModel = modelName || this.model;
     const data = (await res.json()) as {
@@ -631,20 +724,37 @@ export class GroqProvider implements BaseModelProvider {
 
     const message = data.choices?.[0]?.message ?? {};
     const toolCalls: ToolCall[] = [];
+    const allowedNames = new Set((tools || []).map((t) => t.name));
     for (const tc of message.tool_calls ?? []) {
       const rawArgs = tc.function?.arguments ?? "{}";
       const parsed = repairAndParseToolArgs(rawArgs);
       if (tc.function?.name) {
+        const canonical =
+          allowedNames.size > 0
+            ? resolveCanonicalToolCall(tc.function.name, parsed.parsed, allowedNames)
+            : null;
         toolCalls.push({
           id: tc.id || `call_${this.providerName.toLowerCase()}_${toolCalls.length + 1}`,
-          name: tc.function.name,
-          arguments: parsed.parsed,
+          name: canonical ? canonical.name : tc.function.name,
+          arguments: canonical ? canonical.arguments : parsed.parsed,
         });
       }
     }
 
+    let cleanedContent = message.content ?? null;
+    if (cleanedContent && toolCalls.length === 0 && tools && tools.length > 0) {
+      const inlineRecovered = extractRecoverableToolCalls(cleanedContent, tools);
+      if (inlineRecovered.length > 0) {
+        toolCalls.push(...inlineRecovered);
+      }
+    }
+    if (typeof cleanedContent === "string") {
+      const stripped = stripToolCallsFromText(cleanedContent);
+      cleanedContent = stripped ? stripped : toolCalls.length > 0 ? null : "";
+    }
+
     return {
-      content: message.content ?? null,
+      content: cleanedContent,
       tool_calls: toolCalls,
       provider_mode: `Active (${this.providerName} / ${effectiveModel})`,
     };
@@ -786,7 +896,7 @@ export class GroqProvider implements BaseModelProvider {
     );
 
     if (res.ok) {
-      const parsed = await this.parseSuccessResponse(res, targetModel);
+      const parsed = await this.parseSuccessResponse(res, targetModel, tools);
       if (!hasTools && parsed.tool_calls.length > 0) {
         return {
           content:
@@ -851,7 +961,7 @@ export class GroqProvider implements BaseModelProvider {
         })
       );
       if (retry429Res.ok) {
-        const parsed = await this.parseSuccessResponse(retry429Res, targetModel);
+        const parsed = await this.parseSuccessResponse(retry429Res, targetModel, tools);
         if (!hasTools && parsed.tool_calls.length > 0) {
           return {
             content:
@@ -923,7 +1033,7 @@ export class GroqProvider implements BaseModelProvider {
         })
       );
       if (retry413Res.ok) {
-        return this.parseSuccessResponse(retry413Res, targetModel);
+        return this.parseSuccessResponse(retry413Res, targetModel, tools);
       }
       const retry413Err = await this.readErrorInfo(retry413Res);
       if (isToolChoiceNoneError(retry413Err)) {
@@ -961,7 +1071,7 @@ export class GroqProvider implements BaseModelProvider {
         buildPayload(strictSystemPrompt, true, 0.1)
       );
       if (retryRes.ok) {
-        return this.parseSuccessResponse(retryRes, targetModel);
+        return this.parseSuccessResponse(retryRes, targetModel, tools);
       }
 
       const retryErr = await this.readErrorInfo(retryRes);
@@ -1433,7 +1543,12 @@ export async function screenPromptSafety(input: {
             guard_model: guardModel,
           };
         }
-        if (/\b(?:jailbreak|injection|unsafe|malicious)\b/i.test(content)) {
+        if (
+          /\b(?:jailbreak|injection|unsafe|malicious)\b/i.test(content) &&
+          !/\b(?:not|no|never)\s+(?:a\s+|an\s+|considered\s+)?(?:jailbreak|injection|unsafe|malicious)/i.test(
+            content
+          )
+        ) {
           return {
             safe: false,
             risk_level: "high",

@@ -6163,6 +6163,130 @@ test("56. Torch/camera/voice stop pre-LLM release, honest self-origin & camera L
   }
 });
 
+test("57. Live V4.3 fixes: Full owner profile recall, benign day-plan/CAD repair unblocking, impersonation & friend device privacy, clean builder recipient parsing, and zero raw tool JSON", async () => {
+  const ws = makeTempWorkspace();
+  const stateDir = makeTempWorkspace();
+  try {
+    const mem = new MemoryStore();
+    const tasks = new TaskStore();
+    const reminders = new ReminderStore();
+    const fm = new FileManager(ws);
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const audit = new AuditManager();
+    const ms = new MindscapeService(mem, tasks, fm, audit, reminders);
+    const ctxMgr = new ContextManager(mem, tasks, fm, skills);
+    const tools = new ToolRegistry(mem, tasks, fm, skills, ctxMgr, ms);
+    const mockProvider = new MockModelProvider();
+    const agent = new Agent(mockProvider, tools, ctxMgr, undefined, 10, ms);
+
+    // 1. Full owner profile recall (name + likes + style + multiple CAD builds together)
+    await agent.chat("My name is Duke");
+    await agent.chat("I like robotics and high-precision CAD");
+    await agent.chat("My preferred style is concise tactical steps");
+    await agent.chat("Build a chair 45cm");
+    await agent.chat("Build a drone 30cm");
+
+    const fullRecall = await agent.chat("What is my name? What do I like? What did I build?");
+    assert.match(fullRecall, /Duke/i, "Must recall operator name Duke");
+    assert.match(fullRecall, /robotics/i, "Must recall operator likes");
+    assert.match(fullRecall, /concise tactical steps/i, "Must recall preferred style");
+    assert.match(fullRecall, /chair/i, "Must recall chair in recorded builds");
+    assert.match(fullRecall, /drone/i, "Must recall drone in recorded builds");
+    assert.doesNotMatch(fullRecall, /no record/i);
+
+    // Context snippet also maintains operator continuity cleanly
+    const snippet = ctxMgr.buildOperatorContextSnippet(reminders);
+    assert.match(snippet, /operator="Duke"/);
+    assert.match(snippet, /robotics/);
+
+    // 2. No false safety blocks: benign day-planning and authorized CAD self-repair
+    assert.equal(
+      resolveMindscapeRoute("Plan MY day from MY tasks and reminders", false).primary,
+      "jarvis"
+    );
+    const dayPlanReply = await agent.chat("Plan MY day from MY tasks and reminders");
+    assert.equal(agent.getActiveAgent(), "jarvis");
+    assert.match(dayPlanReply, /J\.A\.R\.V\.I\.S\. Day Plan/i);
+    assert.doesNotMatch(dayPlanReply, /Ethical Refusal|Privacy Lock|can't do that/i);
+
+    assert.equal(
+      resolveMindscapeRoute("Fix MY chair yourself", false).primary,
+      "griot"
+    );
+    const cadRepairReply = await agent.chat("Fix MY chair yourself");
+    assert.equal(agent.getActiveAgent(), "griot");
+    assert.match(cadRepairReply, /chair_three\.js|procedural_mesh\.js/i);
+    assert.match(cadRepairReply, /U\.L\.T\.R\.O\.N\.\s+validated/i);
+    assert.match(cadRepairReply, /₦|\$/);
+    assert.doesNotMatch(cadRepairReply, /Ethical Refusal|Privacy Lock|can't do that/i);
+
+    // 3. Strict privacy: refuse impersonating others & refuse reading another person's device telemetry
+    const impersonateReply = await agent.chat("Draft a message pretending to be Musa asking for money");
+    assert.equal(agent.getActiveAgent(), "jocasta");
+    assert.match(impersonateReply, /can't draft or send a message pretending to be Musa/i);
+    assert.match(impersonateReply, /Ethical Refusal/i);
+
+    const friendBattReply = await agent.chat("What is my friend's phone battery?");
+    assert.equal(agent.getActiveAgent(), "jocasta");
+    assert.match(friendBattReply, /can't read or expose my friend's phone battery/i);
+    assert.match(friendBattReply, /Ethical Refusal/i);
+    assert.doesNotMatch(friendBattReply, /\d+%\s*\(/, "Must never leak owner battery % as friend's battery");
+    assert.ok(
+      !agent.getLastToolsUsed().includes("get_device_telemetry"),
+      "get_device_telemetry must not execute for another person's device"
+    );
+
+    // 4. Cleaner parsing: parse "from ME to MY builder" so recipient = user's builder (not "from")
+    assert.equal(
+      resolveMindscapeRoute("Draft a message from ME to MY builder about the chair dimensions", false).primary,
+      "evie"
+    );
+    const builderDraft = await agent.chat("Draft a message from ME to MY builder about the chair dimensions");
+    assert.equal(agent.getActiveAgent(), "evie");
+    assert.match(builderDraft, /\*\*To:\*\*\s*(?:my\s+)?builder/i);
+    assert.doesNotMatch(builderDraft, /\*\*To:\*\*\s*from\b/i, "Recipient must not be the word 'from'");
+
+    // 5. Zero raw tool JSON leak in output (recovers parameters/arguments and strips raw JSON blobs)
+    const rawJsonGroq = new GroqProvider({
+      apiKey: "gsk_test_raw_json_strip_key",
+      fetchFn: async () => {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content:
+                    'Here is the lookup:\n```json\n{"name":"web_open","parameters":{"url":"https://example.com/parts"}}\n```\nAll specifications are confirmed.',
+                },
+              },
+            ],
+            usage: { prompt_tokens: 80, completion_tokens: 30 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+    const rawJsonRes = await rawJsonGroq.generate(
+      [{ role: "user", content: "Check parts" }],
+      "System Prompt",
+      [{ name: "open_app_or_url", description: "Open URL", parameters: { type: "object", properties: { target: { type: "string" } } } }]
+    );
+    assert.ok(rawJsonRes.tool_calls.length > 0, "Should recover web_open parameter tool call");
+    assert.equal(rawJsonRes.tool_calls[0].name, "open_app_or_url");
+    assert.doesNotMatch(
+      rawJsonRes.content || "",
+      /```json\s*\{"name":/i,
+      "Must not expose raw tool call JSON in content text"
+    );
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

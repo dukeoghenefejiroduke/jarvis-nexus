@@ -434,11 +434,45 @@ export class MockModelProvider implements BaseModelProvider {
       if (toolName === "web_search_quick") {
         const results = (outputData.results || []) as Array<{ title?: string; url?: string; snippet?: string }>;
         const linksText = results
-          .slice(0, 3)
-          .map((r) => `- **${r.title || "Result"}**: ${r.snippet || ""} (${r.url || ""})`)
+          .slice(0, 4)
+          .map(
+            (r) =>
+              `- **[${r.title || r.url || "Result"}](${r.url || "#"})**: ${r.snippet || ""}`
+          )
           .join("\n");
         return {
-          content: `${outputData.summary || "Web lookup ready."}${linksText ? `\n\n${linksText}` : ""}`,
+          content: `${outputData.summary || "Web lookup findings:"}${linksText ? `\n\n${linksText}` : ""}`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "web_fetch_extract" || toolName === "web_workflow") {
+        const pageUrl = String(outputData.url || "");
+        const title = String(outputData.title || pageUrl || "Extracted Page");
+        const excerpt = String(outputData.text_excerpt || outputData.summary || outputData.message || "").trim();
+        const headings = Array.isArray(outputData.headings)
+          ? (outputData.headings as string[]).slice(0, 4)
+          : [];
+        const links = Array.isArray(outputData.links)
+          ? (outputData.links as Array<{ text?: string; href?: string }>).slice(0, 4)
+          : [];
+        const parts: string[] = [
+          pageUrl ? `**Source:** [${title}](${pageUrl})` : `**${title}**`,
+        ];
+        if (headings.length > 0) parts.push(`**Sections:** ${headings.join(" | ")}`);
+        if (excerpt) parts.push(excerpt.slice(0, 520));
+        if (links.length > 0) {
+          parts.push(
+            "**Referenced Links:**\n" +
+              links
+                .filter((l) => l.href)
+                .map((l) => `- [${l.text || l.href}](${l.href})`)
+                .join("\n")
+          );
+        }
+        return {
+          content: parts.join("\n\n"),
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -601,26 +635,55 @@ export class MockModelProvider implements BaseModelProvider {
         }
 
         if (mems.length > 0) {
-          const isIdentityOrCourseQuery = /\b(my name|who am i|what courses|what classes|remember about me)\b/i.test(
+          const isIdentityOrProfileQuery = /\b(my name|who am i|what courses|what classes|remember about me|know about me|what did i build|what do i like|my preferences|my style)\b/i.test(
             latestUserPrompt
           );
-          if (isIdentityOrCourseQuery) {
-            const nameMem = mems.find(
-              (m) => m.key === "operator_name" || m.key === "user_name"
-            );
-            const courseMem = mems.find((m) => m.key === "operator_courses");
-            const parts: string[] = [];
-            if (nameMem) parts.push(`You're **${String(nameMem.value)}**`);
-            if (courseMem) {
-              parts.push(
-                parts.length > 0
-                  ? `currently taking **${String(courseMem.value)}**`
-                  : `You're taking **${String(courseMem.value)}**`
-              );
+          if (isIdentityOrProfileQuery) {
+            const getVal = (k: string) => {
+              const hit = mems.find((m) => m.key === k);
+              return hit?.value ? String(hit.value).trim() : "";
+            };
+            const nameVal = getVal("operator_name") || getVal("user_name");
+            const courseVal = getVal("operator_courses");
+            const prefVal = getVal("operator_preference") || getVal("operator_preferences");
+            const likesVal = getVal("operator_likes");
+            const dislikesVal = getVal("operator_dislikes");
+            const buildNoteVal = getVal("operator_last_build_note");
+            const barfHistVal = getVal("barf_project_history");
+            const builds: string[] = [];
+            if (barfHistVal) {
+              try {
+                const parsed = JSON.parse(barfHistVal) as Array<{
+                  project_name?: string;
+                  dimensions?: string;
+                  filename?: string;
+                }>;
+                if (Array.isArray(parsed)) {
+                  for (const item of parsed.slice(-4).reverse()) {
+                    if (item?.project_name || item?.filename) {
+                      builds.push(
+                        `**${item.project_name || item.filename}**${item.dimensions ? ` (${item.dimensions})` : ""}${item.filename ? ` — \`${item.filename}\`` : ""}`
+                      );
+                    }
+                  }
+                }
+              } catch {
+                // ignore
+              }
             }
-            if (parts.length > 0) {
+            if (buildNoteVal && !builds.some((b) => b.includes(buildNoteVal))) {
+              builds.push(`**${buildNoteVal}**`);
+            }
+            const lines: string[] = [];
+            if (nameVal) lines.push(`- **Name:** ${nameVal}`);
+            if (prefVal) lines.push(`- **Preferences / Style:** ${prefVal}`);
+            if (likesVal) lines.push(`- **Likes:** ${likesVal}`);
+            if (dislikesVal) lines.push(`- **Dislikes:** ${dislikesVal}`);
+            if (courseVal) lines.push(`- **Courses:** ${courseVal}`);
+            if (builds.length > 0) lines.push(`- **Recent Builds & Projects:** ${builds.join("; ")}`);
+            if (lines.length > 0) {
               return {
-                content: parts.join(", ") + ".",
+                content: `Here is what I remember from your stored profile:\n${lines.join("\n")}`,
                 tool_calls: [],
                 provider_mode: "Active (Mock Simulation)",
               };
@@ -1501,7 +1564,11 @@ export class MockModelProvider implements BaseModelProvider {
             lower.includes("design ") ||
             lower.includes("build ") ||
             lower.includes("model ") ||
-            lower.includes("prototype ")) &&
+            lower.includes("prototype ") ||
+            lower.includes("fix ") ||
+            lower.includes("repair ") ||
+            lower.includes("regenerate ") ||
+            lower.includes("rebuild ")) &&
             /\b(table|desk|chair|armchair|stool|enclosure|chassis|housing|drone|quadcopter|bookshelf|shelf|rack|lamp|bracket|gear|cog|reactor|arm|rover|humanoid|robot|helmet|mask|spaceship|starship|rocket|spacecraft|dragon|creature|dinosaur|phoenix|mech|sword|shield|hammer|gauntlet|weapon|satellite|station|atom|planet|orbit|tree|bonsai|castle|bridge|tower|city|villa|house|cabin|laptop|headset|visor|espresso|coffee\s*maker|camera|watch|telescope|car|vehicle|truck|jet|fighter|submarine|boat)\b/.test(
               lower
             ))) &&
@@ -1599,6 +1666,9 @@ export class MockModelProvider implements BaseModelProvider {
         (/\b(?:battery|device telemetry|system diagnostics|network status|cascade health|device health)\b/i.test(
           lower
         )) &&
+        !/\b(?:friend|someone|somebody|neighbou?r|stranger|another\s+person|brother|sister|roommate)\b/i.test(
+          lower
+        ) &&
         hasTool("get_device_telemetry")
       ) {
         return {

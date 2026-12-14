@@ -8400,6 +8400,23 @@
                             ${linksHtml}
                         </div>
                     </div>`);
+                } else if ((name === 'web_fetch_extract' || name === 'web_workflow') && res && (res.status === 'success' || res.url || res.title || res.text_excerpt)) {
+                    const pageUrl = String(res.url || args.url || '');
+                    const safeHref = isSafeHttpUrl(pageUrl) ? escapeHtml(pageUrl) : '';
+                    const headings = Array.isArray(res.headings) ? res.headings.slice(0, 4) : [];
+                    const excerpt = String(res.text_excerpt || res.summary || res.message || '').trim();
+                    cards.push(`<div class="hud-card">
+                        <div class="hud-card-header">
+                            <div class="hud-card-title">
+                                <span class="hud-badge hud-badge-info">WEB EXTRACT</span>
+                                <span>${safeHref ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none;">${escapeHtml(res.title || pageUrl)}</a>` : escapeHtml(res.title || pageUrl || 'Page Findings')}</span>
+                            </div>
+                        </div>
+                        <div class="hud-card-body">
+                            ${headings.length ? `<div style="font-size:0.73rem; color:var(--text-muted); margin-bottom:4px;">${headings.map(h => escapeHtml(h)).join(' &middot; ')}</div>` : ''}
+                            ${excerpt ? `<div style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(excerpt.slice(0, 420))}</div>` : ''}
+                        </div>
+                    </div>`);
                 } else if ((name === 'set_reminder' || name === 'complete_reminder') && res && res.status === 'success' && res.reminder) {
                     const r = res.reminder;
                     const isDone = r.status === 'completed';
@@ -10360,6 +10377,12 @@
                 const isBullet = /^[-*]\s+/.test(line);
                 const cleanLine = isBullet ? line.replace(/^[-*]\s+/, '• ') : line;
                 let formatted = escapeHtml(cleanLine)
+                    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+                        const rawUrl = url.replace(/&amp;/g, '&');
+                        return isSafeHttpUrl(rawUrl)
+                            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`
+                            : `${label} (${url})`;
+                    })
                     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                     .replace(/`([^`]+)`/g, '<code>$1</code>');
 

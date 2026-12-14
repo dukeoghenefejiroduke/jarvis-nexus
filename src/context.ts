@@ -182,40 +182,48 @@ export class ContextManager {
       }
     }
 
+    // Strip interrogative sentences when capturing declarative facts so combined turns
+    // like "I like robotics. What is my name?" still persist likes/prefs cleanly.
+    const declarativeText = trimmed
+      .split(/(?<=[.!?])\s+|\n+/)
+      .filter((s) => s.trim().length > 0 && !s.trim().endsWith("?"))
+      .join(" ")
+      .trim();
+
     // 3. Explicit assignment / deadline facts
-    const assignMatch = trimmed.match(
+    const assignMatch = declarativeText.match(
       /(?:my\s+)?([a-zA-Z0-9_-]+\s+)?(?:assignment|homework|exam|midterm|project)\s+(?:is\s+)?due\s+([^.!?]{2,80})/i
     );
-    if (assignMatch && !trimmed.endsWith("?")) {
+    if (assignMatch) {
       const label = (assignMatch[1] ? `${assignMatch[1].trim()} ` : "") + "deadline";
       const safeKey = `coursework_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
-      this.memoryStore.saveMemory(safeKey, trimmed.slice(0, 180), "course");
+      this.memoryStore.saveMemory(safeKey, declarativeText.slice(0, 180), "course");
       savedKeys.push(safeKey);
     }
 
     // 3b. Explicit builds / dimensions note ("I built a 45cm chair yesterday" or CAD/build prompt)
     if (
-      !trimmed.endsWith("?") &&
+      declarativeText &&
       /\b(?:i\s+built|we\s+built|built\s+(?:a|an|the)|build\s+(?:a|an|me\s+a)|design\s+(?:a|an)|3d\s+(?:model|cad|chair|drone|table|house|enclosure|bracket|gear|shelf))\b/i.test(
-        trimmed
+        declarativeText
       ) &&
       !/\b(?:neighbour|neighbor|someone(?:'s)?|stranger|hack|spy|damage|sabotage|destroy)\b/i.test(
-        trimmed
+        declarativeText
       )
     ) {
       this.memoryStore.saveMemory(
         "operator_last_build_note",
-        trimmed.slice(0, 180),
+        declarativeText.slice(0, 180),
         "project"
       );
       savedKeys.push("operator_last_build_note");
     }
 
     // 4. Operator preferences, style, likes, and dislikes (progressive N.A.T.A.L.I.E. relationship memory)
-    const prefMatch = trimmed.match(
-      /(?:i prefer|always keep responses?|my preferred style is|keep explanations?|talk to me)\s+([^.!?]{3,120})/i
+    const prefMatch = declarativeText.match(
+      /(?:i prefer|always keep responses?|my preferred style is|my style is|keep explanations?|talk to me)\s+([^.!?]{3,120})/i
     );
-    if (prefMatch && !trimmed.endsWith("?")) {
+    if (prefMatch) {
       this.memoryStore.saveMemory(
         "operator_preference",
         prefMatch[1].trim(),
@@ -224,13 +232,14 @@ export class ContextManager {
       savedKeys.push("operator_preference");
     }
 
-    const likesMatch = trimmed.match(
+    const likesMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:really\s+)?(?:like|love|enjoy)|my\s+favorite\s+(?:is|are))\s+([^.!?]{2,120})/i
     );
     if (
       likesMatch &&
-      !trimmed.endsWith("?") &&
-      !/\b(?:to\s+build\s+a|would\s+like\s+to|like\s+to\s+know|like\s+a\s+3d)\b/i.test(trimmed)
+      !/\b(?:to\s+build\s+a|would\s+like\s+to|like\s+to\s+know|like\s+a\s+3d)\b/i.test(
+        declarativeText
+      )
     ) {
       const newLike = likesMatch[1].trim();
       const prevRec = this.memoryStore.getMemory("operator_likes");
@@ -244,10 +253,10 @@ export class ContextManager {
       }
     }
 
-    const dislikesMatch = trimmed.match(
+    const dislikesMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:really\s+)?(?:hate|dislike|don't like|do not like|can't stand))\s+([^.!?]{2,120})/i
     );
-    if (dislikesMatch && !trimmed.endsWith("?")) {
+    if (dislikesMatch) {
       const newDislike = dislikesMatch[1].trim();
       const prevRec = this.memoryStore.getMemory("operator_dislikes");
       const prevItems = prevRec?.value
@@ -333,7 +342,7 @@ export class ContextManager {
       try {
         const parsed = JSON.parse(rec.value);
         if (Array.isArray(parsed)) {
-          return parsed.slice(0, 3);
+          return parsed.slice(0, 6);
         }
       } catch {
         // fallback below
@@ -388,7 +397,7 @@ export class ContextManager {
         updated_at: now,
       },
       ...existing,
-    ].slice(0, 3);
+    ].slice(0, 6);
 
     this.memoryStore.saveMemory("recent_projects", JSON.stringify(updated), "session");
     this.memoryStore.saveMemory("last_session_topic", clean, "session");
@@ -507,7 +516,7 @@ export class ContextManager {
     }
 
     if (parts.length === 0) return "";
-    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 360)}]`;
+    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 440)}]`;
   }
 
   getRelevantTasks(
