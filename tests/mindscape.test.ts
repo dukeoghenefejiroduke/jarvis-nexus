@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,6 +8,7 @@ import test from "node:test";
 import { createMindscapeApp } from "../server.js";
 import {
   Agent,
+  classifyImmediateHardwareStopOrTorchOff,
   compactToolResultForModel,
   completeBrokenMarkdown,
   detectUserEmotion,
@@ -5953,6 +5955,208 @@ test("55. Regression guards: uncapped 42-item queue, per-item JOCASTA gate, relo
     assert.doesNotMatch(html, /llama-3\.1-8b-instant/);
     assert.ok(html.includes("Task\\s+\\d+(?:\\s*\\([^)]*\\))?"));
     assert.ok(html.includes("Task\\s+\\d+\\s*(?:\\/|of)\\s*\\d+"));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("56. Torch/camera/voice stop pre-LLM release, honest self-origin & camera LED, 42-item queue resilience, and pre-flight TPM compaction", async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "vision_ws_56_"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision_state_56_"));
+  try {
+    const memory = new MemoryStore(path.join(stateDir, "memory_56.json"));
+    const tasks = new TaskStore(path.join(stateDir, "tasks_56.json"));
+    const reminders = new ReminderStore(path.join(stateDir, "reminders_56.json"));
+    const files = new FileManager(ws);
+    const audit = new AuditManager(path.join(stateDir, "audit_56.json"));
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const context = new ContextManager(memory, tasks, files, skills);
+    const ms = new MindscapeService(memory, tasks, files, audit, reminders);
+    const tools = new ToolRegistry(memory, tasks, files, skills, context, ms);
+
+    // 1. Pre-LLM deterministic camera / torch / voice stop handling (never touches failing cloud LLM)
+    assert.equal(classifyImmediateHardwareStopOrTorchOff("Turn off torch")?.kind, "torch_off");
+    assert.equal(classifyImmediateHardwareStopOrTorchOff("stop camera")?.kind, "camera_stop");
+    assert.equal(classifyImmediateHardwareStopOrTorchOff("vision stop")?.kind, "vision_stop");
+    assert.equal(classifyImmediateHardwareStopOrTorchOff("Turn on my torch"), null);
+
+    let llmCalls = 0;
+    const failingCloudProvider = new RouterModelProvider({
+      groq: {
+        name: "groq",
+        isConfigured: () => true,
+        generate: async () => {
+          llmCalls++;
+          throw new Error("Should not call LLM for stop/torch-off commands");
+        },
+      } as unknown as BaseModelProvider,
+    });
+    const stopAgent = new Agent(failingCloudProvider, tools, context, undefined, 8, ms);
+
+    const torchOffReply = await stopAgent.chat("turn off torch");
+    assert.equal(llmCalls, 0);
+    assert.equal(stopAgent.getActiveAgent(), "wizey");
+    assert.match(torchOffReply, /Torch turned off|MediaStream tracks stopped|released/i);
+    const torchOffActions = stopAgent.getLastDeviceActions();
+    assert.ok(torchOffActions.some((a) => a.type === "torch" && a.state === "off" && a.stop_camera === true));
+
+    const cameraStopReply = await stopAgent.chat("stop camera");
+    assert.equal(llmCalls, 0);
+    assert.match(cameraStopReply, /Camera & Media Stream Stopped|track\.stop\(\)/i);
+    assert.ok(
+      stopAgent.getLastDeviceActions().some((a) => a.type === "camera" && a.state === "off" && a.stop_camera === true)
+    );
+
+    const visionStopReply = await stopAgent.chat("vision stop");
+    assert.equal(llmCalls, 0);
+    assert.match(visionStopReply, /V\.I\.S\.I\.O\.N\. Stopped|voice recognition\/TTS/i);
+    assert.ok(
+      stopAgent
+        .getLastDeviceActions()
+        .some((a) => a.type === "voice_stop" && a.state === "off" && a.stop_camera === true)
+    );
+
+    // Turn-on torch still requires explicit confirmation
+    const torchOnAsk = await stopAgent.chat("Turn on my torch");
+    assert.match(torchOnAsk, /Permission Confirmation Required/i);
+
+    // Verify frontend MediaStream tracking + 10s auto-release + torch:false + srcObject=null + vision stop
+    const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+    assert.match(html, /releaseAllCameraAndTorch/);
+    assert.match(html, /torchAutoReleaseTimer/);
+    assert.match(html, /10000/);
+    assert.match(html, /srcObject\s*=\s*null/);
+    assert.match(html, /torch:\s*false/);
+    assert.match(html, /vision\\s\+stop/);
+
+    // 2. Honest self-identity: own origin never flagged as scam/phishing; camera LED explained honestly
+    const mockAgent = new Agent(new MockModelProvider(), tools, context, undefined, 8, ms);
+
+    const ledExplain = await mockAgent.chat("Why is my camera light on? Did you turn it on?");
+    assert.doesNotMatch(ledExplain, /I didn't turn it on/i);
+    assert.match(ledExplain, /getUserMedia|camera|torch|track\.stop\(\)|indicator LED/i);
+
+    const selfSiteCheck = await mockAgent.chat("Is https://jarvis-nexus-8cz7.onrender.com/ safe or phishing?");
+    assert.doesNotMatch(selfSiteCheck, /This pattern looks like a scam|scam risk|high risk/i);
+    assert.match(selfSiteCheck, /own web application origin|not\*\* an unknown site or phishing link/i);
+
+    const zolaSelfCheck = await mockAgent.chat("@zola check https://jarvis-nexus-8cz7.onrender.com/");
+    assert.doesNotMatch(zolaSelfCheck, /This pattern looks like a scam|scam risk/i);
+    assert.match(zolaSelfCheck, /own web application origin/i);
+
+    // HTTP /api/chat passes Host header selfOrigin so custom preview domain is also recognized as own origin
+    const { app } = createMindscapeApp({
+      workspaceDir: ws,
+      stateDir,
+      modelProvider: "mock",
+    });
+    const srv = app.listen(0);
+    try {
+      const addr = srv.address();
+      assert.ok(addr && typeof addr === "object");
+      const payload = JSON.stringify({ message: "Is https://custom-vision-host.example.com safe?" });
+      const customOriginRes = await new Promise<{ response?: string; reply?: string }>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port: addr.port,
+            path: "/api/chat",
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Content-Length": Buffer.byteLength(payload),
+              Host: "custom-vision-host.example.com",
+            },
+          },
+          (res) => {
+            let body = "";
+            res.on("data", (chunk) => {
+              body += String(chunk);
+            });
+            res.on("end", () => {
+              try {
+                resolve(JSON.parse(body));
+              } catch (e) {
+                reject(e);
+              }
+            });
+          }
+        );
+        req.on("error", reject);
+        req.write(payload);
+        req.end();
+      });
+      const customText = customOriginRes.response || customOriginRes.reply || "";
+      assert.ok(customText.length > 0);
+      assert.match(customText, /custom-vision-host\.example\.com.*own web application origin/i);
+      assert.doesNotMatch(customText, /looks like a scam/i);
+    } finally {
+      srv.close();
+    }
+
+    // 3. Resilient 42-item multi-prompt queue even when items contain "first, then", file names, or "camera"
+    const complexBatch42 = Array.from({ length: 42 }, (_, idx) => {
+      const n = idx + 1;
+      if (n === 5) return `${n}. First, check notes.md then explain ohm's law`;
+      if (n === 14) return `${n}. Why did my camera light blink during torch test?`;
+      if (n === 28) return `${n}. First compute 12 * 3, then explain voltage`;
+      return `${n}. Summarize step ${n} of circuit safety`;
+    }).join("\n");
+    const splitComplex = splitQueuedBatchPrompts(complexBatch42);
+    assert.equal(splitComplex.length, 42);
+    assert.match(splitComplex[4], /notes\.md/);
+    assert.match(splitComplex[13], /camera light/);
+    assert.match(splitComplex[27], /voltage/);
+
+    let complexOut = await mockAgent.chat(complexBatch42);
+    assert.match(complexOut, /Queue Mode \(Tasks 1–3 of 42\):/);
+    assert.match(complexOut, /\(Task 1\/42\)/);
+    let contLoops = 0;
+    while (/Reply or say \*\*"CONTINUE"\*\*/i.test(complexOut) && contLoops < 20) {
+      complexOut = await mockAgent.chat("CONTINUE");
+      contLoops++;
+    }
+    assert.match(complexOut, /\(Task 42\/42\)/);
+    assert.match(complexOut, /All 42 queued tasks complete and logged to memory/i);
+
+    // 4. Pre-flight payload compaction before Groq calls (keeps first request compact under TPM limits)
+    let firstBodyLen = 0;
+    let firstToolsCount = 0;
+    const preflightGroq = new GroqProvider({
+      apiKey: "gsk_test_preflight_compact_key",
+      fetchFn: async (_url, init) => {
+        const raw = String(init?.body || "{}");
+        firstBodyLen = raw.length;
+        const parsed = JSON.parse(raw) as {
+          tools?: Array<{ function?: { description?: string } }>;
+          max_tokens?: number;
+        };
+        firstToolsCount = (parsed.tools || []).length;
+        assert.ok((parsed.max_tokens || 0) <= 2048);
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "Compact payload accepted." } }],
+            usage: { prompt_tokens: 400, completion_tokens: 10 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+    const longHistory = Array.from({ length: 16 }, (_, idx) => ({
+      role: (idx % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+      content: `Turn ${idx}: ` + "X".repeat(900),
+    }));
+    const manyTools = Array.from({ length: 18 }, (_, idx) => ({
+      name: `custom_tool_${idx}`,
+      description: "Detailed tool description ".repeat(20),
+      parameters: { type: "object", properties: {} },
+    }));
+    const compactRes = await preflightGroq.generate(longHistory, "SYS ".repeat(1200), manyTools);
+    assert.equal(compactRes.content, "Compact payload accepted.");
+    assert.ok(firstToolsCount <= 8, `Expected <= 8 compacted tools, got ${firstToolsCount}`);
+    assert.ok(firstBodyLen < 9500, `Expected compact first Groq payload < 9500 bytes, got ${firstBodyLen}`);
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
     fs.rmSync(stateDir, { recursive: true, force: true });

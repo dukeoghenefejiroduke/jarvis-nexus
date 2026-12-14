@@ -1154,23 +1154,27 @@ export function createMindscapeApp(options?: {
         }
       }
       if (docText) {
-        docSnippets.push(`[Attached File: ${fname}]\n${docText.slice(0, 3500)}`);
+        docSnippets.push(`[Attached File: ${fname}]\n${docText.slice(0, 2400)}`);
       }
     }
     const rawCombinedMsg =
       docSnippets.length > 0
         ? `${msg || "Summarize and analyze the attached document(s)."}\n\n${docSnippets.join("\n\n")}`
         : msg;
+    const isLikelyNumberedBatch = /(?:^|\n)\s*\d+[.):]\s+\S+[\s\S]*\n\s*\d+[.):]\s+\S+/.test(rawCombinedMsg);
+    const maxInputLen = isLikelyNumberedBatch ? 24000 : 12000;
     // Trim oversized payloads cleanly so cloud/context providers never fail with 413
     const combinedMsg =
-      rawCombinedMsg.length > 16000
-        ? `${rawCombinedMsg.slice(0, 15800)}\n...[trimmed oversized content to stay within safe token limits]`
+      rawCombinedMsg.length > maxInputLen
+        ? `${rawCombinedMsg.slice(0, maxInputLen - 120)}\n...[trimmed oversized content to stay within safe token limits]`
         : rawCombinedMsg;
 
     if (!combinedMsg && images.length === 0) {
       res.json({ response: "Please provide a message.", tool_activity: [] });
       return;
     }
+
+    const requestHostHeader = String(req.get("host") || req.hostname || "").trim();
 
     const responseText = await agent.chat(
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
@@ -1184,6 +1188,7 @@ export function createMindscapeApp(options?: {
         whiteVisionMode,
         lowPowerMode,
         deviceTelemetry,
+        selfOrigin: requestHostHeader || undefined,
         useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && combinedMsg.length > 350),
       }
     );

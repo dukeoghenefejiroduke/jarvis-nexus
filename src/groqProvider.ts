@@ -426,10 +426,10 @@ export class GroqProvider implements BaseModelProvider {
       stripToolsHistory?: boolean;
     }
   ): Array<Record<string, unknown>> {
-    const maxSystemChars = limits?.maxSystemChars ?? 2400;
-    const maxMsgChars = limits?.maxMsgChars ?? 3200;
-    const maxToolChars = limits?.maxToolChars ?? 2800;
-    const maxTotalChars = limits?.maxTotalChars ?? 12000;
+    const maxSystemChars = limits?.maxSystemChars ?? 1650;
+    const maxMsgChars = limits?.maxMsgChars ?? 1600;
+    const maxToolChars = limits?.maxToolChars ?? 1100;
+    const maxTotalChars = limits?.maxTotalChars ?? 5200;
     const keepRecent = limits?.keepRecent ?? 2;
     const stripToolsHistory = Boolean(limits?.stripToolsHistory);
 
@@ -664,13 +664,13 @@ export class GroqProvider implements BaseModelProvider {
     const hasTools = Boolean(tools && tools.length > 0);
     const formatTools = (compactDesc = false) =>
       hasTools && tools
-        ? (compactDesc ? tools.slice(0, 4) : tools).map((t) => ({
+        ? (compactDesc ? tools.slice(0, 4) : tools.slice(0, 8)).map((t) => ({
             type: "function",
             function: {
               name: t.name,
               description: compactDesc
-                ? t.description.slice(0, 120)
-                : t.description.slice(0, 260),
+                ? t.description.slice(0, 95)
+                : t.description.slice(0, 145),
               parameters: t.parameters,
             },
           }))
@@ -699,7 +699,7 @@ export class GroqProvider implements BaseModelProvider {
           stripToolsHistory: !useTools,
         }),
         temperature,
-        max_tokens: opts?.maxTokens ?? 4096,
+        max_tokens: opts?.maxTokens ?? 2048,
       };
       if (useTools && formattedTools) {
         p.tools = formattedTools;
@@ -908,15 +908,15 @@ export class GroqProvider implements BaseModelProvider {
     // Automatic trim-and-retry when provider rejects payload size (HTTP 413 / TPM / context limit)
     if (isPayloadTooLargeError(firstErr)) {
       const trimmedPrompt =
-        boundText(systemPrompt, 820, "system") +
+        boundText(systemPrompt, 720, "system") +
         "\nNote: Older/verbose history trimmed to fit token budget.";
       const retry413Res = await this.postChatCompletion(
         url,
         buildPayload(trimmedPrompt, true, 0.3, {
-          maxSystemChars: 820,
-          maxMsgChars: 700,
-          maxToolChars: 450,
-          maxTotalChars: 2400,
+          maxSystemChars: 720,
+          maxMsgChars: 600,
+          maxToolChars: 380,
+          maxTotalChars: 2100,
           keepRecent: 2,
           maxTokens: 1024,
           compactTools: true,

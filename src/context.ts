@@ -507,7 +507,7 @@ export class ContextManager {
     }
 
     if (parts.length === 0) return "";
-    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 520)}]`;
+    return ` [Operator Continuity: ${parts.join(" | ").slice(0, 360)}]`;
   }
 
   getRelevantTasks(
@@ -584,11 +584,11 @@ export class ContextManager {
 
   trimHistory<T extends { role: string; content?: string }>(
     messages: T[],
-    maxChars = 9000
+    maxChars = 5600
   ): T[] {
     const systemMsgs = messages.filter((m) => m.role === "system");
     const otherMsgs = messages.filter((m) => m.role !== "system");
-    const turnLimit = Math.min(this.maxHistoryMessages, 10);
+    const turnLimit = Math.min(this.maxHistoryMessages, 8);
     let sliced =
       otherMsgs.length > turnLimit
         ? otherMsgs.slice(-turnLimit)
@@ -605,12 +605,12 @@ export class ContextManager {
         !isLatest &&
         typeof msg.content === "string" &&
         msg.content.includes("Queue Mode (Tasks ") &&
-        msg.content.length > 320
+        msg.content.length > 260
       ) {
         const rangeMatch = msg.content.match(/Queue Mode \(Tasks (\d+[–-]\d+ of \d+)\)/);
         const taskTags = Array.from(msg.content.matchAll(/Task\s+\d+\s+\([^)]+\)/g))
           .map((m) => m[0])
-          .slice(0, 8);
+          .slice(0, 6);
         return {
           ...msg,
           content: `[Queue Batch Compacted (${rangeMatch?.[1] || "batch"}): ${taskTags.join(", ") || "tasks logged"}]`,
@@ -622,20 +622,15 @@ export class ContextManager {
     const totalLen = (arr: T[]) =>
       arr.reduce((acc, m) => acc + (typeof m.content === "string" ? m.content.length : 0), 0);
 
-    // Compact older tool/assistant payloads first before dropping messages
+    // Compact older user/tool/assistant payloads first before dropping messages
     if (totalLen(sliced) > maxChars && sliced.length > 2) {
       sliced = sliced.map((msg, idx) => {
         const isRecent = idx >= sliced.length - 2;
-        if (
-          !isRecent &&
-          (msg.role === "tool" || msg.role === "assistant") &&
-          typeof msg.content === "string" &&
-          msg.content.length > 700
-        ) {
+        if (!isRecent && typeof msg.content === "string" && msg.content.length > 440) {
           return {
             ...msg,
             content:
-              msg.content.slice(0, 620) +
+              msg.content.slice(0, 400) +
               `\n... [older ${msg.role} output compacted for context budget]`,
           };
         }

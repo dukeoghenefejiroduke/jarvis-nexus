@@ -3772,7 +3772,17 @@
         }
 
         function isHandsFreeStopCommand(transcript) {
-            return /^(?:please\s+)?(?:stop listening|cancel conversation|end conversation|voice off|stop duplex|exit voice mode|goodbye voice|stop)[.!?\s]*$/i.test(String(transcript || '').trim());
+            return /^(?:@[a-z_.]+\s+)?(?:please\s+)?(?:vision\s+stop|jarvis\s+stop|stop\s+vision|stop\s+listening|stop\s+everything|cancel\s+conversation|end conversation|end\s+conversation|voice\s+off|stop\s+duplex|exit\s+voice(?:\s+mode)?|goodbye\s+voice|stop)[.!?\s]*$/i.test(String(transcript || '').trim());
+        }
+
+        function isTorchOffTextCommand(transcript) {
+            const clean = String(transcript || '').trim().replace(/^@[a-z_.]+\s+/i, '');
+            return /^(?:please\s+)?(?:(?:turn|switch|shut|power)\s+off\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light)|(?:turn|switch|shut|power)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light)\s+off|(?:disable|stop|release|kill)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+)?(?:torch|flashlight|flash\s*light)|(?:torch|flashlight|flash\s*light)\s+(?:off|stop))(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(clean);
+        }
+
+        function isCameraStopTextCommand(transcript) {
+            const clean = String(transcript || '').trim().replace(/^@[a-z_.]+\s+/i, '');
+            return /^(?:please\s+)?(?:(?:stop|close|turn\s+off|shut\s+off|disable|release|kill|end)\s+(?:the\s+|my\s+|live\s+)?(?:camera|cam|webcam|camera\s+feed|video\s+feed|live\s+feed|media\s+stream)|(?:turn|switch|shut)\s+(?:the\s+|my\s+|live\s+)?(?:camera|cam|webcam)\s+off|(?:camera|cam|webcam)\s+(?:off|stop))(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(clean);
         }
 
         function speakShortHudNotice(text, opts) {
@@ -3791,23 +3801,41 @@
             if (!clean) return true;
 
             if (isHandsFreeStopCommand(clean)) {
+                try { if (window.mindscapeHardwareBridge) await window.mindscapeHardwareBridge.releaseAllCameraAndTorch('voice_stop'); } catch {}
+                try { if (activeChatAbortController) activeChatAbortController.abort(); } catch {}
                 try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
                 try { if (duplexRecognition) duplexRecognition.abort(); } catch {}
                 try { if (wakeStandbyRecognition) wakeStandbyRecognition.abort(); } catch {}
                 try { if (voiceInputRecognition) voiceInputRecognition.abort(); } catch {}
-                duplexActive = false;
+                stopDuplexVoice();
                 handsFreeActive = false;
                 wakeStandbyActive = false;
                 duplexRecognitionRunning = false;
                 wakeStandbyRunning = false;
                 duplexSpeakingNow = false;
                 duplexChatInFlight = false;
-                const doneMsg = 'Hands-free voice mode ended.';
+                const doneMsg = 'V.I.S.I.O.N. stopped — voice mode ended and all camera/torch streams released.';
                 appendChatHtml(
-                    `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Voice Off</span></div>${escapeHtml(doneMsg)}</div>`,
+                    `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Stopped</span></div>${escapeHtml(doneMsg)}</div>`,
                     { scrollToStart: true, resetManualScroll: true }
                 );
                 showToast(doneMsg);
+                return true;
+            }
+
+            if (isTorchOffTextCommand(clean) || isCameraStopTextCommand(clean)) {
+                const isTorch = isTorchOffTextCommand(clean);
+                if (window.mindscapeHardwareBridge) {
+                    await window.mindscapeHardwareBridge.releaseAllCameraAndTorch(isTorch ? 'torch_off' : 'camera_stop');
+                } else {
+                    stopLiveMediaStream();
+                }
+                const cleanNotice = isTorch
+                    ? 'Torch turned off and camera stream released.'
+                    : 'Camera stopped and media tracks released.';
+                speakShortHudNotice(cleanNotice, {
+                    onComplete: () => resumeDuplexRecognitionAfterSpeech(200)
+                });
                 return true;
             }
 
@@ -4415,6 +4443,13 @@
             }
         }
 
+        window.__visionMediaStreams = window.__visionMediaStreams || new Set();
+        function registerVisionMediaStream(stream) {
+            if (!stream || typeof stream.getTracks !== 'function') return stream;
+            window.__visionMediaStreams.add(stream);
+            return stream;
+        }
+
         async function startCameraFeed() {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 showToast('Camera API unavailable in this browser.');
@@ -4422,7 +4457,9 @@
             }
             stopLiveMediaStream();
             try {
-                activeMediaStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                activeMediaStream = registerVisionMediaStream(
+                    await navigator.mediaDevices.getUserMedia({ video: true })
+                );
                 const video = document.getElementById('liveVideoPreview');
                 const strip = document.getElementById('mediaStrip');
                 const capBtn = document.getElementById('captureFrameBtn');
@@ -4445,7 +4482,9 @@
             }
             stopLiveMediaStream();
             try {
-                activeMediaStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+                activeMediaStream = registerVisionMediaStream(
+                    await navigator.mediaDevices.getDisplayMedia({ video: true })
+                );
                 const video = document.getElementById('liveVideoPreview');
                 const strip = document.getElementById('mediaStrip');
                 const capBtn = document.getElementById('captureFrameBtn');
@@ -4692,11 +4731,39 @@
 
         function stopLiveMediaStream() {
             if (activeMediaStream) {
-                activeMediaStream.getTracks().forEach(t => t.stop());
+                activeMediaStream.getTracks().forEach(t => {
+                    try {
+                        if (t.kind === 'video' && typeof t.applyConstraints === 'function') {
+                            Promise.resolve(t.applyConstraints({ advanced: [{ torch: false }] })).catch(() => {});
+                        }
+                    } catch {}
+                    try { t.stop(); } catch {}
+                });
+                if (window.__visionMediaStreams) {
+                    window.__visionMediaStreams.delete(activeMediaStream);
+                }
                 activeMediaStream = null;
+            }
+            if (window.__visionMediaStreams && window.__visionMediaStreams.size > 0) {
+                for (const s of Array.from(window.__visionMediaStreams)) {
+                    try {
+                        s.getTracks().forEach(t => {
+                            try {
+                                if (t.kind === 'video' && typeof t.applyConstraints === 'function') {
+                                    Promise.resolve(t.applyConstraints({ advanced: [{ torch: false }] })).catch(() => {});
+                                }
+                            } catch {}
+                            try { t.stop(); } catch {}
+                        });
+                    } catch {}
+                    window.__visionMediaStreams.delete(s);
+                }
             }
             const video = document.getElementById('liveVideoPreview');
             if (video) {
+                if (video.srcObject && typeof video.srcObject.getTracks === 'function') {
+                    try { video.srcObject.getTracks().forEach(t => t.stop()); } catch {}
+                }
                 video.srcObject = null;
                 video.style.display = 'none';
             }
@@ -5435,6 +5502,22 @@
             const msg = rawMsg || (attachedComposerFiles.length > 0 ? `Summarize and explain ${attachedComposerFiles.map(f => f.name).join(', ')}` : '');
             window.__lastSubmittedPrompt = msg;
 
+            if (isTorchOffTextCommand(msg) || isCameraStopTextCommand(msg) || isHandsFreeStopCommand(msg)) {
+                try {
+                    if (window.mindscapeHardwareBridge) {
+                        await window.mindscapeHardwareBridge.releaseAllCameraAndTorch(
+                            isHandsFreeStopCommand(msg) ? 'vision_stop' : isTorchOffTextCommand(msg) ? 'torch_off' : 'camera_stop'
+                        );
+                    } else {
+                        stopLiveMediaStream();
+                    }
+                } catch {}
+                if (isHandsFreeStopCommand(msg)) {
+                    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+                    stopDuplexVoice();
+                }
+            }
+
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return;
 
@@ -5740,11 +5823,19 @@
             }
 
             if (Array.isArray(data.device_bridge_actions) && data.device_bridge_actions.length > 0 && window.mindscapeHardwareBridge) {
-                window.mindscapeHardwareBridge.executeActions(data.device_bridge_actions);
+                await window.mindscapeHardwareBridge.executeActions(data.device_bridge_actions);
             }
 
             loadProactiveNudges({ speakIfDue: false });
             playHudConfirmPing();
+
+            const hasVoiceStopAction = Array.isArray(data.device_bridge_actions) &&
+                data.device_bridge_actions.some(a => a && a.type === 'voice_stop');
+            if (hasVoiceStopAction) {
+                try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+                stopDuplexVoice();
+                return;
+            }
 
             speakText(data.response || 'No response', {
                 voicePitch: data.voice_pitch,
@@ -9828,45 +9919,95 @@
         window.mindscapeHardwareBridge = window.mindscapeHardwareBridge || {
             torchTrack: null,
             torchStream: null,
+            torchAutoReleaseTimer: null,
+            async releaseAllCameraAndTorch(reason) {
+                if (this.torchAutoReleaseTimer) {
+                    clearTimeout(this.torchAutoReleaseTimer);
+                    this.torchAutoReleaseTimer = null;
+                }
+                const tracksToStop = new Set();
+                if (this.torchTrack) tracksToStop.add(this.torchTrack);
+                if (this.torchStream && typeof this.torchStream.getTracks === 'function') {
+                    this.torchStream.getTracks().forEach(t => tracksToStop.add(t));
+                }
+                if (activeMediaStream && typeof activeMediaStream.getTracks === 'function') {
+                    activeMediaStream.getTracks().forEach(t => tracksToStop.add(t));
+                }
+                if (window.__visionMediaStreams) {
+                    for (const s of window.__visionMediaStreams) {
+                        if (s && typeof s.getTracks === 'function') {
+                            s.getTracks().forEach(t => tracksToStop.add(t));
+                        }
+                    }
+                }
+                for (const t of tracksToStop) {
+                    try {
+                        if (t && t.kind === 'video' && typeof t.applyConstraints === 'function') {
+                            await t.applyConstraints({ advanced: [{ torch: false }] });
+                        }
+                    } catch {}
+                    try { if (t) t.stop(); } catch {}
+                }
+                if (window.__visionMediaStreams && this.torchStream) {
+                    window.__visionMediaStreams.delete(this.torchStream);
+                }
+                this.torchTrack = null;
+                this.torchStream = null;
+                stopLiveMediaStream();
+                const strip = document.getElementById('mediaStrip');
+                if (strip && !attachedImageData) strip.classList.remove('visible');
+                if (reason) showToast(`Camera & torch released (${reason}).`);
+            },
             async executeActions(actions) {
                 if (!Array.isArray(actions) || actions.length === 0) return;
                 for (const act of actions) {
                     if (!act || typeof act !== 'object') continue;
+                    if (act.type === 'camera' || act.type === 'voice_stop' || act.stop_camera === true) {
+                        await this.releaseAllCameraAndTorch(act.type === 'voice_stop' ? 'voice stop' : 'stopped');
+                        continue;
+                    }
                     if (act.type === 'torch') {
                         const wantOn = act.state === 'on';
+                        if (!wantOn) {
+                            await this.releaseAllCameraAndTorch('torch off');
+                            continue;
+                        }
                         try {
-                            if (!wantOn && this.torchTrack) {
-                                try {
-                                    await this.torchTrack.applyConstraints({ advanced: [{ torch: false }] });
-                                } catch {}
-                                try { this.torchTrack.stop(); } catch {}
-                                if (this.torchStream) {
-                                    this.torchStream.getTracks().forEach(t => t.stop());
-                                }
-                                this.torchTrack = null;
-                                this.torchStream = null;
-                                showToast('Hardware camera torch disabled.');
-                                continue;
-                            }
                             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                                 showToast('Camera torch API unavailable in this browser.');
                                 continue;
                             }
-                            const stream = this.torchStream || await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                            if (this.torchAutoReleaseTimer) {
+                                clearTimeout(this.torchAutoReleaseTimer);
+                                this.torchAutoReleaseTimer = null;
+                            }
+                            const stream = this.torchStream || registerVisionMediaStream(
+                                await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+                            );
                             const track = stream.getVideoTracks()[0];
                             const caps = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
                             if (!track || !caps || !caps.torch) {
-                                stream.getTracks().forEach(t => t.stop());
+                                stream.getTracks().forEach(t => {
+                                    try { t.stop(); } catch {}
+                                });
+                                if (window.__visionMediaStreams) window.__visionMediaStreams.delete(stream);
                                 this.torchStream = null;
                                 this.torchTrack = null;
-                                showToast('Hardware torch control is not supported by this browser or camera.');
+                                showToast('Hardware torch control unsupported here; temporary camera stream released immediately.');
                                 continue;
                             }
-                            await track.applyConstraints({ advanced: [{ torch: wantOn }] });
+                            await track.applyConstraints({ advanced: [{ torch: true }] });
                             this.torchStream = stream;
                             this.torchTrack = track;
-                            showToast(`Device camera torch turned ${wantOn ? 'ON' : 'OFF'}.`);
+                            // Auto-release temporary torch stream after 10s unless explicit live feed owns activeMediaStream
+                            this.torchAutoReleaseTimer = setTimeout(() => {
+                                if (!activeMediaStream || activeMediaStream !== this.torchStream) {
+                                    this.releaseAllCameraAndTorch('temp torch auto-released after 10s');
+                                }
+                            }, 10000);
+                            showToast('Device camera torch turned ON (auto-releases in ~10s).');
                         } catch {
+                            await this.releaseAllCameraAndTorch();
                             showToast('Camera torch permission denied or unsupported on this device.');
                         }
                     } else if (act.type === 'bluetooth_scan') {

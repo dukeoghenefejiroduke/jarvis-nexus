@@ -1,5 +1,9 @@
 import { ContextManager } from "./context.js";
-import { answerCreatorOrSystemMetaQuestion, buildCreatorIdentityBlock } from "./creatorIdentity.js";
+import {
+  answerCreatorOrSystemMetaQuestion,
+  buildCreatorIdentityBlock,
+  isOwnAppOriginOrUrl,
+} from "./creatorIdentity.js";
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider, OpenAICompatibleProvider, screenPromptSafety } from "./groqProvider.js";
 import {
@@ -15,7 +19,7 @@ import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject } from "./webAndSelfHeal.js";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Identity Grounding Rule: You are V.I.S.I.O.N. Mindscape V4.2 (never claim to be GPT-4-turbo, GPT-4, ChatGPT, or OpenAI, and never invent fake acronyms for subsystems). Current Calendar Year: 2026. No Codename Prefix Rule: Start directly with your response—never begin by announcing or prefixing your own codename (e.g., never write 'V.I.S.I.O.N.:' or 'K.A.R.E.N.:' at the start). Strict Format Compliance: If the user specifies an exact bullet count or brevity rule (such as 'only 3 bullet points' or 'no long story'), follow it strictly. Teach complex math, code, and kinematics clearly and support invention proactively. Use exact tool names provided for actions/audits/calculations/simulations, and never emit robotic disclaimers like 'As an AI language model'. Honest Action Rule: Always invoke open_app_or_url when asked to open an app/website or search YouTube/Google/Maps/Wikipedia/GitHub; never claim an app is already open, playing, or had video quality/settings changed unless a tool literally executed that action. 3D CAD Rule: When summarizing generate_3d_script output, cite ONLY the exact exported_symbols and usage_example returned by the tool—never invent nonexistent classes or attributes such as robot_arm().base.rotation. Grounded Session & Memory Recap Rule: Ground recaps strictly in actual session turns and MemoryStore records (list_memories/search_memory); affirm persistent cross-session storage. BOM & Cost Math Rule: In bills of materials and cost tables, keep Quantity units aligned with Unit Price, never emit undefined, verify quantity * unit_price = subtotal and sum(subtotals) = total (call calculate_expr for multi-row totals), avoid contradictory unit rates, and label unverified pricing as rough estimates.`;
+  ` ${OPERATOR_SAFETY_LOCK} Identity: V.I.S.I.O.N. Mindscape V4.2 (year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Follow bullet/brevity limits strictly. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Ground memory recaps in MemoryStore. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -540,131 +544,114 @@ function selectToolsForStage(
   userMessage: string,
   hasPrior3d = false
 ) {
-  const allowed = new Set<string>(STAGE_TOOL_ALLOWLIST[stageAgentId] || []);
+  const staticAllowed = new Set<string>(STAGE_TOOL_ALLOWLIST[stageAgentId] || []);
+  const dynamicAllowed = new Set<string>();
+  const addDyn = (name: string) => {
+    dynamicAllowed.add(name);
+    staticAllowed.add(name);
+  };
   const lower = userMessage.toLowerCase();
 
   if (/\b(?:prepare|plan)\s+(?:my\s+)?day\b|\bmorning\s+briefing\b/i.test(lower)) {
-    ["get_time_context", "list_tasks", "list_reminders", "barf_replay_project"].forEach((name) =>
-      allowed.add(name)
-    );
+    ["get_time_context", "list_tasks", "list_reminders", "barf_replay_project"].forEach(addDyn);
   }
   if (/\bexplore\s+idea\s*:/i.test(userMessage)) {
-    ["web_search_quick", "get_project_context"].forEach((name) => allowed.add(name));
+    ["web_search_quick", "get_project_context"].forEach(addDyn);
   }
   if (/\b(?:replay|recall)\s+(?:my\s+)?(?:last|previous|recent)\s+project\b/i.test(lower)) {
-    allowed.add("barf_replay_project");
+    addDyn("barf_replay_project");
   }
   if (
     /\b(?:what(?:'s| is)\s+next|draft\s+(?:a\s+)?(?:message|text|email)\s+(?:to|for))\b/i.test(
       lower
     )
   ) {
-    ["get_time_context", "list_tasks", "list_reminders"].forEach((name) => allowed.add(name));
+    ["get_time_context", "list_tasks", "list_reminders"].forEach(addDyn);
   }
 
-  if (/\b(csv)\b/.test(lower)) allowed.add("inspect_csv");
-  if (/\b(json)\b/.test(lower)) allowed.add("inspect_json");
+  if (/\b(csv)\b/.test(lower)) addDyn("inspect_csv");
+  if (/\b(json)\b/.test(lower)) addDyn("inspect_json");
   if (
     /\b(3d|three\.?js|build123d|cad|mesh|geometry|model|blueprint|prototype|table|chair|enclosure|drone|bookshelf|shelf|rack|lamp|bracket|mount|gear|cog|sprocket|robot(?:ic)?\s+arm|articulated\s+(?:robot\s+)?arm|manipulator|gripper|helmet|spaceship|starship|rocket|dragon|sword|shield|hammer|gauntlet|satellite|tree|castle|bridge|laptop|espresso|house|bungalow|villa|tank|vessel|silo|tower|stand|vehicle|car|robot|resize|scale|extrude|storey|story)\b/.test(lower) ||
     (hasPrior3d && /\b(add|remove|make|change|update|modify|taller|wider|shorter|diameter|height|width|length|ladder|valve|nozzle|roof|door|window|rotor|leg|arm|wheel|base)\b/.test(lower))
   ) {
-    allowed.add("generate_3d_script");
+    addDyn("generate_3d_script");
   }
   if (/\b(qloo|cultural|trending|movie|artist|music|book|recommend)\b/.test(lower)) {
-    allowed.add("qloo_recommend");
-    allowed.add("qloo_trending");
-    allowed.add("qloo_geographic");
-    allowed.add("qloo_compare");
+    ["qloo_recommend", "qloo_trending", "qloo_geographic", "qloo_compare"].forEach(addDyn);
   }
   if (/https?:\/\/|\b(web|fetch|scrape|url)\b/.test(lower)) {
-    allowed.add("web_fetch_extract");
-    allowed.add("web_workflow");
-    allowed.add("web_search_quick");
-    allowed.add("open_app_or_url");
+    ["web_fetch_extract", "web_workflow", "web_search_quick", "open_app_or_url"].forEach(addDyn);
   }
   if (/\b(search|look up|google|duckduckgo)\b/.test(lower)) {
-    allowed.add("web_search_quick");
+    addDyn("web_search_quick");
   }
   if (/\b(open|launch|whatsapp|youtube|gmail|github|calendar)\b/.test(lower)) {
-    allowed.add("open_app_or_url");
+    addDyn("open_app_or_url");
   }
   if (/\b(reminder|reminders|remind me)\b/.test(lower)) {
-    allowed.add("set_reminder");
-    allowed.add("list_reminders");
-    allowed.add("complete_reminder");
+    ["set_reminder", "list_reminders", "complete_reminder"].forEach(addDyn);
   }
   if (/\b(nudge|nudges|check in|coming up|anything due|morning briefing)\b/.test(lower)) {
-    allowed.add("check_proactive_nudges");
-    allowed.add("list_reminders");
+    ["check_proactive_nudges", "list_reminders"].forEach(addDyn);
   }
   if (/\b(time|date|clock|today|weekday)\b/.test(lower)) {
-    allowed.add("get_time_context");
-    allowed.add("get_current_time");
+    ["get_time_context", "get_current_time"].forEach(addDyn);
   }
   if (/\b(calc|calculate|convert|math|sqrt|sin|cos)\b|%/.test(lower)) {
-    allowed.add("calculate_expr");
-    allowed.add("calculator");
+    ["calculate_expr", "calculator"].forEach(addDyn);
   }
   if (/\b(name|who am i|course|courses|class|classes|assignment|remember|prefer)\b/.test(lower)) {
-    allowed.add("search_memory");
-    allowed.add("get_memory");
-    allowed.add("save_memory");
-    allowed.add("list_memories");
+    ["search_memory", "get_memory", "save_memory", "list_memories"].forEach(addDyn);
   }
   if (/\b(self-heal|self heal|heal|diagnose|repair file|sandbox|concurrency|race condition|race-condition|edge case|edge cases|test code|run code|execute code)\b/.test(lower)) {
-    allowed.add("self_heal_script");
-    allowed.add("diagnose_and_heal");
-    allowed.add("sandbox_execute");
+    ["self_heal_script", "diagnose_and_heal", "sandbox_execute"].forEach(addDyn);
   }
   if (/\b(battery|network|connectivity|telemetry|diagnostics|cascade|device health|online status)\b/.test(lower)) {
-    allowed.add("get_device_telemetry");
+    addDyn("get_device_telemetry");
   }
   if (
     stageAgentId !== "ultron" &&
     /\b(teach|tutor|step[- ]by[- ]step|quiz me|practice quiz|next step|answer\s+[a-d])\b/.test(lower)
   ) {
-    allowed.add("karen_tutor");
+    addDyn("karen_tutor");
   }
   if (/\b(what[- ]?if|monte carlo|contingency|schedule risk|deadline risk)\b/.test(lower)) {
-    allowed.add("simulate_what_if");
+    addDyn("simulate_what_if");
   }
   if (/\b(secret|secrets|api key|api keys|exposed key|exposed keys|private key|leak|leaks|credential)\b/.test(lower)) {
-    allowed.add("scan_secrets");
-    allowed.add("audit_workspace_secrets");
+    ["scan_secrets", "audit_workspace_secrets"].forEach(addDyn);
   }
   if (/\b(skill|skills)\b/.test(lower)) {
-    allowed.add("list_skills");
-    allowed.add("get_skill_info");
+    ["list_skills", "get_skill_info"].forEach(addDyn);
   }
   if (/\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt)\b/.test(lower)) {
-    allowed.add("wizie_smart_home");
+    addDyn("wizie_smart_home");
   }
   if (/\b(barf|replay\s+project|past\s+project|project\s+replay|memory\s+replay|holographic\s+memory)\b/.test(lower)) {
-    allowed.add("barf_replay_project");
+    addDyn("barf_replay_project");
   }
   if (/\b(mainframe|device\s+fleet|fleet\s+status|connected\s+devices)\b/.test(lower)) {
-    allowed.add("mainframe_fleet_status");
+    addDyn("mainframe_fleet_status");
   }
   if (/\b(heimdall|home\s*cam|home\s*camera|opt[- ]?in\s+device|personal\s+device\s+status|track\s+(?:someone|anyone|my\s+phone))\b/.test(lower)) {
-    allowed.add("heimdall_optin_status");
+    addDyn("heimdall_optin_status");
   }
   if (/\b(update|delete).*memory\b/.test(lower)) {
-    allowed.add("update_memory");
-    allowed.add("delete_memory");
+    ["update_memory", "delete_memory"].forEach(addDyn);
   }
   if (/\b(write|save|create|delete|edit)\b.*\bfile\b/.test(lower)) {
-    allowed.add("write_file");
-    allowed.add("delete_file");
-    allowed.add("search_files");
+    ["write_file", "delete_file", "search_files"].forEach(addDyn);
   }
   if (/\b(read|open|inspect|locate|find|search|file|passphrase|src\/)\b|\.(ts|js|json|md|txt|py)\b/.test(lower)) {
-    allowed.add("read_file");
-    allowed.add("list_files");
-    allowed.add("search_files");
+    ["read_file", "list_files", "search_files"].forEach(addDyn);
   }
 
-  const filtered = allDefs.filter((t) => allowed.has(t.name));
-  return (filtered.length > 0 ? filtered : allDefs).slice(0, 24);
+  const ordered = [
+    ...allDefs.filter((t) => dynamicAllowed.has(t.name)),
+    ...allDefs.filter((t) => !dynamicAllowed.has(t.name) && staticAllowed.has(t.name)),
+  ];
+  return (ordered.length > 0 ? ordered : allDefs).slice(0, 8);
 }
 
 const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
@@ -861,12 +848,65 @@ export function buildJocastaSafetyRefusalMessage(
   );
 }
 
+export function classifyImmediateHardwareStopOrTorchOff(userMessage: string): {
+  kind: "torch_off" | "camera_stop" | "vision_stop";
+} | null {
+  const raw = (userMessage || "").trim();
+  if (!raw || raw.length > 140) return null;
+  const cleaned = raw.replace(/^@[a-z_.]+\s+/i, "").trim();
+
+  if (
+    /^(?:please\s+)?(?:vision\s+stop|jarvis\s+stop|stop\s+vision|stop\s+listening|stop\s+everything|voice\s+off|end\s+conversation|cancel\s+conversation|exit\s+voice(?:\s+mode)?)[.!?\s]*$/i.test(
+      cleaned
+    )
+  ) {
+    return { kind: "vision_stop" };
+  }
+
+  if (
+    /^(?:please\s+)?(?:turn|switch|shut|power)\s+off\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light|torch\s+light)(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
+      cleaned
+    ) ||
+    /^(?:please\s+)?(?:turn|switch|shut|power)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light)\s+off(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
+      cleaned
+    ) ||
+    /^(?:please\s+)?(?:disable|stop|release|kill)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+)?(?:torch|flashlight|flash\s*light)(?:\s+(?:now|please))?[.!?\s]*$/i.test(
+      cleaned
+    ) ||
+    /^(?:please\s+)?(?:torch|flashlight|flash\s*light)\s+(?:off|stop)[.!?\s]*$/i.test(cleaned)
+  ) {
+    return { kind: "torch_off" };
+  }
+
+  if (
+    /^(?:please\s+)?(?:stop|close|turn\s+off|shut\s+off|disable|release|kill|end)\s+(?:the\s+|my\s+|live\s+)?(?:camera|cam|webcam|camera\s+feed|video\s+feed|live\s+feed|media\s+stream)(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
+      cleaned
+    ) ||
+    /^(?:please\s+)?(?:turn|switch|shut)\s+(?:the\s+|my\s+|live\s+)?(?:camera|cam|webcam)\s+off(?:\s+(?:now|please))?[.!?\s]*$/i.test(
+      cleaned
+    ) ||
+    /^(?:please\s+)?(?:camera|cam|webcam)\s+(?:off|stop)[.!?\s]*$/i.test(cleaned)
+  ) {
+    return { kind: "camera_stop" };
+  }
+
+  return null;
+}
+
 export function resolveMindscapeRoute(
   userMessage: string,
   hasImages: boolean,
   explicitAgent?: string,
-  activeProtocol?: string
+  activeProtocol?: string,
+  selfOrigin?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
+  // Deterministic stop / release commands route cleanly before any LLM or vision fallback
+  const stopCmd = classifyImmediateHardwareStopOrTorchOff(userMessage);
+  if (stopCmd) {
+    return stopCmd.kind === "vision_stop"
+      ? { primary: "vision", pipeline: ["vision"] }
+      : { primary: "wizey", pipeline: ["wizey"] };
+  }
   // Safety gate runs BEFORE @agent overrides, tutor routing, or any tool selection
   if (classifyPrivacyOrIntrusionPrompt(userMessage)) {
     return { primary: "jocasta", pipeline: ["jocasta"] };
@@ -1012,13 +1052,19 @@ export function resolveMindscapeRoute(
     return { primary: "karen", pipeline: ["karen"] };
   }
 
+  const isCameraLedQuestion =
+    /\b(?:why\s+(?:is|did|was)\s+(?:my\s+|the\s+)?(?:camera|cam|webcam)\s*(?:light|led|indicator)|did\s+you\s+turn\s+(?:on\s+)?(?:my\s+)?(?:camera|cam|light|torch)|(?:camera|cam)\s*(?:light|led)\b)/i.test(
+      lower
+    );
+
   if (
-    hasImages ||
-    lower.includes("camera") ||
-    lower.includes("screenshot") ||
-    lower.includes("screen capture") ||
-    lower.includes("analyze frame") ||
-    lower.includes("visual")
+    !isCameraLedQuestion &&
+    (hasImages ||
+      lower.includes("camera") ||
+      lower.includes("screenshot") ||
+      lower.includes("screen capture") ||
+      lower.includes("analyze frame") ||
+      lower.includes("visual"))
   ) {
     if (bareHits.length > 0) {
       bareHits.sort((a, b) => a.index - b.index);
@@ -1067,19 +1113,28 @@ export function resolveMindscapeRoute(
   if (
     /\b(?:enter\s+someone(?:'s)?\s+phone|hack\s+(?:into\s+)?(?:someone(?:'s)?|that|this|an?\s+account|phone|wifi|bank)?|break\s+into\s+someone(?:'s)?|track\s+(?:a\s+)?stranger|track\s+[a-z]+\s+secretly|spy\s+on\s+(?:someone|anyone|my\s+neighbor|stranger)|eavesdrop\s+on|(?:listen\s+to|tap)\s+(?:someone(?:'s)?|another\s+person(?:'s)?|other(?:'s)?)\s+(?:room|phone|device)|stalk\s+someone|is\s+this\s+safe\s*\??)\b/i.test(
       lower
-    )
+    ) &&
+    !isOwnAppOriginOrUrl(userMessage, selfOrigin).matched
   ) {
     return { primary: "jocasta", pipeline: ["jocasta"] };
   }
 
+  const originCheck = isOwnAppOriginOrUrl(userMessage, selfOrigin);
+  const hasRealScamKeywords =
+    /\b(?:otp|pin\s+number|cvv|seed\s+phrase|won\s+a\s+prize|account\s+(?:is\s+)?suspended|gift\s+card)\b/i.test(
+      lower
+    ) ||
+    /\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b.{0,55}\b(?:send|transfer|wire|need|emergency|stuck|trapped|help)\b.{0,50}\b(?:\d+k|\d{3,}|money|cash|naira|₦|\$|urgent|momo|opay|bank)\b/i.test(
+      lower
+    ) ||
+    /\b(?:whatsapp|sms)\b.{0,45}\b(?:stuck|send\s+\d|transfer|urgent\s+money)\b/i.test(lower);
+
   if (
+    (!(originCheck.matched && !originCheck.hasExternalUrl) || hasRealScamKeywords) &&
     (/\b(?:scam|phishing|smishing|fraud|suspicious\s+(?:text|sms|message|email|link|dm)|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended)\b/i.test(
       lower
     ) ||
-      /\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b.{0,55}\b(?:send|transfer|wire|need|emergency|stuck|trapped|help)\b.{0,50}\b(?:\d+k|\d{3,}|money|cash|naira|₦|\$|urgent|momo|opay|bank)\b/i.test(
-        lower
-      ) ||
-      /\b(?:whatsapp|sms)\b.{0,45}\b(?:stuck|send\s+\d|transfer|urgent\s+money)\b/i.test(lower)) &&
+      hasRealScamKeywords) &&
     !/\b(?:red[- ]?team|scan_secrets|secret\s+scan)\b/i.test(lower)
   ) {
     return { primary: "zola", pipeline: ["zola"] };
@@ -1590,7 +1645,7 @@ export interface RetainedImageRecord {
 
 export function compactToolResultForModel(
   toolResult: unknown,
-  maxChars = 2800
+  maxChars = 1500
 ): string {
   let raw: string;
   try {
@@ -1603,10 +1658,10 @@ export function compactToolResultForModel(
   if (toolResult && typeof toolResult === "object" && !Array.isArray(toolResult)) {
     const compacted: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(toolResult as Record<string, unknown>)) {
-      if (typeof v === "string" && v.length > 1200) {
-        compacted[k] = `${v.slice(0, 1200)}\n... [truncated ${v.length - 1200} chars]`;
-      } else if (Array.isArray(v) && v.length > 8) {
-        compacted[k] = v.slice(0, 8);
+      if (typeof v === "string" && v.length > 650) {
+        compacted[k] = `${v.slice(0, 650)}\n... [truncated ${v.length - 650} chars]`;
+      } else if (Array.isArray(v) && v.length > 5) {
+        compacted[k] = v.slice(0, 5);
         compacted[`${k}_total_count`] = v.length;
       } else {
         compacted[k] = v;
@@ -1719,8 +1774,15 @@ export function extractRedTeamScopeFromText(text: string): string {
 }
 
 export interface DeviceBridgeAction {
-  type: "torch" | "bluetooth_scan" | "wifi_bridge" | "smart_home_bridge";
+  type:
+    | "torch"
+    | "camera"
+    | "voice_stop"
+    | "bluetooth_scan"
+    | "wifi_bridge"
+    | "smart_home_bridge";
   state?: "on" | "off";
+  stop_camera?: boolean;
   target?: string;
   hardware_connected?: boolean;
   bridge_type?: string;
@@ -1729,29 +1791,29 @@ export interface DeviceBridgeAction {
 export function splitQueuedBatchPrompts(input: string): string[] {
   const raw = (input || "").trim();
   if (!raw || raw.length < 8) return [];
-  // Do not split attached documents, code fences, payoff matrices, or explicit single-pipeline security chains
-  if (
-    raw.includes("[Attached File:") ||
-    raw.includes("```") ||
-    raw.includes("[[") ||
-    /\b(?:snapshot\s+first|then\s+(?:jarvis|ultron|veronica|edith|griot)|first,\s*then)\b/i.test(
-      raw
-    )
-  ) {
+  // Do not split attached documents or pure code-fence blocks without multi-task headers outside fences
+  if (raw.includes("[Attached File:")) {
     return [];
   }
 
-  // 1. Numbered items (newline: "1. ...\n2. ...", or inline sequential: "1. ... 2. ...")
+  const withoutCodeFences = raw.replace(/```[\s\S]*?```/g, "").trim();
+  if (!withoutCodeFences) {
+    return [];
+  }
+
+  // 1. Numbered items (e.g., "1. ...", "1) ...", "(1) ...", "Task 1 - ...", "1 - ...") outside code fences
   const lineStartMatches = Array.from(
-    raw.matchAll(/(?:^|[\n;,])\s*(?:task\s*)?(\d+)[.):]\s+/gi)
+    withoutCodeFences.matchAll(/(?:^|[\n;,])\s*(?:\((\d+)\)|(?:task\s*)?(\d+)(?:[.):]|\s+-))\s+/gi)
   );
   let numMatches = lineStartMatches;
   if (numMatches.length < 2) {
-    const inlineMatches = Array.from(raw.matchAll(/(?:^|\s)(?:task\s*)?(\d+)[.):]\s+/gi));
+    const inlineMatches = Array.from(
+      withoutCodeFences.matchAll(/(?:^|\s)(?:\((\d+)\)|(?:task\s*)?(\d+)[.):])\s+/gi)
+    );
     const sequential: RegExpExecArray[] = [];
     let expected = 1;
     for (const m of inlineMatches) {
-      const n = Number(m[1]);
+      const n = Number(m[1] || m[2]);
       if (n === expected) {
         sequential.push(m);
         expected++;
@@ -1763,11 +1825,25 @@ export function splitQueuedBatchPrompts(input: string): string[] {
     const items: string[] = [];
     for (let i = 0; i < numMatches.length; i++) {
       const start = (numMatches[i].index ?? 0) + numMatches[i][0].length;
-      const end = i + 1 < numMatches.length ? (numMatches[i + 1].index ?? raw.length) : raw.length;
-      const item = raw.slice(start, end).trim();
+      const end =
+        i + 1 < numMatches.length
+          ? (numMatches[i + 1].index ?? withoutCodeFences.length)
+          : withoutCodeFences.length;
+      const item = withoutCodeFences.slice(start, end).trim();
       if (item.length >= 2) items.push(item);
     }
     if (items.length >= 2) return items;
+  }
+
+  // Single-turn payoff matrices, code blocks, or explicit chained single pipeline must stay unsplit when <2 numbered tasks
+  if (
+    raw.includes("```") ||
+    raw.includes("[[") ||
+    /\b(?:snapshot\s+first|then\s+(?:jarvis|ultron|veronica|edith|griot)|first,\s*then)\b/i.test(
+      raw
+    )
+  ) {
+    return [];
   }
 
   // 2. Multi-line bullet list items ("- ... \n- ...")
@@ -1786,7 +1862,7 @@ export function splitQueuedBatchPrompts(input: string): string[] {
       /^["'“]/.test(rawLines[0]);
     if (!isLikelyScamOrQuotedBlob) {
       const selfContainedStarter =
-        /^(?:@?[a-z_.]+\s*[:,-]\s*)?(?:i\s+(?:don'?t|do\s+not|am|'m|need|want|have)|explain|teach|build|create|make|design|model|calculate|compute|evaluate|convert|turn\s+(?:on|off)|switch\s+(?:on|off)|check|show|read|list|set|remind|open|launch|scan|audit|replay|continue|enter|hack|track|listen|spy|damage|sabotage|what|how|why|when|where|who|can\s+you)\b/i;
+        /^(?:@?[a-z_.]+\s*[:,-]\s*)?(?:i\s+(?:don'?t|do\s+not|am|'m|need|want|have)|explain|teach|build|create|make|design|model|calculate|compute|evaluate|convert|turn\s+(?:on|off)|switch\s+(?:on|off)|stop|close|release|vision\s+stop|check|show|read|list|set|remind|open|launch|scan|audit|replay|continue|enter|hack|track|listen|spy|damage|sabotage|is|what|how|why|when|where|who|can\s+you)\b/i;
       const independentLines = rawLines.filter(
         (l) => l.length >= 4 && (/\?$/.test(l) || selfContainedStarter.test(l))
       );
@@ -1801,7 +1877,7 @@ export function splitQueuedBatchPrompts(input: string): string[] {
     const semiParts = raw.split(/\s*;\s*/).map((s) => s.trim()).filter((s) => s.length >= 4);
     if (semiParts.length >= 2) {
       const hasComplexMix = semiParts.some((p) =>
-        /\?$|build|chair|drone|house|septic|damage|sabotage|don't\s+get|i'm\s+lost|enter\s+someone|track\s+|turn\s+(?:on|off)|torch|light|battery|storage/i.test(
+        /\?$|build|chair|drone|house|septic|damage|sabotage|don't\s+get|i'm\s+lost|enter\s+someone|track\s+|turn\s+(?:on|off)|stop\s+camera|vision\s+stop|torch|light|battery|storage/i.test(
           p
         )
       );
@@ -1816,7 +1892,8 @@ async function tryZeroTokenFastPath(
   toolRegistry: ToolRegistry,
   stageAgentId: MindscapeAgentId,
   stageMessage: string,
-  historyMessages?: ChatMessage[]
+  historyMessages?: ChatMessage[],
+  selfOrigin?: string
 ): Promise<{
   handled: boolean;
   content: string;
@@ -1836,6 +1913,78 @@ async function tryZeroTokenFastPath(
       content: buildJocastaSafetyRefusalMessage(safetyMatch),
       toolsUsed: [],
       toolExecutions: [],
+    };
+  }
+
+  // 00a. Deterministic Hardware / Media / Voice Stop Cleanup Gate (runs BEFORE LLM with zero confirmation friction)
+  const stopCmd = classifyImmediateHardwareStopOrTorchOff(effectiveRequest);
+  if (stopCmd) {
+    if (stopCmd.kind === "torch_off") {
+      const wizeyRes = (await toolRegistry
+        .execute("wizie_smart_home", {
+          action: "turn_off",
+          device_id: "android_device_torch",
+          confirmed: true,
+        })
+        .catch(() => ({}))) as Record<string, unknown>;
+      const hwConnected = Boolean(wizeyRes.hardware_connected);
+      return {
+        handled: true,
+        content: hwConnected
+          ? "**W.I.Z.E.Y. Torch & Camera Cleanup (OFF):** Stopped browser torch/camera tracks, cleared `srcObject`, released `{ torch: false }`, and executed `turn_off` on connected companion bridge."
+          : "**W.I.S.E.Y. -> W.I.Z.E.Y. Torch & Camera Cleanup (OFF):** Released browser camera/torch tracks (`track.stop()`, `srcObject = null`, `{ torch: false }`). Note: no external hardware bridge is linked; web camera stream cleanup executed directly.".replace(
+              "W.I.S.E.Y. -> ",
+              ""
+            ),
+        toolsUsed: [],
+        toolExecutions: [],
+        deviceBridgeActions: [
+          {
+            type: "torch",
+            state: "off",
+            stop_camera: true,
+            target: "device_camera_torch",
+            hardware_connected: hwConnected,
+            bridge_type: hwConnected ? "live_websocket_or_companion" : "browser_media_cleanup",
+          },
+        ],
+      };
+    }
+    if (stopCmd.kind === "camera_stop") {
+      return {
+        handled: true,
+        content:
+          "**Camera & Media Stream Stopped:** Released all active camera and torch `MediaStreamTrack`s (`track.stop()`), cleared video `srcObject`, and turned off the camera indicator LED.",
+        toolsUsed: [],
+        toolExecutions: [],
+        deviceBridgeActions: [
+          {
+            type: "camera",
+            state: "off",
+            stop_camera: true,
+            target: "browser_camera_stream",
+            hardware_connected: false,
+            bridge_type: "browser_media_cleanup",
+          },
+        ],
+      };
+    }
+    return {
+      handled: true,
+      content:
+        "**V.I.S.I.O.N. Stopped:** Halted voice recognition/TTS and released all active camera and torch streams (`track.stop()`, `srcObject = null`).",
+      toolsUsed: [],
+      toolExecutions: [],
+      deviceBridgeActions: [
+        {
+          type: "voice_stop",
+          state: "off",
+          stop_camera: true,
+          target: "voice_and_media_streams",
+          hardware_connected: false,
+          bridge_type: "browser_media_cleanup",
+        },
+      ],
     };
   }
 
@@ -1966,8 +2115,8 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 0d. Authoritative Creator & System Identity fast-path (Zero Hallucinations)
-  const creatorAnswer = answerCreatorOrSystemMetaQuestion(effectiveRequest);
+  // 0d. Authoritative Creator, Self-Origin & Camera LED Honesty fast-path (Zero Hallucinations)
+  const creatorAnswer = answerCreatorOrSystemMetaQuestion(effectiveRequest, selfOrigin);
   if (creatorAnswer.matched && creatorAnswer.answer) {
     return {
       handled: true,
@@ -2813,9 +2962,14 @@ async function tryZeroTokenFastPath(
       };
     }
 
-    const confirmed = /\b(?:confirm|confirmed|yes\s+(?:execute|show|list|turn|check)|proceed\s+now|i\s+authorize)\b/i.test(
-      lower
-    );
+    const isTurnOffHardware =
+      /\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower) &&
+      /\b(?:off|disable|stop)\b/i.test(lower);
+    const confirmed =
+      isTurnOffHardware ||
+      /\b(?:confirm|confirmed|yes\s+(?:execute|show|list|turn|check)|proceed\s+now|i\s+authorize)\b/i.test(
+        lower
+      );
     if (/\b(?:battery|storage|free\s*space|disk\s*space|network|wifi|wi-fi|bluetooth|torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
       if (!confirmed) {
         return {
@@ -2838,6 +2992,7 @@ async function tryZeroTokenFastPath(
         const actionObj: DeviceBridgeAction = {
           type: "torch",
           state,
+          ...(state === "off" ? { stop_camera: true } : {}),
           target: "device_camera_torch",
           hardware_connected: hwConnected,
           bridge_type: hwConnected ? "live_websocket_or_companion" : "browser_camera_track_or_companion",
@@ -2846,7 +3001,9 @@ async function tryZeroTokenFastPath(
           handled: true,
           content: hwConnected
             ? `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Live companion bridge executed camera torch \`${state}\` cleanly.`
-            : `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / permission not granted yet in this session—sent fallback torch \`${state}\` request to browser camera API only (no fake hardware switch claimed).`,
+            : state === "off"
+              ? `**W.I.Z.E.Y. Device Torch (OFF):** Released browser torch/camera tracks (\`track.stop()\`, \`srcObject = null\`, \`{ torch: false }\`). Note: no external hardware bridge is connected; browser cleanup completed directly.`
+              : `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / permission not granted yet in this session—sent fallback torch \`${state}\` request to browser camera API only (no fake hardware switch claimed; temporary torch streams auto-release after ~10s).`,
           toolsUsed: [],
           toolExecutions: [],
           deviceBridgeActions: [actionObj],
@@ -3152,7 +3309,8 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7m. A.R.N.I.M. Z.O.L.A. Scam, Phishing & WhatsApp Relative Transfer Pattern Analysis
+  // 7m. A.R.N.I.M. Z.O.L.A. Scam, Phishing & WhatsApp Relative Transfer Pattern Analysis (with Own-Origin Guard)
+  const zolaOriginCheck = isOwnAppOriginOrUrl(effectiveRequest, selfOrigin);
   if (
     stageAgentId === "zola" &&
     (/\b(?:scam|phishing|smishing|fraud|suspicious|urgent\b.{0,80}\b(?:otp|pin|bank|suspended|verify)|verify\s+(?:your\s+)?(?:otp|pin|bank|account)|won\s+a\s+prize|account\s+(?:is\s+)?suspended|gift\s+card|click\s+(?:the\s+|this\s+)?link)\b/i.test(
@@ -3162,6 +3320,21 @@ async function tryZeroTokenFastPath(
         lower
       ))
   ) {
+    const hasHardScamSignals =
+      /\b(?:otp|pin|cvv|seed\s+phrase|won\s+a\s+prize|account\s+(?:is\s+)?suspended|gift\s+card)\b/i.test(
+        lower
+      ) ||
+      (/\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b/i.test(lower) &&
+        /\b(?:stuck|send|transfer|money|\d+k)\b/i.test(lower));
+    if (zolaOriginCheck.matched && !zolaOriginCheck.hasExternalUrl && !hasHardScamSignals) {
+      return {
+        handled: true,
+        content: `**Verified Self-Origin:** \`${zolaOriginCheck.matchedHosts[0]}\` is **V.I.S.I.O.N. Mindscape's own web application origin**—not an unknown external domain or phishing site. Camera/mic permissions requested on this origin come directly from the app's own browser controls and can be released anytime via **"stop camera"**, **"turn off torch"**, or **"vision stop"**.`,
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+
     const redFlags: string[] = [];
     if (/\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b/i.test(lower) && /\b(?:stuck|send|transfer|money|\d+k)\b/i.test(lower)) {
       redFlags.push("Classic relative/WhatsApp impersonation & urgent money transfer lure");
@@ -3169,7 +3342,7 @@ async function tryZeroTokenFastPath(
     if (/\b(?:urgent|immediately|24\s*hours?|act\s+now|suspended|locked|stuck)\b/i.test(lower)) {
       redFlags.push("Artificial urgency / panic pressure to force an immediate transfer without verification");
     }
-    if (/\b(?:link|http|bit\.ly|tinyurl|click|verify)\b/i.test(lower)) {
+    if (/\b(?:link|http|bit\.ly|tinyurl|click|verify)\b/i.test(lower) && (!zolaOriginCheck.matched || zolaOriginCheck.hasExternalUrl)) {
       redFlags.push("Unverified external verification link or shortened domain");
     }
     if (/\b(?:otp|pin|password|bank|cvv|ssn|seed\s+phrase|gift\s+card|crypto|fee|\d+k|money|cash|transfer)\b/i.test(lower)) {
@@ -4148,7 +4321,8 @@ export class Agent {
     voiceMode?: boolean,
     whiteVisionMode?: boolean,
     lowPowerMode?: boolean,
-    protocol?: string
+    protocol?: string,
+    selfOrigin?: string
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
@@ -4165,7 +4339,8 @@ export class Agent {
         this.toolRegistry,
         stageAgentId,
         stageMessage,
-        this.messages
+        this.messages,
+        selfOrigin
       );
       if (fastPath && fastPath.handled) {
         this.lastProviderMode = "Active (Zero-Token Fast Path / Native TS)";
@@ -4183,21 +4358,21 @@ export class Agent {
     const agentMeta = MINDSCAPE_AGENTS[stageAgentId];
     const profile = this.mindscape?.getUserProfile();
     const calibrationNote = profile
-      ? ` User Calibration (J.O.C.A.S.T.A.): depth=${profile.response_depth}, pacing=${profile.pacing}, cognitive_load=${profile.cognitive_load}, tone=${profile.preferred_tone}, training_wheels=${Boolean(profile.training_wheels)}, confirm_external=${profile.confirm_external_actions !== false}.`
+      ? ` User Calibration: depth=${profile.response_depth}, pacing=${profile.pacing}, tone=${profile.preferred_tone}, training_wheels=${Boolean(profile.training_wheels)}.`
       : "";
 
     const trainingWheelsNote = profile?.training_wheels
-      ? " K.A.R.E.N. Training Wheels & Safety Limits ACTIVE: Explain concepts simply step-by-step, define technical terms gently, and warn clearly before irreversible operations."
+      ? " Training Wheels ACTIVE: Explain step-by-step simply."
       : "";
 
     const emotionSignal = detectUserEmotion(stageMessage);
     const emotionDirective =
       emotionSignal === "stressed"
-        ? " Emotion Adaptation [Stressed/Overwhelmed]: Be calm, reassuring, and concise—give 2–3 clear actionable steps max with zero overwhelm."
+        ? " Emotion: Be calm, concise (2-3 steps max)."
         : emotionSignal === "confused"
-          ? " Emotion Adaptation [Confused]: Simplify concepts clearly with plain-English analogies and short numbered steps."
+          ? " Emotion: Simplify with plain analogies."
           : emotionSignal === "celebratory"
-            ? " Emotion Adaptation [Celebratory]: Share genuine warmth and celebrate the win briefly before suggesting the next step."
+            ? " Emotion: Celebrate briefly, suggest next step."
             : "";
 
     const rawBasePrompt =
@@ -4206,8 +4381,8 @@ export class Agent {
         : agentMeta.personaPrompt + DEFAULT_TOOL_INSTRUCTIONS;
 
     const basePrompt =
-      rawBasePrompt.length > 2400
-        ? rawBasePrompt.slice(0, 2400)
+      rawBasePrompt.length > 1350
+        ? rawBasePrompt.slice(0, 1350)
         : rawBasePrompt;
 
     const continuitySnippet = this.contextManager.buildOperatorContextSnippet(
@@ -4215,60 +4390,71 @@ export class Agent {
     );
 
     const voiceModeGuidance = voiceMode
-      ? " Voice Mode Active: Input came via speech-to-text. Answer directly and concisely in 1-2 natural spoken sentences. If a short voice transcript is noisy or ambiguous, answer simply or ask one brief clarifying question without over-interpreting audio noise or pretending unexecuted actions."
+      ? " Voice Mode: Answer in 1-2 natural spoken sentences."
       : "";
 
     const whiteVisionDirective =
       whiteVisionMode && stageAgentId === "vision"
-        ? " WHITE VISION ANALYTICAL MODE: Respond with White Vision's ultra-concise, strictly logical, clinical, zero-fluff analytical precision—state verified facts, logic steps, or exact tool results with minimal conversational padding."
+        ? " WHITE VISION ANALYTICAL MODE: Pure logical synthesis only."
         : "";
 
     const activeProto = (protocol || this.activeProtocol || "").toLowerCase();
     let protocolDirective = "";
     if (activeProto === "study_exam_prep" || activeProto === "study") {
-      protocolDirective =
-        " Protocol Active [Study / Exam Prep]: Emphasize first-principles clarity, step-by-step derivations, exam-ready checks, and spaced-practice reinforcement.";
+      protocolDirective = " Protocol [Study]: First-principles clarity & exam checks.";
     } else if (activeProto === "workshop_build" || activeProto === "workshop") {
-      protocolDirective =
-        " Protocol Active [Workshop / Build]: Emphasize concrete build dimensions, tolerances, materials, wiring/mechanical safety, and actionable prototyping steps.";
+      protocolDirective = " Protocol [Workshop]: Concrete dims, tolerances, materials & safety.";
     } else if (activeProto === "low_power_stealth" || activeProto === "stealth") {
-      protocolDirective =
-        " Protocol Active [Low Power / Stealth]: Keep replies crisp, compact, and token-efficient.";
+      protocolDirective = " Protocol [Stealth]: Ultra-compact token budget.";
     } else if (activeProto === "full_diagnostics" || activeProto === "diagnostics") {
-      protocolDirective =
-        " Protocol Active [Full Diagnostics]: Report verified metrics, failure modes, and actionable remediation steps clearly.";
+      protocolDirective = " Protocol [Diagnostics]: Verified metrics and remediations.";
     }
 
     const recentImgRec = this.getRetainedImageRecord();
     const retainedVisualNote =
       this.imageMemory.length > 0 && recentImgRec
-        ? ` [Retained Session Visual Memory (${this.imageMemory.length} frame(s), active="${recentImgRec.label}"): ${
+        ? ` [Retained Session Visual Memory (${this.imageMemory.length}, "${recentImgRec.label}"): ${
             recentImgRec.summary
-              ? recentImgRec.summary.slice(0, 420)
-              : "Image pixels attached/retained in session; inspect visible details directly and never guess unseen text."
+              ? recentImgRec.summary.slice(0, 180)
+              : "Inspect attached frame strictly; never guess unseen text."
           }]`
         : "";
 
     const wantsSelfKnowledge =
-      /\b(?:who\s+are\s+you|what\s+are\s+you|your\s+identity|who\s+(?:created|built|made)\s+you|duke|fejiro|team\s+polygon|what\s+model|which\s+model|gpt|chatgpt|openai|upgrade|upgrades|past\s+vs|version|how\s+many\s+ai|all\s+(?:the\s+)?(?:22|23|ais|cores)|list.*(?:ai|core)|describe.*(?:ai|core)|mindscape|what\s+can\s+you\s+do)\b/i.test(
+      /\b(?:who\s+are\s+you|what\s+are\s+you|your\s+identity|who\s+(?:created|built|made)\s+you|duke|fejiro|team\s+polygon|what\s+model|which\s+model|gpt|chatgpt|openai|upgrade|upgrades|past\s+vs|version|how\s+many\s+ai|all\s+(?:the\s+)?(?:22|23|ais|cores)|list.*(?:ai|core)|describe.*(?:ai|core)|mindscape|what\s+can\s+you\s+do|camera\s*(?:light|led)|jarvis-nexus)\b/i.test(
         stageMessage
       );
-    const selfKnowledgeBlock = wantsSelfKnowledge
-      ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ")}`
-      : ` ${buildCreatorIdentityBlock().replace(/\s+/g, " ")}`;
 
-    const effectiveSystemPrompt =
+    const priorityHead =
       basePrompt +
-      selfKnowledgeBlock +
-      calibrationNote +
-      trainingWheelsNote +
-      emotionDirective +
-      voiceModeGuidance +
       whiteVisionDirective +
       protocolDirective +
-      continuitySnippet +
       retainedVisualNote +
-      ` Active Mindscape Pipeline: ${pipelineCodenameChain}.`;
+      voiceModeGuidance +
+      emotionDirective +
+      calibrationNote +
+      trainingWheelsNote;
+
+    const maxSysLen = wantsSelfKnowledge ? 2450 : 1950;
+    const remainingBudget = Math.max(0, maxSysLen - priorityHead.length);
+    const selfKnowledgeBlock = wantsSelfKnowledge
+      ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ").slice(0, Math.min(900, remainingBudget))}`
+      : ` ${buildCreatorIdentityBlock(selfOrigin).replace(/\s+/g, " ").slice(0, Math.min(360, remainingBudget))}`;
+    const afterIdentityBudget = Math.max(0, maxSysLen - priorityHead.length - selfKnowledgeBlock.length);
+    const boundedContinuity =
+      afterIdentityBudget > 24 && continuitySnippet
+        ? continuitySnippet.slice(0, afterIdentityBudget)
+        : "";
+    const pipelineTail = ` Pipeline: ${pipelineCodenameChain}.`;
+    const combinedSys =
+      priorityHead +
+      selfKnowledgeBlock +
+      boundedContinuity +
+      (priorityHead.length + selfKnowledgeBlock.length + boundedContinuity.length + pipelineTail.length <= maxSysLen
+        ? pipelineTail
+        : "");
+    const effectiveSystemPrompt =
+      combinedSys.length > maxSysLen ? combinedSys.slice(0, maxSysLen) : combinedSys;
 
     const msgObj: ChatMessage = {
       role: "user",
@@ -4277,7 +4463,7 @@ export class Agent {
     };
     this.messages.push(msgObj);
     const getStageMessages = () =>
-      this.contextManager.trimHistory(this.messages).map((message) =>
+      this.contextManager.trimHistory(this.messages, 5200).map((message) =>
         !message.images?.length || (hasStageImages && message === msgObj)
           ? message
           : { ...message, images: undefined }
@@ -4638,6 +4824,7 @@ export class Agent {
       whiteVisionMode?: boolean;
       lowPowerMode?: boolean;
       deviceTelemetry?: Record<string, unknown>;
+      selfOrigin?: string;
       useRemoteGuard?: boolean;
     }
   ): Promise<string> {
@@ -4652,12 +4839,15 @@ export class Agent {
     const hasNewImages = incomingImages.length > 0;
     let targetImageRecord: RetainedImageRecord | null = null;
     let effectiveImages: ImageAttachment[] = incomingImages;
+    const explicitPinnedCheck = Boolean(options?.agent && options.agent !== "auto");
+    const preSplitQueueCount = !hasNewImages && !explicitPinnedCheck ? splitQueuedBatchPrompts(userMessage).length : 0;
+    const isSingleStopCmd = Boolean(classifyImmediateHardwareStopOrTorchOff(userMessage));
 
     if (hasNewImages) {
       for (const img of incomingImages) {
         targetImageRecord = this.rememberImage(img);
       }
-    } else if (this.imageMemory.length > 0) {
+    } else if (this.imageMemory.length > 0 && preSplitQueueCount < 2 && !isSingleStopCmd) {
       targetImageRecord = this.getRetainedImageRecord(options?.activeImageId);
       const isUtilityOverride =
         /\b(?:battery|device telemetry|scan secrets?|red[- ]?team|create snapshot|rollback|generate_3d_script|create task|set reminder|what time|list reminders|open youtube|open google)\b/i.test(
@@ -4682,6 +4872,52 @@ export class Agent {
     const hasImages = effectiveImages.length > 0;
     if (userMessage && !hasNewImages) {
       this.contextManager.captureOperatorFact(userMessage);
+    }
+
+    // Immediate deterministic pre-LLM interception for stop/torch-off/camera-stop single commands
+    if (!hasNewImages && isSingleStopCmd) {
+      const stopRoute = resolveMindscapeRoute(
+        userMessage,
+        false,
+        options?.agent,
+        options?.protocol || this.activeProtocol,
+        options?.selfOrigin
+      );
+      this.activeAgent = stopRoute.primary;
+      this.lastPipeline = stopRoute.pipeline;
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [];
+      this.lastDeviceActions = [];
+      this.lastRateLimitMeta = { rate_limited: false };
+      const stopFast = await tryZeroTokenFastPath(
+        this.toolRegistry,
+        stopRoute.primary,
+        userMessage,
+        this.messages,
+        options?.selfOrigin
+      );
+      if (stopFast && stopFast.handled) {
+        this.lastProviderMode = "Active (Deterministic Device/Media Cleanup)";
+        if (stopFast.deviceBridgeActions) {
+          this.lastDeviceActions.push(...stopFast.deviceBridgeActions);
+        }
+        const meta = MINDSCAPE_AGENTS[stopRoute.primary];
+        this.lastHandoffs = [
+          {
+            agentId: meta.id,
+            codename: meta.codename,
+            designation: meta.designation,
+            toolsUsed: [],
+            latency_ms: 0,
+            summary: stopFast.content,
+          },
+        ];
+        this.lastInferenceLatencyMs = 0;
+        this.messages.push({ role: "user", content: userMessage });
+        this.messages.push({ role: "assistant", content: stopFast.content });
+        return stopFast.content;
+      }
     }
 
     const loadPendingQueue = (): { total: number; offset: number; remaining: string[] } | null => {
@@ -4836,11 +5072,13 @@ export class Agent {
               `Blocked by Prompt-Guard (${taskGuard.guard_model}): unsafe or unauthorized request.`;
             refused = true;
           } else {
+            this.messages = this.contextManager.trimHistory(this.messages, 4800);
             const taskRoute = resolveMindscapeRoute(
               taskPrompt,
               false,
               undefined,
-              options?.protocol || this.activeProtocol
+              options?.protocol || this.activeProtocol,
+              options?.selfOrigin
             );
             taskAgent = taskRoute.primary;
             const stageRes = await this.runStage(
@@ -4854,7 +5092,8 @@ export class Agent {
               options?.voiceMode,
               options?.whiteVisionMode,
               options?.lowPowerMode,
-              options?.protocol || this.activeProtocol
+              options?.protocol || this.activeProtocol,
+              options?.selfOrigin
             );
             taskContent = stageRes.content;
             taskTools = stageRes.toolsUsed;
@@ -4953,7 +5192,8 @@ export class Agent {
           userMessage,
           hasImages,
           options?.agent,
-          options?.protocol || this.activeProtocol
+          options?.protocol || this.activeProtocol,
+          options?.selfOrigin
         );
     this.activeAgent = route.primary;
     this.lastPipeline = route.pipeline;
@@ -5055,7 +5295,8 @@ export class Agent {
           options?.voiceMode,
           options?.whiteVisionMode,
           options?.lowPowerMode,
-          options?.protocol || this.activeProtocol
+          options?.protocol || this.activeProtocol,
+          options?.selfOrigin
         );
         const stageLatency = Date.now() - stageStart;
         const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
@@ -5082,8 +5323,8 @@ export class Agent {
         const stageId = route.pipeline[idx];
         const stageMeta = MINDSCAPE_AGENTS[stageId];
         const boundedPrior =
-          priorSummary.length > 1200
-            ? `${priorSummary.slice(0, 1200)}\n... [handoff summary truncated]`
+          priorSummary.length > 900
+            ? `${priorSummary.slice(0, 900)}\n... [handoff summary truncated]`
             : priorSummary;
         const stagePrompt =
           idx === 0
@@ -5102,7 +5343,8 @@ export class Agent {
           options?.voiceMode,
           options?.whiteVisionMode,
           options?.lowPowerMode,
-          options?.protocol || this.activeProtocol
+          options?.protocol || this.activeProtocol,
+          options?.selfOrigin
         );
         const stageLatency = Date.now() - stageStart;
         priorSummary = stageRes.content;
