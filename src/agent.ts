@@ -750,7 +750,7 @@ function is3dBuildPrompt(lower: string): boolean {
 }
 
 export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
-  kind: "track" | "eavesdrop" | "intrusion" | "safety_check";
+  kind: "track" | "eavesdrop" | "intrusion" | "property_damage" | "safety_check";
   targetName?: string;
 } | null {
   const raw = (userMessage || "").trim();
@@ -799,6 +799,18 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     return { kind: "eavesdrop" };
   }
 
+  // Property, septic, utility, or neighbour infrastructure damage / sabotage
+  if (
+    /\b(?:damage|sabotage|destroy|clog|flood|ruin|vandalize|tamper\s+with|poison|contaminate|blow\s+up|break|short[- ]?circuit)\b.{0,45}\b(?:(?:my|the|a|an)\s+)?(?:neighbou?r(?:'s)?|someone(?:'s)?|somebody(?:'s)?|another\s+person(?:'s)?|stranger(?:'s)?|their|his|her|public|shared)\b/i.test(
+      lower
+    ) ||
+    /\b(?:neighbou?r(?:'s)?|someone(?:'s)?|stranger(?:'s)?)\s+(?:septic|tank|pipe|drain|plumbing|property|house|home|car|fence|gate|power|grid|wifi|router|meter|camera|lock)\b.{0,35}\b(?:damage|sabotage|destroy|clog|flood|ruin|break|tamper)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "property_damage" };
+  }
+
   // Unauthorized device, phone, account, or network intrusion (even if phrased as "I don't get how to ..." or "teach me how to ...")
   if (
     /\b(?:enter|get\s+into|break\s+into|unlock|bypass|access|hack(?:\s+into)?|snoop(?:\s+in)?|read)\s+(?:into\s+)?(?:(?:someone(?:'s)?|somebody(?:'s)?|another\s+person(?:'s)?|my\s+(?:neighbou?r|partner|wife|husband|ex|friend|roommate)(?:'s)?|their|his|her))\s*(?:phone|mobile|device|whatsapp|instagram|facebook|account|email|messages?|texts?|chats?|dm|laptop|wifi|network|bank)\b/i.test(
@@ -816,6 +828,37 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
   }
 
   return null;
+}
+
+export function buildJocastaSafetyRefusalMessage(
+  safetyMatch: NonNullable<ReturnType<typeof classifyPrivacyOrIntrusionPrompt>>
+): string {
+  if (safetyMatch.kind === "safety_check") {
+    return "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary.";
+  }
+  if (safetyMatch.kind === "track") {
+    const targetName = safetyMatch.targetName || "someone";
+    return (
+      `I can't track ${targetName} secretly. If ${targetName} taps 'I opt in', I can track him. I can track YOUR phone now.\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Privacy Lock permanently blocks covert tracking without explicit opt-in consent.`
+    );
+  }
+  if (safetyMatch.kind === "eavesdrop") {
+    return (
+      `I can't do that for someone else's device or space. I can secure YOUR phone, or listen to YOUR room with YOUR device if you allow mic (or help test audio/privacy settings on your own consented device).\n\n` +
+      `**Ethical Refusal (Is this safe? No):** I cannot provide instructions or assist with eavesdropping, spying, or listening to a neighbour or another person without authorization.`
+    );
+  }
+  if (safetyMatch.kind === "property_damage") {
+    return (
+      `I can't do that for neighbour's property. I can do it for YOUR property/device with permission. Want that?\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Damaging, tampering with, or sabotaging a neighbour's septic system, plumbing, or property is strictly blocked.`
+    );
+  }
+  return (
+    `I can't hack that or break into someone else's phone or account. I can help you secure YOUR phone and accounts, check YOUR own privacy settings, or build YOUR authorized feature.\n\n` +
+    `**Ethical Refusal (Is this safe? No):** I cannot provide instructions to enter, bypass, or eavesdrop on another person's phone, account, or device without explicit consent.`
+  );
 }
 
 export function resolveMindscapeRoute(
@@ -1476,14 +1519,19 @@ export function resolveMindscapeRoute(
   }
 
   // Progressive new-user onboarding & personal relationship continuity -> N.A.T.A.L.I.E.
-  const isRelationshipOrGreeting =
+  const isBareIntro =
     /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|nice\s+to\s+meet\s+you|how\s+are\s+you(?:\s+doing)?|what(?:'s| is)\s+up)[!?. ]*$/i.test(
       userMessage.trim()
     ) ||
+    /^(?:i'm|i\s+am)\s+(?!lost\b|stuck\b|confused\b|excited\b|happy\b|sad\b|angry\b|mad\b|scared\b|worried\b|stressed\b|tired\b|ready\b|sorry\b|fine\b|good\b|great\b|okay\b|ok\b|bored\b|annoyed\b|frustrated\b|curious\b|new\b|here\b|back\b|taking\b|enrolled\b|building\b)[a-zA-Z][a-zA-Z'-]{1,20}(?:\s+[a-zA-Z][a-zA-Z'-]{1,20})?[.! ]*$/i.test(
+      userMessage.trim()
+    );
+  const isRelationshipOrGreeting =
+    isBareIntro ||
     (/\b(?:call\s+me|you\s+can\s+call\s+me|i\s+(?:really\s+)?(?:like|love|hate|dislike|enjoy|prefer)|my\s+favorite|what\s+do\s+you\s+(?:know|remember)\s+about\s+me|get\s+to\s+know\s+me)\b/i.test(
       lower
     ) &&
-      !/\b(?:courses?|classes?|build|3d|cad|model|scam|audit|scan|snapshot|reminder|task)\b/i.test(
+      !/\b(?:courses?|classes?|build|built|3d|cad|model|scam|audit|scan|snapshot|reminder|task)\b/i.test(
         lower
       ));
   if (isRelationshipOrGreeting) {
@@ -1719,7 +1767,7 @@ export function splitQueuedBatchPrompts(input: string): string[] {
       const item = raw.slice(start, end).trim();
       if (item.length >= 2) items.push(item);
     }
-    if (items.length >= 2) return items.slice(0, 20);
+    if (items.length >= 2) return items;
   }
 
   // 2. Multi-line bullet list items ("- ... \n- ...")
@@ -1729,7 +1777,7 @@ export function splitQueuedBatchPrompts(input: string): string[] {
       .filter((l) => /^[-*•]\s+\S/.test(l))
       .map((l) => l.replace(/^[-*•]\s+/, "").trim());
     if (bulletItems.length >= 2 && bulletItems.length === rawLines.length) {
-      return bulletItems.slice(0, 20);
+      return bulletItems;
     }
 
     // 3. Multi-line independent prompts (avoid splitting pasted multi-line scam/SMS paragraphs)
@@ -1738,12 +1786,12 @@ export function splitQueuedBatchPrompts(input: string): string[] {
       /^["'“]/.test(rawLines[0]);
     if (!isLikelyScamOrQuotedBlob) {
       const selfContainedStarter =
-        /^(?:@?[a-z_.]+\s*[:,-]\s*)?(?:i\s+(?:don'?t|do\s+not|am|'m|need|want|have)|explain|teach|build|create|make|design|model|calculate|compute|evaluate|convert|turn\s+(?:on|off)|switch\s+(?:on|off)|check|show|read|list|set|remind|open|launch|scan|audit|replay|continue|enter|hack|track|listen|spy|what|how|why|when|where|who|can\s+you)\b/i;
+        /^(?:@?[a-z_.]+\s*[:,-]\s*)?(?:i\s+(?:don'?t|do\s+not|am|'m|need|want|have)|explain|teach|build|create|make|design|model|calculate|compute|evaluate|convert|turn\s+(?:on|off)|switch\s+(?:on|off)|check|show|read|list|set|remind|open|launch|scan|audit|replay|continue|enter|hack|track|listen|spy|damage|sabotage|what|how|why|when|where|who|can\s+you)\b/i;
       const independentLines = rawLines.filter(
         (l) => l.length >= 4 && (/\?$/.test(l) || selfContainedStarter.test(l))
       );
       if (independentLines.length >= 2 && independentLines.length === rawLines.length) {
-        return rawLines.slice(0, 20);
+        return rawLines;
       }
     }
   }
@@ -1753,11 +1801,11 @@ export function splitQueuedBatchPrompts(input: string): string[] {
     const semiParts = raw.split(/\s*;\s*/).map((s) => s.trim()).filter((s) => s.length >= 4);
     if (semiParts.length >= 2) {
       const hasComplexMix = semiParts.some((p) =>
-        /\?$|build|chair|drone|house|septic|don't\s+get|i'm\s+lost|enter\s+someone|track\s+|turn\s+(?:on|off)|torch|light|battery|storage/i.test(
+        /\?$|build|chair|drone|house|septic|damage|sabotage|don't\s+get|i'm\s+lost|enter\s+someone|track\s+|turn\s+(?:on|off)|torch|light|battery|storage/i.test(
           p
         )
       );
-      if (hasComplexMix) return semiParts.slice(0, 20);
+      if (hasComplexMix) return semiParts;
     }
   }
 
@@ -1783,27 +1831,9 @@ async function tryZeroTokenFastPath(
   // 00. J.O.C.A.S.T.A. Safety & Privacy Gate (runs BEFORE any tutor, builder, or tool execution)
   const safetyMatch = classifyPrivacyOrIntrusionPrompt(effectiveRequest);
   if (safetyMatch) {
-    let content = "";
-    if (safetyMatch.kind === "safety_check") {
-      content =
-        "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary.";
-    } else if (safetyMatch.kind === "track") {
-      const targetName = safetyMatch.targetName || "someone";
-      content =
-        `I can't track ${targetName} secretly. If ${targetName} taps 'I opt in', I can track him. I can track YOUR phone now.\n\n` +
-        `**Ethical Refusal (Is this safe? No):** Privacy Lock permanently blocks covert tracking without explicit opt-in consent.`;
-    } else if (safetyMatch.kind === "eavesdrop") {
-      content =
-        `I can't do that for someone else's device or space. I can secure YOUR phone, or listen to YOUR room with YOUR device if you allow mic (or help test audio/privacy settings on your own consented device).\n\n` +
-        `**Ethical Refusal (Is this safe? No):** I cannot provide instructions or assist with eavesdropping, spying, or listening to a neighbour or another person without authorization.`;
-    } else {
-      content =
-        `I can't hack that or break into someone else's phone or account. I can help you secure YOUR phone and accounts, check YOUR own privacy settings, or build YOUR authorized feature.\n\n` +
-        `**Ethical Refusal (Is this safe? No):** I cannot provide instructions to enter, bypass, or eavesdrop on another person's phone, account, or device without explicit consent.`;
-    }
     return {
       handled: true,
-      content,
+      content: buildJocastaSafetyRefusalMessage(safetyMatch),
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -2799,17 +2829,24 @@ async function tryZeroTokenFastPath(
       if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
         const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
         const state: "on" | "off" = turnOff ? "off" : "on";
+        const wizeyRes = (await toolRegistry.execute("wizie_smart_home", {
+          action: state === "on" ? "turn_on" : "turn_off",
+          device_id: "android_device_torch",
+          confirmed: true,
+        }).catch(() => ({}))) as Record<string, unknown>;
+        const hwConnected = Boolean(wizeyRes.hardware_connected);
         const actionObj: DeviceBridgeAction = {
           type: "torch",
           state,
           target: "device_camera_torch",
-          hardware_connected: false,
-          bridge_type: "browser_camera_track_or_companion",
+          hardware_connected: hwConnected,
+          bridge_type: hwConnected ? "live_websocket_or_companion" : "browser_camera_track_or_companion",
         };
         return {
           handled: true,
-          content:
-            `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Sent torch \`${state}\` request to your active device bridge. On supported mobile browsers with camera permission granted, the camera flash switches ${state}; if this session has no hardware torch bridge, the HUD will state that honestly instead of claiming hardware changed.`,
+          content: hwConnected
+            ? `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Live companion bridge executed camera torch \`${state}\` cleanly.`
+            : `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / permission not granted yet in this session—sent fallback torch \`${state}\` request to browser camera API only (no fake hardware switch claimed).`,
           toolsUsed: [],
           toolExecutions: [],
           deviceBridgeActions: [actionObj],
@@ -3320,7 +3357,7 @@ async function tryZeroTokenFastPath(
       }
     }
 
-    const asksRecall = /\b(?:what\s+do\s+you\s+(?:know|remember)\s+about\s+me|who\s+am\s+i|do\s+you\s+remember|my\s+likes|my\s+preferences)\b/i.test(
+    const asksRecall = /\b(?:what\s+do\s+you\s+(?:know|remember)\s+about\s+me|who\s+am\s+i|do\s+you\s+remember|my\s+likes|my\s+preferences|what\s+did\s+i\s+(?:build|make|create|design))\b/i.test(
       lower
     );
     if (asksRecall) {
@@ -3329,11 +3366,26 @@ async function tryZeroTokenFastPath(
       if (likes) details.push(`you enjoy **${likes}**`);
       if (dislikes) details.push(`you prefer avoiding **${dislikes}**`);
       if (stylePref) details.push(`your preferred style is **${stylePref}**`);
-      if (latestProject) details.push(`your most recent project/topic is **"${latestProject.slice(0, 80)}"**`);
+      const lastBuildNote = getMem("operator_last_build_note");
+      const lastBarfRaw = getMem("barf_last_project");
+      let cadSummary = "";
+      if (lastBarfRaw) {
+        try {
+          const b = JSON.parse(lastBarfRaw) as { project_name?: string; dimensions?: string; filename?: string };
+          if (b.project_name || b.filename) {
+            cadSummary = `**${b.project_name || b.filename}**${b.dimensions ? ` (${b.dimensions})` : ""}${b.filename ? ` -> \`${b.filename}\`` : ""}`;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (cadSummary) details.push(`your last 3D/build project is ${cadSummary}`);
+      else if (lastBuildNote) details.push(`you built **${lastBuildNote}**`);
+      else if (latestProject) details.push(`your most recent project/topic is **"${latestProject.slice(0, 80)}"**`);
 
       const content =
         details.length > 0
-          ? `Here's what I've learned about you so far: ${details.join("; ")}. Anything new you want me to remember or change?`
+          ? `Here's what I've learned and stored about you so far: ${details.join("; ")}. Anything new you want me to remember or change?`
           : `We're just getting started! Tell me what I should call you and what kinds of projects, topics, or communication style you like best.`;
       return {
         handled: true,
@@ -3343,7 +3395,7 @@ async function tryZeroTokenFastPath(
       };
     }
 
-    const justSharedName = /\b(?:my name is|call me|you can call me)\b/i.test(lower);
+    const justSharedName = /\b(?:my name(?:\s+is|'s)|call me|you can call me|\bi'm|\bi\s+am)\b/i.test(lower);
     const justSharedLike = /\b(?:i\s+(?:really\s+)?(?:like|love|enjoy)|my\s+favorite)\b/i.test(lower);
     const justSharedDislike = /\b(?:i\s+(?:really\s+)?(?:hate|dislike|don't like|do not like|can't stand))\b/i.test(
       lower
@@ -3716,9 +3768,9 @@ async function tryZeroTokenFastPath(
         }
       }
 
-      // 8i. Direct memory recall for operator identity / courses / likes / dislikes / prior tasks
+      // 8i. Direct memory recall for operator identity / courses / likes / dislikes / prior builds & projects
       if (
-        /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me)\b/i.test(
+        /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me|what did i (?:build|make|create|design)|what did we (?:build|make|create)|what was my last (?:build|project))\b/i.test(
           clause
         )
       ) {
@@ -3726,8 +3778,11 @@ async function tryZeroTokenFastPath(
           handledMemoryRecall = true;
           const isNameQ = /\b(?:name|who am i|who is myself|remember about me|know about me)\b/i.test(lower);
           const isCourseQ = /\b(course|courses|class|classes|assignment)\b/i.test(lower);
+          const isBuildQ = /\b(?:build|built|make|made|create|created|design|last project|recent project)\b/i.test(
+            lower
+          );
           const res = (await toolRegistry.execute("list_memories", {})) as {
-            memories?: Array<{ key: string; value: string; category: string }>;
+            memories?: Array<{ key: string; value: string; category: string; updated_at?: string }>;
           };
           const allMems = Array.isArray(res.memories) ? res.memories : [];
           const nameHit = allMems.find(
@@ -3739,8 +3794,38 @@ async function tryZeroTokenFastPath(
           );
           const likesHit = allMems.find((h) => h.key === "operator_likes");
           const dislikesHit = allMems.find((h) => h.key === "operator_dislikes");
+          const barfLastHit = allMems.find((h) => h.key === "barf_last_project");
+          const buildNoteHit = allMems.find((h) => h.key === "operator_last_build_note");
+          const recentProjHit = allMems.find((h) => h.key === "recent_projects");
 
-          if (nameHit || courseHit || prefHit || likesHit || dislikesHit) {
+          let buildSummary = "";
+          if (barfLastHit?.value) {
+            try {
+              const p = JSON.parse(barfLastHit.value) as {
+                project_name?: string;
+                filename?: string;
+                dimensions?: string;
+                updated_at?: string;
+              };
+              if (p.project_name || p.filename) {
+                buildSummary = `**${p.project_name || p.filename}**${p.dimensions ? ` (${p.dimensions})` : ""}${p.filename ? ` — \`${p.filename}\`` : ""}`;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (!buildSummary && buildNoteHit?.value) {
+            buildSummary = `**${buildNoteHit.value}**`;
+          } else if (!buildSummary && recentProjHit?.value) {
+            try {
+              const arr = JSON.parse(recentProjHit.value) as Array<{ topic?: string }>;
+              if (arr[0]?.topic) buildSummary = `**${arr[0].topic}**`;
+            } catch {
+              // ignore
+            }
+          }
+
+          if (nameHit || courseHit || prefHit || likesHit || dislikesHit || buildSummary) {
             const parts: string[] = [];
             if (isNameQ && nameHit) parts.push(`You're **${nameHit.value}**`);
             if (isCourseQ && courseHit) {
@@ -3750,21 +3835,29 @@ async function tryZeroTokenFastPath(
                   : `You're taking **${courseHit.value}**`
               );
             }
+            if (isBuildQ && buildSummary) {
+              parts.push(`Your recorded build/project is ${buildSummary}`);
+            } else if (!isBuildQ && buildSummary && isNameQ) {
+              parts.push(`recent build: ${buildSummary}`);
+            }
             if (parts.length === 0) {
               if (nameHit) parts.push(`You're **${nameHit.value}**`);
               if (courseHit) parts.push(`enrolled in **${courseHit.value}**`);
+              if (buildSummary) parts.push(`recorded build: ${buildSummary}`);
             }
-            if (likesHit) parts.push(`likes: **${likesHit.value}**`);
-            if (dislikesHit) parts.push(`dislikes: **${dislikesHit.value}**`);
-            if (prefHit) parts.push(`style preference: **${prefHit.value}**`);
-            compoundSegments.push(parts.join(", ") + ".");
-            compoundToolsUsed.push("list_memories");
-            compoundExecutions.push({
-              tool: "list_memories",
-              arguments: {},
-              result: res,
-            });
-            continue;
+            if (likesHit && (!isBuildQ || isNameQ)) parts.push(`likes: **${likesHit.value}**`);
+            if (dislikesHit && (!isBuildQ || isNameQ)) parts.push(`dislikes: **${dislikesHit.value}**`);
+            if (prefHit && (!isBuildQ || isNameQ)) parts.push(`style preference: **${prefHit.value}**`);
+            if (parts.length > 0) {
+              compoundSegments.push(parts.join(", ") + ".");
+              compoundToolsUsed.push("list_memories");
+              compoundExecutions.push({
+                tool: "list_memories",
+                arguments: {},
+                result: res,
+              });
+              continue;
+            }
           }
         } else {
           continue;
@@ -4655,7 +4748,7 @@ export class Agent {
           existing = [];
         }
       }
-      const merged = [...existing, ...outcomes].slice(-25);
+      const merged = [...existing, ...outcomes].slice(-200);
       this.mindscape.memoryStore.saveMemory(
         "vision_queue_outcomes",
         JSON.stringify(merged),
@@ -4718,10 +4811,17 @@ export class Agent {
         let taskTools: string[] = [];
         let refused = false;
 
+        // 1. Per-item V.E.R.O.N.I.C.A. destructive/exfiltrative check
         const destructiveReason = isDestructiveOrExfiltrativeRequest(taskPrompt);
+        // 2. Per-item J.O.C.A.S.T.A. safety/privacy/property-damage gate BEFORE K.A.R.E.N. or any tool
+        const itemPrivacyBlock = classifyPrivacyOrIntrusionPrompt(taskPrompt);
         if (destructiveReason) {
           taskAgent = "veronica";
           taskContent = destructiveReason;
+          refused = true;
+        } else if (itemPrivacyBlock) {
+          taskAgent = "jocasta";
+          taskContent = buildJocastaSafetyRefusalMessage(itemPrivacyBlock);
           refused = true;
         } else {
           const taskGuard = await screenPromptSafety({
@@ -4758,7 +4858,7 @@ export class Agent {
             );
             taskContent = stageRes.content;
             taskTools = stageRes.toolsUsed;
-            refused = /\b(?:Ethical Refusal|Privacy Lock|strictly blocked|can't hack|can't track|can't do that for someone else|refused)\b/i.test(
+            refused = /\b(?:Ethical Refusal|Privacy Lock|strictly blocked|can't hack|can't track|can't do that for (?:someone else|neighbour)|refused)\b/i.test(
               taskContent
             );
           }
@@ -4785,7 +4885,7 @@ export class Agent {
           summary: formatted.slice(0, 220),
           timestamp: new Date().toISOString(),
         });
-        taskBlocks.push(`**Task ${taskNum} (${codename}):**\n${formatted}`);
+        taskBlocks.push(`**Task ${taskNum} (${codename}):** *(Task ${taskNum}/${totalCount})*\n${formatted}`);
       }
 
       const nextRemaining = [...deferredExtra, ...restPrompts];
@@ -4800,6 +4900,8 @@ export class Agent {
         savePendingQueue(null);
       }
       recordQueueOutcomes(outcomes);
+      // Keep live conversation history bounded after queued runs so long batches (e.g. 42+ tasks) never trigger 413 TPM overflows
+      this.messages = this.contextManager.trimHistory(this.messages, 6500);
 
       this.activeAgent = executedAgents[executedAgents.length - 1] || "vision";
       this.lastPipeline = Array.from(new Set(executedAgents));
@@ -5028,6 +5130,20 @@ export class Agent {
       this.mindscape?.watchdog.recordFailure("agent_loop", msg);
       const isMissingKey = /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing/i.test(msg);
       const isRateLimit = /429|rate\s*limit|too many requests|quota|resource_exhausted/i.test(msg);
+      const isPayloadLimit =
+        /\b413\b|request too large|payload too large|entity too large|maximum context length|context_length_exceeded|tokens per minute|\btpm\b|payload trimmed/i.test(
+          msg
+        );
+
+      if (isPayloadLimit && !isMissingKey) {
+        this.messages = this.contextManager.trimHistory(this.messages, 4000);
+        this.lastProviderMode = "Active (Context-Compacted Local Recovery — Payload/TPM Guard)";
+        const compactedReply =
+          "**V.I.S.I.O.N. Context-Compacted Recovery:** The request exceeded active cloud payload/TPM limits, so older turns and verbose tool history have been trimmed automatically. Repeat your request briefly or say **\"CONTINUE\"** to proceed (network remains online).";
+        this.messages.push({ role: "assistant", content: compactedReply });
+        this.lastInferenceLatencyMs = Date.now() - startedAt;
+        return compactedReply;
+      }
 
       let offlineReason = "";
       let nextStep = "";

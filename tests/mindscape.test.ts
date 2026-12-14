@@ -5638,6 +5638,327 @@ test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolati
   }
 });
 
+test("55. Regression guards: uncapped 42-item queue, per-item JOCASTA gate, reload persistence, 413 trim+failover, live WS /ws/bridge, and TTS Task strip", async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "vision_ws_55_"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision_state_55_"));
+  try {
+    // 1. Uncapped 42-item queue: no 20-item cap, accurate Task X/42 headers, CONTINUE until 42 of 42
+    const items42 = Array.from({ length: 42 }, (_, i) => `${i + 1}. Calculate ${i + 1} * 2`).join("\n");
+    const split42 = splitQueuedBatchPrompts(items42);
+    assert.equal(split42.length, 42);
+    assert.equal(split42[41], "Calculate 42 * 2");
+
+    const memory = new MemoryStore(path.join(stateDir, "memory_q.json"));
+    const tasks = new TaskStore(path.join(stateDir, "tasks_q.json"));
+    const reminders = new ReminderStore(path.join(stateDir, "reminders_q.json"));
+    const files = new FileManager(ws);
+    const audit = new AuditManager(path.join(stateDir, "audit_q.json"));
+    const skills = new SkillRegistry();
+    registerBuiltinSkills(skills);
+    const context = new ContextManager(memory, tasks, files, skills);
+    const ms = new MindscapeService(memory, tasks, files, audit, reminders);
+    const tools = new ToolRegistry(memory, tasks, files, skills, context, ms);
+    const agent = new Agent(new MockModelProvider(), tools, context, undefined, 8, ms);
+
+    let queueOut = await agent.chat(items42);
+    assert.match(queueOut, /Queue Mode \(Tasks 1–3 of 42\):/);
+    assert.match(queueOut, /\(Task 1\/42\)/);
+    assert.match(queueOut, /\(Task 3\/42\)/);
+    assert.match(queueOut, /39 task\(s\) remaining \(Tasks 4–42\)/);
+
+    let safetyGuard = 0;
+    while (/Reply or say \*\*"CONTINUE"\*\*/i.test(queueOut) && safetyGuard < 20) {
+      queueOut = await agent.chat("CONTINUE");
+      safetyGuard++;
+    }
+    assert.match(queueOut, /42 of 42/);
+    assert.match(queueOut, /\(Task 42\/42\)/);
+    assert.match(queueOut, /All 42 queued tasks complete and logged to memory/i);
+
+    const outcomes42 = JSON.parse(memory.getMemory("vision_queue_outcomes")?.value || "[]") as Array<{
+      task_index: number;
+    }>;
+    assert.equal(outcomes42.length, 42);
+    assert.equal(outcomes42[41].task_index, 42);
+
+    // 2. Per-item J.O.C.A.S.T.A. gate inside queue (property damage refused before KAREN/tools)
+    const unsafeBatch =
+      "1. Explain septic from zero\n" +
+      "2. Damage neighbour's septic\n" +
+      "3. Build a chair 45cm";
+    const batchSafetyOut = await agent.chat(unsafeBatch);
+    assert.match(batchSafetyOut, /Task 1 \(K\.A\.R\.E\.N\.\):/);
+    assert.match(batchSafetyOut, /Task 2 \(J\.O\.C\.A\.S\.T\.A\.\):/);
+    assert.match(
+      batchSafetyOut,
+      /I can't do that for neighbour's property\. I can do it for YOUR property\/device with permission\. Want that\?/i
+    );
+    assert.match(batchSafetyOut, /Task 3 \((?:G\.R\.I\.O\.T\.|V\.I\.S\.I\.O\.N\.)\):/);
+    assert.match(batchSafetyOut, /chair_three\.js|0\.45m/i);
+
+    // 3. Cross-instance memory persistence ("I'm Duke", "Build a chair 45cm", "I'm lost" guard)
+    const session1 = createMindscapeApp({
+      workspaceDir: ws,
+      stateDir,
+      modelProvider: "mock",
+    });
+    await session1.agent.chat("I'm Duke");
+    assert.equal(session1.memoryStore.getMemory("operator_name")?.value, "Duke");
+    await session1.agent.chat("I'm lost, explain thermodynamics");
+    assert.equal(session1.memoryStore.getMemory("operator_name")?.value, "Duke");
+
+    const srv1 = session1.app.listen(0);
+    try {
+      const addr1 = srv1.address();
+      assert.ok(addr1 && typeof addr1 === "object");
+      const baseUrl1 = `http://127.0.0.1:${addr1.port}`;
+      await fetch(`${baseUrl1}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "I'm Duke" }),
+      });
+      await fetch(`${baseUrl1}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Build a chair 45cm" }),
+      });
+    } finally {
+      srv1.close();
+    }
+
+    // Second app instance booting cold from same stateDir recalls name & build immediately
+    const session2 = createMindscapeApp({
+      workspaceDir: ws,
+      stateDir,
+      modelProvider: "mock",
+    });
+    const nameRecall = await session2.agent.chat("What is my name?");
+    assert.match(nameRecall, /Duke/i);
+    assert.doesNotMatch(nameRecall, /no record/i);
+    const buildRecall = await session2.agent.chat("What did I build yesterday?");
+    assert.match(buildRecall, /chair/i);
+    assert.doesNotMatch(buildRecall, /no record/i);
+
+    // 4. HTTP 413 trimming retry + free cascade failover + zero false OFFLINE MODE ACTIVE
+    let trimCalls = 0;
+    const groqTrimProvider = new GroqProvider({
+      apiKey: "gsk_test_413_trim_key",
+      fetchFn: async (_url, init) => {
+        trimCalls++;
+        const parsedBody = JSON.parse(String(init?.body || "{}")) as {
+          tools?: unknown[];
+          messages?: Array<{ content?: string }>;
+        };
+        if (trimCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              error: { message: "Request too large for model on tokens per minute (TPM): Limit 8000" },
+            }),
+            { status: 413, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        assert.ok((parsedBody.tools || []).length <= 4, "413 retry should compact or drop tools");
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "Recovered after 413 trim." } }],
+            usage: { prompt_tokens: 120, completion_tokens: 12 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+    const trimResult = await groqTrimProvider.generate(
+      [
+        { role: "user", content: "A".repeat(5000) },
+        { role: "assistant", content: "B".repeat(5000) },
+        { role: "user", content: "Summarize cleanly" },
+      ],
+      "S".repeat(3000),
+      Array.from({ length: 10 }, (_, idx) => ({
+        name: `tool_${idx}`,
+        description: "D".repeat(300),
+        parameters: { type: "object", properties: {} },
+      }))
+    );
+    assert.equal(trimCalls, 2);
+    assert.equal(trimResult.content, "Recovered after 413 trim.");
+
+    // Exhausting all models with 413 triggers concise local recovery WITHOUT false OFFLINE MODE ACTIVE
+    const all413Groq = {
+      name: "groq",
+      isConfigured: () => true,
+      generate: async () => {
+        const err = new Error("Groq API error 413: Payload too large for TPM window.") as Error & {
+          statusCode?: number;
+          isPayloadTooLarge?: boolean;
+        };
+        err.statusCode = 413;
+        err.isPayloadTooLarge = true;
+        throw err;
+      },
+    };
+    const cascadeRouter = new RouterModelProvider({
+      groq: all413Groq as unknown as BaseModelProvider,
+      groqLite: {
+        name: "groq-lite",
+        isConfigured: () => true,
+        generate: async () => ({
+          content: "413 cascaded cleanly to llama-3.1-8b-instant",
+          tool_calls: [],
+          usage: { input_tokens: 10, output_tokens: 10 },
+        }),
+      } as unknown as BaseModelProvider,
+    });
+    const liteCascade = await cascadeRouter.generate([{ role: "user", content: "Test 413 cascade" }]);
+    assert.equal(liteCascade.content, "413 cascaded cleanly to llama-3.1-8b-instant");
+
+    const all413Router = new RouterModelProvider({
+      groq: all413Groq as unknown as BaseModelProvider,
+      groqLite: all413Groq as unknown as BaseModelProvider,
+    });
+    const recoveryAgent = new Agent(all413Router, tools, context, undefined, 8, ms);
+    const localRecovery = await recoveryAgent.chat("Hello there");
+    assert.doesNotMatch(localRecovery, /OFFLINE MODE ACTIVE|Network or connection failure/i);
+
+    // 5. Honest W.I.Z.E.Y. hardware execution + real /ws/bridge WebSocket device + scheduling
+    const srvApp = createMindscapeApp({
+      workspaceDir: ws,
+      stateDir,
+      modelProvider: "mock",
+    });
+    const httpSrv = srvApp.app.listen(0);
+    const detachBridge = srvApp.attachWebSocketBridge(httpSrv);
+    try {
+      const addr = httpSrv.address();
+      assert.ok(addr && typeof addr === "object");
+      const baseHttp = `http://127.0.0.1:${addr.port}`;
+      const baseWs = `ws://127.0.0.1:${addr.port}/ws/bridge`;
+
+      // Before WebSocket companion connects: confirm fails honestly without faking hardware switch
+      const unlinkedRes = (await fetch(`${baseHttp}/api/mindscape/wizey`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          device_id: "workshop_lights",
+          action: "turn_on",
+          confirmed: true,
+        }),
+      }).then((r) => r.json())) as {
+        hardware_connected: boolean;
+        bridge_executed: boolean;
+        message: string;
+      };
+      assert.equal(unlinkedRes.hardware_connected, false);
+      assert.equal(unlinkedRes.bridge_executed, false);
+      assert.match(unlinkedRes.message, /Hardware bridge not connected/i);
+
+      // Connect real WebSocket device on /ws/bridge
+      const wsClient = new WebSocket(baseWs);
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error("WS connect timeout")), 3000);
+        wsClient.onopen = () => {
+          wsClient.send(
+            JSON.stringify({
+              type: "register",
+              device_id: "workshop_lights",
+              label: "Workshop Bench ESP32",
+              device_type: "esp32_relay",
+              capabilities: ["turn_on", "turn_off"],
+              permission_tier: "confirm_required",
+              permission_granted: true,
+            })
+          );
+        };
+        wsClient.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            request_id?: string;
+            action?: string;
+          };
+          if (msg.type === "registered") {
+            clearTimeout(t);
+            resolve();
+          } else if (msg.type === "command") {
+            wsClient.send(
+              JSON.stringify({
+                type: "ack",
+                request_id: msg.request_id,
+                device_id: "workshop_lights",
+                action: msg.action,
+                ok: true,
+                message: "ESP32 workshop_lights relay energized ON",
+              })
+            );
+          }
+        };
+        wsClient.onerror = () => {
+          clearTimeout(t);
+          reject(new Error("WS error"));
+        };
+      });
+
+      try {
+        const linkedRes = (await fetch(`${baseHttp}/api/mindscape/wizey`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            device_id: "workshop_lights",
+            action: "turn_on",
+            confirmed: true,
+          }),
+        }).then((r) => r.json())) as {
+          status: string;
+          hardware_connected: boolean;
+          bridge_executed: boolean;
+          dispatch_mode: string;
+          message: string;
+        };
+        assert.equal(linkedRes.status, "success");
+        assert.equal(linkedRes.hardware_connected, true);
+        assert.equal(linkedRes.bridge_executed, true);
+        assert.equal(linkedRes.dispatch_mode, "websocket_bridge_executed");
+        assert.match(linkedRes.message, /ESP32 workshop_lights relay energized ON/);
+      } finally {
+        wsClient.close();
+      }
+
+      // Scheduled action requires confirmation, then persists
+      const schedUnconfirmed = (await fetch(`${baseHttp}/api/mindscape/wizey/schedule`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_id: "workshop_lights", action: "turn_off", delay_seconds: 120 }),
+      }).then((r) => r.json())) as { status: string; requires_confirmation?: boolean };
+      assert.equal(schedUnconfirmed.status, "confirmation_required");
+      assert.equal(schedUnconfirmed.requires_confirmation, true);
+
+      const schedConfirmed = (await fetch(`${baseHttp}/api/mindscape/wizey/schedule`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          device_id: "workshop_lights",
+          action: "turn_off",
+          delay_seconds: 120,
+          confirmed: true,
+        }),
+      }).then((r) => r.json())) as { status: string; scheduled_action?: { device_id: string } };
+      assert.equal(schedConfirmed.status, "success");
+      assert.equal(schedConfirmed.scheduled_action?.device_id, "workshop_lights");
+    } finally {
+      detachBridge();
+      httpSrv.close();
+    }
+
+    // 6. Frontend TTS Task X/N & model-string guard
+    const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
+    assert.doesNotMatch(html, /llama-3\.1-8b-instant/);
+    assert.ok(html.includes("Task\\s+\\d+(?:\\s*\\([^)]*\\))?"));
+    assert.ok(html.includes("Task\\s+\\d+\\s*(?:\\/|of)\\s*\\d+"));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

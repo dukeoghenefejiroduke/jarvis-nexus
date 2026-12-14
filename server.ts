@@ -1,5 +1,6 @@
 import express, { Express, NextFunction, Request, Response } from "express";
 import fs from "node:fs";
+import type { Server as HttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,6 +67,10 @@ import {
   webFetchExtract,
   webWorkflow,
 } from "./src/webAndSelfHeal.js";
+import {
+  attachWizeyWebSocketBridge,
+  WizeyWebSocketBridgeHub,
+} from "./src/wsBridge.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,6 +192,8 @@ export interface ServerContext {
   protocolEngine: ProtocolEngine;
   telemetryManager: TelemetryManager;
   mongoPersistence: MongoPersistenceManager;
+  wsHub: WizeyWebSocketBridgeHub;
+  attachWebSocketBridge: (server: HttpServer) => () => void;
 }
 
 export function createMindscapeApp(options?: {
@@ -244,6 +251,14 @@ export function createMindscapeApp(options?: {
     auditManager,
     reminderStore
   );
+  const wsHub = new WizeyWebSocketBridgeHub({
+    hooks: {
+      onDeviceOnline: (reg) => mindscape.registerLiveBridgeDevice(reg),
+      onDeviceOffline: (deviceId) => mindscape.markLiveBridgeDeviceOffline(deviceId),
+      onDeviceTelemetry: (_deviceId, telemetry) => mindscape.updateDeviceTelemetry(telemetry),
+    },
+  });
+  mindscape.attachBridgeHub(wsHub);
   const toolRegistry = new ToolRegistry(
     memoryStore,
     taskStore,
@@ -317,7 +332,11 @@ export function createMindscapeApp(options?: {
       memoryStore.restoreState(synced.memories, true);
     } else if (synced.memories.length > 0) {
       for (const mem of synced.memories) {
-        if (!memoryStore.getMemory(mem.key)) {
+        const existing = memoryStore.getMemory(mem.key);
+        if (
+          !existing ||
+          (mem.updated_at && existing.updated_at && mem.updated_at > existing.updated_at)
+        ) {
           memoryStore.saveMemory(mem.key, mem.value, mem.category);
         }
       }
@@ -346,8 +365,13 @@ export function createMindscapeApp(options?: {
     }
   };
 
+  let persistenceReadyPromise: Promise<void> | null = null;
+
   const syncStoresToPersistence = async () => {
     if (isPublicDemo()) return null;
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
     return mongoPersistence.syncStores({
       memories: memoryStore.exportState(),
       tasks: taskStore.exportState(),
@@ -359,11 +383,14 @@ export function createMindscapeApp(options?: {
   // Hydrate initial local account state (and connect to MongoDB when configured)
   hydrateStoresFromPersistence();
   if (process.env.MONGODB_URI) {
-    void mongoPersistence.init().then((res) => {
-      if (res.mode === "mongodb") {
-        hydrateStoresFromPersistence();
-      }
-    });
+    persistenceReadyPromise = mongoPersistence
+      .init()
+      .then((res) => {
+        if (res.mode === "mongodb") {
+          hydrateStoresFromPersistence();
+        }
+      })
+      .catch(() => undefined);
   }
 
   if (options?.seedWorkspace !== false) {
@@ -644,7 +671,7 @@ export function createMindscapeApp(options?: {
     res.json({ memories });
   });
 
-  app.post("/api/memories", (req: Request, res: Response) => {
+  app.post("/api/memories", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
@@ -653,11 +680,11 @@ export function createMindscapeApp(options?: {
     const value = String(req.body?.value || "");
     const category = String(req.body?.category || "general");
     const ok = memoryStore.saveMemory(key, value, category);
-    if (ok) void syncStoresToPersistence();
+    if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
   });
 
-  app.delete("/api/memories", (req: Request, res: Response) => {
+  app.delete("/api/memories", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({
         success: false,
@@ -667,7 +694,7 @@ export function createMindscapeApp(options?: {
     }
     const key = String(req.query.key || "");
     const ok = key ? memoryStore.deleteMemory(key) : false;
-    if (ok) void syncStoresToPersistence();
+    if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
   });
 
@@ -675,7 +702,7 @@ export function createMindscapeApp(options?: {
     res.json({ tasks: taskStore.listTasks() });
   });
 
-  app.post("/api/tasks", (req: Request, res: Response) => {
+  app.post("/api/tasks", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
@@ -700,25 +727,25 @@ export function createMindscapeApp(options?: {
     }
     try {
       const taskId = taskStore.createTask(title, description, priority, status);
-      void syncStoresToPersistence();
+      await syncStoresToPersistence();
       res.json({ task_id: taskId });
     } catch (err) {
       res.json({ error: safeExceptionMessage(err) });
     }
   });
 
-  app.post("/api/tasks/complete", (req: Request, res: Response) => {
+  app.post("/api/tasks/complete", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
     const id = Number(req.body?.id);
     const ok = id ? taskStore.completeTask(id) : false;
-    if (ok) void syncStoresToPersistence();
+    if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
   });
 
-  app.delete("/api/tasks", (req: Request, res: Response) => {
+  app.delete("/api/tasks", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({
         success: false,
@@ -728,7 +755,7 @@ export function createMindscapeApp(options?: {
     }
     const id = Number(req.query.id);
     const ok = id ? taskStore.deleteTask(id) : false;
-    if (ok) void syncStoresToPersistence();
+    if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
   });
 
@@ -738,7 +765,7 @@ export function createMindscapeApp(options?: {
     res.json({ reminders: reminderStore.listReminders(status) });
   });
 
-  app.post("/api/reminders", (req: Request, res: Response) => {
+  app.post("/api/reminders", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
@@ -755,21 +782,21 @@ export function createMindscapeApp(options?: {
         req.body?.priority ? String(req.body.priority) : "medium",
         req.body?.category ? String(req.body.category) : "general"
       );
-      void syncStoresToPersistence();
+      await syncStoresToPersistence();
       res.json({ status: "success", reminder });
     } catch (err) {
       res.status(400).json({ error: safeExceptionMessage(err) });
     }
   });
 
-  app.post("/api/reminders/complete", (req: Request, res: Response) => {
+  app.post("/api/reminders/complete", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
     const id = Number(req.body?.id);
     const updated = id ? reminderStore.completeReminder(id) : null;
-    if (updated) void syncStoresToPersistence();
+    if (updated) await syncStoresToPersistence();
     res.json({
       status: updated ? "success" : "error",
       success: Boolean(updated),
@@ -777,7 +804,7 @@ export function createMindscapeApp(options?: {
     });
   });
 
-  app.delete("/api/reminders", (req: Request, res: Response) => {
+  app.delete("/api/reminders", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({
         success: false,
@@ -787,7 +814,7 @@ export function createMindscapeApp(options?: {
     }
     const id = Number(req.query.id);
     const ok = id ? reminderStore.deleteReminder(id) : false;
-    if (ok) void syncStoresToPersistence();
+    if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
   });
 
@@ -1161,7 +1188,7 @@ export function createMindscapeApp(options?: {
       }
     );
     if (!isPublicDemo()) {
-      void syncStoresToPersistence();
+      await syncStoresToPersistence();
     }
     const toolExecutions = agent.getLastToolExecutions();
     const toolActivity =
@@ -1535,7 +1562,11 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/api/mindscape/wizey", (_req: Request, res: Response) => {
-    res.json(mindscape.listSmartHomeDevices());
+    res.json({
+      ...mindscape.listSmartHomeDevices(),
+      ws_connected_devices: wsHub.getConnectedDevices(),
+      ws_bridge_path: "/ws/bridge",
+    });
   });
 
   app.post("/api/mindscape/wizey", async (req: Request, res: Response) => {
@@ -1545,37 +1576,145 @@ export function createMindscapeApp(options?: {
     }
     const action = String(req.body?.action || "list").toLowerCase();
     if (action === "list" || action === "status") {
-      res.json(mindscape.listSmartHomeDevices());
+      res.json({
+        ...mindscape.listSmartHomeDevices(),
+        ws_connected_devices: wsHub.getConnectedDevices(),
+        ws_bridge_path: "/ws/bridge",
+      });
+      return;
+    }
+    if (action === "schedule") {
+      const schedRes = mindscape.scheduleSmartHomeAction({
+        device_id: String(req.body?.device_id || "workshop_lights"),
+        action: String(req.body?.scheduled_action || "turn_on") as
+          | "turn_on"
+          | "turn_off"
+          | "set_brightness"
+          | "set_temperature",
+        value: req.body?.value !== undefined ? Number(req.body.value) : undefined,
+        run_at: req.body?.run_at ? String(req.body.run_at) : undefined,
+        delay_seconds: req.body?.delay_seconds !== undefined ? Number(req.body.delay_seconds) : undefined,
+        confirmed: Boolean(req.body?.confirmed),
+      });
+      await syncStoresToPersistence();
+      res.json(schedRes);
       return;
     }
     if (action === "configure") {
-      res.json(
-        mindscape.configureSmartHomeDevice({
-          id: req.body?.device_id
-            ? String(req.body.device_id)
-            : String(req.body?.name || "smart_device")
-                .trim()
-                .toLowerCase()
-                .replace(/[^a-z0-9_-]+/g, "_"),
-          name: req.body?.name ? String(req.body.name) : "Smart Device",
-          room: req.body?.room ? String(req.body.room) : "Workshop",
-          kind: req.body?.kind
-            ? (String(req.body.kind) as "light" | "thermostat" | "plug" | "bridge" | "sensor")
-            : "light",
-          endpoint_url: req.body?.endpoint_url ? String(req.body.endpoint_url) : undefined,
-          allow_local_bridge: Boolean(req.body?.allow_local_bridge),
-        })
-      );
+      const configRes = mindscape.configureSmartHomeDevice({
+        id: req.body?.device_id
+          ? String(req.body.device_id)
+          : String(req.body?.name || "smart_device")
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9_-]+/g, "_"),
+        name: req.body?.name ? String(req.body.name) : "Smart Device",
+        room: req.body?.room ? String(req.body.room) : "Workshop",
+        kind: req.body?.kind
+          ? (String(req.body.kind) as "light" | "thermostat" | "plug" | "bridge" | "sensor")
+          : "light",
+        type: req.body?.type ? String(req.body.type) : undefined,
+        capabilities: Array.isArray(req.body?.capabilities)
+          ? req.body.capabilities.map(String)
+          : undefined,
+        permission_tier:
+          req.body?.permission_tier === "read" ||
+          req.body?.permission_tier === "owner_trusted" ||
+          req.body?.permission_tier === "confirm_required"
+            ? req.body.permission_tier
+            : undefined,
+        permission_granted:
+          typeof req.body?.permission_granted === "boolean"
+            ? req.body.permission_granted
+            : undefined,
+        mqtt_topic: req.body?.mqtt_topic ? String(req.body.mqtt_topic) : undefined,
+        endpoint_url: req.body?.endpoint_url ? String(req.body.endpoint_url) : undefined,
+        allow_local_bridge: Boolean(req.body?.allow_local_bridge),
+      });
+      await syncStoresToPersistence();
+      res.json(configRes);
       return;
     }
-    res.json(
-      await mindscape.controlSmartHomeDevice({
-        device_id: String(req.body?.device_id || "desk_lamp"),
-        action: action as "turn_on" | "turn_off" | "set_brightness" | "set_temperature",
-        value: req.body?.value !== undefined ? Number(req.body.value) : undefined,
-        confirmed: Boolean(req.body?.confirmed),
-      })
-    );
+    const ctrlRes = await mindscape.controlSmartHomeDevice({
+      device_id: String(req.body?.device_id || "desk_lamp"),
+      action: action as "turn_on" | "turn_off" | "set_brightness" | "set_temperature",
+      value: req.body?.value !== undefined ? Number(req.body.value) : undefined,
+      confirmed: Boolean(req.body?.confirmed),
+    });
+    await syncStoresToPersistence();
+    res.json(ctrlRes);
+  });
+
+  app.post("/api/mindscape/wizey/schedule", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "Smart-home mutations are disabled in Public Demo mode." });
+      return;
+    }
+    const schedRes = mindscape.scheduleSmartHomeAction({
+      device_id: String(req.body?.device_id || "workshop_lights"),
+      action: String(req.body?.action || req.body?.scheduled_action || "turn_on") as
+        | "turn_on"
+        | "turn_off"
+        | "set_brightness"
+        | "set_temperature",
+      value: req.body?.value !== undefined ? Number(req.body.value) : undefined,
+      run_at: req.body?.run_at ? String(req.body.run_at) : undefined,
+      delay_seconds: req.body?.delay_seconds !== undefined ? Number(req.body.delay_seconds) : undefined,
+      confirmed: Boolean(req.body?.confirmed),
+    });
+    await syncStoresToPersistence();
+    res.json(schedRes);
+  });
+
+  app.post("/api/mindscape/wizey/mqtt", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.json({ error: "Smart-home mutations are disabled in Public Demo mode." });
+      return;
+    }
+    const deviceId = String(req.body?.device_id || "workshop_lights");
+    const action = String(req.body?.action || "turn_on") as
+      | "turn_on"
+      | "turn_off"
+      | "set_brightness"
+      | "set_temperature";
+    if (!req.body?.confirmed) {
+      res.json({
+        status: "confirmation_required",
+        core: "W.I.Z.E.Y.",
+        gatekeeper: "J.O.C.A.S.T.A.",
+        requires_confirmation: true,
+        hardware_connected: false,
+        bridge_executed: false,
+        device_id: deviceId,
+        proposed_action: action,
+        message: `Operator confirmation is required before W.I.Z.E.Y. publishes an MQTT/LAN bridge action on '${deviceId}'.`,
+      });
+      return;
+    }
+    if (req.body?.endpoint_url) {
+      const cfg = mindscape.configureSmartHomeDevice({
+        id: deviceId,
+        name: String(req.body?.name || deviceId),
+        room: req.body?.room ? String(req.body.room) : "Workshop",
+        kind: req.body?.kind ? String(req.body.kind) : "bridge",
+        type: "mqtt_bridge",
+        mqtt_topic: req.body?.mqtt_topic ? String(req.body.mqtt_topic) : `vision/wizey/${deviceId}/cmd`,
+        endpoint_url: String(req.body.endpoint_url),
+        allow_local_bridge: Boolean(req.body?.allow_local_bridge),
+      });
+      if (cfg.status === "error") {
+        res.status(400).json(cfg);
+        return;
+      }
+    }
+    const ctrlRes = await mindscape.controlSmartHomeDevice({
+      device_id: deviceId,
+      action,
+      value: req.body?.value !== undefined ? Number(req.body.value) : undefined,
+      confirmed: true,
+    });
+    await syncStoresToPersistence();
+    res.json(ctrlRes);
   });
 
   app.get("/api/mindscape/mainframe", (_req: Request, res: Response) => {
@@ -1820,6 +1959,9 @@ export function createMindscapeApp(options?: {
     protocolEngine,
     telemetryManager,
     mongoPersistence,
+    wsHub,
+    attachWebSocketBridge: (server: HttpServer) =>
+      attachWizeyWebSocketBridge(server, wsHub),
   };
 }
 
@@ -1828,11 +1970,12 @@ const isEntrypoint =
   path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isEntrypoint && process.env.START_SERVER !== "false") {
-  const { app } = createMindscapeApp();
+  const { app, wsHub } = createMindscapeApp();
   const port = Number(process.env.PORT) || 3000;
   const httpServer = app.listen(port, "0.0.0.0", () => {
     console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
   });
+  const detachWsBridge = attachWizeyWebSocketBridge(httpServer, wsHub);
 
   httpServer.on("error", (err) => {
     console.error(`[SERVER ERROR] Failed to bind port ${port}:`, err);
@@ -1841,6 +1984,7 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down V.I.S.I.O.N. Mindscape Server...`);
+    detachWsBridge();
     httpServer.close(() => {
       process.exit(0);
     });

@@ -5590,7 +5590,8 @@
                 } else {
                     const rawErrDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit).';
                     const errDetail = sanitizeUiErrorText(rawErrDetail);
-                    const isRateLimit = /429|rate limit|quota/i.test(rawErrDetail);
+                    const isPayloadLimit = /\b413\b|payload too large|request entity too large|request too large|tpm|tokens per minute/i.test(rawErrDetail);
+                    const isRateLimit = !isPayloadLimit && /429|rate limit|quota/i.test(rawErrDetail);
                     const isMissingKey = /api\s*key|unauthorized|401|403/i.test(rawErrDetail);
                     if (isRateLimit) {
                         await enqueueRateLimitedTurn({
@@ -5604,19 +5605,35 @@
                     }
                     const reasonText = isMissingKey
                         ? `Missing or invalid cloud access key (${errDetail}).`
-                        : isRateLimit
-                            ? `Cloud rate limit / quota exhausted (${errDetail}).`
-                            : (!navigator.onLine
-                                ? 'Device appears offline (no active internet connection).'
-                                : `Network or backend connection error (${errDetail}).`);
+                        : isPayloadLimit
+                            ? `Context/payload exceeded the model token window (${errDetail}).`
+                            : isRateLimit
+                                ? `Cloud rate limit / quota exhausted (${errDetail}).`
+                                : (!navigator.onLine
+                                    ? 'Device appears offline (no active internet connection).'
+                                    : `Network or backend connection error (${errDetail}).`);
                     const nextStepsHtml = isMissingKey
                         ? '<li>Check or update your cloud access keys in environment configuration and redeploy.</li><li>Use local workspace tools in the meantime.</li>'
-                        : isRateLimit
-                            ? '<li>Wait a few minutes for the rate-limit cooldown to expire, then retry (queued automatically).</li><li>Switch to local workspace data in the meantime.</li>'
-                            : '<li>Check your connection or switch between Wi-Fi and mobile data, then wait a moment and retry.</li><li>Verify the app server is running or use local workspace/cached data while offline.</li>';
+                        : isPayloadLimit
+                            ? '<li>Shorten the prompt or clear oversized history so automatic context trimming stays under the token ceiling.</li><li>Send CONTINUE in Queue Mode to process smaller batches.</li>'
+                            : isRateLimit
+                                ? '<li>Wait a few minutes for the rate-limit cooldown to expire, then retry (queued automatically).</li><li>Switch to local workspace data in the meantime.</li>'
+                                : '<li>Check your connection or switch between Wi-Fi and mobile data, then wait a moment and retry.</li><li>Verify the app server is running or use local workspace/cached data while offline.</li>';
                     const engineEl = document.getElementById('telemetryEngine');
-                    if (engineEl) engineEl.textContent = isRateLimit ? 'OFFLINE MODE ACTIVE (Rate Limit)' : 'OFFLINE MODE ACTIVE (Network Unreachable)';
-                    if (shouldShowOfflineErrorCard(msg, reasonText)) {
+                    if (engineEl) {
+                        engineEl.textContent = isPayloadLimit
+                            ? 'Context Limit Guard (Active)'
+                            : isRateLimit
+                                ? 'Rate-Limit Queue (Active)'
+                                : 'OFFLINE MODE ACTIVE (Network Unreachable)';
+                    }
+                    if (isPayloadLimit) {
+                        appendChatHtml(
+                            `<div class="message assistant" style="--msg-accent:#f59e0b;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Payload / Context Trim</span></div>` +
+                            `<p><strong>Context Window Guard</strong></p>` +
+                            `<p>${escapeHtml(reasonText)}</p><ul>${nextStepsHtml}</ul></div>`
+                        );
+                    } else if (shouldShowOfflineErrorCard(msg, reasonText)) {
                         appendChatHtml(
                             `<div class="message assistant" style="--msg-accent:#f59e0b;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>OFFLINE MODE ACTIVE</span></div>` +
                             `<p><strong>OFFLINE MODE ACTIVE</strong></p>` +
@@ -9689,10 +9706,11 @@
 
             // Strip Queue Mode / Task labels and leading persona codename prefixes so TTS speaks naturally
             text = text
-                .replace(/^\s*Queue\s+Mode(?:\s*\([^)]*\))?\s*[:—-]\s*/gim, '')
-                .replace(/^\s*(?:#{1,4}\s*)?Task\s+\d+(?:\s*\([^)]*\))?\s*[:—-]\s*/gim, '')
+                .replace(/^\s*(?:\*{0,2})Queue\s+Mode(?:\s*\([^)]*\))?(?:\*{0,2})\s*[:—-]\s*/gim, '')
+                .replace(/^\s*(?:#{1,4}\s*)?(?:\*{0,2})Task\s+\d+(?:\s*\([^)]*\))?(?:\*{0,2})\s*[:—-]\s*(?:\*?\s*\(Task\s+\d+\s*(?:\/|of)\s*\d+\)\*?\s*)?/gim, '')
+                .replace(/\*?\(\s*Task\s+\d+\s*(?:\/|of)\s*\d+\s*\)\*?/gi, '')
                 .replace(
-                    /^\s*(?:#{1,4}\s*)?(?:[A-Z](?:\.[A-Z])+\.?|MISS\s+MINUTES|SUPREME\s+INTELLIGENCE|TONY\s+STARK\s+A\.?I\.?|D\.?U\.?M\.?-?E\.?)(?:\s+(?:Tactical\s+Alert|Day\s+Plan|Next\s+Up|Diagnostics|Privacy\s+Gate|Ethics[^:]*|Threat\s+Pattern\s+Analysis|Strategic\s+Matrix))?\s*[:—-]\s*/gim,
+                    /^\s*(?:#{1,4}\s*)?(?:\*{0,2})(?:[A-Z](?:\.[A-Z])+\.?|MISS\s+MINUTES|SUPREME\s+INTELLIGENCE|TONY\s+STARK\s+A\.?I\.?|D\.?U\.?M\.?-?E\.?)(?:\s+(?:Tactical\s+Alert|Day\s+Plan|Next\s+Up|Diagnostics|Privacy\s+Gate|Safety\s+Gate|Ethics[^:]*|Threat\s+Pattern\s+Analysis|Strategic\s+Matrix))?(?:\*{0,2})\s*[:—-]\s*/gim,
                     ''
                 );
 

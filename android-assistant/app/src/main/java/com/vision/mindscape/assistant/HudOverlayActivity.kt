@@ -34,6 +34,7 @@ class HudOverlayActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var standbyToggleBtn: Button
     private lateinit var statusLabel: TextView
+    private lateinit var deviceBridgeController: DeviceBridgeController
     private var standbyActive = false
 
     private val hudBaseUri: Uri by lazy { Uri.parse(BuildConfig.HUD_BASE_URL) }
@@ -55,9 +56,11 @@ class HudOverlayActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupContentLayout()
+        deviceBridgeController = DeviceBridgeController(this, hudBaseUri)
         configureWebView()
         setupBackNavigation()
         requestRuntimePermissionsIfNeeded()
+        deviceBridgeController.startWebSocketBridge()
 
         val initialUrl = buildHudUrlFromIntent(intent)
         webView.loadUrl(initialUrl)
@@ -89,6 +92,9 @@ class HudOverlayActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::deviceBridgeController.isInitialized) {
+            deviceBridgeController.stopWebSocketBridge()
+        }
         webView.stopLoading()
         webView.destroy()
         super.onDestroy()
@@ -183,6 +189,7 @@ class HudOverlayActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = "$userAgentString VisionAndroidAssistant/1.0"
         }
+        webView.addJavascriptInterface(deviceBridgeController, "AndroidDeviceBridge")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(

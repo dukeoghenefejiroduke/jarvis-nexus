@@ -1,5 +1,6 @@
 import {
   Config,
+  GROQ_LITE_FALLBACK_MODELS,
   GROQ_VISION_MODEL,
   isValidSecretKey,
   OPENROUTER_FREE_MODELS,
@@ -2630,6 +2631,7 @@ export class NebiusProvider implements BaseModelProvider {
 
 export class RouterModelProvider implements BaseModelProvider {
   private readonly groq: GroqProvider;
+  private readonly groqLite: GroqProvider;
   private readonly groqVision: GroqProvider;
   private readonly mistral: OpenAICompatibleProvider;
   private readonly cerebras: OpenAICompatibleProvider;
@@ -2641,6 +2643,7 @@ export class RouterModelProvider implements BaseModelProvider {
 
   constructor(deps?: {
     groq?: GroqProvider;
+    groqLite?: GroqProvider;
     groqVision?: GroqProvider;
     mistral?: OpenAICompatibleProvider;
     cerebras?: OpenAICompatibleProvider;
@@ -2651,6 +2654,21 @@ export class RouterModelProvider implements BaseModelProvider {
     mock?: MockModelProvider;
   }) {
     this.groq = deps?.groq ?? new GroqProvider();
+    this.groqLite =
+      deps?.groqLite ??
+      (deps?.groq
+        ? new GroqProvider({
+            providerName: "Groq Lite",
+            apiKey: "",
+            models: [...GROQ_LITE_FALLBACK_MODELS],
+          })
+        : new GroqProvider({
+            providerName: "Groq Lite",
+            apiKey: Config.GROQ_API_KEY,
+            baseUrl: Config.GROQ_BASE_URL,
+            models: [...GROQ_LITE_FALLBACK_MODELS],
+            fastFailOnRateLimit: true,
+          }));
     this.groqVision =
       deps?.groqVision ??
       (deps?.groq
@@ -2740,18 +2758,68 @@ export class RouterModelProvider implements BaseModelProvider {
       lastProviderError: string | null;
       attemptedCloudTiers: number;
       allAttemptedRateLimited: boolean;
+      sawPayloadTooLarge: boolean;
       minRetryAfterSec: number;
     } = {
       lastProviderError: null,
       attemptedCloudTiers: 0,
       allAttemptedRateLimited: true,
+      sawPayloadTooLarge: false,
       minRetryAfterSec: 0,
+    };
+
+    const isPayloadTooLarge = (err: unknown): boolean => {
+      const rErr = err as RateLimitAwareError | undefined;
+      const msg = err instanceof Error ? err.message : String(err);
+      return Boolean(
+        rErr?.isPayloadTooLarge ||
+          rErr?.statusCode === 413 ||
+          /\b413\b|request too large|payload too large|entity too large|maximum context length|context_length_exceeded|tokens per minute|\btpm\b|payload trimmed/i.test(
+            msg
+          )
+      );
+    };
+
+    const compactForCascade = (
+      msgs: ChatMessage[],
+      sys: string | undefined,
+      toolsList?: ToolDefinition[]
+    ): { messages: ChatMessage[]; systemPrompt: string; tools?: ToolDefinition[] } => {
+      const nonSys = msgs.filter((m) => m.role !== "system").slice(-6);
+      const compactedMsgs: ChatMessage[] = nonSys.map((m) => ({
+        ...m,
+        content:
+          typeof m.content === "string" && m.content.length > 750
+            ? `${m.content.slice(0, 700)}... [compacted]`
+            : m.content,
+      }));
+      while (compactedMsgs.length > 0 && compactedMsgs[0].role === "tool") {
+        compactedMsgs.shift();
+      }
+      const safeSys = String(sys || "");
+      const compactedSys =
+        safeSys.length > 900 ? `${safeSys.slice(0, 860)}\n[context compacted]` : safeSys;
+      const compactedTools =
+        toolsList && toolsList.length > 0
+          ? toolsList.slice(0, 8).map((t) => ({
+              ...t,
+              description: t.description.slice(0, 110),
+            }))
+          : undefined;
+      return {
+        messages: compactedMsgs.length > 0 ? compactedMsgs : msgs.slice(-2),
+        systemPrompt: compactedSys,
+        tools: compactedTools,
+      };
     };
 
     const recordTierFailure = (label: string, err: unknown) => {
       cascadeState.attemptedCloudTiers++;
       const info = this.isRateLimitErr(err);
       cascadeState.lastProviderError = `${label}: ${info.message}`;
+      if (isPayloadTooLarge(err)) {
+        cascadeState.sawPayloadTooLarge = true;
+      }
       if (!info.rateLimited) {
         cascadeState.allAttemptedRateLimited = false;
       } else {
@@ -2843,6 +2911,32 @@ export class RouterModelProvider implements BaseModelProvider {
         /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing/i.test(
           cascadeState.lastProviderError || ""
         );
+      const isPayloadOrTpmCap =
+        cascadeState.sawPayloadTooLarge &&
+        !hasInvalidKeyErr &&
+        !/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|network/i.test(
+          cascadeState.lastProviderError || ""
+        );
+
+      const lastMsg = messages[messages.length - 1];
+      const hasRealToolOutput = Boolean(
+        lastMsg?.role === "tool" &&
+          fallback.content &&
+          !fallback.content.startsWith("OFFLINE MODE ACTIVE")
+      );
+
+      // Never trigger false "OFFLINE MODE ACTIVE" on HTTP 413 / TPM / context limits when network is online
+      if (isPayloadOrTpmCap) {
+        const cleanBody =
+          fallback.content && !fallback.content.startsWith("OFFLINE MODE ACTIVE")
+            ? fallback.content
+            : "Request context exceeded active cloud payload/TPM limits even after compaction. Older conversation history has been trimmed—send a concise follow-up or **\"CONTINUE\"** to proceed.";
+        fallback.content = hasRealToolOutput
+          ? `${cleanBody}`
+          : `**V.I.S.I.O.N. Context-Compacted Response:** ${cleanBody}`;
+        fallback.provider_mode = "Offline Fallback (Context-Compacted Local Recovery — Payload/TPM Guard)";
+        return fallback;
+      }
 
       let offlineReason = "";
       let nextStep = "";
@@ -2882,12 +2976,6 @@ export class RouterModelProvider implements BaseModelProvider {
         `**Next Steps**: ${nextStep}\n\n` +
         `*(No fabricated AI answer generated.)*`;
 
-      const lastMsg = messages[messages.length - 1];
-      const hasRealToolOutput = Boolean(
-        lastMsg?.role === "tool" &&
-          fallback.content &&
-          !fallback.content.startsWith("OFFLINE MODE ACTIVE")
-      );
       fallback.content = hasRealToolOutput
         ? `${banner}\n\n${fallback.content}`
         : banner;
@@ -2901,6 +2989,19 @@ export class RouterModelProvider implements BaseModelProvider {
         return await this.groq.generate(messages, systemPrompt, tools, options);
       } catch (err) {
         recordTierFailure("Groq", err);
+        if (isPayloadTooLarge(err) && this.groqLite.isConfigured()) {
+          try {
+            const compacted = compactForCascade(messages, systemPrompt, tools);
+            return await this.groqLite.generate(
+              compacted.messages,
+              compacted.systemPrompt,
+              undefined,
+              options
+            );
+          } catch (liteErr) {
+            recordTierFailure("Groq Lite", liteErr);
+          }
+        }
         return buildTextOfflineFallback();
       }
     }
@@ -2938,15 +3039,20 @@ export class RouterModelProvider implements BaseModelProvider {
     }
 
     // Free-Tier Chat/Tool Cascade:
-    // Groq (4 models) -> Gemini Flash -> OpenRouter Free -> Mistral -> Cerebras -> Nebius
+    // Groq (4 models) -> Groq Lite (llama-3.1-8b-instant) -> Gemini Flash -> OpenRouter Free (openrouter/free) -> Mistral -> Cerebras -> Nebius
     const candidateChain: Array<{ name: string; provider: BaseModelProvider }> = [
       { name: "Groq", provider: this.groq },
+      { name: "Groq Lite", provider: this.groqLite },
       { name: "Gemini", provider: this.gemini },
       { name: "OpenRouter", provider: this.openrouter },
       { name: "Mistral", provider: this.mistral },
       { name: "Cerebras", provider: this.cerebras },
       { name: "Nebius", provider: this.nebius },
     ];
+
+    let activeMsgs = messages;
+    let activeSys = systemPrompt;
+    let activeTools = tools;
 
     for (const cand of candidateChain) {
       if (
@@ -2959,9 +3065,15 @@ export class RouterModelProvider implements BaseModelProvider {
         }
       }
       try {
-        return await cand.provider.generate(messages, systemPrompt, tools, options);
+        return await cand.provider.generate(activeMsgs, activeSys, activeTools, options);
       } catch (err) {
         recordTierFailure(cand.name, err);
+        if (isPayloadTooLarge(err)) {
+          const compacted = compactForCascade(activeMsgs, activeSys, activeTools);
+          activeMsgs = compacted.messages;
+          activeSys = compacted.systemPrompt;
+          activeTools = cand.name === "Groq Lite" ? undefined : compacted.tools;
+        }
       }
     }
 

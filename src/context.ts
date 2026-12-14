@@ -117,14 +117,55 @@ export class ContextManager {
     if (!trimmed) return [];
     const savedKeys: string[] = [];
 
-    // 1. Operator Name / Identity ("My name is...", "Call me...", "I'm ...")
-    const nameMatch = trimmed.match(
-      /(?:^|[.!?]\s+)(?:my name is|call me|you can call me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40}?)(?:[.!?,]|$)/i
+    const NON_NAME_WORDS = new Set([
+      "what", "who", "how", "when", "where", "why", "lost", "stuck", "confused",
+      "tired", "stressed", "overwhelmed", "anxious", "frustrated", "happy",
+      "excited", "ready", "here", "back", "fine", "good", "great", "ok", "okay",
+      "sorry", "sure", "not", "a", "an", "the", "new", "afraid", "worried",
+      "sick", "bored", "hungry", "thirsty", "sleepy", "awake", "online",
+      "offline", "trying", "going", "doing", "building", "making", "working",
+      "learning", "studying", "taking", "enrolled", "asking", "looking",
+      "checking", "testing", "using", "done", "finished", "just", "very",
+      "really", "so", "too", "quite", "still", "already", "all", "about",
+      "me", "you", "your", "my", "someone", "anyone", "nobody",
+    ]);
+
+    // 1. Operator Name / Identity ("My name is...", "Call me...", "I'm Duke", "I am Fejiro")
+    const explicitNameMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:my name(?:\s+is|'s)|call me|you can call me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40}?)(?=\s+(?:and|who|from|at|in|building|working|studying)\b|[.!?,]|$)/i
     );
-    if (nameMatch) {
-      const nameVal = nameMatch[1].trim();
-      if (nameVal && !/^(what|who|how|when|where|why)\b/i.test(nameVal)) {
+    const iamNameMatch = !explicitNameMatch
+      ? trimmed.match(
+          /(?:^|[.!?]\s+|,\s*)(?:i'm|i\s+am)\s+([a-zA-Z][a-zA-Z0-9'-]{1,24}(?:\s+[A-Z][a-zA-Z0-9'-]{1,24})?)(?=\s+(?:and|who|from|at|in|building|working|studying)\b|[.!?,]|$)/i
+        )
+      : null;
+
+    if (explicitNameMatch) {
+      const nameVal = explicitNameMatch[1].trim();
+      const firstTok = nameVal.split(/\s+/)[0]?.toLowerCase() || "";
+      if (nameVal && !NON_NAME_WORDS.has(firstTok)) {
         this.memoryStore.saveMemory("operator_name", nameVal, "identity");
+        savedKeys.push("operator_name");
+      }
+    } else if (iamNameMatch) {
+      const candidate = iamNameMatch[1].trim();
+      const words = candidate.split(/\s+/);
+      const allSafeWords =
+        words.length >= 1 &&
+        words.length <= 2 &&
+        words.every((w) => {
+          const wl = w.toLowerCase();
+          return (
+            w.length >= 2 &&
+            !NON_NAME_WORDS.has(wl) &&
+            !(w[0] === wl[0] && /(?:ing|ed|ly)$/.test(wl))
+          );
+        });
+      if (allSafeWords) {
+        const normalized = words
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(" ");
+        this.memoryStore.saveMemory("operator_name", normalized, "identity");
         savedKeys.push("operator_name");
       }
     }
@@ -150,6 +191,24 @@ export class ContextManager {
       const safeKey = `coursework_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
       this.memoryStore.saveMemory(safeKey, trimmed.slice(0, 180), "course");
       savedKeys.push(safeKey);
+    }
+
+    // 3b. Explicit builds / dimensions note ("I built a 45cm chair yesterday" or CAD/build prompt)
+    if (
+      !trimmed.endsWith("?") &&
+      /\b(?:i\s+built|we\s+built|built\s+(?:a|an|the)|build\s+(?:a|an|me\s+a)|design\s+(?:a|an)|3d\s+(?:model|cad|chair|drone|table|house|enclosure|bracket|gear|shelf))\b/i.test(
+        trimmed
+      ) &&
+      !/\b(?:neighbour|neighbor|someone(?:'s)?|stranger|hack|spy|damage|sabotage|destroy)\b/i.test(
+        trimmed
+      )
+    ) {
+      this.memoryStore.saveMemory(
+        "operator_last_build_note",
+        trimmed.slice(0, 180),
+        "project"
+      );
+      savedKeys.push("operator_last_build_note");
     }
 
     // 4. Operator preferences, style, likes, and dislikes (progressive N.A.T.A.L.I.E. relationship memory)
@@ -206,11 +265,15 @@ export class ContextManager {
     const nextTurns = (Number(turnsRec?.value || 0) || 0) + 1;
     this.memoryStore.saveMemory("relationship_turns", String(nextTurns), "session");
 
-    // 5. Rolling session topic context (skip meta recall questions & bare greetings)
-    if (
-      trimmed.length >= 6 &&
-      !/^(what is my name|who am i|what time|hi|hello|hey|nice to meet you|continue)\b/i.test(trimmed)
-    ) {
+    // 5. Rolling session topic context (skip meta recall questions, unsafe prompts & bare greetings)
+    const isMetaRecallOrControl =
+      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+i\s+(?:build|make|create|design|work)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|replay\s+(?:my\s+)?last\s+project|continue(?:\s+last\s+project)?|what\s+time|hi|hello|hey|nice\s+to\s+meet\s+you)\b/i.test(
+        trimmed
+      ) ||
+      /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone)\b/i.test(
+        trimmed
+      );
+    if (trimmed.length >= 6 && !isMetaRecallOrControl) {
       this.memoryStore.saveMemory(
         "last_session_topic",
         trimmed.slice(0, 140),
@@ -303,7 +366,12 @@ export class ContextManager {
     const clean = (topic || "").replace(/\s+/g, " ").trim().slice(0, 140);
     if (
       clean.length < 6 ||
-      /^(what is my name|who am i|what time|hi|hello|hey|status|clear|stop|help|continue)\b/i.test(clean)
+      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+i\s+(?:build|make|create|design|work)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|what\s+time|hi|hello|hey|status|clear|stop|help|continue|replay\s+last\s+project)\b/i.test(
+        clean
+      ) ||
+      /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone)\b/i.test(
+        clean
+      )
     ) {
       return this.getRecentProjects();
     }
@@ -516,18 +584,40 @@ export class ContextManager {
 
   trimHistory<T extends { role: string; content?: string }>(
     messages: T[],
-    maxChars = 14000
+    maxChars = 9000
   ): T[] {
     const systemMsgs = messages.filter((m) => m.role === "system");
     const otherMsgs = messages.filter((m) => m.role !== "system");
+    const turnLimit = Math.min(this.maxHistoryMessages, 10);
     let sliced =
-      otherMsgs.length > this.maxHistoryMessages
-        ? otherMsgs.slice(-this.maxHistoryMessages)
+      otherMsgs.length > turnLimit
+        ? otherMsgs.slice(-turnLimit)
         : [...otherMsgs];
 
     while (sliced.length > 0 && sliced[0].role === "tool") {
       sliced = sliced.slice(1);
     }
+
+    // Compact verbose Queue Mode blocks into lightweight task ID/status references
+    sliced = sliced.map((msg, idx) => {
+      const isLatest = idx >= sliced.length - 2;
+      if (
+        !isLatest &&
+        typeof msg.content === "string" &&
+        msg.content.includes("Queue Mode (Tasks ") &&
+        msg.content.length > 320
+      ) {
+        const rangeMatch = msg.content.match(/Queue Mode \(Tasks (\d+[–-]\d+ of \d+)\)/);
+        const taskTags = Array.from(msg.content.matchAll(/Task\s+\d+\s+\([^)]+\)/g))
+          .map((m) => m[0])
+          .slice(0, 8);
+        return {
+          ...msg,
+          content: `[Queue Batch Compacted (${rangeMatch?.[1] || "batch"}): ${taskTags.join(", ") || "tasks logged"}]`,
+        };
+      }
+      return msg;
+    });
 
     const totalLen = (arr: T[]) =>
       arr.reduce((acc, m) => acc + (typeof m.content === "string" ? m.content.length : 0), 0);
@@ -540,12 +630,12 @@ export class ContextManager {
           !isRecent &&
           (msg.role === "tool" || msg.role === "assistant") &&
           typeof msg.content === "string" &&
-          msg.content.length > 1000
+          msg.content.length > 700
         ) {
           return {
             ...msg,
             content:
-              msg.content.slice(0, 900) +
+              msg.content.slice(0, 620) +
               `\n... [older ${msg.role} output compacted for context budget]`,
           };
         }

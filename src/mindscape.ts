@@ -7,6 +7,7 @@ import { FileManager } from "./fileManager.js";
 import { parseDataUrlImage } from "./geminiProvider.js";
 import { AuditManager, MemoryRecord, MemoryStore, ReminderRecord, ReminderStore, TaskRecord, TaskStore } from "./stores.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
+import type { LiveBridgeDeviceRegistration, WizeyWebSocketBridgeHub } from "./wsBridge.js";
 
 export type MindscapeAgentId =
   | "vision" | "jarvis" | "friday" | "edith" | "u" | "dume" | "ultron"
@@ -553,6 +554,7 @@ export class MindscapeService {
   private latestDeviceTelemetry: Record<string, unknown> = {};
   public readonly watchdog = new WatchdogSupervisor();
   public readonly reminderStore: ReminderStore;
+  private bridgeHub?: WizeyWebSocketBridgeHub;
 
   constructor(
     public readonly memoryStore: MemoryStore,
@@ -562,6 +564,14 @@ export class MindscapeService {
     reminderStore?: ReminderStore
   ) {
     this.reminderStore = reminderStore ?? new ReminderStore();
+  }
+
+  attachBridgeHub(hub: WizeyWebSocketBridgeHub): void {
+    this.bridgeHub = hub;
+  }
+
+  getBridgeHub(): WizeyWebSocketBridgeHub | undefined {
+    return this.bridgeHub;
   }
 
   updateDeviceTelemetry(telemetry?: Record<string, unknown>): void {
@@ -2948,12 +2958,20 @@ export class MindscapeService {
     };
   }
 
-  // ---- W.I.Z.E.Y.: Permission-Gated Smart Home Controller ----
+  // ---- W.I.Z.E.Y.: Permission-Gated Omni-Device & Smart Home Bridge Controller ----
   private getSmartHomeDevicesInternal(): Array<{
     id: string;
+    device_id: string;
     name: string;
     room: string;
     kind: string;
+    type: string;
+    capabilities: string[];
+    permission_tier: "read" | "confirm_required" | "owner_trusted";
+    permission_granted: boolean;
+    online: boolean;
+    bridge_type?: string;
+    mqtt_topic?: string;
     state: "on" | "off";
     brightness?: number;
     temperature?: number;
@@ -2965,29 +2983,93 @@ export class MindscapeService {
     if (rec) {
       try {
         const arr = JSON.parse(rec.value);
-        if (Array.isArray(arr)) return arr;
+        if (Array.isArray(arr)) {
+          return arr.map((d: Record<string, unknown>) => {
+            const id = String(d.id || d.device_id || "device");
+            const kind = String(d.kind || d.type || "switch");
+            const liveOnline = Boolean(this.bridgeHub?.isDeviceConnected(id));
+            return {
+              id,
+              device_id: id,
+              name: String(d.name || id),
+              room: String(d.room || "Workshop"),
+              kind,
+              type: String(d.type || kind),
+              capabilities: Array.isArray(d.capabilities)
+                ? d.capabilities.map(String)
+                : kind === "thermostat"
+                  ? ["turn_on", "turn_off", "set_temperature"]
+                  : kind === "light" || kind === "smart_light"
+                    ? ["turn_on", "turn_off", "set_brightness"]
+                    : ["turn_on", "turn_off"],
+              permission_tier:
+                d.permission_tier === "read" ||
+                d.permission_tier === "owner_trusted" ||
+                d.permission_tier === "confirm_required"
+                  ? d.permission_tier
+                  : "confirm_required",
+              permission_granted: d.permission_granted !== false,
+              online: liveOnline || Boolean(d.endpoint_url),
+              ...(typeof d.bridge_type === "string" ? { bridge_type: d.bridge_type } : {}),
+              ...(typeof d.mqtt_topic === "string" ? { mqtt_topic: d.mqtt_topic } : {}),
+              state: d.state === "on" ? "on" : "off",
+              ...(typeof d.brightness === "number" ? { brightness: d.brightness } : {}),
+              ...(typeof d.temperature === "number" ? { temperature: d.temperature } : {}),
+              ...(typeof d.endpoint_url === "string" ? { endpoint_url: d.endpoint_url } : {}),
+              allow_local_bridge: Boolean(d.allow_local_bridge),
+              updated_at: String(d.updated_at || new Date().toISOString()),
+            };
+          });
+        }
       } catch {
         // ignore parse fallback
       }
     }
+    const now = new Date().toISOString();
     return [
       {
         id: "workshop_lights",
+        device_id: "workshop_lights",
         name: "Workshop Ambient Lights",
         room: "Workshop",
         kind: "light",
+        type: "smart_light",
+        capabilities: ["turn_on", "turn_off", "set_brightness"],
+        permission_tier: "confirm_required",
+        permission_granted: true,
+        online: Boolean(this.bridgeHub?.isDeviceConnected("workshop_lights")),
         state: "off",
         brightness: 80,
-        updated_at: new Date().toISOString(),
+        updated_at: now,
       },
       {
         id: "lab_thermostat",
+        device_id: "lab_thermostat",
         name: "Lab Thermostat",
         room: "Workshop",
         kind: "thermostat",
+        type: "thermostat",
+        capabilities: ["turn_on", "turn_off", "set_temperature"],
+        permission_tier: "confirm_required",
+        permission_granted: true,
+        online: Boolean(this.bridgeHub?.isDeviceConnected("lab_thermostat")),
         state: "on",
         temperature: 21,
-        updated_at: new Date().toISOString(),
+        updated_at: now,
+      },
+      {
+        id: "android_device_torch",
+        device_id: "android_device_torch",
+        name: "Android Companion Torch & Telemetry",
+        room: "Mobile",
+        kind: "mobile",
+        type: "android_phone",
+        capabilities: ["turn_on", "turn_off", "torch", "battery", "audio_status"],
+        permission_tier: "confirm_required",
+        permission_granted: true,
+        online: Boolean(this.bridgeHub?.isDeviceConnected("android_device_torch")),
+        state: "off",
+        updated_at: now,
       },
     ];
   }
@@ -3002,23 +3084,150 @@ export class MindscapeService {
     );
   }
 
+  registerLiveBridgeDevice(reg: LiveBridgeDeviceRegistration): void {
+    const id = reg.device_id.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+    if (!id) return;
+    const devices = this.getSmartHomeDevicesInternal();
+    const idx = devices.findIndex((d) => d.id === id);
+    const now = new Date().toISOString();
+    const updated = {
+      id,
+      device_id: id,
+      name: reg.label || (idx >= 0 ? devices[idx].name : id),
+      room: idx >= 0 ? devices[idx].room : "Connected Bridge",
+      kind: reg.type || (idx >= 0 ? devices[idx].kind : "device"),
+      type: reg.type || (idx >= 0 ? devices[idx].type : "device"),
+      capabilities:
+        reg.capabilities && reg.capabilities.length > 0
+          ? reg.capabilities
+          : idx >= 0
+            ? devices[idx].capabilities
+            : ["turn_on", "turn_off"],
+      permission_tier:
+        reg.permission_tier || (idx >= 0 ? devices[idx].permission_tier : "confirm_required"),
+      permission_granted: reg.permission_granted !== false,
+      online: true,
+      bridge_type: reg.bridge_type || "websocket_live",
+      state: (idx >= 0 ? devices[idx].state : "off") as "on" | "off",
+      ...(idx >= 0 && devices[idx].brightness !== undefined ? { brightness: devices[idx].brightness } : {}),
+      ...(idx >= 0 && devices[idx].temperature !== undefined ? { temperature: devices[idx].temperature } : {}),
+      ...(idx >= 0 && devices[idx].endpoint_url ? { endpoint_url: devices[idx].endpoint_url } : {}),
+      ...(idx >= 0 && devices[idx].mqtt_topic ? { mqtt_topic: devices[idx].mqtt_topic } : {}),
+      allow_local_bridge: idx >= 0 ? devices[idx].allow_local_bridge : true,
+      updated_at: now,
+    };
+    if (idx >= 0) devices[idx] = updated;
+    else devices.push(updated);
+    this.saveSmartHomeDevicesInternal(devices);
+  }
+
+  markLiveBridgeDeviceOffline(deviceId: string): void {
+    const id = deviceId.trim().toLowerCase();
+    const devices = this.getSmartHomeDevicesInternal();
+    const target = devices.find((d) => d.id === id);
+    if (!target) return;
+    target.online = Boolean(target.endpoint_url);
+    target.updated_at = new Date().toISOString();
+    this.saveSmartHomeDevicesInternal(devices);
+  }
+
   listSmartHomeDevices(): Record<string, unknown> {
-    const devices = this.getSmartHomeDevicesInternal().map((d) => ({
-      ...d,
-      bridge_connected: Boolean(d.endpoint_url),
-      bridge_type: d.endpoint_url ? (d.allow_local_bridge ? "local_http_bridge" : "https_webhook") : "none_local_state_only",
-    }));
+    const devices = this.getSmartHomeDevicesInternal().map((d) => {
+      const wsOnline = Boolean(this.bridgeHub?.isDeviceConnected(d.id));
+      const webhookConfigured = Boolean(d.endpoint_url);
+      const bridgeConnected = wsOnline || webhookConfigured;
+      return {
+        ...d,
+        online: bridgeConnected,
+        bridge_connected: bridgeConnected,
+        bridge_type: wsOnline
+          ? "websocket_live"
+          : webhookConfigured
+            ? d.allow_local_bridge
+              ? "local_http_bridge"
+              : "https_webhook"
+            : "none_local_state_only",
+      };
+    });
     const hardwareCount = devices.filter((d) => d.bridge_connected).length;
+    const scheduled = this.listScheduledSmartHomeActions();
     return {
       status: "success",
       core: "W.I.Z.E.Y.",
       hardware_connected: hardwareCount > 0,
       bridge_note:
         hardwareCount > 0
-          ? `${hardwareCount} device(s) have a configured HTTP/webhook bridge endpoint.`
-          : "No physical smart-home bridge is connected yet; state is tracked locally only until a local Home Assistant/MQTT/HTTP or Bluetooth endpoint is linked.",
+          ? `${hardwareCount} device(s) have a live WebSocket or configured HTTP/MQTT bridge endpoint.`
+          : "No physical smart-home bridge is connected yet; state is tracked locally only until a live WebSocket companion, Home Assistant/MQTT/HTTP, or Bluetooth bridge is linked.",
       devices,
       count: devices.length,
+      scheduled_actions: scheduled,
+    };
+  }
+
+  listScheduledSmartHomeActions(): Array<{
+    id: string;
+    device_id: string;
+    action: string;
+    value?: number;
+    run_at: string;
+    status: "pending" | "executed" | "skipped";
+    created_at: string;
+  }> {
+    const rec = this.memoryStore.getMemory("wizey_scheduled_actions");
+    if (!rec?.value) return [];
+    try {
+      const parsed = JSON.parse(rec.value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  scheduleSmartHomeAction(input: {
+    device_id: string;
+    action: "turn_on" | "turn_off" | "set_brightness" | "set_temperature";
+    value?: number;
+    run_at?: string;
+    delay_seconds?: number;
+    confirmed?: boolean;
+  }): Record<string, unknown> {
+    if (!input.confirmed) {
+      return {
+        status: "confirmation_required",
+        core: "W.I.Z.E.Y.",
+        gatekeeper: "J.O.C.A.S.T.A.",
+        requires_confirmation: true,
+        hardware_connected: false,
+        message: `Operator confirmation is required before W.I.Z.E.Y. schedules '${input.action}' on '${input.device_id}'.`,
+      };
+    }
+    const nowMs = Date.now();
+    const runAtIso = input.run_at
+      ? new Date(input.run_at).toISOString()
+      : new Date(nowMs + Math.max(5, Number(input.delay_seconds || 60)) * 1000).toISOString();
+    const item = {
+      id: `sched_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      device_id: (input.device_id || "workshop_lights").trim().toLowerCase(),
+      action: input.action,
+      ...(input.value !== undefined ? { value: Number(input.value) } : {}),
+      run_at: runAtIso,
+      status: "pending" as const,
+      created_at: new Date(nowMs).toISOString(),
+    };
+    const existing = this.listScheduledSmartHomeActions();
+    const updated = [...existing, item].slice(-50);
+    this.memoryStore.saveMemory(
+      "wizey_scheduled_actions",
+      JSON.stringify(updated),
+      "smart_home"
+    );
+    return {
+      status: "success",
+      core: "W.I.Z.E.Y.",
+      scheduled_action: item,
+      scheduled_actions: updated,
+      message: `Scheduled '${item.action}' for '${item.device_id}' at ${item.run_at}.`,
     };
   }
 
@@ -3027,7 +3236,12 @@ export class MindscapeService {
     name: string;
     room?: string;
     kind?: string;
+    type?: string;
+    capabilities?: string[];
+    permission_tier?: "read" | "confirm_required" | "owner_trusted";
+    permission_granted?: boolean;
     endpoint_url?: string;
+    mqtt_topic?: string;
     allow_local_bridge?: boolean;
   }): Record<string, unknown> {
     const id = (input.id || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
@@ -3053,11 +3267,27 @@ export class MindscapeService {
 
     const devices = this.getSmartHomeDevicesInternal();
     const existingIdx = devices.findIndex((d) => d.id === id);
+    const kind = (input.kind || input.type || "switch").trim().toLowerCase();
+    const wsOnline = Boolean(this.bridgeHub?.isDeviceConnected(id));
     const nextEntry = {
       id,
+      device_id: id,
       name,
       room: (input.room || "Workshop").trim(),
-      kind: (input.kind || "switch").trim().toLowerCase(),
+      kind,
+      type: (input.type || kind).trim().toLowerCase(),
+      capabilities:
+        Array.isArray(input.capabilities) && input.capabilities.length > 0
+          ? input.capabilities
+          : existingIdx >= 0
+            ? devices[existingIdx].capabilities
+            : ["turn_on", "turn_off"],
+      permission_tier:
+        input.permission_tier ||
+        (existingIdx >= 0 ? devices[existingIdx].permission_tier : "confirm_required"),
+      permission_granted: input.permission_granted !== false,
+      online: wsOnline || Boolean(cleanUrl),
+      ...(input.mqtt_topic ? { mqtt_topic: input.mqtt_topic.trim().slice(0, 120) } : {}),
       state: (existingIdx >= 0 ? devices[existingIdx].state : "off") as "on" | "off",
       ...(existingIdx >= 0 && devices[existingIdx].brightness !== undefined
         ? { brightness: devices[existingIdx].brightness }
@@ -3075,7 +3305,7 @@ export class MindscapeService {
     return {
       status: "success",
       core: "W.I.Z.E.Y.",
-      hardware_connected: Boolean(cleanUrl),
+      hardware_connected: wsOnline || Boolean(cleanUrl),
       device: nextEntry,
       devices,
     };
@@ -3091,14 +3321,7 @@ export class MindscapeService {
     const devices = this.getSmartHomeDevicesInternal();
 
     if (action === "status" || action === "list") {
-      const hardwareCount = devices.filter((d) => Boolean(d.endpoint_url)).length;
-      return {
-        status: "success",
-        core: "W.I.Z.E.Y.",
-        hardware_connected: hardwareCount > 0,
-        devices: devices.map((d) => ({ ...d, bridge_connected: Boolean(d.endpoint_url) })),
-        count: devices.length,
-      };
+      return this.listSmartHomeDevices();
     }
 
     const targetId = (input.device_id || "").trim().toLowerCase();
@@ -3115,8 +3338,9 @@ export class MindscapeService {
         status: "error",
         core: "W.I.Z.E.Y.",
         hardware_connected: false,
-        message: `Configured smart device '${input.device_id || "unknown"}' was not found.`,
-        available_devices: devices.map((d) => ({ id: d.id, name: d.name })),
+        bridge_executed: false,
+        message: `Hardware bridge not connected — configured smart device '${input.device_id || "unknown"}' was not found.`,
+        available_devices: devices.map((d) => ({ id: d.id, name: d.name, online: d.online })),
       };
     }
 
@@ -3126,12 +3350,25 @@ export class MindscapeService {
         core: "W.I.Z.E.Y.",
         gatekeeper: "J.O.C.A.S.T.A.",
         requires_confirmation: true,
-        hardware_connected: Boolean(device.endpoint_url),
+        hardware_connected: Boolean(this.bridgeHub?.isDeviceConnected(device.id) || device.endpoint_url),
+        bridge_executed: false,
         device_id: device.id,
         device_name: device.name,
         proposed_action: action,
         proposed_value: input.value ?? null,
         message: `Operator confirmation is required before W.I.Z.E.Y. executes '${action}' on '${device.name}'.`,
+      };
+    }
+
+    if (device.permission_granted === false) {
+      return {
+        status: "error",
+        core: "W.I.Z.E.Y.",
+        gatekeeper: "J.O.C.A.S.T.A.",
+        hardware_connected: false,
+        bridge_executed: false,
+        device,
+        message: `Hardware bridge not connected / permission not granted for '${device.name}'. Enable owner permission first.`,
       };
     }
 
@@ -3145,11 +3382,30 @@ export class MindscapeService {
       device.temperature = Math.max(10, Math.min(32, Number(input.value ?? 21)));
     }
     device.updated_at = new Date().toISOString();
-    this.saveSmartHomeDevicesInternal(devices);
 
     let dispatchMode = "local_state_only_bridge_not_connected";
     let hardwareConnected = false;
-    if (device.endpoint_url) {
+    let bridgeAckMessage = "";
+
+    // 1. Live WebSocket bridge (/ws/bridge) dispatch
+    if (this.bridgeHub?.isDeviceConnected(device.id)) {
+      const wsRes = await this.bridgeHub.sendCommand({
+        device_id: device.id,
+        action,
+        value: input.value,
+      });
+      if (wsRes?.ok) {
+        dispatchMode = wsRes.dispatch_mode;
+        hardwareConnected = true;
+        bridgeAckMessage = wsRes.message || "";
+      } else if (wsRes) {
+        dispatchMode = wsRes.dispatch_mode;
+        bridgeAckMessage = wsRes.message || "";
+      }
+    }
+
+    // 2. Configured HTTPS / Local Opt-In HTTP / MQTT Webhook Bridge dispatch
+    if (!hardwareConnected && device.endpoint_url) {
       try {
         const resp = await fetch(device.endpoint_url, {
           method: "POST",
@@ -3159,6 +3415,7 @@ export class MindscapeService {
             action,
             value: input.value,
             state: device.state,
+            ...(device.mqtt_topic ? { mqtt_topic: device.mqtt_topic } : {}),
           }),
           signal: AbortSignal.timeout(3000),
         });
@@ -3173,6 +3430,9 @@ export class MindscapeService {
       }
     }
 
+    device.online = hardwareConnected;
+    this.saveSmartHomeDevicesInternal(devices);
+
     this.auditManager.recordEvent(
       "smart_home",
       `${action}:${device.id}`,
@@ -3181,17 +3441,19 @@ export class MindscapeService {
     );
 
     const honestMessage = hardwareConnected
-      ? `W.I.Z.E.Y. executed '${action}' on ${device.name} via live bridge (state: ${device.state}).`
+      ? `W.I.Z.E.Y. executed '${action}' on ${device.name} via live bridge (${dispatchMode}, state: ${device.state})${bridgeAckMessage ? ` — ${bridgeAckMessage}` : ""}.`
       : device.endpoint_url
-        ? `W.I.Z.E.Y. updated '${device.name}' local state (${device.state}), but the configured bridge endpoint did not respond (${dispatchMode}). Verify local bridge connectivity.`
-        : `W.I.Z.E.Y. updated '${device.name}' local profile state (${device.state}). Note: no physical smart-home bridge is connected yet—connect a local Home Assistant/MQTT/HTTP endpoint or Bluetooth bridge to switch real hardware.`;
+        ? `Hardware bridge not connected / unreachable (${dispatchMode}) — W.I.Z.E.Y. updated '${device.name}' local state (${device.state}) only; no live hardware command succeeded.`
+        : `Hardware bridge not connected / permission not granted — W.I.Z.E.Y. updated '${device.name}' local state (${device.state}) only. Connect a live WebSocket companion, Home Assistant/MQTT/HTTP, or Bluetooth bridge to switch real hardware.`;
 
     return {
       status: "success",
       core: "W.I.Z.E.Y.",
       gatekeeper: "J.O.C.A.S.T.A.",
       hardware_connected: hardwareConnected,
+      bridge_executed: hardwareConnected,
       dispatch_mode: dispatchMode,
+      ...(bridgeAckMessage ? { bridge_ack_message: bridgeAckMessage } : {}),
       device,
       message: honestMessage,
     };

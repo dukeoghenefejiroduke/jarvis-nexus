@@ -1662,19 +1662,24 @@ export class ToolRegistry {
 
     this.register(
       "wizie_smart_home",
-      "W.I.Z.E.Y. local/webhook smart-home controller (Home Assistant / MQTT bridge). Requires explicit operator confirmation before mutating any device state.",
+      "W.I.Z.E.Y. omni-device & smart-home bridge (WebSocket / Home Assistant / MQTT / LAN). Requires explicit operator confirmation before mutating any device state.",
       {
         type: "object",
         properties: {
           action: {
             type: "string",
-            description: "list | status | turn_on | turn_off | set_brightness | set_temperature | configure",
+            description: "list | status | turn_on | turn_off | set_brightness | set_temperature | configure | schedule",
           },
           device_id: { type: "string" },
           name: { type: "string" },
           kind: { type: "string" },
+          type: { type: "string" },
           value: { type: "number" },
           endpoint_url: { type: "string" },
+          mqtt_topic: { type: "string" },
+          run_at: { type: "string" },
+          delay_seconds: { type: "number" },
+          scheduled_action: { type: "string" },
           confirmed: {
             type: "boolean",
             description: "Must be explicitly true after user confirms state change.",
@@ -1694,6 +1699,20 @@ export class ToolRegistry {
         if (action === "list" || action === "status") {
           return this.mindscape.listSmartHomeDevices();
         }
+        if (action === "schedule") {
+          return this.mindscape.scheduleSmartHomeAction({
+            device_id: String(args.device_id || "workshop_lights"),
+            action: (String(args.scheduled_action || "turn_on") as
+              | "turn_on"
+              | "turn_off"
+              | "set_brightness"
+              | "set_temperature"),
+            value: args.value !== undefined ? Number(args.value) : undefined,
+            run_at: args.run_at ? String(args.run_at) : undefined,
+            delay_seconds: args.delay_seconds !== undefined ? Number(args.delay_seconds) : undefined,
+            confirmed: Boolean(args.confirmed),
+          });
+        }
         if (action === "configure") {
           return this.mindscape.configureSmartHomeDevice({
             id: args.device_id
@@ -1703,10 +1722,10 @@ export class ToolRegistry {
                   .toLowerCase()
                   .replace(/[^a-z0-9_-]+/g, "_"),
             name: args.name ? String(args.name) : "Smart Device",
-            kind: args.kind
-              ? (String(args.kind) as "light" | "thermostat" | "plug" | "bridge" | "sensor")
-              : "light",
+            kind: args.kind ? String(args.kind) : args.type ? String(args.type) : "light",
+            type: args.type ? String(args.type) : undefined,
             endpoint_url: args.endpoint_url ? String(args.endpoint_url) : undefined,
+            mqtt_topic: args.mqtt_topic ? String(args.mqtt_topic) : undefined,
           });
         }
         return this.mindscape.controlSmartHomeDevice({

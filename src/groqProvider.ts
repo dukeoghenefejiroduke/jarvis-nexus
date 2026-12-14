@@ -23,6 +23,7 @@ export type GroqFetchFn = typeof fetch;
 
 export interface RateLimitAwareError extends Error {
   isRateLimit?: boolean;
+  isPayloadTooLarge?: boolean;
   retryAfterSeconds?: number;
   cooldownMs?: number;
   statusCode?: number;
@@ -222,9 +223,11 @@ function isPayloadTooLargeError(err: GroqErrorInfo): boolean {
 }
 
 function isNonFailoverError(err: unknown): boolean {
+  const rErr = err as RateLimitAwareError | undefined;
   const msg = err instanceof Error ? err.message : String(err);
-  return /HTTP 413|request too large|payload too large|entity too large|maximum context length|context_length_exceeded/i.test(
-    msg
+  return (
+    Boolean(rErr?.isPayloadTooLarge || rErr?.statusCode === 413) ||
+    /\b401\b|\b403\b|invalid_api_key|incorrect api key/i.test(msg)
   );
 }
 
@@ -661,7 +664,7 @@ export class GroqProvider implements BaseModelProvider {
     const hasTools = Boolean(tools && tools.length > 0);
     const formatTools = (compactDesc = false) =>
       hasTools && tools
-        ? tools.map((t) => ({
+        ? (compactDesc ? tools.slice(0, 4) : tools).map((t) => ({
             type: "function",
             function: {
               name: t.name,
@@ -902,18 +905,18 @@ export class GroqProvider implements BaseModelProvider {
       return runCleanNoToolFallback(firstErr);
     }
 
-    // Automatic trim-and-retry once when Groq rejects payload size (HTTP 413 / context limit)
+    // Automatic trim-and-retry when provider rejects payload size (HTTP 413 / TPM / context limit)
     if (isPayloadTooLargeError(firstErr)) {
       const trimmedPrompt =
-        boundText(systemPrompt, 1000, "system") +
-        "\nNote: Older/verbose tool history was trimmed to fit request size limits.";
+        boundText(systemPrompt, 820, "system") +
+        "\nNote: Older/verbose history trimmed to fit token budget.";
       const retry413Res = await this.postChatCompletion(
         url,
         buildPayload(trimmedPrompt, true, 0.3, {
-          maxSystemChars: 1150,
-          maxMsgChars: 1000,
-          maxToolChars: 800,
-          maxTotalChars: 4200,
+          maxSystemChars: 820,
+          maxMsgChars: 700,
+          maxToolChars: 450,
+          maxTotalChars: 2400,
           keepRecent: 2,
           maxTokens: 1024,
           compactTools: true,
@@ -927,13 +930,21 @@ export class GroqProvider implements BaseModelProvider {
         return runCleanNoToolFallback(retry413Err);
       }
       if (retry413Res.status === 429) {
-        throw new Error(
-          `Groq API rate limit exceeded (429)${retry413Err.cleanDetail}`
-        );
+        const rErr = new Error(
+          `${this.providerName} API rate limit exceeded on ${targetModel} (429)${retry413Err.cleanDetail}`
+        ) as RateLimitAwareError;
+        rErr.isRateLimit = true;
+        rErr.cooldownMs = parseRateLimitResetMs(retry413Res.headers);
+        rErr.retryAfterSeconds = Math.max(1, Math.ceil((rErr.cooldownMs || 45_000) / 1000));
+        rErr.statusCode = 429;
+        throw rErr;
       }
-      throw new Error(
-        `Groq API returned HTTP ${retry413Err.status}${retry413Err.cleanDetail}`
-      );
+      const pErr = new Error(
+        `${this.providerName} API returned HTTP ${retry413Err.status || 413} (payload trimmed)${retry413Err.cleanDetail}`
+      ) as RateLimitAwareError;
+      pErr.statusCode = retry413Err.status || 413;
+      pErr.isPayloadTooLarge = retry413Err.status === 413 || isPayloadTooLargeError(retry413Err);
+      throw pErr;
     }
 
     // Resilient recovery for HTTP 400 tool-call JSON parsing failures
