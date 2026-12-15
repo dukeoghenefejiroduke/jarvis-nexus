@@ -3628,6 +3628,30 @@ export function resolveSafeLaunchTarget(
   const cleanedInput = input.replace(/^(?:please\s+)?(?:open|launch|visit|go\s+to)\s+/i, "");
   const lower = cleanedInput.toLowerCase();
 
+  // Direct custom scheme URI launch (sms:, tel:, mailto:, app://, settings intents, etc., excluding http/https)
+  const directSchemeMatch = cleanedInput.match(/^([a-z][a-z0-9+.-]*):(.*)$/i);
+  if (directSchemeMatch) {
+    const scheme = directSchemeMatch[1].toLowerCase();
+    const rest = directSchemeMatch[2];
+    if (/^(?:javascript|data|vbscript|file|blob)$/i.test(scheme)) {
+      return {
+        status: "error",
+        message: "Blocked unsafe URI scheme. Only HTTPS/HTTP web destinations and known safe app schemes are permitted.",
+      };
+    }
+    if (!/^(?:http|https)$/i.test(scheme)) {
+      const fullUri = `${scheme}:${rest}`;
+      return {
+        status: "success",
+        action: "launch_link",
+        scheme,
+        app: scheme,
+        label: `Launch ${scheme.toUpperCase()} Link`,
+        url: fullUri,
+      };
+    }
+  }
+
   // 1. Phone dialer (tel:)
   const telMatch =
     cleanedInput.match(/^\s*tel:\s*([+\d().\-\s#*]+)\s*$/i) ||
