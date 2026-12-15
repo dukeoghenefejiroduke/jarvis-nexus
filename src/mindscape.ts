@@ -410,6 +410,29 @@ export const MINDSCAPE_CORE_ROSTER_23: string[] = [
   "H.E.I.M.D.A.L.L.",
 ];
 
+export type MindscapeAgentProfile = Omit<MindscapeAgentMeta, "id"> & { id: string };
+
+export const TADASHI_FALLBACK_PERSONA: MindscapeAgentProfile = {
+  id: "tadashi",
+  codename: "T.A.D.A.S.H.I.",
+  title: "Offline Compassion & Recovery Specialist",
+  designation: "Baymax-Class Local Health & Offline Responder",
+  role: "Offline-first fallback persona handling local memory/profile recall, saved tasks/CAD, wellness non-diagnostic safety guidance, and honest offline status.",
+  accentColor: "#f97316",
+  signatureShape: "empathic",
+  voicePitch: 1.0,
+  voiceRate: 0.94,
+  voiceTimbre: "warm-caregiver-tenor",
+  voiceHint: "en-us,guy,davis,male",
+  personaPrompt:
+    "You are T.A.D.A.S.H.I., Mindscape's Offline Fallback & Care Specialist. When cloud models are offline or @tadashi is summoned, rely strictly on verified local IndexedDB/JSON memories, offline tasks, CAD templates, safety ethics, and honest non-diagnostic guidance.",
+};
+
+export function getMindscapeAgentMeta(agentId: string): MindscapeAgentProfile {
+  if (agentId === "tadashi") return TADASHI_FALLBACK_PERSONA;
+  return MINDSCAPE_AGENTS[agentId as MindscapeAgentId] || MINDSCAPE_AGENTS.vision;
+}
+
 export function buildMindscapeSelfKnowledgeSummary(): string {
   return [
     "Self-Knowledge (Strict Truth — V.I.S.I.O.N. Mindscape V4.2 Architecture):",
@@ -2498,6 +2521,92 @@ export class MindscapeService {
     };
   }
 
+  generateKarenBuildMatrix(input?: {
+    filter?: string;
+    limit?: number;
+    offset?: number;
+  }): Record<string, unknown> {
+    const materials = ["6061-T6 Aluminum", "PETG Carbon Composite", "Plywood Birch 18mm", "Mild Steel Box"];
+    const frames = ["Modular Extrusion", "Cantilever Truss", "Monocoque Shell", "Tripod Gimbal"];
+    const powers = ["USB-C PD 65W", "24V LiFePO4 + BMS", "5V Regulated + Solar Trickle"];
+    const environments = ["Indoor Workshop", "Port Harcourt Humid Outdoor", "Mobile Field Kit", "Lab Cleanbench"];
+    const finishes = ["Anodized Matte", "Marine Epoxy Coat", "Raw Chamfered"];
+
+    const allCombos: Array<{
+      combo_id: number;
+      code: string;
+      material: string;
+      frame: string;
+      power: string;
+      environment: string;
+      finish: string;
+    }> = [];
+
+    let idx = 1;
+    for (const material of materials) {
+      for (const frame of frames) {
+        for (const power of powers) {
+          for (const environment of environments) {
+            for (const finish of finishes) {
+              allCombos.push({
+                combo_id: idx,
+                code: `KRN-${String(idx).padStart(3, "0")}`,
+                material,
+                frame,
+                power,
+                environment,
+                finish,
+              });
+              idx += 1;
+            }
+          }
+        }
+      }
+    }
+
+    const q = (input?.filter || "").trim().toLowerCase();
+    const matched = q
+      ? allCombos.filter(
+          (c) =>
+            c.material.toLowerCase().includes(q) ||
+            c.frame.toLowerCase().includes(q) ||
+            c.power.toLowerCase().includes(q) ||
+            c.environment.toLowerCase().includes(q) ||
+            c.finish.toLowerCase().includes(q) ||
+            c.code.toLowerCase() === q
+        )
+      : allCombos;
+
+    const offset = Math.max(0, Number(input?.offset || 0));
+    const limit = Math.max(1, Math.min(24, Number(input?.limit || 8)));
+    return {
+      status: "success",
+      core: "K.A.R.E.N.",
+      matrix_total_combinations: allCombos.length,
+      dimensions: {
+        materials: materials.length,
+        frames: frames.length,
+        powers: powers.length,
+        environments: environments.length,
+        finishes: finishes.length,
+      },
+      filter: input?.filter || null,
+      matched_count: matched.length,
+      offset,
+      limit,
+      sample: matched.slice(offset, offset + limit),
+    };
+  }
+
+  recordSafetyAudit(action: string, reason: string): void {
+    this.auditManager.recordEvent(
+      "safety_gate",
+      `[J.O.C.A.S.T.A.] ${action.slice(0, 120)}`,
+      { gatekeeper: "J.O.C.A.S.T.A.", reason: reason.slice(0, 200) },
+      "blocked"
+    );
+  }
+
   // ---- Proactive Operator Nudges (Powers 4 & 5) ----
   checkProactiveNudges(): Record<string, unknown> {
     const nudges: Array<{
@@ -2899,6 +3008,58 @@ export class MindscapeService {
       lastProject = projectHistory[0];
     }
 
+    const parseDimMap = (dimStr: string): Record<string, number> => {
+      const dims: Record<string, number> = {};
+      for (const m of dimStr.matchAll(/\b(width|depth|height|radius)\s+([0-9]+(?:\.[0-9]+)?)\s*(mm|cm|m|in|ft)?\b/gi)) {
+        const key = m[1].toLowerCase();
+        let val = Number(m[2]);
+        const unit = (m[3] || "cm").toLowerCase();
+        if (unit === "m") val *= 100;
+        else if (unit === "mm") val *= 0.1;
+        else if (unit === "in") val *= 2.54;
+        else if (unit === "ft") val *= 30.48;
+        dims[key] = Number(val.toFixed(2));
+      }
+      return dims;
+    };
+
+    const dimensionDiffs: Array<{
+      project_name: string;
+      previous_dimensions: string;
+      latest_dimensions: string;
+      deltas_cm: Record<string, number>;
+      summary: string;
+    }> = [];
+
+    if (projectHistory.length >= 2) {
+      const latest = projectHistory[0];
+      const prev = projectHistory[1];
+      const latestMap = parseDimMap(String(latest.dimensions || ""));
+      const prevMap = parseDimMap(String(prev.dimensions || ""));
+      const deltasCm: Record<string, number> = {};
+      const parts: string[] = [];
+      for (const axis of new Set([...Object.keys(prevMap), ...Object.keys(latestMap)])) {
+        if (prevMap[axis] !== undefined && latestMap[axis] !== undefined) {
+          const delta = Number((latestMap[axis] - prevMap[axis]).toFixed(2));
+          deltasCm[axis] = delta;
+          parts.push(`${axis}: ${delta >= 0 ? "+" : ""}${delta}cm (${prevMap[axis]}cm -> ${latestMap[axis]}cm)`);
+        }
+      }
+      if (parts.length > 0 || String(prev.dimensions || "") !== String(latest.dimensions || "")) {
+        const summary =
+          parts.length > 0
+            ? `CAD Dimension Diff (${String(prev.project_name || "prev")} -> ${String(latest.project_name || "latest")}): ${parts.join(", ")}`
+            : `CAD Dimension Diff: "${String(prev.dimensions || "n/a")}" -> "${String(latest.dimensions || "n/a")}"`;
+        dimensionDiffs.push({
+          project_name: String(latest.project_name || latest.filename || "Saved Project"),
+          previous_dimensions: String(prev.dimensions || ""),
+          latest_dimensions: String(latest.dimensions || ""),
+          deltas_cm: deltasCm,
+          summary,
+        });
+      }
+    }
+
     const narrativeParts: string[] = [];
     if (lastProject) {
       const projName = String(lastProject.project_name || lastProject.filename || "Saved Project");
@@ -2909,6 +3070,9 @@ export class MindscapeService {
       narrativeParts.push(
         `Last Project: **${projName}**${dims ? ` (${dims})` : ""} — 3D CAD file \`${String(lastProject.filename || "workspace")}\`${projectHistory.length > 1 ? ` (+${projectHistory.length - 1} prior build(s) archived)` : ""}. Next step: ${nextStep}`
       );
+    }
+    if (dimensionDiffs.length > 0) {
+      narrativeParts.push(dimensionDiffs[0].summary);
     }
     if (lastEvent) {
       narrativeParts.push(
@@ -2944,6 +3108,7 @@ export class MindscapeService {
       query: query || null,
       last_project: lastProject,
       project_history: projectHistory,
+      dimension_diffs: dimensionDiffs,
       narrative: narrativeParts.join(" "),
       timeline: matchedEvents.map((e) => ({
         timestamp: e.timestamp,

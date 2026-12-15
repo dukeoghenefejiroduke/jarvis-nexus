@@ -8,6 +8,7 @@ export interface LiveBridgeDeviceRegistration {
   device_id: string;
   label?: string;
   type?: string;
+  platform?: string;
   capabilities?: string[];
   permission_tier?: "read" | "confirm_required" | "owner_trusted";
   permission_granted?: boolean;
@@ -116,18 +117,81 @@ export class WizeyWebSocketBridgeHub {
     return out;
   }
 
+  hasAnyConnectedDevice(): boolean {
+    for (const c of this.clients.values()) {
+      if (!c.socket.destroyed) return true;
+    }
+    return false;
+  }
+
   isDeviceConnected(deviceId: string): boolean {
-    const norm = deviceId.trim().toLowerCase();
-    return this.clients.has(norm);
+    return Boolean(this.findTargetDevice(deviceId));
+  }
+
+  findTargetDevice(query: string): LiveBridgeDeviceRegistration | null {
+    const q = (query || "").trim().toLowerCase();
+    if (!q) return null;
+
+    const exact = this.clients.get(q);
+    if (exact && !exact.socket.destroyed) return exact.registration;
+
+    const matchAlias = (reg: LiveBridgeDeviceRegistration): boolean => {
+      const hay = `${reg.device_id} ${reg.label || ""} ${reg.type || ""} ${reg.platform || ""}`.toLowerCase();
+      if (hay.includes(q)) return true;
+      if (q === "pc" || q === "desktop" || q === "laptop" || q === "computer") {
+        return /\b(pc|windows|mac|macos|linux|desktop|laptop|workstation)\b/i.test(hay);
+      }
+      if (q === "phone" || q === "mobile") {
+        return /\b(phone|android|ios|iphone|mobile)\b/i.test(hay);
+      }
+      if (q === "tablet" || q === "ipad") {
+        return /\b(tablet|ipad|tab)\b/i.test(hay);
+      }
+      if (q === "watch" || q === "smartwatch") {
+        return /\b(watch|wearos|apple_watch)\b/i.test(hay);
+      }
+      if (q === "mac") {
+        return /\b(mac|macos|macbook|imac)\b/i.test(hay);
+      }
+      if (q === "android") return hay.includes("android");
+      if (q === "ios" || q === "iphone") return /\b(ios|iphone)\b/i.test(hay);
+      return false;
+    };
+
+    for (const c of this.clients.values()) {
+      if (!c.socket.destroyed && matchAlias(c.registration)) {
+        return c.registration;
+      }
+    }
+    return null;
+  }
+
+  broadcastSyncEvent(eventName: string, data: Record<string, unknown>): number {
+    let delivered = 0;
+    const msg = {
+      type: "sync_event",
+      event: eventName,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+    for (const c of this.clients.values()) {
+      if (!c.socket.destroyed) {
+        c.sendJson(msg);
+        delivered++;
+      }
+    }
+    return delivered;
   }
 
   async sendCommand(input: {
     device_id: string;
     action: string;
     value?: number;
+    params?: Record<string, unknown>;
     timeoutMs?: number;
   }): Promise<BridgeCommandResult | null> {
-    const norm = input.device_id.trim().toLowerCase();
+    const resolved = this.findTargetDevice(input.device_id);
+    const norm = resolved ? resolved.device_id.trim().toLowerCase() : input.device_id.trim().toLowerCase();
     const client = this.clients.get(norm);
     if (!client || client.socket.destroyed) return null;
 
@@ -161,6 +225,7 @@ export class WizeyWebSocketBridgeHub {
         device_id: norm,
         action: input.action,
         ...(input.value !== undefined ? { value: input.value } : {}),
+        ...(input.params ? { params: input.params } : {}),
         timestamp: new Date().toISOString(),
       });
     });
@@ -229,6 +294,7 @@ export class WizeyWebSocketBridgeHub {
         registration: {
           ...reg,
           device_id: cleanId,
+          platform: reg.platform || reg.type || "device",
           permission_granted: reg.permission_granted !== false,
         },
         socket,
@@ -241,9 +307,12 @@ export class WizeyWebSocketBridgeHub {
     };
 
     if (activeDeviceId) {
+      const devPlatform = urlObj.searchParams.get("platform") || urlObj.searchParams.get("type") || "device";
       registerClient({
         device_id: activeDeviceId,
-        type: urlObj.searchParams.get("type") || "device",
+        label: (urlObj.searchParams.get("label") || "").slice(0, 64) || undefined,
+        type: devPlatform,
+        platform: devPlatform,
         capabilities: (urlObj.searchParams.get("capabilities") || "")
           .split(",")
           .map((s) => s.trim())
@@ -263,10 +332,19 @@ export class WizeyWebSocketBridgeHub {
         const msgType = String(msg.type || "").toLowerCase();
 
         if (msgType === "register" && typeof msg.device_id === "string") {
+          const devType =
+            typeof msg.platform === "string"
+              ? msg.platform.slice(0, 32)
+              : typeof msg.device_type === "string"
+                ? msg.device_type.slice(0, 32)
+                : typeof msg.kind === "string"
+                  ? msg.kind.slice(0, 32)
+                  : "device";
           registerClient({
             device_id: msg.device_id,
             label: typeof msg.label === "string" ? msg.label.slice(0, 64) : undefined,
-            type: typeof msg.device_type === "string" ? msg.device_type.slice(0, 32) : typeof msg.kind === "string" ? msg.kind.slice(0, 32) : "device",
+            type: devType,
+            platform: devType,
             capabilities: Array.isArray(msg.capabilities)
               ? msg.capabilities.slice(0, 16).map((c) => String(c).slice(0, 32))
               : [],

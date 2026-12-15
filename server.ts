@@ -251,11 +251,68 @@ export function createMindscapeApp(options?: {
     auditManager,
     reminderStore
   );
-  const wsHub = new WizeyWebSocketBridgeHub({
+  const mongoPersistence = new MongoPersistenceManager(resolvedStateDir);
+  const sseClients = new Set<Response>();
+  let wsHub!: WizeyWebSocketBridgeHub;
+
+  const broadcastSync = (eventName: string, payload: Record<string, unknown>) => {
+    const packet = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.write(packet);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+    try {
+      wsHub?.broadcastSyncEvent(eventName, payload);
+    } catch {
+      // ignore ws broadcast failure
+    }
+  };
+
+  wsHub = new WizeyWebSocketBridgeHub({
     hooks: {
-      onDeviceOnline: (reg) => mindscape.registerLiveBridgeDevice(reg),
-      onDeviceOffline: (deviceId) => mindscape.markLiveBridgeDeviceOffline(deviceId),
-      onDeviceTelemetry: (_deviceId, telemetry) => mindscape.updateDeviceTelemetry(telemetry),
+      onDeviceOnline: (reg) => {
+        mindscape.registerLiveBridgeDevice(reg);
+        void mongoPersistence
+          .registerOrUpdateDevice({
+            device_id: reg.device_id,
+            platform: reg.platform,
+            label: reg.label,
+            capabilities: reg.capabilities,
+            online: true,
+            permission_granted: reg.permission_granted,
+          })
+          .then((device) => broadcastSync("devices_update", { device }))
+          .catch(() => undefined);
+      },
+      onDeviceOffline: (deviceId) => {
+        mindscape.markLiveBridgeDeviceOffline(deviceId);
+        void mongoPersistence
+          .markDeviceOffline(deviceId)
+          .then(() => broadcastSync("devices_update", { device_id: deviceId, online: false }))
+          .catch(() => undefined);
+      },
+      onDeviceTelemetry: (deviceId, telemetry) => {
+        mindscape.updateDeviceTelemetry(telemetry);
+        const battPct =
+          typeof telemetry.battery_pct === "number" ? telemetry.battery_pct : undefined;
+        const storageGb =
+          typeof telemetry.storage_free_gb === "number"
+            ? telemetry.storage_free_gb
+            : undefined;
+        if (deviceId && (battPct !== undefined || storageGb !== undefined)) {
+          void mongoPersistence
+            .registerOrUpdateDevice({
+              device_id: deviceId,
+              battery_pct: battPct,
+              storage_free_gb: storageGb,
+              online: true,
+            })
+            .catch(() => undefined);
+        }
+      },
     },
   });
   mindscape.attachBridgeHub(wsHub);
@@ -267,6 +324,7 @@ export function createMindscapeApp(options?: {
     contextManager,
     mindscape
   );
+  toolRegistry.attachDeviceInfrastructure({ wsHub, mongoPersistence });
   const agent = new Agent(
     options?.modelProvider ? getModelProvider(options.modelProvider) : getModelProvider(),
     toolRegistry,
@@ -282,7 +340,6 @@ export function createMindscapeApp(options?: {
     mindscape
   );
   const telemetryManager = new TelemetryManager();
-  const mongoPersistence = new MongoPersistenceManager(resolvedStateDir);
 
   const extractProjectsFromMemoryStore = (): ProjectBuildRecord[] => {
     const out: ProjectBuildRecord[] = [];
@@ -372,12 +429,19 @@ export function createMindscapeApp(options?: {
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
     }
-    return mongoPersistence.syncStores({
+    const res = await mongoPersistence.syncStores({
       memories: memoryStore.exportState(),
       tasks: taskStore.exportState(),
       reminders: reminderStore.exportState(),
       projects: extractProjectsFromMemoryStore(),
     });
+    broadcastSync("sync", {
+      synced_at: new Date().toISOString(),
+      memory_count: memoryStore.listMemories().length,
+      task_count: taskStore.listTasks().length,
+      reminder_count: reminderStore.listReminders().length,
+    });
+    return res;
   };
 
   // Hydrate initial local account state (and connect to MongoDB when configured)
@@ -962,8 +1026,57 @@ export function createMindscapeApp(options?: {
       const result = await mongoPersistence.autoLoginOwner({
         browser_id: req.body?.browser_id ? String(req.body.browser_id) : undefined,
         label: req.body?.label ? String(req.body.label) : undefined,
+        platform: req.body?.platform ? String(req.body.platform) : undefined,
       });
       hydrateStoresFromPersistence();
+      broadcastSync("devices_update", { devices: mongoPersistence.listDevices() });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/account/pin", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "PIN configuration is disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      if (
+        mongoPersistence.hasCustomPin() &&
+        !mongoPersistence.verifyOwnerPin(req.body?.current_pin ? String(req.body.current_pin) : "") &&
+        !requireOwnerAuth(req, res)
+      ) {
+        return;
+      }
+      const pin = String(req.body?.pin || "");
+      const result = await mongoPersistence.setOwnerPin(pin);
+      if (result.status === "error") {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/account/login", async (req: Request, res: Response) => {
+    try {
+      assertSafeMongoValue(req.body || {});
+      const result = await mongoPersistence.loginWithPin({
+        pin: req.body?.pin ? String(req.body.pin) : undefined,
+        browser_id: req.body?.browser_id ? String(req.body.browser_id) : undefined,
+        label: req.body?.label ? String(req.body.label) : undefined,
+        platform: req.body?.platform ? String(req.body.platform) : undefined,
+      });
+      if (result.status === "error") {
+        res.status(401).json(result);
+        return;
+      }
+      hydrateStoresFromPersistence();
+      broadcastSync("devices_update", { devices: mongoPersistence.listDevices() });
       res.json(result);
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
@@ -989,6 +1102,263 @@ export function createMindscapeApp(options?: {
       res.json(result);
     } catch (err) {
       res.status(500).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/sync/snapshot", (_req: Request, res: Response) => {
+    const snap = mongoPersistence.getSyncedSnapshot();
+    const hasSmartBridge = wsHub
+      .getConnectedDevices()
+      .some((d) => Array.isArray(d.capabilities) && d.capabilities.includes("smart_home"));
+    res.json({
+      status: "success",
+      persistence_mode: mongoPersistence.getPersistenceMode(),
+      account: mongoPersistence.getPublicStatus(),
+      memories: memoryStore.listMemories(),
+      tasks: taskStore.listTasks(),
+      reminders: reminderStore.listReminders(),
+      projects:
+        Array.isArray(snap.projects) && snap.projects.length > 0
+          ? snap.projects
+          : extractProjectsFromMemoryStore(),
+      chats: mongoPersistence.getSyncedChats(),
+      devices: mongoPersistence.listDevices(),
+      apps: mongoPersistence.getConnectedApps(),
+      vitals: mongoPersistence.getVitals(),
+      home: mongoPersistence.getHomeSimulation(hasSmartBridge),
+      synced_at: new Date().toISOString(),
+    });
+  });
+
+  app.get("/api/sync/stream", (req: Request, res: Response) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    sseClients.add(res);
+    res.write(
+      `event: connected\ndata: ${JSON.stringify({
+        status: "connected",
+        account_id: "owner_primary",
+        devices: mongoPersistence.listDevices().length,
+        timestamp: new Date().toISOString(),
+      })}\n\n`
+    );
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(": keepalive\n\n");
+      } catch {
+        clearInterval(keepAlive);
+        sseClients.delete(res);
+      }
+    }, 15000);
+    keepAlive.unref?.();
+    req.on("close", () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    });
+  });
+
+  app.get("/api/devices", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      devices_collection: "devices",
+      persistence_mode: mongoPersistence.getPersistenceMode(),
+      devices: mongoPersistence.listDevices(),
+      ws_connected_devices: wsHub.getConnectedDevices(),
+      ws_bridge_path: "/ws/bridge",
+    });
+  });
+
+  app.post("/api/devices/register", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Device registration is disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const deviceId = String(req.body?.device_id || "").trim();
+      if (!deviceId) {
+        res.status(400).json({ status: "error", message: "device_id is required." });
+        return;
+      }
+      const device = await mongoPersistence.registerOrUpdateDevice({
+        device_id: deviceId,
+        platform: req.body?.platform ? String(req.body.platform) : undefined,
+        label: req.body?.label ? String(req.body.label) : undefined,
+        capabilities: Array.isArray(req.body?.capabilities)
+          ? req.body.capabilities.map(String)
+          : undefined,
+        online: req.body?.online !== undefined ? Boolean(req.body.online) : true,
+        permission_granted:
+          req.body?.permission_granted !== undefined
+            ? Boolean(req.body.permission_granted)
+            : true,
+        battery_pct:
+          req.body?.battery_pct !== undefined && req.body?.battery_pct !== null
+            ? Number(req.body.battery_pct)
+            : undefined,
+        storage_free_gb:
+          req.body?.storage_free_gb !== undefined && req.body?.storage_free_gb !== null
+            ? Number(req.body.storage_free_gb)
+            : undefined,
+      });
+      broadcastSync("devices_update", { device, devices: mongoPersistence.listDevices() });
+      res.json({ status: "success", device, devices: mongoPersistence.listDevices() });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/devices/command", async (req: Request, res: Response) => {
+    try {
+      assertSafeMongoValue(req.body || {});
+      const device = String(req.body?.device || req.body?.target_device || req.body?.device_id || "pc").trim();
+      const action = String(req.body?.action || req.body?.command || "show").trim();
+      const payload = req.body?.payload_text ?? req.body?.message;
+      const result = await toolRegistry.execute("send_device_command", {
+        target_device: device,
+        command: action,
+        payload_text: payload ? String(payload) : undefined,
+        confirmed: Boolean(req.body?.confirmed),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/apps/status", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      apps: mongoPersistence.getConnectedApps(),
+    });
+  });
+
+  app.post("/api/apps/connect", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Connected app updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const result = await mongoPersistence.connectApp({
+        app_id: String(req.body?.app_id || ""),
+        account_label: req.body?.account_label ? String(req.body.account_label) : undefined,
+        token: req.body?.token ? String(req.body.token) : undefined,
+        scopes: Array.isArray(req.body?.scopes) ? req.body.scopes.map(String) : undefined,
+      });
+      if (result.status === "error") {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastSync("apps_update", { apps: result.apps });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/apps/disconnect", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Connected app updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const result = await mongoPersistence.disconnectApp(String(req.body?.app_id || ""));
+      if (result.status === "error") {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastSync("apps_update", { apps: result.apps });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/home/state", (_req: Request, res: Response) => {
+    const hasSmartBridge = wsHub
+      .getConnectedDevices()
+      .some((d) => Array.isArray(d.capabilities) && d.capabilities.includes("smart_home"));
+    res.json({
+      status: "success",
+      ...mongoPersistence.getHomeSimulation(hasSmartBridge),
+    });
+  });
+
+  app.post("/api/home/control", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Home control mutations are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const hasSmartBridge = wsHub
+        .getConnectedDevices()
+        .some((d) => Array.isArray(d.capabilities) && d.capabilities.includes("smart_home"));
+      const result = await mongoPersistence.controlHomeSlot({
+        target: String(req.body?.target || "light") as
+          | "door"
+          | "light"
+          | "ac"
+          | "garage"
+          | "camera"
+          | "welcome_home"
+          | "inverter",
+        action: String(req.body?.action || "toggle"),
+        confirmed: Boolean(req.body?.confirmed),
+        pin: req.body?.pin ? String(req.body.pin) : undefined,
+        has_live_bridge: hasSmartBridge,
+        wifi_ssid: req.body?.wifi_ssid ? String(req.body.wifi_ssid) : undefined,
+        distance_m:
+          req.body?.distance_m !== undefined ? Number(req.body.distance_m) : undefined,
+      });
+      if (result.status === "error") {
+        res.status(result.code === "INVALID_PIN" ? 401 : 400).json(result);
+        return;
+      }
+      broadcastSync("home_update", { home: result.home || mongoPersistence.getHomeSimulation(hasSmartBridge) });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/vitals", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      vitals: mongoPersistence.getVitals(),
+    });
+  });
+
+  app.post("/api/vitals", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Vitals updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const vitals = await mongoPersistence.updateVitals({
+        heart_rate_bpm:
+          typeof req.body?.heart_rate_bpm === "number" ? req.body.heart_rate_bpm : undefined,
+        spo2_pct: typeof req.body?.spo2_pct === "number" ? req.body.spo2_pct : undefined,
+        steps: typeof req.body?.steps === "number" ? req.body.steps : undefined,
+        sleep_hours:
+          typeof req.body?.sleep_hours === "number" ? req.body.sleep_hours : undefined,
+        temp_c: typeof req.body?.temp_c === "number" ? req.body.temp_c : undefined,
+        emergency_contact:
+          typeof req.body?.emergency_contact === "string"
+            ? req.body.emergency_contact
+            : undefined,
+        emergency_phone:
+          typeof req.body?.emergency_phone === "string" ? req.body.emergency_phone : undefined,
+      });
+      broadcastSync("vitals_update", { vitals });
+      res.json({ status: "success", vitals });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
   });
 
@@ -1174,6 +1544,12 @@ export function createMindscapeApp(options?: {
       return;
     }
 
+    const earpodsMode = Boolean(req.body?.earpods_mode);
+    const hasConnectedDevice =
+      typeof req.body?.active_device_session === "boolean"
+        ? req.body.active_device_session
+        : wsHub.hasAnyConnectedDevice() || mongoPersistence.listDevices().some((d) => d.online);
+
     const requestHostHeader = String(req.get("host") || req.hostname || "").trim();
 
     const responseText = await agent.chat(
@@ -1185,6 +1561,8 @@ export function createMindscapeApp(options?: {
         activeImageId,
         protocol,
         voiceMode,
+        earpodsMode,
+        hasConnectedDevice,
         whiteVisionMode,
         lowPowerMode,
         deviceTelemetry,
@@ -1192,8 +1570,25 @@ export function createMindscapeApp(options?: {
         useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && combinedMsg.length > 350),
       }
     );
+    const activeAgent = agent.getActiveAgent();
+    const agentMeta = MINDSCAPE_AGENTS[activeAgent];
     if (!isPublicDemo()) {
+      await mongoPersistence.appendSyncedChat({
+        role: "user",
+        content: combinedMsg || "[visual_frame]",
+        device_id: req.body?.device_id ? String(req.body.device_id) : undefined,
+      });
+      await mongoPersistence.appendSyncedChat({
+        role: "assistant",
+        content: responseText,
+        persona: agent.getLastPersonaCodename() || agentMeta.codename,
+        device_id: req.body?.device_id ? String(req.body.device_id) : undefined,
+      });
       await syncStoresToPersistence();
+      broadcastSync("chat_update", {
+        persona: agent.getLastPersonaCodename() || agentMeta.codename,
+        created_at: new Date().toISOString(),
+      });
     }
     const toolExecutions = agent.getLastToolExecutions();
     const toolActivity =
@@ -1204,8 +1599,6 @@ export function createMindscapeApp(options?: {
             result: t.result,
           }))
         : agent.getLastToolsUsed().map((t) => ({ tool: t }));
-    const activeAgent = agent.getActiveAgent();
-    const agentMeta = MINDSCAPE_AGENTS[activeAgent];
     const pipeline = agent.getLastPipeline();
     const handoffs = agent.getLastHandoffs();
     const latencyMs = agent.getLastInferenceLatencyMs();
@@ -1235,10 +1628,12 @@ export function createMindscapeApp(options?: {
       {
         persona,
         active_agent: activeAgent,
+        persona_codename: agent.getLastPersonaCodename(),
         pipeline,
         handoff_count: handoffs.length,
         has_image: images.length > 0,
         voice_mode: voiceMode,
+        earpods_mode: earpodsMode,
         white_vision_mode: whiteVisionMode,
         low_power_mode: lowPowerMode,
         latency_ms: latencyMs,
@@ -1256,6 +1651,8 @@ export function createMindscapeApp(options?: {
       response: responseText,
       tool_activity: toolActivity,
       voice_mode: voiceMode,
+      earpods_mode: earpodsMode,
+      connected_devices_count: wsHub.getConnectedDevices().length,
       white_vision_mode: whiteVisionMode,
       low_power_mode: lowPowerMode,
       all_providers_limited: rateLimitMeta.rate_limited,
@@ -1265,6 +1662,7 @@ export function createMindscapeApp(options?: {
       auto_launch_actions: autoLaunchActions,
       device_bridge_actions: agent.getLastDeviceActions(),
       active_agent: activeAgent,
+      persona_codename: agent.getLastPersonaCodename(),
       agent_codename: agentMeta.codename,
       agent_designation: agentMeta.designation,
       accent_color: agentMeta.accentColor,

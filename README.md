@@ -1,6 +1,8 @@
+This project controls ONLY devices and accounts the user owns and has connected with permission. No hacking, no spying, no impersonation, no weapons.
+
 # V.I.S.I.O.N. Mindscape (JARVIS Nexus v2)
 
-> A pure-software 10-AI autonomous multi-agent and multimodal assistant platform powered by Node.js, TypeScript, Express, Groq (`openai/gpt-oss-20b`), Google Gemini (`@google/genai`), and full offline simulation.
+> A pure-software multi-agent, single-account multi-device, EarPods hands-free, and multimodal assistant platform powered by Node.js, TypeScript, Express, Groq, Google Gemini, MongoDB, WebSocket/SSE sync, IndexedDB mirror, and full offline simulation.
 
 ---
 

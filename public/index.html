@@ -2321,6 +2321,7 @@
                         </div>
                         <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
                         <button id="wakeStandbyBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWakeStandby()" aria-pressed="false" title="Listen quietly until you say Vision, Jarvis, or Friday">Wake Standby</button>
+                        <button id="earpodsModeBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleEarPodsMode()" aria-pressed="false" title="EarPods Hands-Free Mode (Bluetooth audio I/O + Hey JARVIS + 2-sentence voice replies)">EarPods Mode</button>
                         <button id="whiteVisionBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWhiteVisionMode()" aria-pressed="false" title="Toggle White Vision ultra-concise analytical mode">White Vision</button>
                         <span id="wakeLockIndicator" class="mono" style="display:none; font-size:0.68rem; color:var(--success);">Screen Awake</span>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
@@ -2678,6 +2679,75 @@
         </div>
     </div>
 
+    <!-- CONNECTED HUB TAB (Multi-Device, PIN, Connected Apps, Smart Home, Power, Health Vitals) -->
+    <div id="tab-hub" class="tab-content">
+        <div class="grid-2">
+            <div class="card">
+                <h2>Single-Owner Session &amp; PIN Lock (Duke)</h2>
+                <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">
+                    Unified single account (<strong class="mono">owner_primary</strong>) shared across Android, iOS, Windows, Mac, Tablet &amp; Watch with real-time WebSocket/SSE + IndexedDB mirror (<code class="mono">MindscapeVaultDB</code>).
+                </p>
+                <div class="form-grid">
+                    <input type="password" id="ownerPinInput" placeholder="Owner PIN (4–32 chars)" maxlength="32">
+                    <button type="button" class="btn" onclick="configureOwnerPin()">Set / Update PIN</button>
+                    <button type="button" class="btn btn-secondary" onclick="loginWithOwnerPin()">Verify PIN &amp; Bind Device</button>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadHubSnapshot()">Refresh Sync Hub</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="testEarPodsAudioDevices()">Scan BT / EarPods Audio</button>
+                </div>
+                <div id="earpodsAudioSummary" style="margin-top:8px; font-size:0.78rem; color:var(--text-secondary);">EarPods/Bluetooth I/O check idle.</div>
+            </div>
+
+            <div class="card">
+                <h2>Bound Multi-Device Fleet (MongoDB <code class="mono">devices</code>)</h2>
+                <div id="hubDevicesList" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem; color:var(--text-secondary);">Loading bound devices...</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('pc', 'show', false, 'HUD Card Sync')">Show on PC</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('phone', 'find_ring', true)">Find / Ring Phone</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('tablet', 'mute', true)">Mute Tablet</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('pc', 'lock', true)">Lock PC</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+            <h2>Connected Apps Hub (OAuth / API Link Status)</h2>
+            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">
+                Every unlinked integration explicitly runs in <strong>Not connected, simulation only</strong> mode. Connect only accounts you own.
+            </p>
+            <div id="connectedAppsGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">Loading connected apps...</div>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px;">
+            <div class="card">
+                <h2>Smart Home Control &amp; Power Manager</h2>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+                    <button type="button" class="btn btn-sm" onclick="triggerWelcomeHome()">Trigger Welcome Home</button>
+                    <span id="powerManagerSummary" class="mono" style="font-size:0.78rem; color:var(--text-secondary);">Aggregate Battery: -- · Inverter: 100%</span>
+                </div>
+                <div id="homeControlsGrid" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem;">Loading smart-home slots...</div>
+            </div>
+
+            <div class="card">
+                <h2>Health &amp; Fitness Vitals (Non-Diagnostic)</h2>
+                <p id="vitalsDisclaimerText" style="font-size:0.76rem; color:var(--text-secondary); margin-bottom:8px;">Informational wellness summary only — non-diagnostic; consult a medical professional for diagnosis.</p>
+                <div class="form-grid">
+                    <input type="number" id="vitalHrInput" placeholder="HR (bpm)" min="30" max="240">
+                    <input type="number" id="vitalSpo2Input" placeholder="SpO2 (%)" min="50" max="100">
+                    <input type="number" id="vitalStepsInput" placeholder="Steps" min="0" max="200000">
+                    <input type="number" id="vitalSleepInput" placeholder="Sleep (hrs)" step="0.5" min="0" max="24">
+                    <input type="number" id="vitalTempInput" placeholder="Temp (°C)" step="0.1" min="32" max="43">
+                    <input type="text" id="vitalEmergencyInput" placeholder="Emergency Contact">
+                </div>
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                    <button type="button" class="btn btn-sm" onclick="saveHealthVitals()">Update Vitals</button>
+                </div>
+                <div id="vitalsReadoutBox" style="margin-top:10px; font-size:0.8rem; color:var(--text-secondary);">Vitals pending sync...</div>
+            </div>
+        </div>
+    </div>
+
     <script>
         const DEFAULT_AGENTS = [
             { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Empathy + logic orchestrator adapting tone automatically across Mindscape cores.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
@@ -2752,6 +2822,35 @@
         let lastSpeechEndedAt = 0;
         let speechWatchdogTimer = null;
         let speechKeepAliveTimer = null;
+        let earpodsModeActive = false;
+        let syncEventSource = null;
+        let bridgeWsSocket = null;
+        let vaultDbPromise = null;
+
+        function detectBrowserPlatform() {
+            const ua = (navigator.userAgent || '').toLowerCase();
+            if (/ipad|tablet|playbook|silk/.test(ua)) return 'tablet';
+            if (/android/.test(ua)) return 'android';
+            if (/iphone|ipod/.test(ua)) return 'ios';
+            if (/macintosh|mac os x/.test(ua)) return 'mac';
+            if (/windows/.test(ua)) return 'windows';
+            return 'web';
+        }
+
+        function getOrCreateDeviceId() {
+            const plat = detectBrowserPlatform();
+            try {
+                const existing = localStorage.getItem('vision_device_id');
+                if (existing && /^[a-z0-9_-]{4,48}$/i.test(existing)) return existing;
+                const generated = `${plat}_${Math.random().toString(36).slice(2, 8)}`;
+                localStorage.setItem('vision_device_id', generated);
+                return generated;
+            } catch {
+                return `${plat}_session`;
+            }
+        }
+        const currentDevicePlatform = detectBrowserPlatform();
+        const currentDeviceId = getOrCreateDeviceId();
 
         function hexToRgba(hex, alpha) {
             const clean = String(hex || '#eab308').replace('#', '');
@@ -4132,7 +4231,7 @@
                             return;
                         }
                         stopWakeStandby();
-                        summonHudFromWake(agentKey, trailing, 'wake_word');
+                        summonHudFromWake(agentKey, trailing, earpodsModeActive ? 'earpods_hey_jarvis' : 'wake_word');
                     }
                 };
                 wakeStandbyRecognition.onerror = function() {};
@@ -5586,7 +5685,9 @@
                 persona: 'default',
                 agent: 'auto',
                 protocol: activeProtocol || undefined,
-                voice_mode: isVoiceTurn,
+                voice_mode: isVoiceTurn || earpodsModeActive,
+                earpods_mode: earpodsModeActive,
+                device_id: currentDeviceId,
                 white_vision_mode: whiteVisionMode,
                 low_power_mode: lowPowerStealthMode,
                 image_data: outgoingImageData || undefined,
@@ -10697,14 +10798,385 @@
             }
         }
 
+        function openMindscapeVaultDb() {
+            if (vaultDbPromise) return vaultDbPromise;
+            vaultDbPromise = new Promise((resolve) => {
+                if (!('indexedDB' in window)) { resolve(null); return; }
+                try {
+                    const req = indexedDB.open('MindscapeVaultDB', 1);
+                    req.onupgradeneeded = (ev) => {
+                        const db = ev.target.result;
+                        ['chats', 'builds', 'reminders', 'tasks', 'memories'].forEach((store) => {
+                            if (!db.objectStoreNames.contains(store)) {
+                                db.createObjectStore(store, { keyPath: 'id' });
+                            }
+                        });
+                    };
+                    req.onsuccess = (ev) => resolve(ev.target.result);
+                    req.onerror = () => resolve(null);
+                } catch {
+                    resolve(null);
+                }
+            });
+            return vaultDbPromise;
+        }
+
+        async function mirrorSnapshotToIndexedDb(snap) {
+            const db = await openMindscapeVaultDb();
+            if (!db || !snap) return;
+            const writeStore = (name, items, mapId) => {
+                try {
+                    const tx = db.transaction(name, 'readwrite');
+                    const os = tx.objectStore(name);
+                    os.clear();
+                    (Array.isArray(items) ? items : []).forEach((item, idx) => {
+                        os.put({ ...item, id: mapId(item, idx) });
+                    });
+                } catch {}
+            };
+            writeStore('chats', snap.chats, (c, i) => c.id || `chat_${i}`);
+            writeStore('builds', snap.projects, (p, i) => p.filename || p.project_name || `build_${i}`);
+            writeStore('reminders', snap.reminders, (r, i) => String(r.id || `rem_${i}`));
+            writeStore('tasks', snap.tasks, (t, i) => String(t.id || `task_${i}`));
+            writeStore('memories', snap.memories, (m, i) => m.key || `mem_${i}`);
+        }
+
+        async function refreshSyncMirror() {
+            try {
+                const snap = await fetch('/api/sync/snapshot').then(r => r.json()).catch(() => null);
+                if (!snap || snap.status !== 'success') return;
+                await mirrorSnapshotToIndexedDb(snap);
+                renderHubSnapshot(snap);
+            } catch {}
+        }
+
+        function initRealtimeSyncStream() {
+            if (syncEventSource || typeof EventSource === 'undefined') return;
+            try {
+                syncEventSource = new EventSource('/api/sync/stream');
+                ['sync', 'devices_update', 'apps_update', 'home_update', 'vitals_update', 'chat_update'].forEach((evName) => {
+                    syncEventSource.addEventListener(evName, () => {
+                        refreshSyncMirror();
+                    });
+                });
+            } catch {}
+        }
+
+        function connectBrowserWsBridge() {
+            if (typeof WebSocket === 'undefined') return;
+            if (bridgeWsSocket && (bridgeWsSocket.readyState === WebSocket.OPEN || bridgeWsSocket.readyState === WebSocket.CONNECTING)) return;
+            try {
+                const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                bridgeWsSocket = new WebSocket(`${proto}//${location.host}/ws/bridge`);
+                bridgeWsSocket.onopen = () => {
+                    bridgeWsSocket.send(JSON.stringify({
+                        type: 'register',
+                        device_id: currentDeviceId,
+                        platform: currentDevicePlatform,
+                        label: `${currentDevicePlatform.toUpperCase()} (${navigator.platform || 'Browser'})`,
+                        capabilities: ['camera', 'mic', 'audio_output', 'hud_overlay', 'indexeddb_mirror'],
+                        permission_granted: true
+                    }));
+                };
+                bridgeWsSocket.onmessage = async (ev) => {
+                    let msg = null;
+                    try { msg = JSON.parse(ev.data); } catch {}
+                    if (!msg) return;
+                    if (msg.type === 'sync') {
+                        refreshSyncMirror();
+                        return;
+                    }
+                    if (msg.type === 'command') {
+                        const cmd = String(msg.action || '').toLowerCase();
+                        let ok = true;
+                        let detail = `Executed ${cmd} on ${currentDeviceId}`;
+                        if (cmd === 'camera_off') {
+                            if (window.mindscapeHardwareBridge) await window.mindscapeHardwareBridge.releaseAllCameraAndTorch('remote_camera_off');
+                        } else if (cmd === 'camera_on') {
+                            try {
+                                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera API unavailable');
+                                const s = registerVisionMediaStream(await navigator.mediaDevices.getUserMedia({ video: true }));
+                                activeMediaStream = s;
+                                const vid = document.getElementById('liveVideoPreview');
+                                if (vid) { vid.srcObject = s; vid.style.display = 'block'; }
+                                const strip = document.getElementById('mediaStrip');
+                                if (strip) strip.classList.add('visible');
+                                detail = `Live camera enabled on ${currentDeviceId}`;
+                            } catch (e) {
+                                ok = false;
+                                detail = `Camera permission denied or unavailable: ${e && e.message ? e.message : 'blocked'}`;
+                            }
+                        } else if (cmd === 'lock') {
+                            const overlay = document.getElementById('deviceLockOverlay');
+                            if (overlay) overlay.style.display = 'flex';
+                        } else if (cmd === 'find_ring') {
+                            playHudActivationChime();
+                            showToast('Find Device Alert: Ringing this device now!');
+                        } else if (cmd === 'mute') {
+                            const tts = document.getElementById('ttsToggle');
+                            if (tts) tts.checked = false;
+                            try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+                            hudSfxMuted = true;
+                            updateHudSfxButton();
+                            showToast('Device audio muted via V.I.S.I.O.N. command.');
+                        } else if (cmd === 'show') {
+                            const txt = (msg.params && msg.params.message) || 'Cross-device HUD card displayed.';
+                            appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">CROSS-DEVICE SYNC</span></div>${escapeHtml(txt)}</div>`);
+                        }
+                        if (bridgeWsSocket && bridgeWsSocket.readyState === WebSocket.OPEN) {
+                            bridgeWsSocket.send(JSON.stringify({
+                                type: 'ack',
+                                request_id: msg.request_id,
+                                ok,
+                                message: detail
+                            }));
+                        }
+                    }
+                };
+                bridgeWsSocket.onclose = () => {
+                    bridgeWsSocket = null;
+                    setTimeout(() => connectBrowserWsBridge(), 4000);
+                };
+            } catch {}
+        }
+
+        async function testEarPodsAudioDevices() {
+            const summaryEl = document.getElementById('earpodsAudioSummary');
+            if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+                if (summaryEl) summaryEl.textContent = 'enumerateDevices unavailable in this browser.';
+                return [];
+            }
+            try {
+                const list = await navigator.mediaDevices.enumerateDevices();
+                const btOrHeadset = list.filter(d =>
+                    (d.kind === 'audioinput' || d.kind === 'audiooutput') &&
+                    /airpods|earpods|bluetooth|headset|headphone|buds|hands-free/i.test(d.label || '')
+                );
+                const msg = btOrHeadset.length > 0
+                    ? `Detected ${btOrHeadset.length} Bluetooth/headset audio route(s): ${btOrHeadset.map(d => d.label).join(', ')}`
+                    : `Enumerated ${list.filter(d => d.kind.startsWith('audio')).length} audio device(s); grant mic access to display Bluetooth headset labels.`;
+                if (summaryEl) summaryEl.textContent = msg;
+                return btOrHeadset;
+            } catch {
+                if (summaryEl) summaryEl.textContent = 'Audio device enumeration blocked by browser permissions.';
+                return [];
+            }
+        }
+
+        async function toggleEarPodsMode() {
+            earpodsModeActive = !earpodsModeActive;
+            const btn = document.getElementById('earpodsModeBtn');
+            if (btn) {
+                btn.setAttribute('aria-pressed', earpodsModeActive ? 'true' : 'false');
+                btn.classList.toggle('btn-danger', earpodsModeActive);
+                btn.textContent = earpodsModeActive ? 'EarPods: ON' : 'EarPods Mode';
+            }
+            if (earpodsModeActive) {
+                await testEarPodsAudioDevices();
+                if (!wakeStandbyActive && !duplexActive && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
+                    toggleWakeStandby();
+                }
+                showToast('EarPods Hands-Free active: say "Hey JARVIS" (2-sentence concise replies).');
+            } else {
+                showToast('EarPods Hands-Free mode turned off.');
+            }
+        }
+
+        async function configureOwnerPin() {
+            const pin = (document.getElementById('ownerPinInput')?.value || '').trim();
+            if (!pin) return showToast('Enter a 4–32 character PIN.');
+            if (!ownerSessionToken) await initOwnerAutoLogin();
+            const headers = { 'Content-Type': 'application/json' };
+            if (ownerSessionToken) headers['Authorization'] = `Bearer ${ownerSessionToken}`;
+            const res = await fetch('/api/account/pin', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ pin })
+            }).then(r => r.json()).catch(() => ({ status: 'error' }));
+            showToast(res.message || 'PIN updated.');
+        }
+
+        async function loginWithOwnerPin() {
+            const pin = (document.getElementById('ownerPinInput')?.value || '').trim();
+            const res = await fetch('/api/account/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pin,
+                    browser_id: currentDeviceId,
+                    platform: currentDevicePlatform,
+                    label: `${currentDevicePlatform.toUpperCase()} Browser`
+                })
+            }).then(r => r.json()).catch(() => ({ status: 'error' }));
+            if (res.token) {
+                ownerSessionToken = String(res.token);
+                ownerAccountState = res;
+                updateOwnerStatusUi();
+                const ov = document.getElementById('deviceLockOverlay');
+                if (ov) ov.style.display = 'none';
+                showToast('PIN verified & device bound to Duke.');
+                refreshSyncMirror();
+            } else {
+                showToast(res.message || 'PIN verification failed.');
+            }
+        }
+
+        async function unlockLockOverlay() {
+            const pin = (document.getElementById('lockOverlayPinInput')?.value || '').trim();
+            const res = await fetch('/api/account/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin, browser_id: currentDeviceId, platform: currentDevicePlatform })
+            }).then(r => r.json()).catch(() => ({ status: 'error' }));
+            if (res.token) {
+                ownerSessionToken = String(res.token);
+                const ov = document.getElementById('deviceLockOverlay');
+                if (ov) ov.style.display = 'none';
+                showToast('Device unlocked.');
+            } else {
+                showToast(res.message || 'Invalid PIN.');
+            }
+        }
+
+        async function sendCrossDeviceAction(device, action, confirmed, message) {
+            const res = await fetch('/api/devices/command', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device, action, confirmed, message })
+            }).then(r => r.json()).catch(() => ({ message: 'Device command failed.' }));
+            showToast(res.message || 'Command dispatched.');
+        }
+
+        async function toggleConnectApp(appId, connectNow) {
+            const endpoint = connectNow ? '/api/apps/connect' : '/api/apps/disconnect';
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ app_id: appId })
+            }).then(r => r.json()).catch(() => ({}));
+            if (res.status === 'success') {
+                showToast(`${appId}: ${connectNow ? 'Connected' : 'Disconnected'}`);
+                refreshSyncMirror();
+            } else {
+                showToast(res.message || res.error || 'App update failed.');
+            }
+        }
+
+        async function triggerWelcomeHome() {
+            const res = await fetch('/api/home/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ target: 'welcome_home', action: 'arrive', confirmed: true })
+            }).then(r => r.json()).catch(() => ({}));
+            showToast(res.message || 'Welcome Home updated.');
+            refreshSyncMirror();
+        }
+
+        async function controlHomeSlotUi(target, action, requiresConfirm) {
+            const pin = (document.getElementById('ownerPinInput')?.value || '').trim();
+            const res = await fetch('/api/home/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ target, action, confirmed: Boolean(requiresConfirm), pin: pin || undefined })
+            }).then(r => r.json()).catch(() => ({}));
+            showToast(res.message || 'Updated.');
+            refreshSyncMirror();
+        }
+
+        async function saveHealthVitals() {
+            const body = {};
+            const hr = Number(document.getElementById('vitalHrInput')?.value);
+            const spo2 = Number(document.getElementById('vitalSpo2Input')?.value);
+            const steps = Number(document.getElementById('vitalStepsInput')?.value);
+            const sleep = Number(document.getElementById('vitalSleepInput')?.value);
+            const temp = Number(document.getElementById('vitalTempInput')?.value);
+            const contact = (document.getElementById('vitalEmergencyInput')?.value || '').trim();
+            if (Number.isFinite(hr) && hr > 0) body.heart_rate_bpm = hr;
+            if (Number.isFinite(spo2) && spo2 > 0) body.spo2_pct = spo2;
+            if (Number.isFinite(steps) && steps >= 0 && document.getElementById('vitalStepsInput')?.value !== '') body.steps = steps;
+            if (Number.isFinite(sleep) && sleep > 0) body.sleep_hours = sleep;
+            if (Number.isFinite(temp) && temp > 0) body.temp_c = temp;
+            if (contact) body.emergency_contact = contact;
+            const res = await fetch('/api/vitals', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }).then(r => r.json()).catch(() => ({}));
+            if (res.status === 'success') {
+                showToast('Vitals synced.');
+                refreshSyncMirror();
+            } else {
+                showToast(res.error || res.message || 'Vitals update failed.');
+            }
+        }
+
+        function renderHubSnapshot(snap) {
+            if (!snap) return;
+            const devBox = document.getElementById('hubDevicesList');
+            if (devBox) {
+                const devs = Array.isArray(snap.devices) ? snap.devices : [];
+                devBox.innerHTML = devs.length === 0
+                    ? '<span>No extra devices bound yet. Open V.I.S.I.O.N. on Android, iOS, Windows, or Mac to bind automatically.</span>'
+                    : devs.map(d => `<div style="display:flex; justify-content:space-between; gap:8px; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">
+                        <span><strong>${escapeHtml(d.label)}</strong> (${escapeHtml(d.platform)})</span>
+                        <span class="mono" style="color:${d.online ? '#10b981' : '#f59e0b'};">${d.online ? 'ONLINE' : 'OFFLINE'}${typeof d.battery_pct === 'number' ? ` · ${d.battery_pct}%` : ''}</span>
+                    </div>`).join('');
+            }
+            const appsBox = document.getElementById('connectedAppsGrid');
+            if (appsBox && Array.isArray(snap.apps)) {
+                appsBox.innerHTML = snap.apps.map(a => `<div style="padding:10px; border:1px solid var(--border); border-radius:8px; display:flex; flex-direction:column; gap:6px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <strong style="font-size:0.84rem;">${escapeHtml(a.label)}</strong>
+                        <span class="mono" style="font-size:0.7rem; color:${a.connected ? '#10b981' : '#f59e0b'};">${a.connected ? 'CONNECTED' : 'SIM ONLY'}</span>
+                    </div>
+                    <div style="font-size:0.74rem; color:var(--text-secondary);">${escapeHtml(a.status_label)}</div>
+                    <button type="button" class="btn btn-sm ${a.connected ? 'btn-secondary' : ''}" onclick="toggleConnectApp('${escapeJsString(a.app_id)}', ${!a.connected})">${a.connected ? 'Disconnect' : 'Connect'}</button>
+                </div>`).join('');
+            }
+            const homeBox = document.getElementById('homeControlsGrid');
+            const pwrEl = document.getElementById('powerManagerSummary');
+            if (pwrEl && snap.home) {
+                const batt = snap.home.aggregate_battery_pct !== null && snap.home.aggregate_battery_pct !== undefined ? `${snap.home.aggregate_battery_pct}%` : '--';
+                pwrEl.textContent = `Aggregate Battery: ${batt} · Inverter: ${snap.home.inverter_pct ?? 100}% (${snap.home.inverter_status === 'online' ? 'Connected' : 'Not connected, simulation only'})`;
+            }
+            if (homeBox && snap.home && snap.home.controls) {
+                const slots = ['door', 'light', 'ac', 'garage', 'camera'];
+                homeBox.innerHTML = slots.map(k => {
+                    const slot = snap.home.controls[k];
+                    if (!slot) return '';
+                    return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">
+                        <div><strong>${escapeHtml(slot.label)}</strong>: <span class="mono">${escapeHtml(slot.state)}</span><div style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(slot.status_label)}</div></div>
+                        <div style="display:flex; gap:4px;">
+                            <button type="button" class="btn btn-sm" onclick="controlHomeSlotUi('${k}', '${k === 'door' ? 'unlock' : 'on'}', true)">${k === 'door' ? 'Unlock (Confirm)' : 'On'}</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="controlHomeSlotUi('${k}', '${k === 'door' ? 'lock' : 'off'}', true)">${k === 'door' ? 'Lock' : 'Off'}</button>
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+            const vBox = document.getElementById('vitalsReadoutBox');
+            if (vBox && snap.vitals) {
+                const v = snap.vitals;
+                const warns = Array.isArray(v.warnings) && v.warnings.length > 0
+                    ? `<div style="color:#f59e0b; margin-top:4px;">${v.warnings.map(w => escapeHtml(w)).join(' ')}</div>`
+                    : '';
+                vBox.innerHTML = `HR: <strong>${v.heart_rate_bpm ?? '--'} bpm</strong> · SpO2: <strong>${v.spo2_pct ?? '--'}%</strong> · Steps: <strong>${v.steps ?? 0}</strong> · Sleep: <strong>${v.sleep_hours ?? '--'}h</strong> · Temp: <strong>${v.temp_c ?? '--'}°C</strong> · Emergency Contact: <strong>${escapeHtml(v.emergency_contact || 'Not set')}</strong>${warns}`;
+            }
+        }
+
+        async function loadHubSnapshot() {
+            await refreshSyncMirror();
+            showToast('Connected Hub synchronized.');
+        }
+
         async function initOwnerAutoLogin() {
             try {
                 const res = await fetch('/api/account/auto-login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        browser_id: /Mobi|Android|iPhone/i.test(navigator.userAgent || '') ? 'mobile_browser' : 'desktop_browser',
-                        label: navigator.platform || 'Web Browser'
+                        browser_id: currentDeviceId,
+                        platform: currentDevicePlatform,
+                        label: `${currentDevicePlatform.toUpperCase()} (${navigator.platform || 'Web Browser'})`
                     })
                 });
                 const data = await res.json().catch(() => null);
@@ -10860,6 +11332,9 @@
             setHudExperienceMode(savedExp, false);
             loadRetainedImagesFromStorage();
             await initOwnerAutoLogin();
+            connectBrowserWsBridge();
+            initRealtimeSyncStream();
+            refreshSyncMirror();
             try {
                 const srvMem = await fetch('/api/vision/memory').then(r => r.json()).catch(() => null);
                 if (srvMem && Array.isArray(srvMem.retained_images) && srvMem.retained_images.length > 0) {
@@ -11067,12 +11542,23 @@
                 <button type="button" id="sideNavMemBtn" class="side-menu-link" onclick="switchTabModal('memory', this)">Memory Bank</button>
                 <button type="button" id="sideNavTasksBtn" class="side-menu-link" onclick="switchTabModal('tasks', this)">Tasks &amp; Reminders</button>
                 <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Workspace Files</button>
+                <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this); loadHubSnapshot();">Connected Hub &amp; Devices</button>
                 <div class="side-menu-divider"></div>
                 <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Global Permissions &amp; Opt-In</button>
                 <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Owner Profile</button>
                 <button type="button" id="revokeAllPermsBtn" class="side-menu-link" style="color:#fca5a5;" onclick="revokeAllPermissions()">Revoke All Permissions</button>
             </div>
             <div id="ownerAccountStatusLabel" style="margin-top:auto; font-size:0.74rem; color:var(--text-secondary); padding-top:8px; border-top:1px solid var(--border);">Single-Owner Profile: Standby</div>
+        </div>
+    </div>
+
+    <!-- Remote Device Lock Overlay -->
+    <div id="deviceLockOverlay" role="dialog" aria-modal="true" aria-label="Device Locked" style="position:fixed; inset:0; background:rgba(2,6,23,0.96); z-index:4000; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:360px; width:100%; border-color:var(--accent-border); text-align:center;">
+            <h2>V.I.S.I.O.N. Device Lock</h2>
+            <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px;">Locked cleanly via cross-device command. Enter your Owner PIN (if set) or unlock.</p>
+            <input type="password" id="lockOverlayPinInput" placeholder="Owner PIN" style="margin-bottom:10px;">
+            <button type="button" class="btn" onclick="unlockLockOverlay()">Unlock Device</button>
         </div>
     </div>
 

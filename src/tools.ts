@@ -3,7 +3,9 @@ import { ContextManager } from "./context.js";
 import { FileManager } from "./fileManager.js";
 import { analyzeVisualFrameWithCloud } from "./groqProvider.js";
 import { MindscapeService, UserProfile } from "./mindscape.js";
+import type { MongoPersistenceManager } from "./mongoPersistence.js";
 import { ToolDefinition } from "./models.js";
+import type { WizeyWebSocketBridgeHub } from "./wsBridge.js";
 import {
   handleCulturalCompare,
   handleCulturalGeographic,
@@ -133,6 +135,8 @@ export class ToolRegistry {
   private tools = new Map<string, ToolFn>();
   private definitions: ToolDefinition[] = [];
   public readonly mindscape: MindscapeService;
+  private wsHub: WizeyWebSocketBridgeHub | null = null;
+  private mongoPersistence: MongoPersistenceManager | null = null;
 
   constructor(
     private memoryStore: MemoryStore,
@@ -151,6 +155,14 @@ export class ToolRegistry {
         new AuditManager()
       );
     this.registerDefaultTools();
+  }
+
+  attachDeviceInfrastructure(deps: {
+    wsHub?: WizeyWebSocketBridgeHub | null;
+    mongoPersistence?: MongoPersistenceManager | null;
+  }): void {
+    if (deps.wsHub !== undefined) this.wsHub = deps.wsHub;
+    if (deps.mongoPersistence !== undefined) this.mongoPersistence = deps.mongoPersistence;
   }
 
   register(
@@ -1839,6 +1851,163 @@ export class ToolRegistry {
         }
         return this.mindscape.listHeimdallOptInDevices();
       }
+    );
+
+    this.register(
+      "send_device_command",
+      "Send an authorized cross-device command (camera_on, camera_off, lock, find_ring, mute, show) to one of the owner's bound devices over WebSocket. Requires explicit confirmation for camera/lock; never fakes execution if offline.",
+      {
+        type: "object",
+        properties: {
+          target_device: {
+            type: "string",
+            description: "Target device name, platform, or device_id (e.g. 'PC', 'Phone', 'Tablet', 'Watch', 'Mac', 'Android', 'iOS').",
+          },
+          command: {
+            type: "string",
+            description: "camera_on | camera_off | lock | find_ring | mute | show",
+          },
+          payload_text: {
+            type: "string",
+            description: "Optional text or message for 'show' command.",
+          },
+          confirmed: {
+            type: "boolean",
+            description: "Explicit owner permission confirmation (required for camera_on, camera_off, lock).",
+          },
+        },
+        required: ["target_device", "command"],
+      },
+      async (args) => {
+        if (isPublicDemo()) {
+          return {
+            status: "error",
+            delivered: false,
+            message: "Cross-device commands are disabled in Public Demo mode.",
+          };
+        }
+        const rawTarget = String(args.target_device || args.device || "").trim() || "PC";
+        const cmd = String(args.command || args.action || "").trim().toLowerCase();
+        const confirmed = Boolean(args.confirmed);
+        const rawPayload = args.payload_text || args.message;
+        const payloadText = rawPayload ? String(rawPayload).slice(0, 500) : undefined;
+
+        const formatTargetLabel = (t: string): string => {
+          const low = t.toLowerCase();
+          if (low === "pc" || low === "windows" || low === "desktop") return "PC";
+          if (low === "phone" || low === "mobile") return "Phone";
+          if (low === "tablet" || low === "ipad") return "Tablet";
+          if (low === "watch") return "Watch";
+          if (low === "mac") return "Mac";
+          if (low === "android") return "Android";
+          if (low === "ios" || low === "iphone") return "iPhone";
+          return t.charAt(0).toUpperCase() + t.slice(1);
+        };
+
+        const humanVerb: Record<string, string> = {
+          camera_on: "turn on camera on",
+          camera_off: "turn off camera on",
+          lock: "lock",
+          find_ring: "ring",
+          mute: "mute",
+          show: "display content on",
+        };
+        const verb = humanVerb[cmd] || cmd;
+        const displayDevice = formatTargetLabel(rawTarget);
+
+        if ((cmd === "camera_on" || cmd === "camera_off" || cmd === "lock") && !confirmed) {
+          return {
+            status: "confirmation_required",
+            delivered: false,
+            requires_confirmation: true,
+            target_device: displayDevice,
+            command: cmd,
+            message: `Permission confirmation required before running '${cmd}' on your ${displayDevice}. Reply 'confirm' to authorize.`,
+          };
+        }
+
+        const boundDevices = this.mongoPersistence?.listDevices() || [];
+        const resolvedWs = this.wsHub?.findTargetDevice(rawTarget) || null;
+        if (!this.wsHub || !resolvedWs) {
+          return {
+            status: "offline",
+            delivered: false,
+            target_device: displayDevice,
+            command: cmd,
+            known_bound_devices: boundDevices.map((d) => ({
+              device_id: d.device_id,
+              platform: d.platform,
+              label: d.label,
+              online: d.online,
+            })),
+            message: `${displayDevice} offline, Sir. I did not ${verb} it.`,
+          };
+        }
+
+        const wsResult = await this.wsHub.sendCommand({
+          device_id: resolvedWs.device_id,
+          action: cmd,
+          params: payloadText ? { payload_text: payloadText } : undefined,
+          timeoutMs: 2500,
+        });
+
+        if (!wsResult) {
+          return {
+            status: "offline",
+            delivered: false,
+            target_device: displayDevice,
+            command: cmd,
+            message: `${displayDevice} offline, Sir. I did not ${verb} it.`,
+          };
+        }
+
+        if (!wsResult.ok) {
+          return {
+            status: wsResult.dispatch_mode === "permission_denied" ? "permission_denied" : "offline",
+            delivered: false,
+            device_id: wsResult.device_id,
+            target_device: displayDevice,
+            command: cmd,
+            dispatch_mode: wsResult.dispatch_mode,
+            message:
+              wsResult.dispatch_mode === "permission_denied"
+                ? wsResult.message
+                : `${displayDevice} offline, Sir. I did not ${verb} it.`,
+          };
+        }
+
+        return {
+          status: "success",
+          delivered: true,
+          executed: true,
+          device_id: wsResult.device_id,
+          target_device: displayDevice,
+          command: cmd,
+          dispatch_mode: wsResult.dispatch_mode,
+          message: wsResult.message || `Command '${cmd}' executed on ${displayDevice}.`,
+          data: wsResult.data,
+        };
+      }
+    );
+
+    this.register(
+      "karen_build_matrix",
+      "K.A.R.E.N. 576-combo hardware/CAD build matrix (4 materials x 4 frames x 3 power systems x 4 environments x 3 finishes = 576 combinations).",
+      {
+        type: "object",
+        properties: {
+          filter: { type: "string", description: "Optional keyword filter (e.g. 'Aluminum', 'Solar', 'Port Harcourt')." },
+          limit: { type: "number" },
+          offset: { type: "number" },
+        },
+        required: [],
+      },
+      (args) =>
+        this.mindscape.generateKarenBuildMatrix({
+          filter: args.filter ? String(args.filter) : undefined,
+          limit: args.limit !== undefined ? Number(args.limit) : 8,
+          offset: args.offset !== undefined ? Number(args.offset) : 0,
+        })
     );
   }
 }

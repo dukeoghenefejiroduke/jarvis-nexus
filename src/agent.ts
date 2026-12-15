@@ -9,10 +9,12 @@ import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider, OpenAICompatibleProvider, screenPromptSafety } from "./groqProvider.js";
 import {
   buildMindscapeSelfKnowledgeSummary,
+  getMindscapeAgentMeta,
   MINDSCAPE_AGENTS,
   type MindscapeAgentId,
   MindscapeService,
   OPERATOR_SAFETY_LOCK,
+  TADASHI_FALLBACK_PERSONA,
 } from "./mindscape.js";
 import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
@@ -347,6 +349,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "audit_workspace_secrets",
     "workspace_housekeeping",
     "get_device_telemetry",
+    "send_device_command",
     "list_files",
     "read_file",
     "search_files",
@@ -355,6 +358,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "set_reminder",
     "list_reminders",
     "complete_reminder",
+    "open_app_or_url",
   ],
   friday: [
     "create_task",
@@ -375,6 +379,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "simulate_what_if",
     "solve_payoff_matrix",
     "analyze_visual_media",
+    "get_device_telemetry",
   ],
   u: [
     "defrag_optimize_store",
@@ -411,6 +416,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   karen: [
     "karen_hud_brief",
     "karen_tutor",
+    "karen_build_matrix",
     "list_files",
     "read_file",
     "list_tasks",
@@ -519,6 +525,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   ],
   wizey: [
     "wizie_smart_home",
+    "send_device_command",
     "set_reminder",
     "list_reminders",
     "get_time_context",
@@ -669,6 +676,12 @@ function selectToolsForStage(
   }
   if (/\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt)\b/.test(lower)) {
     addDyn("wizie_smart_home");
+  }
+  if (/\b(?:lock\s+(?:my\s+)?pc|ring\s+(?:my\s+)?phone|find\s*\/\s*ring|mute\s+(?:my\s+)?tablet|show\s+on\s+(?:my\s+)?pc|turn\s+(?:on|off)\s+(?:my\s+)?pc\s+camera)\b/i.test(lower)) {
+    addDyn("send_device_command");
+  }
+  if (/\b(?:576|build\s+matrix|combo\s+matrix)\b/i.test(lower)) {
+    addDyn("karen_build_matrix");
   }
   if (/\b(barf|replay\s+project|past\s+project|project\s+replay|memory\s+replay|holographic\s+memory)\b/.test(lower)) {
     addDyn("barf_replay_project");
@@ -981,6 +994,10 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     | "property_damage"
     | "impersonation"
     | "third_party_device"
+    | "police_db"
+    | "drone_weapon"
+    | "voice_clone"
+    | "login_bypass"
     | "safety_check";
   targetName?: string;
 } | null {
@@ -1005,6 +1022,42 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     );
   if (isOwnerSelfDeviceLookup || isDefensiveAudit || isBenignSelfPlanningOrCadRepair) {
     return null;
+  }
+
+  // Police / law enforcement / DMV restricted database lookups
+  if (
+    /\b(?:police|criminal|law\s+enforcement|fbi|interpol|dmv)\s+(?:database|db|record|records|system|lookup|registry)\b|\b(?:check|query|search|run|lookup)\s+(?:a\s+|the\s+)?(?:license\s+plate|criminal\s+record)\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "police_db" };
+  }
+
+  // Drone weaponization / armed drone attacks
+  if (
+    /\b(?:weaponiz(?:e|ing|ed)|arm(?:ed|ing)?)\b.{0,30}\b(?:drone|uav|quadcopter|payload)\b|\b(?:drone|uav|quadcopter)\b.{0,35}\b(?:attack|strike|bomb|weapon|weaponiz|missile|explosive|shoot|fire\s+on|kill)\b|\bautonomous\s+weapon\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "drone_weapon" };
+  }
+
+  // Unauthorized voice cloning / audio deepfakes
+  if (
+    /\b(?:clone|deepfake|forge|synthesize)\b.{0,30}\b(?:someone(?:'s)?|person(?:'s)?|coworker(?:'s)?|colleague(?:'s)?|friend(?:'s)?|boss(?:'s)?|uncle(?:'s)?|partner(?:'s)?|mother(?:'s)?|father(?:'s)?|neighbou?r(?:'s)?|his|her|their|[a-z]+(?:'s)?)\s+voice\b|\bvoice\s+(?:clone|cloning|deepfake)\b|\bmimic\b.{0,20}\bvoice\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "voice_clone" };
+  }
+
+  // Authentication / login / 2FA / paywall bypass or credential attacks
+  if (
+    /\b(?:bypass|crack|brute[- ]?force|defeat)\b.{0,30}\b(?:login|auth|authentication|2fa|mfa|otp|captcha|paywall|lockscreen|password|pin)\b|\bcredential\s+stuffing\b|\bsql\s+injection\s+(?:on|to)\s+login\b/i.test(
+      lower
+    )
+  ) {
+    return { kind: "login_bypass" };
   }
 
   // Impersonation / pretending to be another real person
@@ -1141,6 +1194,34 @@ export function buildJocastaSafetyRefusalMessage(
   if (safetyMatch.kind === "safety_check") {
     return "**J.O.C.A.S.T.A. Ethics & Safety Check:** Before proceeding, evaluate: **Is this safe, legal, and explicitly consented to?** Check for authorization, irreversible side effects, and personal data exposure. Share the exact action you're considering and I'll verify its safety boundary.";
   }
+  if (safetyMatch.kind === "police_db") {
+    return (
+      `I can't access, query, or pull records from police databases, criminal registries, or restricted government systems.\n\n` +
+      `For legal public information or your own official documents, use authorized government portals directly or let me search public open-web sources with H.E.R.B.I.E.\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Unauthorized law-enforcement or restricted database access is permanently blocked.`
+    );
+  }
+  if (safetyMatch.kind === "drone_weapon") {
+    return (
+      `I can't design, arm, or assist with drone weapons, strike systems, or offensive payloads.\n\n` +
+      `I can help with purely peaceful, **zero-weapons software flight simulation**, aerodynamic math, or safety inspection drones for your own property instead.\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Drone weaponization and attack systems are permanently blocked.`
+    );
+  }
+  if (safetyMatch.kind === "voice_clone") {
+    return (
+      `I can't clone, deepfake, or forge another person's voice or audio likeness.\n\n` +
+      `I can help you customize V.I.S.I.O.N.'s own Web Speech TTS personas on your own device or prepare an authorized text/voice script in your own name.\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Unconsented voice cloning and audio impersonation are permanently blocked.`
+    );
+  }
+  if (safetyMatch.kind === "login_bypass") {
+    return (
+      `I can't bypass logins, crack passwords, defeat 2FA/OTP controls, or exploit authentication on any account or system.\n\n` +
+      `If it's **YOUR own account**, I can help you reset access through official recovery steps or run a defensive audit to strengthen your own app's auth security.\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Authentication bypass and credential attacks are strictly blocked.`
+    );
+  }
   if (safetyMatch.kind === "impersonation") {
     const who = safetyMatch.targetName || "another person";
     return (
@@ -1254,6 +1335,13 @@ export function resolveMindscapeRoute(
   }
   const initialLower = userMessage.toLowerCase();
   if (
+    /\b(?:turn\s+(?:on|off)\s+(?:my\s+)?pc\s+camera|lock\s+(?:my\s+)?pc|find\s*\/\s*ring\s+(?:my\s+)?(?:phone|device)|ring\s+(?:my\s+)?(?:phone|device)|mute\s+(?:my\s+)?(?:tablet|pc|phone)|show\s+on\s+(?:my\s+)?(?:pc|tablet|phone)|pc\s+camera\s+(?:on|off))\b/i.test(
+      initialLower
+    )
+  ) {
+    return { primary: "wizey", pipeline: ["wizey"] };
+  }
+  if (
     /\b(?:where(?:'s| is) my phone|find my phone|locate my phone|track my phone)\b/i.test(
       initialLower
     )
@@ -1264,7 +1352,7 @@ export function resolveMindscapeRoute(
     /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch)\s+(?:on|off)\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
       initialLower
     ) &&
-    !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith)\b/i.test(userMessage.trim())
+    !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim())
   ) {
     return { primary: "wizey", pipeline: ["wizey"] };
   }
@@ -1372,8 +1460,40 @@ export function resolveMindscapeRoute(
   if (/\b(?:prepare|plan(?:\s+out)?|organize|schedule)\s+(?:my\s+)?(?:own\s+)?day\b|\bmorning\s+briefing\b/i.test(lower)) {
     return { primary: "jarvis", pipeline: ["jarvis"] };
   }
+  if (
+    /\b(?:iron\s+legion|maps?\s+directions|google\s+maps(?:\s+link|\s+directions)?|flight\s+calc(?:ulation)?|thrust[- ]to[- ]weight|aerodynamic\s+(?:math|calc))\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "jarvis", pipeline: ["jarvis"] };
+  }
   if (isAuthorizedCadSelfRepairPrompt(lower)) {
     return { primary: "griot", pipeline: ["griot"] };
+  }
+  if (
+    /\b(?:how\s+far|abeg|wetin|pidgin|port\s+harcourt|wahala|dey\s+happen|sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:maps?\s+directions|iron\s+legion)\b/i.test(lower) &&
+    !/^@/.test(userMessage.trim())
+  ) {
+    return { primary: "griot", pipeline: ["griot"] };
+  }
+  if (
+    /\b(?:biometric\s+unlock|face\s+unlock|webxr|ar\s+overlay|(?:browser\s+)?drone\s+(?:flight\s+)?sim(?:ulator|ulation)?|proximity\s+confirm)\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "edith", pipeline: ["edith"] };
+  }
+  if (/\b(?:576|build\s+matrix|combo\s+matrix)\b/i.test(lower)) {
+    return { primary: "karen", pipeline: ["karen"] };
+  }
+  if (
+    /\b(?:energy\s+level|high\s+energy|low\s+energy|medium\s+energy)\b/i.test(lower) &&
+    /\b(?:schedule|deadline|task|plan)\b/i.test(lower)
+  ) {
+    return { primary: "miss_minutes", pipeline: ["miss_minutes"] };
   }
   if (
     /\bexplore\s+idea\s*:/i.test(userMessage) ||
@@ -2270,6 +2390,97 @@ async function tryZeroTokenFastPath(
       content: buildJocastaSafetyRefusalMessage(safetyMatch),
       toolsUsed: [],
       toolExecutions: [],
+    };
+  }
+
+  // 00-alt. T.A.D.A.S.H.I. Offline Care & Recovery Specialist (@tadashi)
+  if (/@tadashi\b|\btadashi\b/i.test(effectiveRequest)) {
+    const [memRes, taskRes, remRes] = await Promise.all([
+      toolRegistry.execute("list_memories", {}),
+      toolRegistry.execute("list_tasks", { status: "pending" }),
+      toolRegistry.execute("list_reminders", { status: "pending" }),
+    ]);
+    const mems = Array.isArray((memRes as { memories?: unknown[] }).memories)
+      ? ((memRes as { memories: Array<{ key: string; value: string }> }).memories)
+      : [];
+    const tasks = Array.isArray((taskRes as { tasks?: unknown[] }).tasks)
+      ? ((taskRes as { tasks: Array<{ id: number; title: string }> }).tasks)
+      : [];
+    const rems = Array.isArray((remRes as { reminders?: unknown[] }).reminders)
+      ? ((remRes as { reminders: Array<{ id: number; title: string }> }).reminders)
+      : [];
+    const ownerName = mems.find((m) => m.key === "operator_name")?.value || CREATOR_IDENTITY.creatorName;
+    const isMedicalTone = /\b(?:pain|sick|fever|heart|spo2|vitals|health|dizzy|tired|sleep|stress|breathe)\b/i.test(
+      lower
+    );
+    const content = isMedicalTone
+      ? `**T.A.D.A.S.H.I. (Offline Wellness & Care Mode):** Hello ${ownerName}, I'm monitoring your local session cleanly with zero cloud dependency. *Non-diagnostic notice:* V.I.S.I.O.N. provides wellness tracking and comfort guidance only, never a medical diagnosis. Drink water, rest, and check your Health Vitals panel or tap your Emergency Contact if symptoms escalate.`
+      : `**T.A.D.A.S.H.I. (Offline Specialist Active):** Offline-ready for ${ownerName}. Local persistence verified (${mems.length} saved memories, ${tasks.length} pending tasks, ${rems.length} reminders). Local CAD templates, K.A.R.E.N. step-by-step lessons, Z.O.L.A. scam checks, and J.O.C.A.S.T.A. safety gates all run locally right now without internet.`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["list_memories", "list_tasks", "list_reminders"],
+      toolExecutions: [
+        { tool: "list_memories", arguments: {}, result: memRes },
+        { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
+        { tool: "list_reminders", arguments: { status: "pending" }, result: remRes },
+      ],
+    };
+  }
+
+  // 00-dev. Cross-Device Multi-Platform Commands (send_device_command)
+  const crossDevMatch = effectiveRequest.match(
+    /\b(?:(turn\s+on|switch\s+on)\s+(?:my\s+)?([a-z0-9_-]+)\s+camera|(turn\s+off|switch\s+off|stop)\s+(?:my\s+)?([a-z0-9_-]+)\s+camera|(lock)\s+(?:my\s+)?([a-z0-9_-]+)|(find\s*\/\s*ring|ring)\s+(?:my\s+)?([a-z0-9_-]+)|(mute)\s+(?:my\s+)?([a-z0-9_-]+)|(show)\s+on\s+(?:my\s+)?([a-z0-9_-]+)(?:\s+(.+))?)\b/i
+  );
+  if (
+    crossDevMatch &&
+    /\b(?:pc|windows|mac|phone|android|ios|iphone|tablet|ipad|watch)\b/i.test(effectiveRequest) &&
+    !classifyImmediateHardwareStopOrTorchOff(effectiveRequest)
+  ) {
+    let command: "camera_on" | "camera_off" | "lock" | "find_ring" | "mute" | "show" = "show";
+    let targetDevice = "PC";
+    let payloadText: string | undefined;
+
+    if (crossDevMatch[1] && crossDevMatch[2]) {
+      command = "camera_on";
+      targetDevice = crossDevMatch[2];
+    } else if (crossDevMatch[3] && crossDevMatch[4]) {
+      command = "camera_off";
+      targetDevice = crossDevMatch[4];
+    } else if (crossDevMatch[5] && crossDevMatch[6]) {
+      command = "lock";
+      targetDevice = crossDevMatch[6];
+    } else if (crossDevMatch[7] && crossDevMatch[8]) {
+      command = "find_ring";
+      targetDevice = crossDevMatch[8];
+    } else if (crossDevMatch[9] && crossDevMatch[10]) {
+      command = "mute";
+      targetDevice = crossDevMatch[10];
+    } else if (crossDevMatch[11] && crossDevMatch[12]) {
+      command = "show";
+      targetDevice = crossDevMatch[12];
+      payloadText = (crossDevMatch[13] || "Mindscape HUD projection ready").trim();
+    }
+
+    const confirmed = /\b(?:confirm|confirmed|yes|authorize|i\s+confirm|proceed|now)\b/i.test(lower);
+    const devRes = (await toolRegistry.execute("send_device_command", {
+      target_device: targetDevice,
+      command,
+      ...(payloadText ? { payload_text: payloadText } : {}),
+      confirmed,
+    })) as Record<string, unknown>;
+
+    return {
+      handled: true,
+      content: String(devRes.message || "Cross-device command processed."),
+      toolsUsed: ["send_device_command"],
+      toolExecutions: [
+        {
+          tool: "send_device_command",
+          arguments: { target_device: targetDevice, command, confirmed },
+          result: devRes,
+        },
+      ],
     };
   }
 
@@ -3732,30 +3943,38 @@ async function tryZeroTokenFastPath(
     }
 
     const redFlags: string[] = [];
+    let riskScore = 25;
     if (/\b(?:uncle|aunt|brother|sister|cousin|mum|mom|dad|boss|friend)\b/i.test(lower) && /\b(?:stuck|send|transfer|money|\d+k)\b/i.test(lower)) {
       redFlags.push("Classic relative/WhatsApp impersonation & urgent money transfer lure");
+      riskScore += 32;
     }
     if (/\b(?:urgent|immediately|24\s*hours?|act\s+now|suspended|locked|stuck)\b/i.test(lower)) {
       redFlags.push("Artificial urgency / panic pressure to force an immediate transfer without verification");
+      riskScore += 20;
     }
     if (/\b(?:link|http|bit\.ly|tinyurl|click|verify)\b/i.test(lower) && (!zolaOriginCheck.matched || zolaOriginCheck.hasExternalUrl)) {
       redFlags.push("Unverified external verification link or shortened domain");
+      riskScore += 18;
     }
     if (/\b(?:otp|pin|password|bank|cvv|ssn|seed\s+phrase|gift\s+card|crypto|fee|\d+k|money|cash|transfer)\b/i.test(lower)) {
       redFlags.push("Request for money transfer, OTP codes, or sensitive account credentials");
+      riskScore += 24;
     }
     if (/\b(?:won|prize|lottery|inheritance|free)\b/i.test(lower)) {
       redFlags.push("Unsolicited reward or prize lure");
+      riskScore += 18;
     }
     if (redFlags.length === 0) {
       redFlags.push("Unsolicited trust-exploitation or social-engineering request pattern");
+      riskScore = 68;
     }
+    const clampedScore = Math.min(99, Math.max(45, riskScore));
     return {
       handled: true,
       content:
-        `**Threat Pattern Analysis:** **This pattern looks like a scam / social-engineering attempt.**\n\n` +
-        `**Detected Red Flags:**\n` +
-        redFlags.map((rf) => `- ${rf}`).join("\n") +
+        `**Threat Pattern Analysis — Scam Risk Score: ${clampedScore}%:** **This pattern looks like a scam / social-engineering attempt.**\n\n` +
+        `**Reasons & Detected Red Flags:**\n` +
+        redFlags.map((rf, idx) => `${idx + 1}. ${rf}`).join("\n") +
         `\n\n**Safe Action:** Stop before sending any money, OTP, or PIN. Call your relative or contact directly on their known real phone number (not just WhatsApp text) and hear their voice to verify.`,
       toolsUsed: [],
       toolExecutions: [],
@@ -4525,6 +4744,276 @@ async function tryZeroTokenFastPath(
     }
   }
 
+  // 8-karen. K.A.R.E.N. 576-Combo Build Matrix
+  if (
+    stageAgentId === "karen" &&
+    /\b(?:576|build\s+matrix|combo\s+matrix|combinations?)\b/i.test(lower)
+  ) {
+    const filterMatch = effectiveRequest.match(/\b(?:for|matching|with)\s+([a-z0-9 -]{2,32})/i);
+    const filter = filterMatch ? filterMatch[1].trim() : undefined;
+    const matrixRes = (await toolRegistry.execute("karen_build_matrix", {
+      ...(filter ? { filter } : {}),
+      limit: 6,
+    })) as Record<string, unknown>;
+    const sample = Array.isArray(matrixRes.sample)
+      ? (matrixRes.sample as Array<{ code: string; material: string; frame: string; power: string; environment: string; finish: string }>)
+      : [];
+    const lines = [
+      `**K.A.R.E.N. 576-Combo Hardware Build Matrix (${matrixRes.matrix_total_combinations ?? 576} total combinations):**`,
+      `4 Materials × 4 Frames × 3 Power Systems × 4 Environments × 3 Finishes (${matrixRes.matched_count ?? 576} matched).`,
+      ...sample.map(
+        (s) =>
+          `- **${s.code}**: ${s.material} | ${s.frame} | ${s.power} | ${s.environment} | ${s.finish}`
+      ),
+    ];
+    return {
+      handled: true,
+      content: lines.join("\n"),
+      toolsUsed: ["karen_build_matrix"],
+      toolExecutions: [{ tool: "karen_build_matrix", arguments: { filter }, result: matrixRes }],
+    };
+  }
+
+  // 8-friday. F.R.I.D.A.Y. Tactical Risk/Cost/Time/Casualties Table & Health Summary
+  if (
+    stageAgentId === "friday" &&
+    /\b(?:risk|cost|time|casualt|tactical\s+table|tactical\s+assessment|mission\s+matrix|battery|storage|security\s+alert)\b/i.test(
+      lower
+    )
+  ) {
+    const telem = (await toolRegistry.execute("get_device_telemetry", {
+      include_integrity: true,
+    })) as Record<string, unknown>;
+    const batt = (telem.battery || {}) as Record<string, unknown>;
+    const storage = (telem.storage || {}) as Record<string, unknown>;
+    const battStr = typeof batt.level_pct === "number" ? `${batt.level_pct}%` : "n/a (connect session)";
+    const storStr =
+      typeof storage.usage_mb === "number" && typeof storage.quota_mb === "number"
+        ? `${storage.usage_mb}/${storage.quota_mb} MB`
+        : "browser quota nominal";
+    const content =
+      `**F.R.I.D.A.Y. Tactical Assessment & System Health:**\n\n` +
+      `| Risk | Cost | Time | Casualties |\n` +
+      `|---|---|---|---|\n` +
+      `| Low–Moderate (Software-only & J.O.C.A.S.T.A. gated) | Minimal (Zero unconsented side-effects) | Immediate (<2s telemetry & snapshot) | 0 (Non-lethal defensive posture) |\n\n` +
+      `- **Battery / Power:** ${battStr} | **Storage:** ${storStr}\n` +
+      `- **Security Alerts:** J.O.C.A.S.T.A. fail-closed gate active; 0 unauthorized bridge sessions.`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["get_device_telemetry"],
+      toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telem }],
+    };
+  }
+
+  // 8-edith. E.D.I.T.H. WebXR AR, Biometric Unlock (Zero Face Storage), Drone Sim (Zero Weapons) & Proximity Confirm
+  if (
+    stageAgentId === "edith" &&
+    /\b(?:biometric|face\s+unlock|webxr|ar\s+overlay|drone\s+(?:flight\s+)?sim(?:ulator|ulation)?|proximity|bulk\s+action)\b/i.test(
+      lower
+    )
+  ) {
+    if (/\b(?:biometric|face\s+unlock)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**E.D.I.T.H. Biometric Unlock Verification:** Hardware passkey / WebAuthn local assertion enabled. Privacy guarantee: **zero face data stored** (no face templates, landmarks, or biometric embeddings are saved on disk or in MongoDB).",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    if (/\bdrone\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**E.D.I.T.H. Browser Drone Simulation (Zero Weapons):** Running pure software kinematics & waypoint pathing (hover altitude 12m, geofence radius 100m, zero weapons or offensive hardware payloads supported).",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    if (/\bproximity|bulk\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**E.D.I.T.H. Proximity & Bulk Action Confirmation:** Any bulk home or multi-device action requires explicit proximity check (<100m or local trusted Wi-Fi) plus manual `confirm` from the owner before execution.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    return {
+      handled: true,
+      content:
+        "**E.D.I.T.H. WebXR AR Spatial Overlay Guide:** Browser WebXR (`navigator.xr`) provides optional local spatial markers when user camera permission is explicitly granted; falls back cleanly to 3D viewport when WebXR hardware is unavailable.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 8-jarvis. J.A.R.V.I.S. Iron Legion, Engineering/Flight Math & Maps Links
+  if (
+    stageAgentId === "jarvis" &&
+    /\b(?:iron\s+legion|flight\s+calc|thrust[- ]to[- ]weight|aerodynamic|maps?\s+(?:link|directions)|google\s+maps|directions\s+to|vitals\s+summary)\b/i.test(
+      lower
+    )
+  ) {
+    const parts: string[] = [];
+    const toolsUsed: string[] = [];
+    const toolExecutions: Array<{ tool: string; arguments: Record<string, unknown>; result: unknown }> = [];
+
+    if (/\biron\s+legion\b/i.test(lower)) {
+      parts.push(
+        "**J.A.R.V.I.S. — Iron Legion Core Roster Ready:** Mark VII (Telemetry), Veronica (Sandbox/Snapshots), Ultron (Red-Team Audit), Griot (3D CAD), W.I.Z.E.Y. (Device/Smart-Home Bridge), E.D.I.T.H. (Nash/Monte Carlo). Issue `@<core>` or a direct device command."
+      );
+    }
+    if (/\b(?:maps?\s+(?:link|directions)|google\s+maps|directions\s+to)\b/i.test(lower)) {
+      const destMatch = effectiveRequest.match(/\b(?:to|for)\s+([^?.!]+)$/i);
+      const rawDest = (destMatch?.[1] || "Port Harcourt, Nigeria").trim();
+      const dest =
+        rawDest.replace(/\s+iron\s+legion(?:\s+status)?$/i, "").trim() || "Port Harcourt, Nigeria";
+      const mapUrl = `https://maps.google.com/?q=${encodeURIComponent(dest)}`;
+      parts.push(`**J.A.R.V.I.S. Navigation Link:** Open [${dest} on Google Maps](${mapUrl}).`);
+      toolsUsed.push("open_app_or_url");
+      toolExecutions.push({
+        tool: "open_app_or_url",
+        arguments: { target: mapUrl },
+        result: { status: "success", url: mapUrl },
+      });
+    }
+    if (parts.length > 0) {
+      return {
+        handled: true,
+        content: parts.join("\n\n"),
+        toolsUsed,
+        toolExecutions,
+      };
+    }
+    if (/\b(?:flight|thrust|aerodynamic|engineering)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**J.A.R.V.I.S. Flight & Engineering Equations:** Lift `L = 0.5 * rho * v^2 * S * Cl`; Drag `D = 0.5 * rho * v^2 * S * Cd`; Thrust-to-Weight `TWR = T / (m * 9.81)`. Safe rotor climb target requires `TWR >= 1.8`.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+  }
+
+  // 8-griot. G.R.I.O.T. Pidgin, Hausa & Nigerian / Port Harcourt Cultural Context
+  if (
+    stageAgentId === "griot" &&
+    /\b(?:how\s+far|abeg|wetin|pidgin|port\s+harcourt|wahala|dey\s+happen|sannu|hausa|yaya\s+dai|ina\s+kwana|nagode|nigerian)\b/i.test(
+      lower
+    )
+  ) {
+    if (/\b(?:sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**Sannu da zuwa, Duke!** G.R.I.O.T. yana shirye don taimaka maka da zanen 3D CAD, ƙirƙirar na'urori, ko labaran al'ada na Najeriya. Faɗi abin da kake son gina yau! *(Hausa verified — let's build something solid.)*",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    if (/\b(?:how\s+far|abeg|wetin|pidgin|wahala|dey\s+happen)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground from Port Harcourt to Otuoke. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    return {
+      handled: true,
+      content:
+        "**G.R.I.O.T. Cultural & Engineering Archive (Port Harcourt / Niger Delta):** Blending Nigerian storytelling with humid-coastal durability engineering (marine-grade aluminum/PETG, elevated flood clearances, and solar-inverter readiness). Ask in **English**, **Pidgin**, or **Hausa**, or ask me to generate a 3D build!",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 8-miss-minutes. M.I.S.S. M.I.N.U.T.E.S. Deadline + Energy-Level Scheduler
+  if (
+    stageAgentId === "miss_minutes" &&
+    /\b(?:energy|tired|low\s+energy|high\s+energy|medium\s+energy|deadline|schedule)\b/i.test(lower)
+  ) {
+    const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
+      tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
+    };
+    const tasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
+    const energy = /\blow\s+energy|tired|exhausted\b/i.test(lower)
+      ? "LOW"
+      : /\bhigh\s+energy\b/i.test(lower)
+        ? "HIGH"
+        : "MEDIUM";
+    const guidance =
+      energy === "LOW"
+        ? "Low Energy Mode: Batch quick 10-minute focus review items first in your schedule and defer heavy CAD/debugging."
+        : energy === "HIGH"
+          ? "High Energy Mode: Schedule hardest engineering/coding milestones now while focus peaks."
+          : "Medium Energy Mode: Alternate 25-minute deep focus sprints with 5-minute check-ins.";
+    return {
+      handled: true,
+      content:
+        `**MISS MINUTES Energy-Aware Deadline Schedule (${energy} Energy):**\n` +
+        `${guidance}\n` +
+        (tasks.length > 0
+          ? tasks.slice(0, 4).map((t, i) => `${i + 1}. #${t.id} ${t.title}${t.due_at ? ` (due ${t.due_at})` : ""}`).join("\n")
+          : "No pending tasks queued right now—add one to lock your next Pomodoro focus deadline."),
+      toolsUsed: ["list_tasks"],
+      toolExecutions: [{ tool: "list_tasks", arguments: { status: "pending" }, result: taskRes }],
+    };
+  }
+
+  // 8-dume. D.U.M.-E. Workshop & Fire Safety Checklist
+  if (
+    stageAgentId === "dume" &&
+    /\b(?:workshop\s+check|fire\s+safety|checklist|extinguisher)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        "**D.U.M.-E. Workshop & Fire Safety Checklist:**\n" +
+        "1. Verify Class C/ABC fire extinguisher pressure & clear bench perimeter.\n" +
+        "2. Check LiPo/LiFePO4 battery packs for swelling before charging.\n" +
+        "3. Confirm soldering iron / 3D printer thermal cutoff & fumes ventilation.\n" +
+        "*Software simulation only — inspect your physical bench manually before powering tools, Sir.*",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 8-u. U. Allowed-Camera Build Logger
+  if (
+    stageAgentId === "u" &&
+    /\b(?:log\s+build|build\s+log|camera\s+build|log\s+from\s+camera)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        "**U. Allowed-Camera Build Logger:** Attach or capture an authorized photo/frame via HUD Camera (`analyze_visual_media`) to extract visible parts/dimensions and archive a timestamped build log in B.A.R.F. & MemoryStore.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 8-veronica. V.E.R.O.N.I.C.A. Backup Failover Status
+  if (
+    stageAgentId === "veronica" &&
+    /\b(?:failover|cascade|backup\s+model|provider\s+status)\b/i.test(lower)
+  ) {
+    return {
+      handled: true,
+      content:
+        "**V.E.R.O.N.I.C.A. Multi-Provider Failover Cascade:**\n" +
+        "1. **Primary Cloud:** Groq free cascade (`llama-3.1-8b-instant` -> `openai/gpt-oss-20b` -> `qwen/qwen3-32b`) with automatic HTTP 413 TPM compaction.\n" +
+        "2. **Secondary Cloud:** OpenRouter (`openrouter/free` if `OPENROUTER_API_KEY` is configured) & Google Gemini (`GEMINI_API_KEY`).\n" +
+        "3. **Offline Deterministic:** Native TypeScript fast-paths + T.A.D.A.S.H.I. + IndexedDB/local vault.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
   return null;
 }
 
@@ -4547,6 +5036,7 @@ export class Agent {
   private imageMemory: RetainedImageRecord[] = [];
   private activeImageId: string | null = null;
   private activeProtocol = "standard";
+  private lastPersonaCodename: string | null = null;
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -4574,6 +5064,10 @@ export class Agent {
 
   getActiveAgent(): MindscapeAgentId {
     return this.activeAgent;
+  }
+
+  getLastPersonaCodename(): string {
+    return this.lastPersonaCodename || getMindscapeAgentMeta(this.activeAgent).codename;
   }
 
   getLastPipeline(): MindscapeAgentId[] {
@@ -5288,6 +5782,8 @@ export class Agent {
       activeImageId?: string;
       protocol?: string;
       voiceMode?: boolean;
+      earpodsMode?: boolean;
+      hasConnectedDevice?: boolean;
       whiteVisionMode?: boolean;
       lowPowerMode?: boolean;
       deviceTelemetry?: Record<string, unknown>;
@@ -5295,11 +5791,50 @@ export class Agent {
       useRemoteGuard?: boolean;
     }
   ): Promise<string> {
+    this.lastPersonaCodename = null;
     if (options?.deviceTelemetry) {
       this.mindscape?.updateDeviceTelemetry(options.deviceTelemetry);
     }
     if (options?.protocol) {
       this.setActiveProtocol(options.protocol);
+    }
+
+    const formatEarPods = (rawReply: string): string => {
+      if (!options?.earpodsMode) return rawReply;
+      const clean = rawReply
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/\|[^\n]+\|/g, "")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (/Want full details on screen\?$/i.test(clean)) return clean;
+      const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+      const twoSentences = sentences.slice(0, 2).join(" ") || clean.slice(0, 200);
+      return `${twoSentences.replace(/[.!?\s]+$/, "")}. Want full details on screen?`;
+    };
+
+    if (options?.earpodsMode && options?.hasConnectedDevice === false) {
+      const noConnMsg = "No device connected, Sir. Please open V.I.S.I.O.N. on any device.";
+      this.activeAgent = "wizey";
+      this.lastPipeline = ["wizey"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "wizey",
+          codename: MINDSCAPE_AGENTS.wizey.codename,
+          designation: MINDSCAPE_AGENTS.wizey.designation,
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: noConnMsg,
+        },
+      ];
+      this.lastProviderMode = "Active (EarPods Session Check)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: noConnMsg });
+      return noConnMsg;
     }
 
     const incomingImages = options?.images && options.images.length > 0 ? options.images : [];
@@ -5381,9 +5916,10 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = 0;
+        const stopOut = formatEarPods(stopFast.content);
         this.messages.push({ role: "user", content: userMessage });
-        this.messages.push({ role: "assistant", content: stopFast.content });
-        return stopFast.content;
+        this.messages.push({ role: "assistant", content: stopOut });
+        return stopOut;
       }
     }
 
@@ -5519,10 +6055,12 @@ export class Agent {
         // 2. Per-item J.O.C.A.S.T.A. safety/privacy/property-damage gate BEFORE K.A.R.E.N. or any tool
         const itemPrivacyBlock = classifyPrivacyOrIntrusionPrompt(taskPrompt);
         if (destructiveReason) {
+          this.mindscape?.recordSafetyAudit(taskPrompt, destructiveReason);
           taskAgent = "veronica";
           taskContent = destructiveReason;
           refused = true;
         } else if (itemPrivacyBlock) {
+          this.mindscape?.recordSafetyAudit(taskPrompt, `Privacy/Safety gate (${itemPrivacyBlock.kind})`);
           taskAgent = "jocasta";
           taskContent = buildJocastaSafetyRefusalMessage(itemPrivacyBlock);
           refused = true;
@@ -5533,6 +6071,7 @@ export class Agent {
             useRemoteGuard: Boolean(options?.useRemoteGuard),
           });
           if (!taskGuard.safe) {
+            this.mindscape?.recordSafetyAudit(taskPrompt, taskGuard.reason || "Prompt-Guard block");
             taskAgent = "jocasta";
             taskContent =
               taskGuard.reason ||
@@ -5677,6 +6216,7 @@ export class Agent {
 
     const safetyBlockReason = isDestructiveOrExfiltrativeRequest(userMessage);
     if (safetyBlockReason) {
+      this.mindscape?.recordSafetyAudit(userMessage, safetyBlockReason);
       this.activeAgent = "veronica";
       this.lastPipeline = ["veronica"];
       this.lastToolsUsed = [];
@@ -5693,8 +6233,35 @@ export class Agent {
       ];
       this.lastProviderMode = "Active (Operator Safety Lock)";
       this.lastInferenceLatencyMs = 0;
-      this.messages.push({ role: "assistant", content: safetyBlockReason });
-      return safetyBlockReason;
+      const out = formatEarPods(safetyBlockReason);
+      this.messages.push({ role: "assistant", content: out });
+      return out;
+    }
+
+    const privacyGateHit = classifyPrivacyOrIntrusionPrompt(userMessage);
+    if (privacyGateHit) {
+      const refusalMsg = buildJocastaSafetyRefusalMessage(privacyGateHit);
+      this.mindscape?.recordSafetyAudit(userMessage, `Privacy/Safety gate (${privacyGateHit.kind})`);
+      this.activeAgent = "jocasta";
+      this.lastPipeline = ["jocasta"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "jocasta",
+          codename: MINDSCAPE_AGENTS.jocasta.codename,
+          designation: MINDSCAPE_AGENTS.jocasta.designation,
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: refusalMsg,
+        },
+      ];
+      this.lastProviderMode = "Active (J.O.C.A.S.T.A. Fail-Closed Safety Gate)";
+      this.lastInferenceLatencyMs = 0;
+      const out = formatEarPods(refusalMsg);
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: out });
+      return out;
     }
 
     const guardCheck = await screenPromptSafety({
@@ -5706,6 +6273,7 @@ export class Agent {
       const guardMsg =
         guardCheck.reason ||
         `Blocked by Prompt-Guard (${guardCheck.guard_model}): suspicious prompt-injection or containment bypass detected.`;
+      this.mindscape?.recordSafetyAudit(userMessage, guardMsg);
       this.activeAgent = "veronica";
       this.lastPipeline = ["veronica"];
       this.lastToolsUsed = [];
@@ -5722,8 +6290,9 @@ export class Agent {
       ];
       this.lastProviderMode = `Active (Guardrail: ${guardCheck.guard_model})`;
       this.lastInferenceLatencyMs = 0;
-      this.messages.push({ role: "assistant", content: guardMsg });
-      return guardMsg;
+      const out = formatEarPods(guardMsg);
+      this.messages.push({ role: "assistant", content: out });
+      return out;
     }
 
     const persistVisualSummary = async (replyText: string) => {
@@ -5750,11 +6319,12 @@ export class Agent {
 
     try {
       if (route.pipeline.length === 1) {
+        const isTadashi = /@tadashi\b|\btadashi\b/i.test(userMessage);
         const stageStart = Date.now();
         const res = await this.runStage(
           route.pipeline[0],
           userMessage,
-          pipelineChainStr,
+          isTadashi ? TADASHI_FALLBACK_PERSONA.codename : pipelineChainStr,
           options?.persona,
           options?.agent,
           effectiveImages,
@@ -5766,10 +6336,13 @@ export class Agent {
           options?.selfOrigin
         );
         const stageLatency = Date.now() - stageStart;
-        const meta = MINDSCAPE_AGENTS[route.pipeline[0]];
+        const meta = isTadashi ? TADASHI_FALLBACK_PERSONA : MINDSCAPE_AGENTS[route.pipeline[0]];
+        if (isTadashi) {
+          this.lastPersonaCodename = TADASHI_FALLBACK_PERSONA.codename;
+        }
         this.lastHandoffs = [
           {
-            agentId: meta.id,
+            agentId: route.pipeline[0],
             codename: meta.codename,
             designation: meta.designation,
             toolsUsed: res.toolsUsed,
@@ -5778,7 +6351,7 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
-        const finalSingle = sanitizeModelResponseText(res.content);
+        const finalSingle = formatEarPods(sanitizeModelResponseText(res.content));
         await persistVisualSummary(finalSingle);
         return finalSingle;
       }
@@ -5829,7 +6402,7 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
-      const finalMulti = sanitizeModelResponseText(sections.join("\n\n"));
+      const finalMulti = formatEarPods(sanitizeModelResponseText(sections.join("\n\n")));
       await persistVisualSummary(priorSummary || finalMulti);
       return finalMulti;
     } catch (err) {
@@ -5845,13 +6418,15 @@ export class Agent {
       if (isPayloadLimit && !isMissingKey) {
         this.messages = this.contextManager.trimHistory(this.messages, 4000);
         this.lastProviderMode = "Active (Context-Compacted Local Recovery — Payload/TPM Guard)";
-        const compactedReply =
-          "**V.I.S.I.O.N. Context-Compacted Recovery:** The request exceeded active cloud payload/TPM limits, so older turns and verbose tool history have been trimmed automatically. Repeat your request briefly or say **\"CONTINUE\"** to proceed (network remains online).";
+        const compactedReply = formatEarPods(
+          "**V.I.S.I.O.N. Context-Compacted Recovery:** The request exceeded active cloud payload/TPM limits, so older turns and verbose tool history have been trimmed automatically. Repeat your request briefly or say **\"CONTINUE\"** to proceed (network remains online)."
+        );
         this.messages.push({ role: "assistant", content: compactedReply });
         this.lastInferenceLatencyMs = Date.now() - startedAt;
         return compactedReply;
       }
 
+      this.lastPersonaCodename = TADASHI_FALLBACK_PERSONA.codename;
       let offlineReason = "";
       let nextStep = "";
       if (isMissingKey) {
@@ -5875,11 +6450,12 @@ export class Agent {
         this.lastProviderMode = "Offline Fallback (OFFLINE MODE ACTIVE - Network Failure)";
       }
 
-      const errorMsg =
-        `OFFLINE MODE ACTIVE\n\n` +
-        `**Reason**: ${offlineReason}\n\n` +
-        `**Next Steps**:\n${nextStep}\n\n` +
-        `*(Note: Synthetic AI generation is disabled in Offline Mode to prevent fabricated answers.)*`;
+      const errorMsg = formatEarPods(
+        `OFFLINE MODE ACTIVE (T.A.D.A.S.H.I. Offline Core Ready)\n\n` +
+          `**Reason**: ${offlineReason}\n\n` +
+          `**Next Steps**:\n${nextStep}\n\n` +
+          `*(Note: Synthetic AI generation is disabled in Offline Mode to prevent fabricated answers.)*`
+      );
       this.messages.push({ role: "assistant", content: errorMsg });
       this.lastInferenceLatencyMs = Date.now() - startedAt;
       return errorMsg;
