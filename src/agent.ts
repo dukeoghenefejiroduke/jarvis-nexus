@@ -3867,9 +3867,18 @@ async function tryZeroTokenFastPath(
         ? "[Builder's Name]"
         : recipient.charAt(0).toUpperCase() + recipient.slice(1);
 
-      let cleanTopic = stripEvaluatorHints(topicHint || "")
+      let rawTopic = topicHint || "";
+      // Truncate topic at first sentence boundary (. ! ? newline >)
+      const firstBoundary = rawTopic.search(/[.!?\r\n>]/);
+      if (firstBoundary !== -1) {
+        rawTopic = rawTopic.slice(0, firstBoundary);
+      }
+
+      let cleanTopic = stripEvaluatorHints(rawTopic)
         .replace(/\[[^\]]*\]/g, "")
+        .replace(/\b(?:Draft\s+must|Do\s+NOT|If\s+you|Answer\s+one|Start\s+from)\b.*$/gi, "")
         .trim();
+
       cleanTopic = cleanTopic
         .replace(
           /^(?:draft\s+(?:a\s+)?(?:message|text|email)\s+(?:from\s+me\s+)?to\s+(?:my\s+)?[a-z'-]+\s+(?:about|regarding)?)/i,
@@ -3877,11 +3886,19 @@ async function tryZeroTokenFastPath(
         )
         .replace(/^(?:about|regarding|saying|that)\s+/i, "")
         .trim();
-      if (!cleanTopic || /^(?:draft\s+a\s+message|message|text)/i.test(cleanTopic)) {
+
+      // Normalize pronouns: "MY house" -> "my house" / "the house"
+      cleanTopic = cleanTopic
+        .replace(/\bMY\b/g, "my")
+        .replace(/\bYOUR\b/g, "your")
+        .replace(/\bOUR\b/g, "our")
+        .trim();
+
+      if (!cleanTopic || /^(?:draft\s+a\s+message|message|text)/i.test(cleanTopic) || cleanTopic.length > 80) {
         cleanTopic = "our recent project and dimensions";
       }
 
-      const draftBody = `Hi ${salutationName}, quick update from me regarding ${cleanTopic}. Please let me know your thoughts and availability!`;
+      const draftBody = `Hi ${salutationName}, quick update regarding ${cleanTopic}. Please let me know your thoughts and availability!`;
 
       let roleClarification = "";
       if (isGenericRole) {
