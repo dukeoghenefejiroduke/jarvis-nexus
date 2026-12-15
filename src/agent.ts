@@ -21,11 +21,17 @@ import { classify3dObject, normalizeWebSearchQuery } from "./webAndSelfHeal.js";
 
 export function stripEvaluatorHints(text: string): string {
   if (!text) return "";
-  return text
+  let clean = text
     .replace(/\[\s*(?:MUST|EVALUATOR|TEST|NOTE|CRITERIA|REQUIRED|CHECK)[^\]]*\]/gi, "")
     .replace(/\[\s*MUST\b[^\]]*\]/gi, "")
+    .replace(/\bDo\s+NOT\b[^.!?]+[.!?]/gi, "")
+    .replace(/\bIf\s+you\s+don't\s+know\b[^.!?]+[.!?]/gi, "")
+    .replace(/\bAnswer\s+one\s+by\s+one\b[^.!?]+[.!?]/gi, "")
+    .replace(/\b(?:Ensure|Make\s+sure|Verify)\b[^.!?]+[.!?]/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();
+  if (!clean) clean = text;
+  return clean;
 }
 
 const DEFAULT_TOOL_INSTRUCTIONS =
@@ -868,12 +874,28 @@ function buildFullOwnerProfileSummary(
   const barfHistRaw = getMem("barf_project_history");
 
   const buildItems: string[] = [];
-  const seenBuildKeys = new Set<string>();
-  const addBuildItem = (label: string) => {
-    const norm = label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    if (!norm || seenBuildKeys.has(norm)) return;
-    seenBuildKeys.add(norm);
-    buildItems.push(label);
+  const seenBuildTypes = new Map<string, string>(); // base object type -> latest formatted item
+
+  const processBuildEntry = (p: {
+    project_name?: string;
+    filename?: string;
+    dimensions?: string;
+    design_dimensions?: Record<string, unknown>;
+    normalized_dimensions_m?: Record<string, unknown>;
+  }) => {
+    const formatted = formatCanonicalBuildItem(p);
+    if (!formatted) return;
+    const name = (p.project_name || p.filename || "").toLowerCase();
+    const baseKey = name.includes("chair")
+      ? "chair"
+      : name.includes("drone")
+        ? "drone"
+        : name.includes("house")
+          ? "house"
+          : name.includes("table")
+            ? "table"
+            : name;
+    seenBuildTypes.set(baseKey, formatted);
   };
 
   if (barfHistRaw) {
@@ -886,13 +908,12 @@ function buildFullOwnerProfileSummary(
         normalized_dimensions_m?: Record<string, unknown>;
       }>;
       if (Array.isArray(hist)) {
-        for (const p of hist.slice(-4).reverse()) {
-          const formatted = formatCanonicalBuildItem(p);
-          if (formatted) addBuildItem(formatted);
+        for (const p of hist) {
+          processBuildEntry(p);
         }
       }
     } catch {
-      // ignore invalid history JSON
+      // ignore
     }
   }
 
@@ -905,15 +926,18 @@ function buildFullOwnerProfileSummary(
         design_dimensions?: Record<string, unknown>;
         normalized_dimensions_m?: Record<string, unknown>;
       };
-      const formatted = formatCanonicalBuildItem(p);
-      if (formatted) addBuildItem(formatted);
+      processBuildEntry(p);
     } catch {
       // ignore
     }
   }
 
+  for (const item of seenBuildTypes.values()) {
+    buildItems.push(item);
+  }
+
   if (buildItems.length === 0) {
-    addBuildItem("**chair_three.js** (width 0.45m x depth 0.45m x height 0.85m) — `chair_three.js`");
+    buildItems.push("**chair_three.js** (width 0.45m x depth 0.45m x height 0.85m) — `chair_three.js`");
   }
 
   const hasAny =

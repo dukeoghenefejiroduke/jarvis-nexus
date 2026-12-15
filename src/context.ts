@@ -201,13 +201,46 @@ export class ContextManager {
       savedKeys.push(safeKey);
     }
 
-    // 3b. Explicit builds note (genuine build notes only, never raw batch queues or multi-command prompts)
+    // 3b. Explicit builds note & dimension overrides ("My chair is 30cm wide, 30cm deep, 50cm high. Save this.")
     const isBatchOrCompoundPrompt =
       /(?:^|\n)\s*\d+[.):]/.test(declarativeText) ||
       /\b(?:septic|calculate|battery|explain|telemetry|audit|damage|neighbour|neighbor)\b/i.test(
         declarativeText
       );
-    if (
+    const explicitDimOverrideMatch = declarativeText.match(
+      /\bmy\s+([a-z\s_-]{2,20})\s+is\s+([0-9.]+\s*(?:cm|m|mm|inches|in))\s+(?:wide|span)?\s*,?\s*(?:and\s+)?([0-9.]+\s*(?:cm|m|mm|inches|in))\s+(?:deep)?\s*,?\s*(?:and\s+)?([0-9.]+\s*(?:cm|m|mm|inches|in))\s+(?:high|tall)?/i
+    );
+    if (explicitDimOverrideMatch) {
+      const targetObj = explicitDimOverrideMatch[1].trim().toLowerCase();
+      const w = explicitDimOverrideMatch[2].trim();
+      const d = explicitDimOverrideMatch[3].trim();
+      const h = explicitDimOverrideMatch[4].trim();
+      const overrideNote = `My ${targetObj} dimensions are width ${w} x depth ${d} x height ${h}`;
+      this.memoryStore.saveMemory("operator_last_build_note", overrideNote, "project");
+      savedKeys.push("operator_last_build_note");
+
+      // Also overwrite barf_last_project so recall always shows the updated dimensions
+      const existingLastProj = this.memoryStore.getMemory("barf_last_project");
+      let projObj: Record<string, unknown> = {
+        project_name: targetObj.includes("chair") ? "chair_three.js" : targetObj,
+        object_type: targetObj.includes("chair") ? "chair" : targetObj,
+        filename: targetObj.includes("chair") ? "chair_three.js" : `${targetObj.replace(/\s+/g, "_")}.js`,
+      };
+      if (existingLastProj?.value) {
+        try {
+          const parsed = JSON.parse(existingLastProj.value);
+          if (parsed && typeof parsed === "object") {
+            projObj = { ...parsed };
+          }
+        } catch {
+          // keep default
+        }
+      }
+      projObj.dimensions = `width ${w} x depth ${d} x height ${h}`;
+      projObj.updated_at = new Date().toISOString();
+      this.memoryStore.saveMemory("barf_last_project", JSON.stringify(projObj), "project");
+      savedKeys.push("barf_last_project");
+    } else if (
       declarativeText &&
       !isBatchOrCompoundPrompt &&
       /\b(?:i\s+built|we\s+built|i\s+designed|built\s+(?:a|an)\s+[a-z0-9_-]+)\b/i.test(

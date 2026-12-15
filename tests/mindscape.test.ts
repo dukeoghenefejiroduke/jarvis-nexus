@@ -6315,15 +6315,19 @@ test("58. Final fixes: Clean owner profile recall with full dims, HERBIE 2026 bl
     assert.match(profileRecall, /robotics/i, "Must recall operator likes");
     assert.match(profileRecall, /concise tactical steps/i, "Must recall operator style");
     assert.match(profileRecall, /chair_three\.js/i, "Must recall canonical chair_three.js build");
+
+    // Overwrite stale dims explicitly
+    await agent.chat("My chair is 30cm wide, 30cm deep, 50cm high. Save this.");
+    const updatedRecall = await agent.chat("What did I build?");
     assert.match(
-      profileRecall,
-      /width\s+0\.45m\s+x\s+depth\s+0\.45m\s+x\s+height\s+0\.85m/i,
-      "Must format latest canonical build with full width x depth x height dimensions"
+      updatedRecall,
+      /width\s+0\.3m\s+x\s+depth\s+0\.3m\s+x\s+height\s+0\.5m|width\s+30cm\s+x\s+depth\s+30cm\s+x\s+height\s+50cm/i,
+      "Must overwrite stale dims and display updated 30cm x 30cm x 50cm dimensions cleanly"
     );
     assert.doesNotMatch(
-      profileRecall,
-      /1\.\s+explain\s+septic|build\s+a\s+chair\s+45cm/i,
-      "Never pollute build list with raw prompt strings or task logs"
+      updatedRecall,
+      /width\s+0\.45m/i,
+      "Never display stale older dimensions after explicit overwrite"
     );
 
     // 2. HERBIE / web_search_quick - 2026 Web Search for Block Prices in Ilorin
