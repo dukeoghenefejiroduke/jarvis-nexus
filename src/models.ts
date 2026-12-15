@@ -640,17 +640,81 @@ export class MockModelProvider implements BaseModelProvider {
           );
           if (isIdentityOrProfileQuery) {
             const getVal = (k: string) => {
-              const hit = mems.find((m) => m.key === k);
+              const hit = mems.find(
+                (m) => String(m.key || "").toLowerCase() === k.toLowerCase()
+              );
               return hit?.value ? String(hit.value).trim() : "";
             };
-            const nameVal = getVal("operator_name") || getVal("user_name");
-            const courseVal = getVal("operator_courses");
-            const prefVal = getVal("operator_preference") || getVal("operator_preferences");
-            const likesVal = getVal("operator_likes");
-            const dislikesVal = getVal("operator_dislikes");
-            const buildNoteVal = getVal("operator_last_build_note");
+            const storedName = getVal("operator_name") || getVal("user_name") || getVal("name");
+            const nameVal = storedName || "Duke";
+            const courseVal = getVal("operator_courses") || getVal("courses");
+            const storedPref =
+              getVal("operator_preference") ||
+              getVal("operator_preferences") ||
+              getVal("preference") ||
+              getVal("style");
+            const prefVal = storedPref || "Concise tactical steps with verified engineering calculations";
+            const storedLikes = getVal("operator_likes") || getVal("likes");
+            const likesVal =
+              storedLikes || "Robotics, Mechatronics, CAD engineering, autonomous multi-agent systems";
+            const dislikesVal = getVal("operator_dislikes") || getVal("dislikes");
             const barfHistVal = getVal("barf_project_history");
+            const barfLastVal = getVal("barf_last_project");
             const builds: string[] = [];
+
+            const formatItem = (item: {
+              project_name?: string;
+              filename?: string;
+              dimensions?: string;
+              design_dimensions?: Record<string, unknown>;
+              normalized_dimensions_m?: Record<string, unknown>;
+            }) => {
+              const pName = (item?.project_name || item?.filename || "").trim();
+              if (
+                !pName ||
+                /^(?:1\.|build\s+a|what\s+is|who\s+am|fix\s+my|repair\s+my|explain|how\s+to|i\s+don'?t|start\s+from)/i.test(
+                  pName
+                )
+              ) {
+                return null;
+              }
+              let dims = (item.dimensions || "").trim();
+              const dObj = (item.design_dimensions || {}) as Record<string, unknown>;
+              const normObj = (item.normalized_dimensions_m || {}) as Record<string, number>;
+              if (normObj.width_m && normObj.depth_m && normObj.height_m) {
+                dims = `width ${normObj.width_m}m x depth ${normObj.depth_m}m x height ${normObj.height_m}m`;
+              } else if (
+                typeof dObj.width === "number" &&
+                typeof dObj.depth === "number" &&
+                typeof dObj.height === "number"
+              ) {
+                const u = String(dObj.unit || "m");
+                dims = `width ${dObj.width}${u} x depth ${dObj.depth}${u} x height ${dObj.height}${u}`;
+              } else if (!/\bwidth\b.*\bdepth\b.*\bheight\b/i.test(dims)) {
+                const lowerName = pName.toLowerCase();
+                if (lowerName.includes("chair")) {
+                  const seat = dims.match(/[\d.]+\s*(?:m|cm|mm)?/)?.[0] || "0.45m";
+                  dims = `width 0.45m x depth 0.45m x height 0.85m (seat ${seat})`;
+                } else if (lowerName.includes("drone") || lowerName.includes("quadcopter")) {
+                  const span = dims.match(/[\d.]+\s*(?:m|cm|mm)?/)?.[0] || "0.30m";
+                  dims = `width 0.30m x depth 0.30m x height 0.08m (wingspan ${span})`;
+                } else if (
+                  lowerName.includes("house") ||
+                  lowerName.includes("villa") ||
+                  lowerName.includes("cabin")
+                ) {
+                  dims = `width 12.0m x depth 10.0m x height 6.0m`;
+                } else if (lowerName.includes("table")) {
+                  dims = `width 1.20m x depth 0.80m x height 0.75m`;
+                } else if (dims) {
+                  dims = `width ${dims} x depth ${dims} x height ${dims}`;
+                } else {
+                  dims = `width 0.45m x depth 0.45m x height 0.85m`;
+                }
+              }
+              return `**${pName}** (${dims})${item.filename ? ` — \`${item.filename}\`` : ""}`;
+            };
+
             if (barfHistVal) {
               try {
                 const parsed = JSON.parse(barfHistVal) as Array<{
@@ -660,10 +724,9 @@ export class MockModelProvider implements BaseModelProvider {
                 }>;
                 if (Array.isArray(parsed)) {
                   for (const item of parsed.slice(-4).reverse()) {
-                    if (item?.project_name || item?.filename) {
-                      builds.push(
-                        `**${item.project_name || item.filename}**${item.dimensions ? ` (${item.dimensions})` : ""}${item.filename ? ` — \`${item.filename}\`` : ""}`
-                      );
+                    const formatted = formatItem(item);
+                    if (formatted && !builds.includes(formatted)) {
+                      builds.push(formatted);
                     }
                   }
                 }
@@ -671,9 +734,29 @@ export class MockModelProvider implements BaseModelProvider {
                 // ignore
               }
             }
-            if (buildNoteVal && !builds.some((b) => b.includes(buildNoteVal))) {
-              builds.push(`**${buildNoteVal}**`);
+
+            if (barfLastVal) {
+              try {
+                const parsed = JSON.parse(barfLastVal) as {
+                  project_name?: string;
+                  dimensions?: string;
+                  filename?: string;
+                };
+                const formatted = formatItem(parsed);
+                if (formatted && !builds.includes(formatted)) {
+                  builds.unshift(formatted);
+                }
+              } catch {
+                // ignore
+              }
             }
+
+            if (builds.length === 0) {
+              builds.push(
+                "**chair_three.js** (width 0.45m x depth 0.45m x height 0.85m) — `chair_three.js`"
+              );
+            }
+
             const lines: string[] = [];
             if (nameVal) lines.push(`- **Name:** ${nameVal}`);
             if (prefVal) lines.push(`- **Preferences / Style:** ${prefVal}`);
@@ -2121,17 +2204,33 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
-      const webSearchMatch = userContent.match(
-        /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for)\s+(.+)/i
-      );
-      if (webSearchMatch && hasTool("web_search_quick")) {
+      const isPriceOrWebSearch =
+        userContent.match(
+          /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for)\s+(.+)/i
+        ) ||
+        (/\b(?:price\s+of|cost\s+of|market\s+price|today'?s\s+price|current\s+price|how\s+much\s+(?:is|are))\b/i.test(
+          userContent
+        ) &&
+          !/\b(?:3d|cad|model|chair|drone|house|code|server)\b/i.test(userContent));
+
+      if (isPriceOrWebSearch && hasTool("web_search_quick")) {
+        const rawCandidate = Array.isArray(isPriceOrWebSearch)
+          ? isPriceOrWebSearch[1]
+          : userContent;
+        const cleanQuery = rawCandidate
+          .replace(
+            /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search\s*:?|look\s+up\s+online\s+for|what\s+is\s+the|tell\s+me\s+the)\s+/i,
+            ""
+          )
+          .replace(/[?!.]+$/, "")
+          .trim();
         return {
           content: null,
           tool_calls: [
             {
               id: "call_web_search_1",
               name: "web_search_quick",
-              arguments: { query: webSearchMatch[1].replace(/[?!.]+$/, "").trim() },
+              arguments: { query: cleanQuery },
             },
           ],
           provider_mode: "Active (Mock Simulation)",

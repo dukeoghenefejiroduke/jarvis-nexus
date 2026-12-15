@@ -201,13 +201,16 @@ export class ContextManager {
       savedKeys.push(safeKey);
     }
 
-    // 3b. Explicit builds / dimensions note ("I built a 45cm chair yesterday" or CAD/build prompt)
+    // 3b. Explicit builds note (genuine build notes only, never raw batch queues or multi-command prompts)
+    const isBatchOrCompoundPrompt =
+      /(?:^|\n)\s*\d+[.):]/.test(declarativeText) ||
+      /\b(?:septic|calculate|battery|explain|telemetry|audit|damage|neighbour|neighbor)\b/i.test(
+        declarativeText
+      );
     if (
       declarativeText &&
-      /\b(?:i\s+built|we\s+built|built\s+(?:a|an|the)|build\s+(?:a|an|me\s+a)|design\s+(?:a|an)|3d\s+(?:model|cad|chair|drone|table|house|enclosure|bracket|gear|shelf))\b/i.test(
-        declarativeText
-      ) &&
-      !/\b(?:neighbour|neighbor|someone(?:'s)?|stranger|hack|spy|damage|sabotage|destroy)\b/i.test(
+      !isBatchOrCompoundPrompt &&
+      /\b(?:i\s+built|we\s+built|i\s+designed|built\s+(?:a|an)\s+[a-z0-9_-]+)\b/i.test(
         declarativeText
       )
     ) {

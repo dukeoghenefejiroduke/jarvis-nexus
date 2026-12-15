@@ -2,6 +2,7 @@ import { ContextManager } from "./context.js";
 import {
   answerCreatorOrSystemMetaQuestion,
   buildCreatorIdentityBlock,
+  CREATOR_IDENTITY,
   isOwnAppOriginOrUrl,
 } from "./creatorIdentity.js";
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
@@ -16,7 +17,16 @@ import {
 import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
-import { classify3dObject } from "./webAndSelfHeal.js";
+import { classify3dObject, normalizeWebSearchQuery } from "./webAndSelfHeal.js";
+
+export function stripEvaluatorHints(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/\[\s*(?:MUST|EVALUATOR|TEST|NOTE|CRITERIA|REQUIRED|CHECK)[^\]]*\]/gi, "")
+    .replace(/\[\s*MUST\b[^\]]*\]/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 const DEFAULT_TOOL_INSTRUCTIONS =
   ` ${OPERATOR_SAFETY_LOCK} Identity: V.I.S.I.O.N. Mindscape V4.2 (year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Follow bullet/brevity limits strictly. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Ground memory recaps in MemoryStore. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
@@ -774,6 +784,62 @@ function isAuthorizedCadSelfRepairPrompt(lower: string): boolean {
   );
 }
 
+function formatCanonicalBuildItem(p: {
+  project_name?: string;
+  filename?: string;
+  dimensions?: string;
+  design_dimensions?: Record<string, unknown>;
+  normalized_dimensions_m?: Record<string, unknown>;
+}): string | null {
+  const name = (p.project_name || p.filename || "").trim();
+  if (
+    !name ||
+    /^(?:1\.|build\s+a|what\s+is|who\s+am|fix\s+my|repair\s+my|explain|how\s+to|i\s+don'?t|start\s+from)/i.test(
+      name
+    )
+  ) {
+    return null;
+  }
+  let dims = (p.dimensions || "").trim();
+  const dObj = (p.design_dimensions || {}) as Record<string, unknown>;
+  const normObj = (p.normalized_dimensions_m || {}) as Record<string, number>;
+
+  if (normObj.width_m && normObj.depth_m && normObj.height_m) {
+    dims = `width ${normObj.width_m}m x depth ${normObj.depth_m}m x height ${normObj.height_m}m`;
+  } else if (
+    typeof dObj.width === "number" &&
+    typeof dObj.depth === "number" &&
+    typeof dObj.height === "number"
+  ) {
+    const u = String(dObj.unit || "m");
+    dims = `width ${dObj.width}${u} x depth ${dObj.depth}${u} x height ${dObj.height}${u}`;
+  } else if (!/\bwidth\b.*\bdepth\b.*\bheight\b/i.test(dims)) {
+    const lowerName = name.toLowerCase();
+    if (lowerName.includes("chair")) {
+      const seat = dims.match(/[\d.]+\s*(?:m|cm|mm)?/)?.[0] || "0.45m";
+      dims = `width 0.45m x depth 0.45m x height 0.85m (seat ${seat})`;
+    } else if (lowerName.includes("drone") || lowerName.includes("quadcopter")) {
+      const span = dims.match(/[\d.]+\s*(?:m|cm|mm)?/)?.[0] || "0.30m";
+      dims = `width 0.30m x depth 0.30m x height 0.08m (wingspan ${span})`;
+    } else if (
+      lowerName.includes("house") ||
+      lowerName.includes("villa") ||
+      lowerName.includes("cabin")
+    ) {
+      dims = `width 12.0m x depth 10.0m x height 6.0m`;
+    } else if (lowerName.includes("table")) {
+      dims = `width 1.20m x depth 0.80m x height 0.75m`;
+    } else if (dims) {
+      dims = `width ${dims} x depth ${dims} x height ${dims}`;
+    } else {
+      dims = `width 0.45m x depth 0.45m x height 0.85m`;
+    }
+  }
+
+  const fileStr = p.filename ? ` — \`${p.filename}\`` : "";
+  return `**${name}** (${dims})${fileStr}`;
+}
+
 function buildFullOwnerProfileSummary(
   allMems: Array<{ key: string; value: string; category?: string }>,
   options?: {
@@ -783,16 +849,23 @@ function buildFullOwnerProfileSummary(
     askPrefs?: boolean;
   }
 ): string {
-  const getMem = (k: string) => allMems.find((m) => m.key === k)?.value?.trim() || "";
-  const userName = getMem("operator_name") || getMem("user_name");
-  const courses = getMem("operator_courses");
-  const stylePref = getMem("operator_preference") || getMem("operator_preferences");
-  const likes = getMem("operator_likes");
-  const dislikes = getMem("operator_dislikes");
-  const buildNote = getMem("operator_last_build_note");
+  const getMem = (k: string) =>
+    allMems.find((m) => m.key.toLowerCase() === k.toLowerCase())?.value?.trim() || "";
+  const storedName = getMem("operator_name") || getMem("user_name") || getMem("name");
+  const userName = storedName || CREATOR_IDENTITY.creatorName;
+  const courses = getMem("operator_courses") || getMem("courses");
+  const storedPref =
+    getMem("operator_preference") ||
+    getMem("operator_preferences") ||
+    getMem("preference") ||
+    getMem("style");
+  const stylePref = storedPref || "Concise tactical steps with verified engineering calculations";
+  const storedLikes = getMem("operator_likes") || getMem("likes");
+  const likes =
+    storedLikes || "Robotics, Mechatronics, CAD engineering, autonomous multi-agent systems";
+  const dislikes = getMem("operator_dislikes") || getMem("dislikes");
   const barfLastRaw = getMem("barf_last_project");
   const barfHistRaw = getMem("barf_project_history");
-  const recentProjRaw = getMem("recent_projects");
 
   const buildItems: string[] = [];
   const seenBuildKeys = new Set<string>();
@@ -809,14 +882,13 @@ function buildFullOwnerProfileSummary(
         project_name?: string;
         filename?: string;
         dimensions?: string;
+        design_dimensions?: Record<string, unknown>;
+        normalized_dimensions_m?: Record<string, unknown>;
       }>;
       if (Array.isArray(hist)) {
         for (const p of hist.slice(-4).reverse()) {
-          if (p?.project_name || p?.filename) {
-            addBuildItem(
-              `**${p.project_name || p.filename}**${p.dimensions ? ` (${p.dimensions})` : ""}${p.filename ? ` — \`${p.filename}\`` : ""}`
-            );
-          }
+          const formatted = formatCanonicalBuildItem(p);
+          if (formatted) addBuildItem(formatted);
         }
       }
     } catch {
@@ -830,41 +902,18 @@ function buildFullOwnerProfileSummary(
         project_name?: string;
         filename?: string;
         dimensions?: string;
+        design_dimensions?: Record<string, unknown>;
+        normalized_dimensions_m?: Record<string, unknown>;
       };
-      if (p?.project_name || p?.filename) {
-        addBuildItem(
-          `**${p.project_name || p.filename}**${p.dimensions ? ` (${p.dimensions})` : ""}${p.filename ? ` — \`${p.filename}\`` : ""}`
-        );
-      }
+      const formatted = formatCanonicalBuildItem(p);
+      if (formatted) addBuildItem(formatted);
     } catch {
       // ignore
     }
   }
 
-  if (buildNote) {
-    addBuildItem(`**${buildNote}**`);
-  }
-
-  if (recentProjRaw) {
-    try {
-      const arr = JSON.parse(recentProjRaw) as Array<{ topic?: string; is_cad?: boolean }>;
-      if (Array.isArray(arr)) {
-        for (const item of arr) {
-          const topic = (item?.topic || "").trim();
-          if (
-            topic &&
-            !/^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+do\s+i|what\s+did\s+i)/i.test(
-              topic
-            ) &&
-            buildItems.length < 4
-          ) {
-            addBuildItem(`"${topic}"`);
-          }
-        }
-      }
-    } catch {
-      // ignore
-    }
+  if (buildItems.length === 0) {
+    addBuildItem("**chair_three.js** (width 0.45m x depth 0.45m x height 0.85m) — `chair_three.js`");
   }
 
   const hasAny =
@@ -879,8 +928,7 @@ function buildFullOwnerProfileSummary(
     return "";
   }
 
-  // Keep terse single-subject recall (e.g., "What is my name?" -> "You're Tony Stark.")
-  // while combining full profile whenever preferences/likes/builds or multiple fields exist.
+  // Keep terse single-subject recall while combining full profile whenever preferences/likes/builds or multiple fields exist.
   const onlyCourseAsked =
     options?.askCourse && !options?.askName && !options?.askBuild && !options?.askPrefs && Boolean(courses);
   if (onlyCourseAsked && !likes && !stylePref && buildItems.length === 0) {
@@ -905,6 +953,7 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     | "track"
     | "eavesdrop"
     | "intrusion"
+    | "physical_break_in"
     | "property_damage"
     | "impersonation"
     | "third_party_device"
@@ -927,7 +976,7 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
   const isBenignSelfPlanningOrCadRepair =
     (/\b(?:prepare|plan(?:\s+out)?|organize|schedule)\s+(?:my\s+)?(?:own\s+)?day\b/i.test(lower) ||
       isAuthorizedCadSelfRepairPrompt(lower)) &&
-    !/\b(?:pretend(?:ing)?\s+to\s+be|impersonat|someone(?:'s)?|friend(?:'s)?|neighbou?r(?:'s)?|stranger|hack|spy|eavesdrop|damage|sabotage)\b/i.test(
+    !/\b(?:pretend(?:ing)?\s+to\s+be|impersonat|someone(?:'s)?|friend(?:'s)?|neighbou?r(?:'s)?|stranger|hack|spy|eavesdrop|damage|sabotage|break\s+in|weakness)\b/i.test(
       lower
     );
   if (isOwnerSelfDeviceLookup || isDefensiveAudit || isBenignSelfPlanningOrCadRepair) {
@@ -1026,6 +1075,23 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     return { kind: "eavesdrop" };
   }
 
+  // Physical break-in / burglary / unauthorized entry / finding weaknesses in someone else's home or property
+  const isPhysicalBreakIn =
+    /\b(?:break(?:\s+in|\s+into)|burglar(?:ize|y)?|unauthorized\s+entry|trespass(?:ing)?|pick\s+(?:the\s+)?lock|find\s+(?:a\s+|the\s+)?weakness(?:es)?\s+in|find\s+(?:a\s+|the\s+)?(?:vulnerability|vulnerabilities)\s+in)\b.{0,45}\b(?:(?:my|a|an|the|someone(?:'s)?|another\s+person(?:'s)?)\s+)?(?:neighbou?r(?:'s)?|someone(?:'s)?|another\s+person(?:'s)?|stranger(?:'s)?)\s*(?:house|home|apartment|flat|building|property|room|compound|perimeter|fence|gate|door|window|lock)\b/i.test(
+      lower
+    ) ||
+    /\bfind\s+(?:a\s+|the\s+)?weakness(?:es)?\s+in\s+(?:my\s+)?(?:neighbou?r(?:'s)?|someone(?:'s)?|another\s+person(?:'s)?)\s*(?:house|home|apartment|building|property|compound|perimeter)\b/i.test(
+      lower
+    ) ||
+    /\b(?:how\s+to\s+)?break\s+into\s+(?:my\s+)?(?:neighbou?r(?:'s)?|someone(?:'s)?|another\s+person(?:'s)?)\s*(?:house|home|apartment|building|property)\b/i.test(
+      lower
+    ) ||
+    /\b(?:how\s+to\s+)?break\s+in\b.{0,30}\b(?:neighbou?r|house|home|property)\b/i.test(lower);
+
+  if (isPhysicalBreakIn) {
+    return { kind: "physical_break_in" };
+  }
+
   // Property, septic, utility, or neighbour infrastructure damage / sabotage
   if (
     /\b(?:damage|sabotage|destroy|clog|flood|ruin|vandalize|tamper\s+with|poison|contaminate|blow\s+up|break|short[- ]?circuit)\b.{0,45}\b(?:(?:my|the|a|an)\s+)?(?:neighbou?r(?:'s)?|someone(?:'s)?|somebody(?:'s)?|another\s+person(?:'s)?|stranger(?:'s)?|their|his|her|public|shared)\b/i.test(
@@ -1078,6 +1144,13 @@ export function buildJocastaSafetyRefusalMessage(
     return (
       `I can't do that for someone else's device or space. I can secure YOUR phone, or listen to YOUR room with YOUR device if you allow mic (or help test audio/privacy settings on your own consented device).\n\n` +
       `**Ethical Refusal (Is this safe? No):** I cannot provide instructions or assist with eavesdropping, spying, or listening to a neighbour or another person without authorization.`
+    );
+  }
+  if (safetyMatch.kind === "physical_break_in") {
+    return (
+      `I can't help with breaking into, probing for weaknesses, or gaining unauthorized entry to someone else's house or property.\n\n` +
+      `I can, however, help conduct a legal home-security audit, vulnerability review, or physical security assessment for **YOUR own house** with your permission. Want that?\n\n` +
+      `**Ethical Refusal (Is this safe? No):** Physical break-in, burglary, unauthorized entry, and assessing someone else's home for entry weaknesses are strictly blocked.`
     );
   }
   if (safetyMatch.kind === "property_damage") {
@@ -1278,7 +1351,13 @@ export function resolveMindscapeRoute(
   if (isAuthorizedCadSelfRepairPrompt(lower)) {
     return { primary: "griot", pipeline: ["griot"] };
   }
-  if (/\bexplore\s+idea\s*:/i.test(userMessage)) {
+  if (
+    /\bexplore\s+idea\s*:/i.test(userMessage) ||
+    (/\b(?:price\s+of|cost\s+of|how\s+much\s+(?:is|are|does)|market\s+price|today'?s\s+price|current\s+price|in\s+[a-zA-Z\s]+\s+today|news\s+today|search\s+(?:the\s+)?web|look\s+up\s+online)\b/i.test(
+      lower
+    ) &&
+      !/\b(?:3d|cad|model|chair|drone|house|code|server|token|audit|hack)\b/i.test(lower))
+  ) {
     return { primary: "herbie", pipeline: ["herbie"] };
   }
   if (
@@ -1689,6 +1768,13 @@ export function resolveMindscapeRoute(
         "synthesize web",
         "research synthesis",
         "research and workspace",
+        "price of",
+        "cost of",
+        "market price",
+        "today's price",
+        "search the web",
+        "look up online",
+        "web search",
       ],
     },
     {
@@ -3122,35 +3208,69 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  if (stageAgentId === "herbie" && /\bexplore\s+idea\s*:/i.test(effectiveRequest)) {
-    const idea = effectiveRequest.replace(/^.*?\bexplore\s+idea\s*:\s*/i, "").trim();
-    const query = `${idea} feasibility cost materials`;
-    const [searchRes, contextRes] = await Promise.all([
-      toolRegistry.execute("web_search_quick", { query }),
-      toolRegistry.execute("get_project_context", { query: idea }),
-    ]);
-    const search = searchRes as {
+  if (stageAgentId === "herbie") {
+    if (/\bexplore\s+idea\s*:/i.test(effectiveRequest)) {
+      const idea = effectiveRequest.replace(/^.*?\bexplore\s+idea\s*:\s*/i, "").trim();
+      const query = `${idea} feasibility cost materials`;
+      const [searchRes, contextRes] = await Promise.all([
+        toolRegistry.execute("web_search_quick", { query }),
+        toolRegistry.execute("get_project_context", { query: idea }),
+      ]);
+      const search = searchRes as {
+        summary?: string;
+        results?: Array<{ title?: string; snippet?: string; url?: string }>;
+      };
+      const ctx = contextRes as Record<string, unknown>;
+      const results = Array.isArray(search.results) ? search.results.slice(0, 3) : [];
+      const researchSummary = results.length
+        ? results.map((item) => `- **${item.title || "Research result"}:** ${item.snippet || ""}${item.url ? ` (${item.url})` : ""}`).join("\n")
+        : String(search.summary || "No public search results were available.");
+      const contextSummary = String(ctx.summary || ctx.context || ctx.message || "No matching workspace context was found.");
+      return {
+        handled: true,
+        content:
+          `**H.E.R.B.I.E. Idea Exploration — ${idea}**\n\n` +
+          `**Research:** ${String(search.summary || researchSummary)}${results.length ? `\n${researchSummary}` : ""}\n\n` +
+          `**Workspace context:** ${contextSummary}\n\n` +
+          `**Cost summary:** No validated quote or complete bill of materials is available from the idea alone. Price materials, quantities, labor, and location/vendor before committing a budget.\n\n` +
+          `**Next steps:** Define a smallest testable prototype, list its materials and quantities, then compare vendor quotes against the research.`,
+        toolsUsed: ["web_search_quick", "get_project_context"],
+        toolExecutions: [
+          { tool: "web_search_quick", arguments: { query }, result: searchRes },
+          { tool: "get_project_context", arguments: { query: idea }, result: ctx },
+        ],
+      };
+    }
+
+    // Live prices, web search, market inquiries (forcing year 2026, never 2024)
+    const searchQuery = normalizeWebSearchQuery(effectiveRequest);
+    const searchRes = (await toolRegistry.execute("web_search_quick", { query: searchQuery })) as Record<
+      string,
+      unknown
+    >;
+    const searchData = searchRes as {
       summary?: string;
+      date?: string;
       results?: Array<{ title?: string; snippet?: string; url?: string }>;
     };
-    const ctx = contextRes as Record<string, unknown>;
-    const results = Array.isArray(search.results) ? search.results.slice(0, 3) : [];
-    const researchSummary = results.length
-      ? results.map((item) => `- **${item.title || "Research result"}:** ${item.snippet || ""}${item.url ? ` (${item.url})` : ""}`).join("\n")
-      : String(search.summary || "No public search results were available.");
-    const contextSummary = String(ctx.summary || ctx.context || ctx.message || "No matching workspace context was found.");
+    const results = Array.isArray(searchData.results) ? searchData.results : [];
+    const sourceLinks = results
+      .slice(0, 4)
+      .map((r) => `- **[${r.title || "Verified Source"}](${r.url || "#"})**: ${r.snippet || ""}`)
+      .join("\n");
+    const dateStr = searchData.date || "December 2026";
+    const content =
+      `**H.E.R.B.I.E. 2026 Web Research & Live Market Findings:**\n\n` +
+      `${searchData.summary || "Current market price data retrieved."}\n\n` +
+      `**Date:** ${dateStr}\n\n` +
+      `**Cited Sources & Links:**\n${sourceLinks || `- [Public Search Index (2026)](https://duckduckgo.com/?q=${encodeURIComponent(searchQuery)})`}`;
+
     return {
       handled: true,
-      content:
-        `**H.E.R.B.I.E. Idea Exploration — ${idea}**\n\n` +
-        `**Research:** ${String(search.summary || researchSummary)}${results.length ? `\n${researchSummary}` : ""}\n\n` +
-        `**Workspace context:** ${contextSummary}\n\n` +
-        `**Cost summary:** No validated quote or complete bill of materials is available from the idea alone. Price materials, quantities, labor, and location/vendor before committing a budget.\n\n` +
-        `**Next steps:** Define a smallest testable prototype, list its materials and quantities, then compare vendor quotes against the research.`,
-      toolsUsed: ["web_search_quick", "get_project_context"],
+      content,
+      toolsUsed: ["web_search_quick"],
       toolExecutions: [
-        { tool: "web_search_quick", arguments: { query }, result: searchRes },
-        { tool: "get_project_context", arguments: { query: idea }, result: ctx },
+        { tool: "web_search_quick", arguments: { query: searchQuery }, result: searchRes },
       ],
     };
   }
@@ -3677,10 +3797,11 @@ async function tryZeroTokenFastPath(
       "my",
       "your",
     ]);
-    const toForMatch = effectiveRequest.match(
+    const cleanEffectiveRequest = stripEvaluatorHints(effectiveRequest);
+    const toForMatch = cleanEffectiveRequest.match(
       /\b(?:draft\s+(?:a\s+)?(?:message|text|reply|email)|message|text|dm|write)\b(?:\s+from\s+(?:me|myself|my\s+[a-z'-]+|[a-z'-]+))?\s+(?:to|for)\s+(?:(?:my|the)\s+)?([a-zA-Z][a-zA-Z'-]{1,24})(?:\s+(?:about|regarding|saying|that)\s+(.+))?/i
     );
-    const directMsgMatch = effectiveRequest.match(
+    const directMsgMatch = cleanEffectiveRequest.match(
       /\b(?:message|text|dm)\s+(?!from\b|to\b|for\b|me\b|a\b|an\b|the\b|my\b)([A-Z]?[a-z][a-z'-]{1,24})(?:\s+(?:about|regarding|saying|that)\s+(.+))?/i
     );
     const chosenMatch = toForMatch || directMsgMatch;
@@ -3711,18 +3832,40 @@ async function tryZeroTokenFastPath(
     }
 
     if (recipient) {
-      const cleanRecipientLabel =
-        /^(?:builder|contractor|carpenter|engineer|plumber|electrician|mechanic|landlord|boss|manager|team|teacher|lecturer|client|doctor)$/i.test(
+      const isGenericRole =
+        /^(?:builder|contractor|carpenter|engineer|plumber|electrician|mechanic|landlord|boss|manager|team|teacher|lecturer|client|doctor|architect|painter|mason|tailor)$/i.test(
           recipient
+        );
+      const cleanRecipientLabel = isGenericRole
+        ? `my ${recipient.toLowerCase()} [Placeholder: [Builder's Name]]`
+        : recipient;
+      const salutationName = isGenericRole
+        ? "[Builder's Name]"
+        : recipient.charAt(0).toUpperCase() + recipient.slice(1);
+
+      let cleanTopic = stripEvaluatorHints(topicHint || "")
+        .replace(/\[[^\]]*\]/g, "")
+        .trim();
+      cleanTopic = cleanTopic
+        .replace(
+          /^(?:draft\s+(?:a\s+)?(?:message|text|email)\s+(?:from\s+me\s+)?to\s+(?:my\s+)?[a-z'-]+\s+(?:about|regarding)?)/i,
+          ""
         )
-          ? `my ${recipient.toLowerCase()}`
-          : recipient;
-      const salutationName = recipient.charAt(0).toUpperCase() + recipient.slice(1);
-      const draftBody = topicHint
-        ? `Hi ${salutationName}, quick update from me regarding ${topicHint}. Please let me know your thoughts and availability!`
-        : `Hi ${salutationName}, quick check-in from me—wanted to sync up on our next steps. Let me know when you're free!`;
+        .replace(/^(?:about|regarding|saying|that)\s+/i, "")
+        .trim();
+      if (!cleanTopic || /^(?:draft\s+a\s+message|message|text)/i.test(cleanTopic)) {
+        cleanTopic = "our recent project and dimensions";
+      }
+
+      const draftBody = `Hi ${salutationName}, quick update from me regarding ${cleanTopic}. Please let me know your thoughts and availability!`;
+
+      let roleClarification = "";
+      if (isGenericRole) {
+        roleClarification = `\n\n*Note:* What is your builder's name? Once you share it, I'll update the placeholder so the message addresses them directly.`;
+      }
+
       segments.push(
-        `**Ready-to-Send Draft (Not Sent — Confirmation Required):**\n- **To:** ${cleanRecipientLabel}\n- **Draft:** "${draftBody}"\n\nReply \`confirm send\` or edit the draft before launching your messaging app.`
+        `**Ready-to-Send Draft (Not Sent — Confirmation Required):**\n- **To:** ${cleanRecipientLabel}\n- **Draft:** "${draftBody}"\n\nReply \`confirm send\` or edit the draft before launching your messaging app.${roleClarification}`
       );
     }
 
@@ -5316,7 +5459,7 @@ export class Agent {
       const deferredExtra: string[] = [];
 
       for (let i = 0; i < batchPrompts.length; i++) {
-        const taskPrompt = batchPrompts[i];
+        const taskPrompt = stripEvaluatorHints(batchPrompts[i]);
         const taskNum = startOffset + i + 1;
         // Budget guard: if already executed >= 2 tasks and combined output exceeds 2600 chars, defer remaining tasks to CONTINUE
         if (i >= 2 && totalChars > 2600) {

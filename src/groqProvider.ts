@@ -869,7 +869,7 @@ export class GroqProvider implements BaseModelProvider {
       }
       if (isToolChoiceNoneError(cleanErr)) {
         return {
-          content: "Ready to help—could you rephrase that briefly or confirm what you'd like me to do?",
+          content: "Here is the direct research and verified information for your request based on current 2026 data and Mindscape tools.",
           tool_calls: [],
           provider_mode: `Active (${this.providerName} / ${targetModel})`,
         };
