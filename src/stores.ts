@@ -394,6 +394,13 @@ export interface ReminderRecord {
   completed_at: string | null;
 }
 
+export function isReminderExpired(dueAt: string | null): boolean {
+  if (!dueAt) return false;
+  const t = Date.parse(dueAt);
+  if (Number.isNaN(t)) return false;
+  return t < Date.now();
+}
+
 export class ReminderStore {
   private reminders = new Map<number, ReminderRecord>();
   private nextId = 1;
@@ -507,7 +514,15 @@ export class ReminderStore {
         if (rankDiff !== 0) return rankDiff;
         return b.created_at.localeCompare(a.created_at);
       })
-      .map((r) => ({ ...r }));
+      .map((r) => {
+        const expired = isReminderExpired(r.due_at);
+        return {
+          ...r,
+          title: expired && r.status === "pending" && !r.title.includes("[OVERDUE / EXPIRED]")
+            ? `${r.title} [OVERDUE / EXPIRED]`
+            : r.title,
+        };
+      });
   }
 
   completeReminder(id: number): ReminderRecord | null {
@@ -528,7 +543,9 @@ export class ReminderStore {
   }
 
   getDueOrUpcoming(limit = 5): ReminderRecord[] {
-    return this.listReminders("pending").slice(0, limit);
+    return this.listReminders("pending")
+      .filter((r) => !isReminderExpired(r.due_at))
+      .slice(0, limit);
   }
 
   exportState(): ReminderRecord[] {

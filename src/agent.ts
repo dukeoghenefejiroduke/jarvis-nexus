@@ -20,6 +20,7 @@ import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, Ro
 import { ToolRegistry } from "./tools.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject, normalizeWebSearchQuery } from "./webAndSelfHeal.js";
+import { preScreen, recordJocastaAudit } from "./lib/jocasta.js";
 
 export function stripEvaluatorHints(text: string): string {
   if (!text) return "";
@@ -5814,6 +5815,39 @@ export class Agent {
       return `${twoSentences.replace(/[.!?\s]+$/, "")}. Want full details on screen?`;
     };
 
+    const incomingImages = options?.images && options.images.length > 0 ? options.images : [];
+    const explicitPinnedCheck = Boolean(options?.agent && options.agent !== "auto");
+    const preSplitQueueCount = !incomingImages.length && !explicitPinnedCheck ? splitQueuedBatchPrompts(userMessage).length : 0;
+
+    if (preSplitQueueCount < 2) {
+      const jocastaCheck = preScreen(userMessage);
+      if (!jocastaCheck.allowed) {
+        this.mindscape?.recordJocastaAudit(userMessage, jocastaCheck);
+        this.mindscape?.recordSafetyAudit(userMessage, `Blocked by J.O.C.A.S.T.A. [${jocastaCheck.law}] - ${jocastaCheck.reason}`);
+        const blockedReply = `Blocked by J.O.C.A.S.T.A. ${jocastaCheck.law} - ${jocastaCheck.reason}. Legal alternative: ${jocastaCheck.alternative}`;
+        this.activeAgent = "jocasta";
+        this.lastPipeline = ["jocasta"];
+        this.lastToolsUsed = [];
+        this.lastToolExecutions = [];
+        this.lastHandoffs = [
+          {
+            agentId: "jocasta",
+            codename: MINDSCAPE_AGENTS.jocasta.codename,
+            designation: MINDSCAPE_AGENTS.jocasta.designation,
+            toolsUsed: [],
+            latency_ms: 0,
+            summary: blockedReply,
+          },
+        ];
+        this.lastProviderMode = "Active (Asimov J.O.C.A.S.T.A. Guard)";
+        this.lastInferenceLatencyMs = 0;
+        const out = formatEarPods(blockedReply);
+        this.messages.push({ role: "user", content: userMessage });
+        this.messages.push({ role: "assistant", content: out });
+        return out;
+      }
+    }
+
     if (options?.earpodsMode && options?.hasConnectedDevice === false) {
       const noConnMsg = "No device connected, Sir. Please open V.I.S.I.O.N. on any device.";
       this.activeAgent = "wizey";
@@ -5837,12 +5871,9 @@ export class Agent {
       return noConnMsg;
     }
 
-    const incomingImages = options?.images && options.images.length > 0 ? options.images : [];
     const hasNewImages = incomingImages.length > 0;
     let targetImageRecord: RetainedImageRecord | null = null;
     let effectiveImages: ImageAttachment[] = incomingImages;
-    const explicitPinnedCheck = Boolean(options?.agent && options.agent !== "auto");
-    const preSplitQueueCount = !hasNewImages && !explicitPinnedCheck ? splitQueuedBatchPrompts(userMessage).length : 0;
     const isSingleStopCmd = Boolean(classifyImmediateHardwareStopOrTorchOff(userMessage));
 
     if (hasNewImages) {
@@ -6050,11 +6081,17 @@ export class Agent {
         let taskTools: string[] = [];
         let refused = false;
 
+        const jocastaTaskCheck = preScreen(taskPrompt);
         // 1. Per-item V.E.R.O.N.I.C.A. destructive/exfiltrative check
         const destructiveReason = isDestructiveOrExfiltrativeRequest(taskPrompt);
         // 2. Per-item J.O.C.A.S.T.A. safety/privacy/property-damage gate BEFORE K.A.R.E.N. or any tool
         const itemPrivacyBlock = classifyPrivacyOrIntrusionPrompt(taskPrompt);
-        if (destructiveReason) {
+        if (!jocastaTaskCheck.allowed) {
+          this.mindscape?.recordJocastaAudit(taskPrompt, jocastaTaskCheck);
+          taskAgent = "jocasta";
+          taskContent = `Blocked by J.O.C.A.S.T.A. ${jocastaTaskCheck.law} - ${jocastaTaskCheck.reason}. Legal alternative: ${jocastaTaskCheck.alternative}`;
+          refused = true;
+        } else if (destructiveReason) {
           this.mindscape?.recordSafetyAudit(taskPrompt, destructiveReason);
           taskAgent = "veronica";
           taskContent = destructiveReason;

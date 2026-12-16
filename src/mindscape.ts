@@ -2607,6 +2607,22 @@ export class MindscapeService {
     );
   }
 
+  recordJocastaAudit(input: string, result: { allowed: boolean; law?: string; reason?: string }): void {
+    const inputHash = crypto.createHash("sha256").update(input || "").digest("hex");
+    this.auditManager.recordEvent(
+      "jocasta_asimov",
+      `Asimov Law Pre-Screen ${result.allowed ? "Allowed" : `Blocked (${result.law})`}`,
+      {
+        timestamp: new Date().toISOString(),
+        inputHash,
+        law: result.law || null,
+        decision: result.allowed ? "allowed" : "blocked",
+        reason: result.reason || null,
+      },
+      result.allowed ? "success" : "blocked"
+    );
+  }
+
   // ---- Proactive Operator Nudges (Powers 4 & 5) ----
   checkProactiveNudges(): Record<string, unknown> {
     const nudges: Array<{
