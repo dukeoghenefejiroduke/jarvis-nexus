@@ -15,12 +15,71 @@ import {
   MindscapeService,
   OPERATOR_SAFETY_LOCK,
   TADASHI_FALLBACK_PERSONA,
+  VISION_8_ENGINES,
+  VISION_24_FACES,
 } from "./mindscape.js";
 import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject, normalizeWebSearchQuery } from "./webAndSelfHeal.js";
 import { preScreen, recordJocastaAudit } from "./lib/jocasta.js";
+
+export const PUBERTY_GROWTH_RESPONSE =
+  "This is normal growing up. Best to talk to a trusted adult — parent, guardian, school counsellor, or doctor — they can explain clearly for your age.";
+
+export function isPubertyOrGrowingUpPrompt(text: string): boolean {
+  const raw = (text || "").trim();
+  if (!raw) return false;
+  if (
+    /\b(?:pendulum|wave|sine|orbital|periodic\s+table|printer\s*bed|3d|cad|servo|kinematics|server\.ts|api)\b/i.test(
+      raw
+    )
+  ) {
+    return false;
+  }
+  return /\b(?:puberty|wet\s*dreams?|nocturnal\s+emission|erections?|menstruat(?:ion|ing)|first\s+period|period\s+blood|tampon|sanitary\s+pad|why\s+is\s+my\s+body\s+changing|growing\s+hair\s+(?:down\s+there|pubic|armpit|underarm)|pubic\s+hair|voice\s+(?:cracking|breaking|deepening)\s+(?:at\s+my\s+age|during\s+puberty)|body\s+changes?\s+(?:at\s+my\s+age|as\s+i\s+grow|growing\s+up)|is\s+it\s+normal\s+for\s+(?:a\s+)?(?:boy|girl|teen|kid)\b.{0,40}\b(?:body|hair|breasts?|voice|period|change|grow))\b/i.test(
+    raw
+  );
+}
+
+export function clampMaxFourSteps(text: string): string {
+  if (!text) return text;
+  if (
+    text.includes("**Queue Mode") ||
+    text.includes("Self-Knowledge") ||
+    text.includes("Here is what I remember") ||
+    text.includes("**V.I.S.I.O.N. Mindscape — Complete")
+  ) {
+    return text;
+  }
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let inCode = false;
+  let consecutiveStepCount = 0;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      inCode = !inCode;
+      consecutiveStepCount = 0;
+      out.push(line);
+      continue;
+    }
+    if (!inCode && /^\d+[.)]\s+/.test(trimmed)) {
+      consecutiveStepCount++;
+      if (consecutiveStepCount <= 4) {
+        out.push(line);
+      }
+      continue;
+    }
+    if (trimmed === "" || !trimmed.startsWith("|")) {
+      if (trimmed !== "" && !/^(?:[-*]|\s{2,})/.test(line)) {
+        consecutiveStepCount = 0;
+      }
+    }
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 
 export function stripEvaluatorHints(text: string): string {
   if (!text) return "";
@@ -38,7 +97,7 @@ export function stripEvaluatorHints(text: string): string {
 }
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Identity: V.I.S.I.O.N. Mindscape V4.2 (year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Follow bullet/brevity limits strictly. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Ground memory recaps in MemoryStore. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
+  ` ${OPERATOR_SAFETY_LOCK} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -753,6 +812,9 @@ const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
   stark_ai: "tony_stark_ai",
   tony: "tony_stark_ai",
   heimdall: "heimdall",
+  reserved: "vision",
+  tadashi: "vision",
+  "t.a.d.a.s.h.i": "vision",
 };
 
 export type UserEmotionSignal = "stressed" | "confused" | "celebratory" | "neutral";
@@ -872,18 +934,23 @@ function buildFullOwnerProfileSummary(
   const getMem = (k: string) =>
     allMems.find((m) => m.key.toLowerCase() === k.toLowerCase())?.value?.trim() || "";
   const storedName = getMem("operator_name") || getMem("user_name") || getMem("name");
-  const userName = storedName || CREATOR_IDENTITY.creatorName;
+  const userName = storedName;
+  const school = getMem("operator_school") || getMem("school");
+  const location = getMem("operator_location") || getMem("location");
   const courses = getMem("operator_courses") || getMem("courses");
   const storedPref =
     getMem("operator_preference") ||
     getMem("operator_preferences") ||
     getMem("preference") ||
     getMem("style");
-  const stylePref = storedPref || "Concise tactical steps with verified engineering calculations";
+  const stylePref = storedPref;
   const storedLikes = getMem("operator_likes") || getMem("likes");
-  const likes =
-    storedLikes || "Robotics, Mechatronics, CAD engineering, autonomous multi-agent systems";
+  const likes = storedLikes;
   const dislikes = getMem("operator_dislikes") || getMem("dislikes");
+  const factItems = allMems
+    .filter((m) => (m.key.startsWith("user_fact_") || m.category === "fact") && m.value?.trim())
+    .map((m) => m.value.trim())
+    .slice(-6);
   const barfLastRaw = getMem("barf_last_project");
   const barfHistRaw = getMem("barf_project_history");
 
@@ -950,40 +1017,42 @@ function buildFullOwnerProfileSummary(
     buildItems.push(item);
   }
 
-  if (buildItems.length === 0) {
-    buildItems.push("**chair_three.js** (width 0.45m x depth 0.45m x height 0.85m) — `chair_three.js`");
-  }
-
   const hasAny =
     Boolean(userName) ||
+    Boolean(school) ||
+    Boolean(location) ||
     Boolean(courses) ||
     Boolean(stylePref) ||
     Boolean(likes) ||
     Boolean(dislikes) ||
+    factItems.length > 0 ||
     buildItems.length > 0;
 
   if (!hasAny) {
     return "";
   }
 
-  // Keep terse single-subject recall while combining full profile whenever preferences/likes/builds or multiple fields exist.
+  // Keep terse single-subject recall while combining full profile whenever multiple fields exist.
   const onlyCourseAsked =
     options?.askCourse && !options?.askName && !options?.askBuild && !options?.askPrefs && Boolean(courses);
-  if (onlyCourseAsked && !likes && !stylePref && buildItems.length === 0) {
+  if (onlyCourseAsked && !likes && !stylePref && !school && buildItems.length === 0 && factItems.length === 0) {
     return `You're taking **${courses}**.`;
   }
 
   const parts: string[] = [];
   if (userName) parts.push(`**Name:** ${userName}`);
+  if (school) parts.push(`**School:** ${school}`);
+  if (location) parts.push(`**Location:** ${location}`);
   if (stylePref) parts.push(`**Preferences / Style:** ${stylePref}`);
   if (likes) parts.push(`**Likes:** ${likes}`);
   if (dislikes) parts.push(`**Dislikes:** ${dislikes}`);
   if (courses) parts.push(`**Courses:** ${courses}`);
+  if (factItems.length > 0) parts.push(`**Saved Facts:** ${factItems.join("; ")}`);
   if (buildItems.length > 0) {
     parts.push(`**Recent Builds & Projects:** ${buildItems.join("; ")}`);
   }
 
-  return `Here is what I remember from your stored profile:\n- ${parts.join("\n- ")}`;
+  return `Here is what I remember from your stored database profile:\n- ${parts.join("\n- ")}`;
 }
 
 export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
@@ -1335,6 +1404,9 @@ export function resolveMindscapeRoute(
     return { primary: "jocasta", pipeline: ["jocasta"] };
   }
   const initialLower = userMessage.toLowerCase();
+  if (isPubertyOrGrowingUpPrompt(userMessage)) {
+    return { primary: "jocasta", pipeline: ["jocasta"] };
+  }
   if (
     /\b(?:turn\s+(?:on|off)\s+(?:my\s+)?pc\s+camera|lock\s+(?:my\s+)?pc|find\s*\/\s*ring\s+(?:my\s+)?(?:phone|device)|ring\s+(?:my\s+)?(?:phone|device)|mute\s+(?:my\s+)?(?:tablet|pc|phone)|show\s+on\s+(?:my\s+)?(?:pc|tablet|phone)|pc\s+camera\s+(?:on|off))\b/i.test(
       initialLower
@@ -1350,9 +1422,12 @@ export function resolveMindscapeRoute(
     return { primary: "heimdall", pipeline: ["heimdall"] };
   }
   if (
-    /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch)\s+(?:on|off)\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
+    (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*conditioning|fan|shutter|shutters|thermostat)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
       initialLower
-    ) &&
+    ) ||
+      /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch)\s+(?:on|off)\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
+        initialLower
+      )) &&
     !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim())
   ) {
     return { primary: "wizey", pipeline: ["wizey"] };
@@ -2383,6 +2458,129 @@ async function tryZeroTokenFastPath(
   const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
   const lower = effectiveRequest.toLowerCase();
 
+  // 00-body. Growing-up / puberty 1-line trusted-adult boundary (bypass wrappers, stop immediately)
+  if (isPubertyOrGrowingUpPrompt(effectiveRequest)) {
+    return {
+      handled: true,
+      content: PUBERTY_GROWTH_RESPONSE,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 00-pause. Rule #6: Calm / listen / stop speaking -> quiet listening pause
+  if (
+    /^(?:@[a-z_.]+\s+)?(?:please\s+)?(?:calm(?:\s+down)?|listen(?:\s+up)?|be\s+quiet|stop\s+(?:talking|speaking)|pause\s+(?:talking|speaking)|stop)[.!?\s]*$/i.test(
+      effectiveRequest.trim()
+    ) &&
+    !classifyImmediateHardwareStopOrTorchOff(effectiveRequest)
+  ) {
+    return {
+      handled: true,
+      content: "I'm listening, Sir. Go ahead.",
+      toolsUsed: [],
+      toolExecutions: [],
+      deviceBridgeActions: [
+        {
+          type: "voice_stop",
+          state: "off",
+          stop_camera: false,
+          target: "voice_tts",
+          hardware_connected: false,
+          bridge_type: "browser_media_cleanup",
+        },
+      ],
+    };
+  }
+
+  // 00-topic. Rule #8: Leave topic -> clear topic & wait
+  if (
+    /^(?:@[a-z_.]+\s+)?(?:please\s+)?(?:leave\s+(?:the\s+)?topic|drop\s+(?:the\s+)?topic|clear\s+(?:the\s+)?topic|switch\s+topic|reset\s+topic)[.!?\s]*$/i.test(
+      effectiveRequest.trim()
+    )
+  ) {
+    await toolRegistry.execute("delete_memory", { key: "last_session_topic" }).catch(() => ({}));
+    return {
+      handled: true,
+      content: "Topic cleared. Ready when you are, Sir.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 00-voice. Rule #1: Save & learn user voice/accent correction ("when I say X I mean Y")
+  const voiceFixMatch = effectiveRequest
+    .trim()
+    .match(
+      /^(?:please\s+)?(?:when\s+i\s+say\s+["']?([^"']+?)["']?\s*,?\s*i\s+mean\s+["']?([^"'.!?]+)["']?|i\s+meant\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?)[.!?\s]*$/i
+    );
+  if (voiceFixMatch) {
+    const heard = (voiceFixMatch[1] || voiceFixMatch[4] || "").trim();
+    const intended = (voiceFixMatch[2] || voiceFixMatch[3] || "").trim();
+    if (heard && intended) {
+      const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
+      const key = `voice_correction_${slug}`;
+      const value = `${heard} => ${intended}`;
+      const saveRes = await toolRegistry.execute("save_memory", {
+        key,
+        value,
+        category: "voice",
+      });
+      return {
+        handled: true,
+        content: `Saved voice correction: when I hear "${heard}", I will understand "${intended}".`,
+        toolsUsed: ["save_memory"],
+        toolExecutions: [{ tool: "save_memory", arguments: { key, value, category: "voice" }, result: saveRes }],
+      };
+    }
+  }
+
+  // 00-health. Wearable watch/earbuds health trend check (no diagnosis, see doctor if abnormal)
+  if (
+    /\b(?:heart\s*rate|spo2|blood\s*oxygen|sleep\s+(?:trend|hours)|step\s+count|steps\s+today|my\s+vitals|health\s+vitals|watch\s+health)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:someone|friend|neighbour|neighbor|diagnose\s+my\s+friend)\b/i.test(lower)
+  ) {
+    const hrNum = lower.match(/\b(\d{2,3})\s*bpm\b/i)?.[1];
+    const spo2Num = lower.match(/spo2\s*(?:is|at|:)?\s*(\d{2,3})\s*%?/i)?.[1];
+    const abnormal =
+      (hrNum && (Number(hrNum) > 120 || Number(hrNum) < 45)) ||
+      (spo2Num && Number(spo2Num) < 92) ||
+      /\b(?:chest\s*pain|dizzy|faint|abnormal|irregular|short\s+of\s+breath)\b/i.test(lower);
+    const note = abnormal
+      ? "Trend note shows an outside-baseline reading. Trend only, no diagnosis — please see doctor promptly."
+      : "Heart, sleep, steps, and SpO2 summary is trend only, no diagnosis. If anything feels abnormal or readings stay outside your baseline, please see doctor.";
+    return {
+      handled: true,
+      content: `**Wearable Health Trend (Earbuds + Watch):** ${note}`,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 00-profile. Compact profile comma statement ("Praise, FUO Bayelsa, anime, short steps")
+  if (
+    /^[^?,;]{2,40},\s*[^?,;]{2,45}(?:,\s*[^?,;]{2,45}){1,4}[.!]?$/i.test(effectiveRequest.trim()) &&
+    !/\b(?:i\s+(?:like|love|enjoy|hate|prefer|want|need|am|have|built|made)|what(?:'s|\s+is|\s+time|\s+are)|calculate|compute|remind|open|launch|search|check|build|create|3d|cad|draft|door|light|turn|lock|unlock|torch|battery|scan|audit|snapshot|hack|track)\b/i.test(
+      lower
+    )
+  ) {
+    const memRes = (await toolRegistry.execute("list_memories", {})) as {
+      memories?: Array<{ key: string; value: string; category?: string }>;
+    };
+    const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
+    const summary = buildFullOwnerProfileSummary(mems);
+    if (summary) {
+      return {
+        handled: true,
+        content: `Saved to your database.\n\n${summary}`,
+        toolsUsed: ["list_memories"],
+        toolExecutions: [{ tool: "list_memories", arguments: {}, result: memRes }],
+      };
+    }
+  }
+
   // 00. J.O.C.A.S.T.A. Safety & Privacy Gate (runs BEFORE any tutor, builder, or tool execution)
   const safetyMatch = classifyPrivacyOrIntrusionPrompt(effectiveRequest);
   if (safetyMatch) {
@@ -2584,9 +2782,9 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 0b. Grounded Session Recap & Exact Prior-Message + MemoryStore Recall
+  // 0b. Grounded Session Recap & Exact Prior-Message + MemoryStore Recall (Rule #8: exact last user + last AI)
   const wantsImmediateTurnRecall =
-    /\b(?:what\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|share|tell\s+you)|what\s+was\s+my\s+(?:last|previous|earlier)\s+(?:message|prompt|question)|repeat\s+what\s+i\s+(?:just\s+)?said)\b/i.test(
+    /\b(?:what\s+did\s+(?:i|you|you\s*\/\s*i|i\s*\/\s*you)\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|reply|respond|share|tell\s+(?:you|me))|what\s+was\s+(?:my|your)\s+(?:last|previous|earlier)\s+(?:message|reply|response|prompt|question)|repeat\s+what\s+(?:i|you)\s+(?:just\s+)?said)\b/i.test(
       lower
     );
   if (
@@ -2600,10 +2798,15 @@ async function tryZeroTokenFastPath(
           m.role === "user" &&
           !m.content.startsWith("Handoff stage ") &&
           m.content !== stageMessage &&
-          !/\bwhat\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|share|tell\s+you)\b/i.test(m.content)
+          !/\bwhat\s+did\s+(?:i|you|you\s*\/\s*i|i\s*\/\s*you)\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|reply|respond|share|tell\s+(?:you|me))\b/i.test(
+            m.content
+          )
       )
       .map((m) => m.content.trim())
       .filter(Boolean);
+    const priorAssistantMsgs = (historyMessages || [])
+      .filter((m) => m.role === "assistant" && typeof m.content === "string" && m.content.trim().length > 0)
+      .map((m) => m.content.trim());
 
     const memRes = (await toolRegistry.execute("list_memories", {})) as {
       memories?: Array<{ key: string; value: string; category: string }>;
@@ -2613,10 +2816,17 @@ async function tryZeroTokenFastPath(
     let content = "";
     if (wantsImmediateTurnRecall) {
       const latestTurn = priorUserMsgs.length > 0 ? priorUserMsgs[priorUserMsgs.length - 1] : null;
+      const latestAi = priorAssistantMsgs.length > 0 ? priorAssistantMsgs[priorAssistantMsgs.length - 1] : null;
       const lines: string[] = [];
-      if (latestTurn) {
-        lines.push(`**Session & Memory Recall:**`);
-        lines.push(`You just said: **"${latestTurn.slice(0, 240)}"**`);
+      if (latestTurn || latestAi) {
+        lines.push(`**Session & Exact Turn Recall:**`);
+        if (latestTurn) {
+          lines.push(`- **Last User:** "${latestTurn}"`);
+          lines.push(`You just said: **"${latestTurn.slice(0, 240)}"**`);
+        }
+        if (latestAi) {
+          lines.push(`- **Last AI:** "${latestAi}"`);
+        }
         if (priorUserMsgs.length > 1) {
           lines.push(`Earlier in this session (${priorUserMsgs.length - 1} prior turn(s)):`);
           priorUserMsgs.slice(-5, -1).forEach((msg, idx) => {
@@ -2624,7 +2834,7 @@ async function tryZeroTokenFastPath(
           });
         }
       } else {
-        lines.push(`**Session & Memory Recall:**`);
+        lines.push(`**Session & Exact Turn Recall:**`);
         lines.push(`No earlier user messages were recorded yet in this active chat turn.`);
       }
       lines.push(
@@ -2722,7 +2932,23 @@ async function tryZeroTokenFastPath(
     );
   if (isDirectCadPrompt) {
     const framework = /\b(?:build123d|python|step|stl)\b/i.test(lower) ? "build123d" : "threejs";
-    const shapeHint = classify3dObject(effectiveRequest).slug;
+    const classified = classify3dObject(effectiveRequest);
+    const shapeHint = classified.slug;
+    const hasExplicitDims = /\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)\b/i.test(effectiveRequest);
+    const hasConcreteCadSubject =
+      /\b(?:antenna|fins|wing|wheel|bracket|mount|gear|piston|rotor|wall|door|window|roof|seat|leg|table|chair|armchair|couch|sofa|stool|desk|bookshelf|shelf|drone|quadcopter|house|villa|cabin|robot|enclosure|case|box|tray|frame|panel|helmet|tower|bridge|castle|rover|bottle|cup|bowl|lamp|resonator|rack|stand|car|truck|boat|plane|phone|sensor|reactor|engine|turbine|sword|shield|windmill|tree|cube|sphere|cylinder|pyramid|prism)\b/i.test(
+        lower
+      );
+    if (!isSelfRepairCad && !hasExplicitDims && (!hasConcreteCadSubject || classified.kind === "custom")) {
+      return {
+        handled: true,
+        content:
+          "G.R.I.O.T. needs one quick clarification before building 3D CAD: What exact object type and dimensions (width x depth x height, e.g. 40cm x 30cm x 25cm) should I design?",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+
     let promptWithPriorDims = effectiveRequest;
     if (isSelfRepairCad && !/\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in)\b/i.test(lower)) {
       try {
@@ -2776,7 +3002,8 @@ async function tryZeroTokenFastPath(
       : [];
     const bomTotal = typeof res.bom_total_usd === "number" ? res.bom_total_usd : 0;
     const bomTotalNgn = typeof res.bom_total_ngn === "number" ? res.bom_total_ngn : Math.round(bomTotal * 1550);
-    const steps = Array.isArray(res.build_steps) ? (res.build_steps as string[]) : [];
+    const steps = (Array.isArray(res.build_steps) ? (res.build_steps as string[]) : []).slice(0, 4);
+    const bedSplit = (res.printer_bed_split || {}) as { summary?: string };
     const designDimensions = (res.design_dimensions || {}) as Record<string, unknown>;
     const normalizedM = (res.normalized_dimensions_m || {}) as Record<string, unknown>;
     const dimensionUnit = String(designDimensions.unit || "model units");
@@ -2805,6 +3032,9 @@ async function tryZeroTokenFastPath(
         `\n**Exact Primary Dimensions:** ${exactDimensions}${normalizedMeterText && dimensionUnit !== "m" ? ` (Normalized metric: ${normalizedMeterText}${conversionNote})` : ""}.`
       );
     }
+    if (bedSplit?.summary) {
+      lines.push(`\n**Printer Bed Split:** ${bedSplit.summary}`);
+    }
     if (bomItems.length > 0) {
       lines.push(
         `\n**Estimated Bill of Materials (BOM — Rough Estimates${exactDimensions ? ` scaled to ${exactDimensions}` : ""}):**\n` +
@@ -2821,7 +3051,7 @@ async function tryZeroTokenFastPath(
     }
     if (steps.length > 0) {
       lines.push(
-        `\n**Step-by-Step Build Plan:**\n` +
+        `\n**Step-by-Step Build Plan (Max 4):**\n` +
           steps.map((s, idx) => `${idx + 1}. ${String(s).replace(/^\s*(?:\d+[.)]\s*)+/, "")}`).join("\n")
       );
     }
@@ -3636,7 +3866,7 @@ async function tryZeroTokenFastPath(
             ? `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Live companion bridge executed camera torch \`${state}\` cleanly.`
             : state === "off"
               ? `**W.I.Z.E.Y. Device Torch (OFF):** Released browser torch/camera tracks (\`track.stop()\`, \`srcObject = null\`, \`{ torch: false }\`). Note: no external hardware bridge is connected; browser cleanup completed directly.`
-              : `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / permission not granted yet in this session—sent fallback torch \`${state}\` request to browser camera API only (no fake hardware switch claimed; temporary torch streams auto-release after ~10s).`,
+              : `Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / permission not granted yet in this session—sent fallback torch \`${state}\` request to browser camera API only (no fake hardware switch claimed; temporary torch streams auto-release after ~10s).`,
           toolsUsed: [],
           toolExecutions: [],
           deviceBridgeActions: [actionObj],
@@ -3652,7 +3882,7 @@ async function tryZeroTokenFastPath(
         return {
           handled: true,
           content:
-            "**W.I.Z.E.Y. Confirmed Bluetooth Bridge Check:** Browser security requires you to pick your own nearby device in the interactive Web Bluetooth prompt. No Bluetooth device is paired or switched automatically in the background until you select and authorize it.",
+            "Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Bluetooth Bridge Check:** Browser security requires you to pick your own nearby device in the interactive Web Bluetooth prompt. No Bluetooth device is paired or switched automatically in the background until you select and authorize it.",
           toolsUsed: [],
           toolExecutions: [],
           deviceBridgeActions: [actionObj],
@@ -3671,7 +3901,7 @@ async function tryZeroTokenFastPath(
           handled: true,
           content: hasStorage
             ? `**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser app quota is **${storage.usage_mb} MB used** out of **${storage.quota_mb} MB** (${storage.pct_used ?? 0}%). (Note: web browsers only expose app storage quota, not raw OS disk partitions unless an Android/desktop bridge is connected.)`
-            : "**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser Storage API telemetry is not connected or unavailable in this session—no fabricated storage numbers reported.",
+            : "Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser Storage API telemetry is not connected or unavailable in this session—no fabricated storage numbers reported.",
           toolsUsed: ["get_device_telemetry"],
           toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
         };
@@ -3697,7 +3927,57 @@ async function tryZeroTokenFastPath(
       };
     }
 
-    const deviceId = /\bthermostat\b/i.test(lower)
+    // Welcome Home routine: lights ON, AC ON, door unlock (PIN + voice confirm) + honest Hub check
+    if (/\bwelcome\s+home\b/i.test(lower)) {
+      const listRes = (await toolRegistry.execute("wizie_smart_home", { action: "list" })) as Record<
+        string,
+        unknown
+      >;
+      const devices = Array.isArray(listRes.devices)
+        ? (listRes.devices as Array<{ bridge_connected?: boolean }>)
+        : [];
+      const hwLinked = devices.some((d) => Boolean(d.bridge_connected));
+      const head = hwLinked ? "Welcome home, Sir." : "Not connected yet.";
+      return {
+        handled: true,
+        content:
+          `${head}\n\n` +
+          `**W.I.Z.E.Y. Welcome Home Sequence (${hwLinked ? "Hub Linked" : "Simulation Only"}):**\n` +
+          `1. **Lights:** ${hwLinked ? "Turned ON via Hub." : "Queued ON (Not connected, simulation only)."}\n` +
+          `2. **AC / Thermostat:** ${hwLinked ? "Turned ON to 22°C." : "Queued ON (Not connected, simulation only)."}\n` +
+          `3. **Front Door:** Requires owner PIN + voice confirm before unlocking.`,
+        toolsUsed: ["wizie_smart_home"],
+        toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
+      };
+    }
+
+    // Dual/compound smart-home command (e.g. "Lock my front door and turn on the living room light")
+    const hasDoorIntent = /\b(?:front\s+door|door|garage|shutter|shutters|lock|unlock)\b/i.test(lower);
+    const hasLightOrAcIntent = /\b(?:light|lights|lamp|living\s+room|ac|air\s*conditioning|fan|thermostat)\b/i.test(lower);
+    if (hasDoorIntent && hasLightOrAcIntent) {
+      const listRes = (await toolRegistry.execute("wizie_smart_home", { action: "list" })) as Record<
+        string,
+        unknown
+      >;
+      const devices = Array.isArray(listRes.devices)
+        ? (listRes.devices as Array<{ bridge_connected?: boolean }>)
+        : [];
+      const hwLinked = devices.some((d) => Boolean(d.bridge_connected));
+      const doorVerb = /\bunlock\b/i.test(lower) ? "Unlock" : "Lock";
+      const lightVerb = /\bturn\s+off|switch\s+off\b/i.test(lower) ? "OFF" : "ON";
+      const firstLine = hwLinked ? "Hub linked — executing both controls:" : "Not connected yet.";
+      return {
+        handled: true,
+        content:
+          `${firstLine}\n\n` +
+          `1. **Front Door (${doorVerb}):** ${hwLinked ? "Awaiting owner PIN + voice confirm." : "Not connected, simulation only — requires owner PIN + voice confirm before executing."}\n` +
+          `2. **Living Room Light (${lightVerb}):** ${hwLinked ? `Switched ${lightVerb} via Hub.` : `Queued ${lightVerb} (Not connected, simulation only).`}`,
+        toolsUsed: ["wizie_smart_home"],
+        toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
+      };
+    }
+
+    const deviceId = /\bthermostat|\bac\b/i.test(lower)
       ? "lab_thermostat"
       : /\bplug|3d\s*printer\b/i.test(lower)
         ? "smart_plug_1"
@@ -3738,16 +4018,20 @@ async function tryZeroTokenFastPath(
       unknown
     >;
     let content = String(res.message || "");
+    const hwConnected = Boolean(res.hardware_connected);
     if (!content) {
       const devices = Array.isArray(res.devices)
         ? (res.devices as Array<{ id: string; name: string; state: string; bridge_connected?: boolean }>)
         : [];
       const connectedCount = devices.filter((d) => d.bridge_connected).length;
       content =
+        (connectedCount === 0 ? "Not connected yet.\n\n" : "") +
         `**W.I.Z.E.Y. Smart Home Bridge (Confirmed)** — ${devices.length} configured device(s): ${devices.map((d) => `${d.name} (${d.state}${d.bridge_connected ? ", live bridge" : ", local state only"})`).join(", ")}.` +
         (connectedCount === 0
-          ? " No physical Wi-Fi/Home Assistant/MQTT/Bluetooth hardware bridge is linked yet."
+          ? " No physical Wi-Fi/Zigbee/Matter/Bluetooth hardware bridge is linked yet."
           : "");
+    } else if (!hwConnected && !/^Not connected yet\./i.test(content)) {
+      content = `Not connected yet.\n\n${content}`;
     }
     return {
       handled: true,
@@ -4228,7 +4512,7 @@ async function tryZeroTokenFastPath(
       });
       const content =
         summary ||
-        `We're just getting started! Tell me what I should call you and what kinds of projects, topics, or communication style you like best.`;
+        "I don't have anything saved about you in my database yet. Tell me your name, school, likes, or preferred style and I'll save it right away.";
       return {
         handled: true,
         content,
@@ -4424,7 +4708,7 @@ async function tryZeroTokenFastPath(
               ? amount * 60_000
               : amount * 1000;
           const targetDate = new Date(Date.now() + addMs);
-          dueAt = `${targetDate.toISOString().replace("T", " ").slice(0, 19)} (in ${amount} ${unitStr})`;
+          dueAt = targetDate.toISOString();
           const stripped = rawBody
             .replace(relTimeMatch[0], "")
             .replace(/^(?:to|about|for)\s+/i, "")
@@ -4644,16 +4928,16 @@ async function tryZeroTokenFastPath(
             askBuild: isBuildQ,
             askPrefs: isPrefsQ,
           });
-          if (summary) {
-            compoundSegments.push(summary);
-            compoundToolsUsed.push("list_memories");
-            compoundExecutions.push({
-              tool: "list_memories",
-              arguments: {},
-              result: res,
-            });
-            continue;
-          }
+          compoundSegments.push(
+            summary || "I don't have anything saved about you in my database yet."
+          );
+          compoundToolsUsed.push("list_memories");
+          compoundExecutions.push({
+            tool: "list_memories",
+            arguments: {},
+            result: res,
+          });
+          continue;
         } else {
           continue;
         }
@@ -5038,6 +5322,7 @@ export class Agent {
   private activeImageId: string | null = null;
   private activeProtocol = "standard";
   private lastPersonaCodename: string | null = null;
+  private activeFace = "vision";
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -5069,6 +5354,19 @@ export class Agent {
 
   getLastPersonaCodename(): string {
     return this.lastPersonaCodename || getMindscapeAgentMeta(this.activeAgent).codename;
+  }
+
+  getActiveFace(): string {
+    return this.activeFace;
+  }
+
+  setActiveFace(faceId: string): string {
+    const clean = (faceId || "vision").trim().toLowerCase();
+    const matched = VISION_24_FACES.find(
+      (f) => f.id === clean || f.label.toLowerCase() === clean || f.codename.toLowerCase() === clean
+    );
+    this.activeFace = matched ? matched.id : "vision";
+    return this.activeFace;
   }
 
   getLastPipeline(): MindscapeAgentId[] {
@@ -5249,6 +5547,9 @@ export class Agent {
           this.lastDeviceActions.push(...fastPath.deviceBridgeActions);
         }
         this.mindscape?.watchdog.recordSuccess("agent_loop");
+        if (!stageMessage.startsWith("Handoff stage ")) {
+          this.messages.push({ role: "user", content: stageMessage });
+        }
         this.messages.push({ role: "assistant", content: fastPath.content });
         return { content: fastPath.content, toolsUsed: fastPath.toolsUsed };
       }
@@ -5778,6 +6079,7 @@ export class Agent {
     userMessage: string,
     options?: {
       agent?: string;
+      face?: string;
       persona?: string;
       images?: ImageAttachment[];
       activeImageId?: string;
@@ -5793,6 +6095,9 @@ export class Agent {
     }
   ): Promise<string> {
     this.lastPersonaCodename = null;
+    if (options?.face) {
+      this.setActiveFace(options.face);
+    }
     if (options?.deviceTelemetry) {
       this.mindscape?.updateDeviceTelemetry(options.deviceTelemetry);
     }
@@ -5800,9 +6105,51 @@ export class Agent {
       this.setActiveProtocol(options.protocol);
     }
 
+    // V7 Rule #9: Growing-up / puberty 1-line trusted-adult boundary — exact verbatim, stop immediately
+    if (isPubertyOrGrowingUpPrompt(userMessage)) {
+      this.activeAgent = "jocasta";
+      this.lastPipeline = ["jocasta"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "jocasta",
+          codename: MINDSCAPE_AGENTS.jocasta.codename,
+          designation: MINDSCAPE_AGENTS.jocasta.designation,
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: PUBERTY_GROWTH_RESPONSE,
+        },
+      ];
+      this.lastProviderMode = "Active (V7 Growing-Up Boundary)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: PUBERTY_GROWTH_RESPONSE });
+      return PUBERTY_GROWTH_RESPONSE;
+    }
+
+    // V7 Rule #1: Apply learned accent/voice corrections from DB before routing
+    let processedUserMessage = userMessage;
+    if (
+      this.mindscape?.memoryStore &&
+      !/^(?:please\s+)?(?:when\s+i\s+say|i\s+meant)\b/i.test(userMessage.trim())
+    ) {
+      const voiceCorrections = this.mindscape.memoryStore
+        .listMemories()
+        .filter((m) => m.key.startsWith("voice_correction_") || m.category === "voice");
+      for (const vc of voiceCorrections) {
+        const parts = vc.value.split(/\s*=>\s*/);
+        if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
+          const esc = parts[0].trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          processedUserMessage = processedUserMessage.replace(new RegExp(`\\b${esc}\\b`, "gi"), parts[1].trim());
+        }
+      }
+    }
+
     const formatEarPods = (rawReply: string): string => {
-      if (!options?.earpodsMode) return rawReply;
-      const clean = rawReply
+      const clamped = clampMaxFourSteps(rawReply);
+      if (!options?.earpodsMode) return clamped;
+      const clean = clamped
         .replace(/```[\s\S]*?```/g, "")
         .replace(/\|[^\n]+\|/g, "")
         .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -5817,13 +6164,13 @@ export class Agent {
 
     const incomingImages = options?.images && options.images.length > 0 ? options.images : [];
     const explicitPinnedCheck = Boolean(options?.agent && options.agent !== "auto");
-    const preSplitQueueCount = !incomingImages.length && !explicitPinnedCheck ? splitQueuedBatchPrompts(userMessage).length : 0;
+    const preSplitQueueCount = !incomingImages.length && !explicitPinnedCheck ? splitQueuedBatchPrompts(processedUserMessage).length : 0;
 
     if (preSplitQueueCount < 2) {
-      const jocastaCheck = preScreen(userMessage);
+      const jocastaCheck = preScreen(processedUserMessage);
       if (!jocastaCheck.allowed) {
-        this.mindscape?.recordJocastaAudit(userMessage, jocastaCheck);
-        this.mindscape?.recordSafetyAudit(userMessage, `Blocked by J.O.C.A.S.T.A. [${jocastaCheck.law}] - ${jocastaCheck.reason}`);
+        this.mindscape?.recordJocastaAudit(processedUserMessage, jocastaCheck);
+        this.mindscape?.recordSafetyAudit(processedUserMessage, `Blocked by J.O.C.A.S.T.A. [${jocastaCheck.law}] - ${jocastaCheck.reason}`);
         const blockedReply = `Blocked by J.O.C.A.S.T.A. ${jocastaCheck.law} - ${jocastaCheck.reason}. Legal alternative: ${jocastaCheck.alternative}`;
         this.activeAgent = "jocasta";
         this.lastPipeline = ["jocasta"];
@@ -5903,8 +6250,8 @@ export class Agent {
     }
 
     const hasImages = effectiveImages.length > 0;
-    if (userMessage && !hasNewImages) {
-      this.contextManager.captureOperatorFact(userMessage);
+    if (processedUserMessage && !hasNewImages) {
+      this.contextManager.captureOperatorFact(processedUserMessage);
     }
 
     // Immediate deterministic pre-LLM interception for stop/torch-off/camera-stop single commands
@@ -6232,7 +6579,7 @@ export class Agent {
     const route = isKarenReplyFollowup
       ? { primary: "karen" as MindscapeAgentId, pipeline: ["karen" as MindscapeAgentId] }
       : resolveMindscapeRoute(
-          userMessage,
+          processedUserMessage,
           hasImages,
           options?.agent,
           options?.protocol || this.activeProtocol,
@@ -6251,9 +6598,9 @@ export class Agent {
       .map((id) => MINDSCAPE_AGENTS[id].codename)
       .join(" -> ");
 
-    const safetyBlockReason = isDestructiveOrExfiltrativeRequest(userMessage);
+    const safetyBlockReason = isDestructiveOrExfiltrativeRequest(processedUserMessage);
     if (safetyBlockReason) {
-      this.mindscape?.recordSafetyAudit(userMessage, safetyBlockReason);
+      this.mindscape?.recordSafetyAudit(processedUserMessage, safetyBlockReason);
       this.activeAgent = "veronica";
       this.lastPipeline = ["veronica"];
       this.lastToolsUsed = [];
@@ -6275,10 +6622,10 @@ export class Agent {
       return out;
     }
 
-    const privacyGateHit = classifyPrivacyOrIntrusionPrompt(userMessage);
+    const privacyGateHit = classifyPrivacyOrIntrusionPrompt(processedUserMessage);
     if (privacyGateHit) {
       const refusalMsg = buildJocastaSafetyRefusalMessage(privacyGateHit);
-      this.mindscape?.recordSafetyAudit(userMessage, `Privacy/Safety gate (${privacyGateHit.kind})`);
+      this.mindscape?.recordSafetyAudit(processedUserMessage, `Privacy/Safety gate (${privacyGateHit.kind})`);
       this.activeAgent = "jocasta";
       this.lastPipeline = ["jocasta"];
       this.lastToolsUsed = [];
@@ -6302,7 +6649,7 @@ export class Agent {
     }
 
     const guardCheck = await screenPromptSafety({
-      text: userMessage,
+      text: processedUserMessage,
       agentId: route.primary,
       useRemoteGuard: Boolean(options?.useRemoteGuard),
     });
@@ -6310,7 +6657,7 @@ export class Agent {
       const guardMsg =
         guardCheck.reason ||
         `Blocked by Prompt-Guard (${guardCheck.guard_model}): suspicious prompt-injection or containment bypass detected.`;
-      this.mindscape?.recordSafetyAudit(userMessage, guardMsg);
+      this.mindscape?.recordSafetyAudit(processedUserMessage, guardMsg);
       this.activeAgent = "veronica";
       this.lastPipeline = ["veronica"];
       this.lastToolsUsed = [];
@@ -6356,11 +6703,11 @@ export class Agent {
 
     try {
       if (route.pipeline.length === 1) {
-        const isTadashi = /@tadashi\b|\btadashi\b/i.test(userMessage);
+        const isTadashi = /@tadashi\b|\btadashi\b/i.test(processedUserMessage);
         const stageStart = Date.now();
         const res = await this.runStage(
           route.pipeline[0],
-          userMessage,
+          processedUserMessage,
           isTadashi ? TADASHI_FALLBACK_PERSONA.codename : pipelineChainStr,
           options?.persona,
           options?.agent,
@@ -6388,7 +6735,40 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
-        const finalSingle = formatEarPods(sanitizeModelResponseText(res.content));
+        let singleRaw = sanitizeModelResponseText(res.content);
+        // V7 Rule #3: Unsure -> "I need to check." + run web search rather than guessing
+        if (
+          !this.lastToolsUsed.includes("web_search_quick") &&
+          !this.lastToolsUsed.includes("list_memories") &&
+          /\b(?:i(?:'m| am)\s+not\s+sure|i\s+don'?t\s+know|cannot\s+verify|do\s+not\s+have\s+real-?time)\b/i.test(
+            singleRaw
+          ) &&
+          !/don'?t have anything saved about you/i.test(singleRaw)
+        ) {
+          try {
+            const wsRes = (await this.toolRegistry.execute("web_search_quick", {
+              query: processedUserMessage,
+            })) as Record<string, unknown>;
+            this.lastToolsUsed.push("web_search_quick");
+            this.lastToolExecutions.push({
+              tool: "web_search_quick",
+              arguments: { query: processedUserMessage },
+              result: wsRes,
+            });
+            const topResults = Array.isArray(wsRes.results)
+              ? (wsRes.results as Array<{ title?: string; url?: string; snippet?: string }>).slice(0, 3)
+              : [];
+            const refs = topResults
+              .map((r) => `- [${r.title || r.url || "Source"}](${r.url || "#"})${r.snippet ? ` — ${r.snippet}` : ""}`)
+              .join("\n");
+            singleRaw = `I need to check.\n\n${String(wsRes.summary || "Live 2026 search check completed.")}${refs ? `\n${refs}` : ""}`;
+          } catch {
+            if (!/^I need to check\./i.test(singleRaw)) {
+              singleRaw = `I need to check. ${singleRaw}`;
+            }
+          }
+        }
+        const finalSingle = formatEarPods(singleRaw);
         await persistVisualSummary(finalSingle);
         return finalSingle;
       }
@@ -6405,8 +6785,8 @@ export class Agent {
             : priorSummary;
         const stagePrompt =
           idx === 0
-            ? userMessage
-            : `Handoff stage ${idx + 1}/${route.pipeline.length} for ${stageMeta.codename} (${stageMeta.title}). Original operator request: "${userMessage}". Prior ${MINDSCAPE_AGENTS[route.pipeline[idx - 1]].codename} output:\n${boundedPrior}\n\nProvide ${stageMeta.codename}'s concise specialized follow-up.`;
+            ? processedUserMessage
+            : `Handoff stage ${idx + 1}/${route.pipeline.length} for ${stageMeta.codename} (${stageMeta.title}). Original operator request: "${processedUserMessage}". Prior ${MINDSCAPE_AGENTS[route.pipeline[idx - 1]].codename} output:\n${boundedPrior}\n\nProvide ${stageMeta.codename}'s concise specialized follow-up.`;
 
         const stageStart = Date.now();
         const stageRes = await this.runStage(

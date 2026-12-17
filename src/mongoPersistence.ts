@@ -140,6 +140,31 @@ export interface ProjectBuildRecord {
   updated_at: string;
 }
 
+export interface CustomMyAppRecord {
+  app_id: string;
+  name: string;
+  category: string;
+  endpoint?: string;
+  connected: boolean;
+  added_at: string;
+}
+
+export interface HubDeviceStatus {
+  linked: boolean;
+  platform: string;
+  protocols: string[];
+  host?: string;
+  last_seen: string | null;
+}
+
+export interface WearableLinkStatus {
+  connected: boolean;
+  mode: "bluetooth" | "lte_wifi_standalone" | "disconnected";
+  no_phone_needed: boolean;
+  devices: string[];
+  last_seen: string | null;
+}
+
 export interface OwnerAccountState {
   account_id: "owner_primary";
   owner_name: string;
@@ -165,6 +190,9 @@ export interface OwnerAccountState {
   synced_projects: ProjectBuildRecord[];
   synced_chats: SyncedChatRecord[];
   connected_apps: Record<ConnectedAppId, ConnectedAppRecord>;
+  my_apps: CustomMyAppRecord[];
+  hub_status: HubDeviceStatus;
+  wearable_status: WearableLinkStatus;
   health_vitals: HealthVitalsRecord;
   home_automation: HomeAutomationState;
   last_synced_at: string | null;
@@ -292,6 +320,20 @@ function createInitialAccountState(): OwnerAccountState {
     synced_projects: [],
     synced_chats: [],
     connected_apps: defaultConnectedApps(),
+    my_apps: [],
+    hub_status: {
+      linked: false,
+      platform: "Raspberry Pi / Mini-PC",
+      protocols: ["WiFi", "Zigbee", "Matter"],
+      last_seen: null,
+    },
+    wearable_status: {
+      connected: false,
+      mode: "disconnected",
+      no_phone_needed: true,
+      devices: [],
+      last_seen: null,
+    },
     health_vitals: defaultHealthVitals(),
     home_automation: defaultHomeAutomation(),
     last_synced_at: null,
@@ -426,6 +468,21 @@ export class MongoPersistenceManager {
         ? parsed.synced_chats.slice(-80)
         : [],
       connected_apps: mergedApps,
+      my_apps: Array.isArray(parsed?.my_apps) ? parsed.my_apps.slice(0, 40) : [],
+      hub_status: {
+        ...base.hub_status,
+        ...(parsed?.hub_status || {}),
+        protocols: Array.isArray(parsed?.hub_status?.protocols)
+          ? parsed.hub_status.protocols
+          : base.hub_status.protocols,
+      },
+      wearable_status: {
+        ...base.wearable_status,
+        ...(parsed?.wearable_status || {}),
+        devices: Array.isArray(parsed?.wearable_status?.devices)
+          ? parsed.wearable_status.devices
+          : [],
+      },
       health_vitals: {
         ...base.health_vitals,
         ...(parsed?.health_vitals || {}),
@@ -1014,17 +1071,141 @@ export class MongoPersistenceManager {
     };
   }
 
+  listMyApps(): CustomMyAppRecord[] {
+    return (this.state.my_apps || []).map((a) => ({ ...a }));
+  }
+
+  async addMyApp(input: {
+    name: string;
+    category?: string;
+    endpoint?: string;
+  }): Promise<Record<string, unknown>> {
+    assertSafeMongoValue(input);
+    const rawName = String(input.name || "").trim().slice(0, 64);
+    if (!rawName) {
+      return { status: "error", message: "App name is required." };
+    }
+    if (/\b(?:siri|gemini|alexa|google\s+assistant|cortana|bixby)\b/i.test(rawName)) {
+      return {
+        status: "blocked",
+        code: "DISALLOWED_ASSISTANT_APP",
+        message: "MyApps only accepts user-owned apps — Siri, Gemini, and Alexa cannot be added or delegated.",
+      };
+    }
+    const appId =
+      rawName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") ||
+      `app_${crypto.randomBytes(2).toString("hex")}`;
+    const existing = this.state.my_apps.find((a) => a.app_id === appId);
+    const rec: CustomMyAppRecord = {
+      app_id: appId,
+      name: rawName,
+      category: String(input.category || "custom").trim().slice(0, 32) || "custom",
+      ...(input.endpoint ? { endpoint: String(input.endpoint).trim().slice(0, 180) } : {}),
+      connected: true,
+      added_at: existing?.added_at || new Date().toISOString(),
+    };
+    this.state.my_apps = [rec, ...this.state.my_apps.filter((a) => a.app_id !== appId)].slice(0, 40);
+    await this.persist();
+    return {
+      status: "success",
+      app: rec,
+      my_apps: this.listMyApps(),
+    };
+  }
+
+  async removeMyApp(appIdOrName: string): Promise<Record<string, unknown>> {
+    const clean = String(appIdOrName || "").trim().toLowerCase();
+    const before = this.state.my_apps.length;
+    this.state.my_apps = this.state.my_apps.filter(
+      (a) => a.app_id.toLowerCase() !== clean && a.name.toLowerCase() !== clean
+    );
+    const removed = this.state.my_apps.length < before;
+    if (removed) {
+      await this.persist();
+    }
+    return {
+      status: removed ? "success" : "not_found",
+      access_revoked: removed,
+      removed_id: clean,
+      my_apps: this.listMyApps(),
+      message: removed
+        ? `Removed '${appIdOrName}' from MyApps — access revoked immediately.`
+        : `No custom app matched '${appIdOrName}'.`,
+    };
+  }
+
+  getHubStatus(): HubDeviceStatus & { connected: boolean; status_label: string } {
+    const linked = Boolean(this.state.hub_status?.linked);
+    return {
+      ...this.state.hub_status,
+      connected: linked,
+      status_label: linked ? `Connected (${this.state.hub_status?.platform || "Raspberry Pi / Mini-PC"})` : "Not connected yet.",
+      protocols: [...(this.state.hub_status?.protocols || ["WiFi", "Zigbee", "Matter"])],
+    };
+  }
+
+  async setHubStatus(input: {
+    linked: boolean;
+    platform?: string;
+    host?: string;
+  }): Promise<HubDeviceStatus & { connected: boolean; status_label: string }> {
+    assertSafeMongoValue(input);
+    this.state.hub_status = {
+      ...this.state.hub_status,
+      linked: Boolean(input.linked),
+      platform: (input.platform || this.state.hub_status.platform || "Raspberry Pi / Mini-PC").trim().slice(0, 48),
+      host: input.host ? input.host.trim().slice(0, 120) : this.state.hub_status.host,
+      last_seen: input.linked ? new Date().toISOString() : null,
+    };
+    await this.persist();
+    return this.getHubStatus();
+  }
+
+  getWearableStatus(): WearableLinkStatus & { standalone: boolean; status_label: string } {
+    const connected = Boolean(this.state.wearable_status?.connected);
+    return {
+      ...this.state.wearable_status,
+      standalone: true,
+      status_label: connected
+        ? `Connected (${this.state.wearable_status?.mode || "bluetooth"})`
+        : "Not connected yet.",
+      devices: [...(this.state.wearable_status?.devices || [])],
+    };
+  }
+
+  async setWearableStatus(input: {
+    connected: boolean;
+    mode?: "bluetooth" | "lte_wifi_standalone" | "disconnected";
+    devices?: string[];
+  }): Promise<WearableLinkStatus & { standalone: boolean; status_label: string }> {
+    assertSafeMongoValue(input);
+    const mode = input.connected
+      ? input.mode && input.mode !== "disconnected"
+        ? input.mode
+        : "bluetooth"
+      : "disconnected";
+    this.state.wearable_status = {
+      connected: Boolean(input.connected),
+      mode,
+      no_phone_needed: true,
+      devices: Array.isArray(input.devices) ? input.devices.slice(0, 8).map(String) : this.state.wearable_status.devices,
+      last_seen: input.connected ? new Date().toISOString() : null,
+    };
+    await this.persist();
+    return this.getWearableStatus();
+  }
+
   getVitals(): HealthVitalsRecord & { warnings: string[] } {
     const v = { ...this.state.health_vitals };
     const warnings: string[] = [];
     if (typeof v.heart_rate_bpm === "number" && (v.heart_rate_bpm > 120 || v.heart_rate_bpm < 45)) {
-      warnings.push(`Heart rate reading (${v.heart_rate_bpm} bpm) is outside typical resting range (45–120 bpm). Consider resting or contacting a clinician.`);
+      warnings.push(`Heart rate trend (${v.heart_rate_bpm} bpm) is outside typical resting range (45–120 bpm). Trend note only (no diagnosis) — please see doctor.`);
     }
     if (typeof v.spo2_pct === "number" && v.spo2_pct < 92) {
-      warnings.push(`SpO2 reading (${v.spo2_pct}%) is low (<92%). Re-check sensor fit and seek prompt medical advice if persistent.`);
+      warnings.push(`SpO2 trend (${v.spo2_pct}%) is low (<92%). Trend note only (no diagnosis) — re-check sensor fit and see doctor promptly.`);
     }
     if (typeof v.temp_c === "number" && (v.temp_c >= 38.0 || v.temp_c <= 35.0)) {
-      warnings.push(`Body temperature (${v.temp_c}°C) is outside normal baseline (35.1–37.9°C).`);
+      warnings.push(`Body temperature trend (${v.temp_c}°C) is outside normal baseline (35.1–37.9°C). Trend note only (no diagnosis) — see doctor if persistent.`);
     }
     return { ...v, warnings };
   }
@@ -1100,6 +1281,7 @@ export class MongoPersistenceManager {
     assertSafeMongoValue(input);
     const linkedSmartHome =
       Boolean(input.has_live_bridge) ||
+      Boolean(this.state.hub_status?.linked) ||
       this.isAppConnected("google_home") ||
       this.isAppConnected("alexa") ||
       this.isAppConnected("smart_life");
@@ -1117,21 +1299,50 @@ export class MongoPersistenceManager {
       if (input.wifi_ssid) {
         this.state.home_automation.home_wifi_ssid = input.wifi_ssid.trim().slice(0, 48);
       }
+      const distSuffix = typeof input.distance_m === "number" ? ` (within ${Math.round(input.distance_m)}m)` : "";
       this.state.home_automation.controls.light = {
         ...this.state.home_automation.controls.light,
-        state: "on",
+        state: linkedSmartHome ? "on" : "off",
         mode,
         status_label: honestyBadge,
         updated_at: now,
-        last_note: `${honestyBadge}: Welcome Home routine ran${typeof input.distance_m === "number" ? ` (within ${Math.round(input.distance_m)}m)` : ""}.`,
+        last_note: `${honestyBadge}: Welcome Home lights -> on${distSuffix}.`,
       };
-      await this.persist();
-      return {
-        status: "success",
-        target: "welcome_home",
+      this.state.home_automation.controls.ac = {
+        ...this.state.home_automation.controls.ac,
+        state: linkedSmartHome ? "on" : "off",
         mode,
         status_label: honestyBadge,
-        message: `${honestyBadge}: Welcome Home arrival trigger executed cleanly.`,
+        updated_at: now,
+        last_note: `${honestyBadge}: Welcome Home AC -> on${distSuffix}.`,
+      };
+      const pinValid = !this.hasCustomPin() || this.verifyOwnerPin(input.pin);
+      const canUnlockDoor = Boolean(input.confirmed) && pinValid && linkedSmartHome;
+      if (canUnlockDoor) {
+        this.state.home_automation.controls.door = {
+          ...this.state.home_automation.controls.door,
+          state: "unlocked",
+          mode,
+          status_label: honestyBadge,
+          updated_at: now,
+          last_note: `${honestyBadge}: Welcome Home front door unlocked (PIN + voice confirmed).`,
+        };
+      }
+      await this.persist();
+      const firstLine = linkedSmartHome
+        ? "Connected Hub active: Welcome home Sir — lights ON, AC ON" +
+          (canUnlockDoor ? ", door UNLOCKED." : " (door unlock awaits PIN + voice confirm).")
+        : "Not connected yet. Link a Pi/Mini-PC Hub or Smart Home integration first before physical lights, AC, or door unlock can execute.";
+      return {
+        status: linkedSmartHome ? "success" : "not_connected",
+        target: "welcome_home",
+        mode,
+        hardware_connected: linkedSmartHome,
+        status_label: honestyBadge,
+        actions_requested: ["lights:on", "ac:on", "door:unlock"],
+        door_unlocked: canUnlockDoor,
+        requires_pin_and_voice_confirm: !canUnlockDoor,
+        message: firstLine,
         home: this.getHomeSimulation(linkedSmartHome),
       };
     }

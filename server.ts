@@ -32,6 +32,8 @@ import {
   MINDSCAPE_AGENTS,
   MindscapeService,
   UserProfile,
+  VISION_8_ENGINES,
+  VISION_24_FACES,
 } from "./src/mindscape.js";
 import { getModelProvider, MockModelProvider, RouterModelProvider } from "./src/models.js";
 import {
@@ -1124,6 +1126,9 @@ export function createMindscapeApp(options?: {
       chats: mongoPersistence.getSyncedChats(),
       devices: mongoPersistence.listDevices(),
       apps: mongoPersistence.getConnectedApps(),
+      my_apps: mongoPersistence.listMyApps(),
+      hub_status: mongoPersistence.getHubStatus(),
+      wearable_status: mongoPersistence.getWearableStatus(),
       vitals: mongoPersistence.getVitals(),
       home: mongoPersistence.getHomeSimulation(hasSmartBridge),
       synced_at: new Date().toISOString(),
@@ -1276,6 +1281,123 @@ export function createMindscapeApp(options?: {
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
+  });
+
+  // ---- V7 MyApps (User-Owned Apps Only — No Siri/Gemini/Alexa; remove = access gone) ----
+  app.get("/api/myapps", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      my_apps: mongoPersistence.listMyApps(),
+    });
+  });
+
+  app.post("/api/myapps/add", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "MyApps updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const result = await mongoPersistence.addMyApp({
+        name: String(req.body?.name || req.body?.label || ""),
+        category: req.body?.category ? String(req.body.category) : undefined,
+        endpoint: req.body?.endpoint ? String(req.body.endpoint) : req.body?.url ? String(req.body.url) : undefined,
+      });
+      if (result.status === "error" || result.status === "blocked") {
+        res.status(400).json(result);
+        return;
+      }
+      broadcastSync("apps_update", { my_apps: result.my_apps });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.delete("/api/myapps/:id", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "MyApps updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      const target = String(req.params.id || req.query.id || "").trim();
+      const result = await mongoPersistence.removeMyApp(target);
+      broadcastSync("apps_update", { my_apps: result.my_apps });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  // ---- V7 Local Hub (Pi/Mini-PC WiFi/Zigbee/Matter) & Wearable (Earbuds + Watch) ----
+  app.get("/api/hub/status", (_req: Request, res: Response) => {
+    res.json({ status: "success", hub: mongoPersistence.getHubStatus() });
+  });
+
+  app.post("/api/hub/status", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Hub status updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const hub = await mongoPersistence.setHubStatus({
+        linked: Boolean(req.body?.linked ?? req.body?.connected),
+        platform: req.body?.platform ? String(req.body.platform) : undefined,
+        host: req.body?.host ? String(req.body.host) : undefined,
+      });
+      res.json({ status: "success", hub });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/wearable/status", (_req: Request, res: Response) => {
+    res.json({ status: "success", wearable: mongoPersistence.getWearableStatus() });
+  });
+
+  app.post("/api/wearable/status", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Wearable status updates are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const wearable = await mongoPersistence.setWearableStatus({
+        connected: Boolean(req.body?.connected),
+        mode: req.body?.mode ? (String(req.body.mode) as "bluetooth" | "lte_wifi_standalone" | "disconnected") : undefined,
+        devices: Array.isArray(req.body?.devices) ? req.body.devices.map(String) : undefined,
+      });
+      res.json({ status: "success", wearable });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  // ---- V7 Voice & Accent Corrections ----
+  app.get("/api/voice/corrections", (_req: Request, res: Response) => {
+    const corrections = memoryStore
+      .listMemories()
+      .filter((m) => m.key.startsWith("voice_correction_") || m.category === "voice");
+    res.json({ status: "success", corrections });
+  });
+
+  app.post("/api/voice/correction", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ error: "Voice correction saving is disabled in Public Demo mode." });
+      return;
+    }
+    const heard = String(req.body?.heard || req.body?.spoken || "").trim();
+    const intended = String(req.body?.intended || req.body?.corrected || "").trim();
+    if (!heard || !intended) {
+      res.status(400).json({ status: "error", message: "Both heard/spoken and intended/corrected phrases are required." });
+      return;
+    }
+    const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32) || "fix";
+    const key = `voice_correction_${slug}`;
+    memoryStore.saveMemory(key, `${heard} => ${intended}`, "voice");
+    await syncStoresToPersistence();
+    res.json({ status: "success", key, heard, intended });
   });
 
   app.get("/api/home/state", (_req: Request, res: Response) => {
@@ -1482,6 +1604,7 @@ export function createMindscapeApp(options?: {
     const msg = String(req.body?.message || "");
     const persona = String(req.body?.persona || "default");
     const explicitAgent = req.body?.agent ? String(req.body.agent) : undefined;
+    const activeFace = req.body?.face ? String(req.body.face) : undefined;
     const protocol = req.body?.protocol ? String(req.body.protocol) : undefined;
     const activeImageId = req.body?.active_image_id
       ? String(req.body.active_image_id)
@@ -1556,6 +1679,7 @@ export function createMindscapeApp(options?: {
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
       {
         agent: explicitAgent,
+        face: activeFace,
         persona,
         images,
         activeImageId,
@@ -1685,6 +1809,9 @@ export function createMindscapeApp(options?: {
       active_protocol: agent.getActiveProtocol(),
       active_image_id: agent.getActiveImageId(),
       retained_images: agent.getRetainedImages(),
+      active_face: agent.getActiveFace(),
+      vision_8_engines: VISION_8_ENGINES,
+      vision_24_faces: VISION_24_FACES,
     });
   });
 
@@ -1859,12 +1986,15 @@ export function createMindscapeApp(options?: {
     });
   });
 
-  // ---- Mindscape 10-AI Specialized Routes ----
+  // ---- Mindscape 8-Engine / 24-Face & Specialized Routes ----
   app.get("/api/mindscape/agents", (_req: Request, res: Response) => {
     res.json({
       agents: Object.values(MINDSCAPE_AGENTS),
       active_agent: agent.getActiveAgent(),
+      active_face: agent.getActiveFace(),
       last_pipeline: agent.getLastPipeline(),
+      vision_8_engines: VISION_8_ENGINES,
+      vision_24_faces: VISION_24_FACES,
     });
   });
 

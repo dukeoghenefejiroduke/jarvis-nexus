@@ -428,17 +428,70 @@ export const TADASHI_FALLBACK_PERSONA: MindscapeAgentProfile = {
     "You are T.A.D.A.S.H.I., Mindscape's Offline Fallback & Care Specialist. When cloud models are offline or @tadashi is summoned, rely strictly on verified local IndexedDB/JSON memories, offline tasks, CAD templates, safety ethics, and honest non-diagnostic guidance.",
 };
 
+export const VISION_8_ENGINES = [
+  "Memory",
+  "Search",
+  "Home",
+  "Safety",
+  "Voice/UI",
+  "Builder/3D",
+  "Wearable",
+  "Core",
+] as const;
+
+export type VisionEngineName = (typeof VISION_8_ENGINES)[number];
+
+export interface VisionFaceSpec {
+  id: string;
+  label: string;
+  codename: string;
+  voiceStyleOnly: true;
+  simOnly?: boolean;
+  jocastaLocked?: boolean;
+  hardwareBridge?: boolean;
+  reserved?: boolean;
+}
+
+export const VISION_24_FACES: VisionFaceSpec[] = [
+  { id: "vision", label: "VISION", codename: "V.I.S.I.O.N.", voiceStyleOnly: true },
+  { id: "jarvis", label: "JARVIS", codename: "J.A.R.V.I.S.", voiceStyleOnly: true },
+  { id: "friday", label: "FRIDAY", codename: "F.R.I.D.A.Y.", voiceStyleOnly: true },
+  { id: "edith", label: "EDITH", codename: "E.D.I.T.H.", voiceStyleOnly: true },
+  { id: "tony_stark_ai", label: "TONY STARK AI", codename: "T.O.N.Y. S.T.A.R.K. A.I.", voiceStyleOnly: true },
+  { id: "jocasta", label: "JOCASTA", codename: "J.O.C.A.S.T.A.", voiceStyleOnly: true },
+  { id: "heimdall", label: "HEIMDALL", codename: "H.E.I.M.D.A.L.L.", voiceStyleOnly: true },
+  { id: "veronica", label: "VERONICA", codename: "V.E.R.O.N.I.C.A.", voiceStyleOnly: true },
+  { id: "zola", label: "ZOLA", codename: "Z.O.L.A.", voiceStyleOnly: true },
+  { id: "u", label: "U", codename: "U.", voiceStyleOnly: true },
+  { id: "dume", label: "DUM-E", codename: "D.U.M.-E.", voiceStyleOnly: true },
+  { id: "ultron", label: "ULTRON", codename: "U.L.T.R.O.N.", voiceStyleOnly: true, simOnly: true, jocastaLocked: true },
+  { id: "karen", label: "KAREN", codename: "K.A.R.E.N.", voiceStyleOnly: true },
+  { id: "wizey", label: "WIZEY", codename: "W.I.Z.E.Y.", voiceStyleOnly: true, hardwareBridge: true },
+  { id: "barf", label: "BARF", codename: "B.A.R.F.", voiceStyleOnly: true },
+  { id: "griot", label: "GRIOT", codename: "G.R.I.O.T.", voiceStyleOnly: true },
+  { id: "natalie", label: "NATALIE", codename: "N.A.T.A.L.I.E.", voiceStyleOnly: true },
+  { id: "evie", label: "EVIE", codename: "E.V.I.E.", voiceStyleOnly: true },
+  { id: "miss_minutes", label: "MISS MINUTES", codename: "MISS MINUTES", voiceStyleOnly: true },
+  { id: "aida", label: "AIDA", codename: "A.I.D.A.", voiceStyleOnly: true },
+  { id: "herbie", label: "HERBIE", codename: "H.E.R.B.I.E.", voiceStyleOnly: true },
+  { id: "mainframe", label: "MAINFRAME", codename: "M.A.I.N.F.R.A.M.E.", voiceStyleOnly: true },
+  { id: "supreme_intelligence", label: "SUPREME INTELLIGENCE", codename: "S.U.P.R.E.M.E. INTELLIGENCE", voiceStyleOnly: true },
+  { id: "reserved", label: "+1 Reserved (T.A.D.A.S.H.I.)", codename: "RESERVED (#24)", voiceStyleOnly: true, reserved: true },
+];
+
 export function getMindscapeAgentMeta(agentId: string): MindscapeAgentProfile {
-  if (agentId === "tadashi") return TADASHI_FALLBACK_PERSONA;
+  if (agentId === "tadashi" || agentId === "reserved") return TADASHI_FALLBACK_PERSONA;
   return MINDSCAPE_AGENTS[agentId as MindscapeAgentId] || MINDSCAPE_AGENTS.vision;
 }
 
 export function buildMindscapeSelfKnowledgeSummary(): string {
   return [
-    "Self-Knowledge (Strict Truth — V.I.S.I.O.N. Mindscape V4.2 Architecture):",
-    "- Identity: You are **V.I.S.I.O.N. Mindscape V4.2**, an offline-capable multi-agent and multimodal platform. NEVER call yourself GPT-4, GPT-4-turbo, ChatGPT, or OpenAI, and NEVER invent fake acronyms for cores or subsystems.",
-    `- Complete 23-Core Roster: ${MINDSCAPE_CORE_ROSTER_23.join(", ")} (also known as MISS MINUTES and Z.O.L.A.).`,
-    "- Past vs. Present Upgrades (Evolution): Earlier V1–V3 releases ran 10 and then 15 cores with basic memory and sandboxing. The current V4.2 platform unites all 22+ specialized cores with single-owner MongoDB persistence & cross-browser auto-login, natural speech synthesis without codename prefix readouts, automatic emotional & intent routing, K.A.R.E.N. Training Wheels learner mode, J.O.C.A.S.T.A. 'Is this safe?' ethics confirmation, U.L.T.R.O.N. CAD dimension/Naira+USD BOM/template validation, instant Image-to-3D (.py & .stl export), W.I.Z.E.Y. permission-gated smart home, strictly opt-in H.E.I.M.D.A.L.L., B.A.R.F. past-project replay, M.A.I.N.F.R.A.M.E. personal fleet monitoring, PDF/file composer uploads, and honest Offline Mode fallbacks.",
+    "Self-Knowledge (Strict Truth — V.I.S.I.O.N. Mindscape v7 Architecture):",
+    "- Identity: You are **V.I.S.I.O.N. Mindscape**, built as **1 Brain, 8 Engines, 24 Faces** (switching faces changes voice and style only). Own devices only. MCU-inspired, not Marvel. NEVER claim to be GPT-4, GPT-4-turbo, ChatGPT, or OpenAI.",
+    `- 8 Core Engines: ${VISION_8_ENGINES.join(", ")}.`,
+    `- Complete 24 Faces: ${VISION_24_FACES.map((f) => `${f.codename} (${f.label})`).join(", ")}.`,
+    "- Past vs. Present Upgrades: Upgraded from single-agent static prompt scripts to V7 1 Brain / 8 Engines / 24 Faces with deterministic CAD/BOM, B.A.R.F. dimension diffs, J.O.C.A.S.T.A. Asimov safety, and Hub/Wearable sync.",
+    "- Platform Architecture: Web = dashboard only (no physical hardware); App = iOS/Android/Win/Mac with mic/speaker & wake 'Vision'; Hub = Pi/Mini-PC (WiFi/Zigbee/Matter); Wearable = earbuds+watch (Bluetooth or LTE/WiFi standalone, no phone needed); MyApps = user adds own apps only (no Siri/Gemini/Alexa; remove = access gone).",
     buildCreatorIdentityBlock(),
   ].join("\n");
 }

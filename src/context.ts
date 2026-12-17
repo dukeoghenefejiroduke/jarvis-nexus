@@ -170,6 +170,66 @@ export class ContextManager {
       }
     }
 
+    // 1b. School / University & City/State Location
+    const explicitSchoolMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:attend|go\s+to|study\s+at)|my\s+(?:school|university|college|uni)\s+(?:is|'s))\s+([^.!?\n,]{2,60})/i
+    );
+    const fuoMatch = trimmed.match(/\b(FUO\s+Bayelsa|Federal\s+University\s+Otuoke(?:\s*,?\s*Bayelsa)?)\b/i);
+    if (explicitSchoolMatch) {
+      const sch = explicitSchoolMatch[1].trim();
+      if (sch && !/\?$/.test(sch)) {
+        this.memoryStore.saveMemory("operator_school", sch, "identity");
+        savedKeys.push("operator_school");
+      }
+    } else if (fuoMatch) {
+      this.memoryStore.saveMemory("operator_school", fuoMatch[1].trim(), "identity");
+      savedKeys.push("operator_school");
+    }
+
+    const locationMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:live|stay)\s+in|i'?m\s+from|my\s+city\s+is|location\s+is)\s+([^.!?\n,]{2,45})/i
+    );
+    if (locationMatch && !/\?$/.test(locationMatch[1].trim())) {
+      this.memoryStore.saveMemory("operator_location", locationMatch[1].trim(), "identity");
+      savedKeys.push("operator_location");
+    }
+
+    // 1c. Compact comma/profile list declarations (e.g. "Praise, FUO Bayelsa, anime, short steps")
+    const looksLikeProseOrCommand =
+      /\b(?:i\s+(?:like|love|enjoy|hate|dislike|prefer|want|need|am|have|built|made)|what(?:'s|\s+is|\s+time|\s+are)|calculate|compute|remind|open|launch|search|check|build|create|turn|lock|unlock|scan|audit|draft|explain)\b/i.test(
+        trimmed
+      );
+    if (!/\?/.test(trimmed) && !looksLikeProseOrCommand && /^(?:user\s*:\s*)?[a-z0-9 .'-]{2,30}(?:\s*,\s*[^,\n]{2,45}){2,5}[.\s]*$/i.test(trimmed)) {
+      const cleanedLine = trimmed.replace(/^user\s*:\s*/i, "").replace(/\.$/, "");
+      const parts = cleanedLine.split(/\s*,\s*/).map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 3) {
+        const firstTok = parts[0].split(/\s+/)[0]?.toLowerCase() || "";
+        if (parts[0] && /^[a-zA-Z][a-zA-Z .'-]{1,24}$/.test(parts[0]) && !NON_NAME_WORDS.has(firstTok) && !explicitNameMatch && !iamNameMatch) {
+          this.memoryStore.saveMemory("operator_name", parts[0], "identity");
+          savedKeys.push("operator_name");
+        }
+        for (const token of parts.slice(1)) {
+          if (/\b(?:fuo|university|college|school|polytechnic|bayelsa|otuoke|lagos|abuja|ilorin)\b/i.test(token)) {
+            this.memoryStore.saveMemory("operator_school", token, "identity");
+            savedKeys.push("operator_school");
+          } else if (/\b(?:short\s+steps?|max\s*\d+\s*steps?|concise|step[- ]by[- ]step|simple)\b/i.test(token)) {
+            this.memoryStore.saveMemory("operator_preference", token, "preference");
+            savedKeys.push("operator_preference");
+          } else if (token.length >= 2 && token.length <= 45 && !/\b(?:engine|face|brain)\b/i.test(token)) {
+            const prevRec = this.memoryStore.getMemory("operator_likes");
+            const prevItems = prevRec?.value
+              ? prevRec.value.split(/;\s*/).map((s) => s.trim()).filter(Boolean)
+              : [];
+            if (!prevItems.some((item) => item.toLowerCase() === token.toLowerCase())) {
+              const merged = [...prevItems, token].slice(-5).join("; ");
+              this.memoryStore.saveMemory("operator_likes", merged, "preference");
+              savedKeys.push("operator_likes");
+            }
+          }
+        }
+      }
+    }
+
     // 2. Courses / Academic schedule
     const courseMatch = trimmed.match(
       /(?:i(?:'m| am)\s+(?:taking|enrolled in)|my courses(?: are)?|my classes(?: are)?)\s+([^.!?]{3,140})/i
@@ -219,7 +279,7 @@ export class ContextManager {
       this.memoryStore.saveMemory("operator_last_build_note", overrideNote, "project");
       savedKeys.push("operator_last_build_note");
 
-      // Also overwrite barf_last_project so recall always shows the updated dimensions
+      // Also overwrite barf_last_project and append barf_project_history so recall & diffs always stay in sync
       const existingLastProj = this.memoryStore.getMemory("barf_last_project");
       let projObj: Record<string, unknown> = {
         project_name: targetObj.includes("chair") ? "chair_three.js" : targetObj,
@@ -240,6 +300,30 @@ export class ContextManager {
       projObj.updated_at = new Date().toISOString();
       this.memoryStore.saveMemory("barf_last_project", JSON.stringify(projObj), "project");
       savedKeys.push("barf_last_project");
+
+      const histRec = this.memoryStore.getMemory("barf_project_history");
+      let histList: Array<Record<string, unknown>> = [];
+      if (histRec?.value) {
+        try {
+          const parsedHist = JSON.parse(histRec.value);
+          if (Array.isArray(parsedHist)) histList = parsedHist;
+        } catch {
+          histList = [];
+        }
+      }
+      if (histList.length === 0 && existingLastProj?.value) {
+        try {
+          const prevParsed = JSON.parse(existingLastProj.value);
+          if (prevParsed && typeof prevParsed === "object") {
+            histList.push(prevParsed);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const nextHist = [{ ...projObj }, ...histList].slice(0, 12);
+      this.memoryStore.saveMemory("barf_project_history", JSON.stringify(nextHist), "project");
+      savedKeys.push("barf_project_history");
     } else if (
       declarativeText &&
       !isBatchOrCompoundPrompt &&
@@ -305,6 +389,35 @@ export class ContextManager {
       }
     }
 
+    // 4b. Explicit "Remember (that) ..." user facts & accent/voice corrections
+    const rememberMatch = declarativeText.match(
+      /(?:^|[.!?]\s+)(?:please\s+)?(?:remember\s+(?:that\s+)?|note\s+that\s+|save\s+(?:this\s+)?fact\s*:\s*)([^.!?\n]{4,160})/i
+    );
+    if (rememberMatch && !/\b(?:last\s+project|what\s+did)\b/i.test(rememberMatch[1])) {
+      const factBody = rememberMatch[1].trim();
+      const slug = factBody.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "note";
+      const key = `user_fact_${slug}`;
+      this.memoryStore.saveMemory(key, factBody, "fact");
+      savedKeys.push(key);
+    }
+
+    const accentFixMatch = declarativeText.match(
+      /\bwhen\s+i\s+say\s+["']?([^"'\n,]{2,40})["']?\s+(?:i\s+mean|it\s+means|change\s+to|replace\s+with)\s+["']?([^"'\n.!?]{2,40})["']?/i
+    ) ||
+      declarativeText.match(
+        /\bi\s+(?:meant|actually\s+said)\s+["']?([^"'\n,]{2,40})["']?\s+not\s+["']?([^"'\n.!?]{2,40})["']?/i
+      );
+    if (accentFixMatch) {
+      const isReverseOrder = /^i\s+(?:meant|actually\s+said)/i.test(accentFixMatch[0]);
+      const heard = (isReverseOrder ? accentFixMatch[2] : accentFixMatch[1]).trim();
+      const intended = (isReverseOrder ? accentFixMatch[1] : accentFixMatch[2]).trim();
+      if (heard && intended && heard.toLowerCase() !== intended.toLowerCase()) {
+        const key = `voice_correction_${heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24)}`;
+        this.memoryStore.saveMemory(key, JSON.stringify({ heard, intended }), "voice_correction");
+        savedKeys.push(key);
+      }
+    }
+
     // Track interaction count for progressive onboarding -> familiarity
     const turnsRec = this.memoryStore.getMemory("relationship_turns");
     const nextTurns = (Number(turnsRec?.value || 0) || 0) + 1;
@@ -312,10 +425,10 @@ export class ContextManager {
 
     // 5. Rolling session topic context (skip meta recall questions, unsafe prompts & bare greetings)
     const isMetaRecallOrControl =
-      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+i\s+(?:build|make|create|design|work)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|replay\s+(?:my\s+)?last\s+project|continue(?:\s+last\s+project)?|what\s+time|hi|hello|hey|nice\s+to\s+meet\s+you)\b/i.test(
+      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+(?:i|you(?:\/i)?)\s+(?:build|make|create|design|work|say|ask)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|know\s+about\s+me\b|replay\s+(?:my\s+)?last\s+project|continue(?:\s+last\s+project)?|leave\s+topic|drop\s+topic|clear\s+topic|calm(?:\s+down)?|listen|stop|what\s+time|hi|hello|hey|nice\s+to\s+meet\s+you)\b/i.test(
         trimmed
       ) ||
-      /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone)\b/i.test(
+      /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone|puberty|wet\s+dreams?|menstruat)\b/i.test(
         trimmed
       );
     if (trimmed.length >= 6 && !isMetaRecallOrControl) {
@@ -411,10 +524,10 @@ export class ContextManager {
     const clean = (topic || "").replace(/\s+/g, " ").trim().slice(0, 140);
     if (
       clean.length < 6 ||
-      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+i\s+(?:build|make|create|design|work)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|what\s+time|hi|hello|hey|status|clear|stop|help|continue|replay\s+last\s+project)\b/i.test(
+      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+(?:i|you(?:\/i)?)\s+(?:build|make|create|design|work|say|ask)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|know\s+about\s+me\b|what\s+time|hi|hello|hey|status|clear|stop|calm(?:\s+down)?|listen|leave\s+topic|drop\s+topic|clear\s+topic|help|continue|replay\s+last\s+project)\b/i.test(
         clean
       ) ||
-      /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone)\b/i.test(
+      /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone|puberty|wet\s+dreams?|menstruat)\b/i.test(
         clean
       )
     ) {
@@ -497,6 +610,10 @@ export class ContextManager {
     if (rel.name) parts.push(`operator="${rel.name}"`);
     parts.push(`relationship=${rel.stage}`);
 
+    const schoolRec = this.memoryStore.getMemory("operator_school");
+    if (schoolRec?.value) parts.push(`school="${schoolRec.value}"`);
+    const locRec = this.memoryStore.getMemory("operator_location");
+    if (locRec?.value) parts.push(`location="${locRec.value}"`);
     const coursesRec = this.memoryStore.getMemory("operator_courses");
     if (coursesRec?.value) parts.push(`courses="${coursesRec.value}"`);
 

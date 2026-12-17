@@ -2195,6 +2195,32 @@
         </div>
 
         <div class="status-zone">
+            <select id="faceSwitcherSelect" class="theme-select" size="1" aria-label="Active V.I.S.I.O.N. Face (Voice &amp; Style Only)" onchange="setActiveHudFace(this.value)" title="Switch Voice &amp; Style Face (1 Brain · 8 Engines · 24 Faces)">
+                <option value="vision" selected>Face: V.I.S.I.O.N.</option>
+                <option value="jarvis">Face: J.A.R.V.I.S.</option>
+                <option value="friday">Face: F.R.I.D.A.Y.</option>
+                <option value="edith">Face: E.D.I.T.H.</option>
+                <option value="tony_stark_ai">Face: TONY STARK AI</option>
+                <option value="jocasta">Face: J.O.C.A.S.T.A.</option>
+                <option value="heimdall">Face: H.E.I.M.D.A.L.L.</option>
+                <option value="veronica">Face: V.E.R.O.N.I.C.A.</option>
+                <option value="zola">Face: Z.O.L.A.</option>
+                <option value="u">Face: U.</option>
+                <option value="dume">Face: D.U.M.-E.</option>
+                <option value="ultron">Face: U.L.T.R.O.N. (Sim Only)</option>
+                <option value="karen">Face: K.A.R.E.N.</option>
+                <option value="wizey">Face: W.I.Z.E.Y. (Bridge)</option>
+                <option value="barf">Face: B.A.R.F.</option>
+                <option value="griot">Face: G.R.I.O.T.</option>
+                <option value="natalie">Face: N.A.T.A.L.I.E.</option>
+                <option value="evie">Face: E.V.I.E.</option>
+                <option value="miss_minutes">Face: MISS MINUTES</option>
+                <option value="aida">Face: A.I.D.A.</option>
+                <option value="herbie">Face: H.E.R.B.I.E.</option>
+                <option value="mainframe">Face: M.A.I.N.F.R.A.M.E.</option>
+                <option value="supreme_intelligence">Face: SUPREME INTEL</option>
+                <option value="reserved">Face: T.A.D.A.S.H.I. (+1)</option>
+            </select>
             <select id="experienceModeSelect" class="theme-select" size="1" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
                 <option value="guided" selected>Mode: Guided</option>
                 <option value="builder">Mode: Builder CAD</option>
@@ -2336,6 +2362,32 @@
                     <div class="wake-summon-actions">
                         <button id="wakeActivateMicBtn" type="button" class="btn btn-sm" style="display:none;" onclick="resumeDuplexFromWakeBanner()">Activate Duplex Mic</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="dismissWakeSummonBanner()">Dismiss</button>
+                    </div>
+                </div>
+
+                <div id="hudRuntimeErrorBanner" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(239,68,68,0.65); background:rgba(127,29,29,0.28); color:#fecaca; font-size:0.82rem;">
+                    <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
+                        <strong style="font-size:0.78rem; color:#fca5a5;">HUD Runtime / Request Error</strong>
+                        <span id="hudRuntimeErrorMsg" class="mono" style="word-break:break-word;"></span>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-shrink:0;">
+                        <button id="hudRuntimeFixBtn" type="button" class="btn btn-sm" onclick="attemptHudAutoFix()">Fix</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissHudRuntimeError()">Dismiss</button>
+                    </div>
+                </div>
+
+                <div id="voiceLowConfBanner" role="status" aria-live="polite" style="display:none; flex-direction:column; gap:8px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(56,189,248,0.55); background:rgba(14,116,144,0.18); font-size:0.82rem;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <span id="voiceLowConfHeardText">I heard: "". Correct?</span>
+                        <div style="display:flex; gap:6px;">
+                            <button type="button" class="btn btn-sm" onclick="confirmLowConfidenceSpeech(true)">Yes</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="showLowConfFixInput()">No / Fix</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="confirmLowConfidenceSpeech(false)">Cancel</button>
+                        </div>
+                    </div>
+                    <div id="voiceLowConfFixWrap" style="display:none; gap:6px; align-items:center;">
+                        <input type="text" id="voiceLowConfFixInput" placeholder="Type what you meant (saved for future accent learning)..." style="flex:1; min-width:180px;">
+                        <button type="button" class="btn btn-sm" onclick="submitLowConfSpeechFix()">Save &amp; Send</button>
                     </div>
                 </div>
 
@@ -2718,6 +2770,38 @@
                 Every unlinked integration explicitly runs in <strong>Not connected, simulation only</strong> mode. Connect only accounts you own.
             </p>
             <div id="connectedAppsGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">Loading connected apps...</div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+            <h2>MyApps (Own Apps Only)</h2>
+            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">
+                Add only your own apps. Siri, Gemini, and Alexa integrations are blocked. Removing an app revokes access immediately.
+            </p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <input type="text" id="myAppLabelInput" placeholder="App Name (e.g. Home Assistant)" style="flex:1; min-width:160px;">
+                <input type="text" id="myAppUrlInput" placeholder="Optional App URI / Scheme (e.g. app://home)" style="flex:1; min-width:180px;">
+                <button type="button" class="btn btn-sm" onclick="addCustomMyAppUi()">Add MyApp</button>
+            </div>
+            <div id="myAppsListGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px;">Loading MyApps...</div>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px;">
+            <div class="card">
+                <h2>Local Hub Bridge (Pi / Mini-PC)</h2>
+                <div id="v7HubStatusReadout" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:8px;">Not connected yet.</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm" onclick="toggleV7HubState(true)">Link Local Hub</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="toggleV7HubState(false)">Unlink Hub</button>
+                </div>
+            </div>
+            <div class="card">
+                <h2>Wearable Standalone (Earbuds + Watch)</h2>
+                <div id="v7WearableStatusReadout" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:8px;">Not connected yet.</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm" onclick="toggleV7WearableState(true)">Connect Wearable</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="toggleV7WearableState(false)">Disconnect</button>
+                </div>
+            </div>
         </div>
 
         <div class="grid-2" style="margin-top:12px;">
@@ -3758,11 +3842,15 @@
                     showToast('Listening for your voice...');
                 };
 
+                let lastVoiceConfidence = 1;
                 voiceInputRecognition.onresult = function(event) {
                     speechRecErrorCount = 0;
                     let interim = '';
                     for (let i = event.resultIndex; i < event.results.length; i++) {
                         const res = event.results[i];
+                        if (typeof res[0]?.confidence === 'number' && res[0].confidence > 0) {
+                            lastVoiceConfidence = res[0].confidence;
+                        }
                         if (res.isFinal) {
                             finalTranscript += res[0].transcript;
                         } else {
@@ -3794,6 +3882,7 @@
                         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
                             showToast('Microphone permission denied. Allow mic access in browser settings.');
                         } else {
+                            showHudRuntimeError('Voice input error: ' + errCode);
                             showToast('Voice input error: ' + errCode);
                         }
                     }
@@ -3803,6 +3892,10 @@
                     const spoken = finalTranscript.trim();
                     stopVoiceInput();
                     if (spoken) {
+                        if (lastVoiceConfidence > 0 && lastVoiceConfidence < 0.65 && !isHandsFreeStopCommand(spoken) && !isVoicePauseCalmCommand(spoken)) {
+                            promptLowConfidenceSpeech(spoken, lastVoiceConfidence, 'voice_in');
+                            return;
+                        }
                         handleVoiceTranscript(spoken, 'voice_in');
                     }
                 };
@@ -3871,6 +3964,15 @@
             }, typeof delayMs === 'number' ? delayMs : 220);
         }
 
+        function isVoicePauseCalmCommand(transcript) {
+            const clean = String(transcript || '').trim().replace(/^@[a-z_.]+\s+/i, '');
+            if (/^(?:please\s+)?(?:calm(?:\s+down)?|listen(?:\s+up)?|stop\s+talking|stop\s+speaking|shut\s+up|be\s+quiet|pause\s+talking)[.!?\s]*$/i.test(clean)) {
+                return true;
+            }
+            const speaking = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking);
+            return Boolean(speaking && /^(?:please\s+)?stop[.!?\s]*$/i.test(clean));
+        }
+
         function isHandsFreeStopCommand(transcript) {
             return /^(?:@[a-z_.]+\s+)?(?:please\s+)?(?:vision\s+stop|jarvis\s+stop|stop\s+vision|stop\s+listening|stop\s+everything|cancel\s+conversation|end conversation|end\s+conversation|voice\s+off|stop\s+duplex|exit\s+voice(?:\s+mode)?|goodbye\s+voice|stop)[.!?\s]*$/i.test(String(transcript || '').trim());
         }
@@ -3899,6 +4001,25 @@
         async function handleHandsFreeVoiceCommand(transcript) {
             const clean = String(transcript || '').trim();
             if (!clean) return true;
+
+            if (isVoicePauseCalmCommand(clean)) {
+                try { if (activeChatAbortController) activeChatAbortController.abort(); } catch {}
+                try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+                activeSpeechSessionId++;
+                duplexSpeakingNow = false;
+                duplexChatInFlight = false;
+                stopSyntheticAudioPulse();
+                clearSpeechHighlights();
+                const pauseMsg = "I'm listening, Sir. Go ahead.";
+                appendChatHtml(
+                    `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Paused &amp; Listening</span></div>${escapeHtml(pauseMsg)}</div>`,
+                    { scrollToStart: true, resetManualScroll: true }
+                );
+                syncIdleOrStandbyCoreState();
+                showToast(pauseMsg);
+                if (duplexActive) resumeDuplexRecognitionAfterSpeech(180);
+                return true;
+            }
 
             if (isHandsFreeStopCommand(clean)) {
                 try { if (window.mindscapeHardwareBridge) await window.mindscapeHardwareBridge.releaseAllCameraAndTorch('voice_stop'); } catch {}
@@ -4504,8 +4625,13 @@
                     const last = event.results[event.results.length - 1];
                     if (last && last.isFinal) {
                         const transcript = last[0].transcript.trim();
+                        const conf = typeof last[0].confidence === 'number' ? last[0].confidence : 1;
                         if (transcript) {
                             bargeInInterrupt('speech_final');
+                            if (conf > 0 && conf < 0.65 && !isHandsFreeStopCommand(transcript) && !isVoicePauseCalmCommand(transcript)) {
+                                promptLowConfidenceSpeech(transcript, conf, 'duplex');
+                                return;
+                            }
                             handleVoiceTranscript(transcript, 'duplex');
                         }
                     }
@@ -5685,6 +5811,7 @@
                 message: msg,
                 persona: 'default',
                 agent: 'auto',
+                face: activeHudFace || 'vision',
                 protocol: activeProtocol || undefined,
                 voice_mode: isVoiceTurn || earpodsModeActive,
                 earpods_mode: earpodsModeActive,
@@ -5775,6 +5902,7 @@
                 } else {
                     const rawErrDetail = lastError ? (lastError.message || String(lastError)) : 'Request timed out (60s limit).';
                     const errDetail = sanitizeUiErrorText(rawErrDetail);
+                    showHudRuntimeError(errDetail);
                     const isPayloadLimit = /\b413\b|payload too large|request entity too large|request too large|tpm|tokens per minute/i.test(rawErrDetail);
                     const isRateLimit = !isPayloadLimit && /429|rate limit|quota/i.test(rawErrDetail);
                     const isMissingKey = /api\s*key|unauthorized|401|403/i.test(rawErrDetail);
@@ -10260,10 +10388,13 @@
                 };
                 activateSegment();
 
+                const effectiveProfile = (activeHudFace && activeHudFace !== 'vision' && mindscapeAgents[activeHudFace])
+                    ? mindscapeAgents[activeHudFace]
+                    : voiceProfile;
                 const utterance = new SpeechSynthesisUtterance(item.text);
                 if (preferredVoice) utterance.voice = preferredVoice;
-                utterance.rate = Number(voiceProfile?.voiceRate) || 1.02;
-                utterance.pitch = Number(voiceProfile?.voicePitch) || 1.0;
+                utterance.rate = Number(effectiveProfile?.voiceRate) || Number(voiceProfile?.voiceRate) || 1.02;
+                utterance.pitch = Number(effectiveProfile?.voicePitch) || Number(voiceProfile?.voicePitch) || 1.0;
 
                 let settled = false;
                 const advance = () => {
@@ -10725,7 +10856,7 @@
                 dueSoonReminders = list.filter((r) => {
                     if (!r || !r.due_at) return false;
                     const ts = Date.parse(r.due_at);
-                    return Number.isFinite(ts) && ts <= horizonMs;
+                    return Number.isFinite(ts) && ts >= (nowMs - 30000) && ts <= horizonMs;
                 });
             } catch {}
 
@@ -10848,6 +10979,7 @@
                 if (!snap || snap.status !== 'success') return;
                 await mirrorSnapshotToIndexedDb(snap);
                 renderHubSnapshot(snap);
+                renderV7HubState(snap);
             } catch {}
         }
 
@@ -11164,6 +11296,192 @@
             }
         }
 
+        let activeHudFace = 'vision';
+        let pendingLowConfSpeech = null;
+        let lastHudErrorDetail = '';
+
+        function setActiveHudFace(faceId, persist) {
+            const cleanFace = String(faceId || 'vision').trim().toLowerCase() || 'vision';
+            activeHudFace = cleanFace;
+            const sel = document.getElementById('faceSwitcherSelect');
+            if (sel && sel.value !== cleanFace) {
+                sel.value = cleanFace;
+            }
+            if (persist !== false) {
+                try { localStorage.setItem('vision_active_face', cleanFace); } catch {}
+            }
+            const agentObj = mindscapeAgents[cleanFace];
+            if (agentObj) {
+                showToast(`Face switched to ${agentObj.codename || cleanFace} (Voice & Style only — Core Brain preserved).`);
+            } else {
+                showToast(`Face switched to ${cleanFace.toUpperCase()} (Voice & Style only).`);
+            }
+        }
+
+        function showHudRuntimeError(errText) {
+            const clean = sanitizeUiErrorText(String(errText || 'Unexpected HUD error'));
+            lastHudErrorDetail = clean;
+            const banner = document.getElementById('hudRuntimeErrorBanner');
+            const msgEl = document.getElementById('hudRuntimeErrorMsg');
+            if (msgEl) msgEl.textContent = clean;
+            if (banner) banner.style.display = 'flex';
+        }
+
+        function dismissHudRuntimeError() {
+            const banner = document.getElementById('hudRuntimeErrorBanner');
+            if (banner) banner.style.display = 'none';
+        }
+
+        async function attemptHudAutoFix() {
+            dismissHudRuntimeError();
+            showToast('Recovering HUD state & reconnecting...');
+            try {
+                await refreshSyncMirror();
+                await loadStatus();
+                connectBrowserWsBridge();
+                showToast('HUD state & backend connection recovered.');
+            } catch (err) {
+                showHudRuntimeError(err && err.message ? err.message : String(err));
+            }
+        }
+
+        function promptLowConfidenceSpeech(transcript, confidence, source) {
+            pendingLowConfSpeech = {
+                transcript: String(transcript || '').trim(),
+                confidence: Number(confidence || 0),
+                source: source || 'voice_in'
+            };
+            const banner = document.getElementById('voiceLowConfBanner');
+            const heardEl = document.getElementById('voiceLowConfHeardText');
+            const fixWrap = document.getElementById('voiceLowConfFixWrap');
+            const fixInput = document.getElementById('voiceLowConfFixInput');
+            const askText = `I heard: "${pendingLowConfSpeech.transcript}". Correct?`;
+            if (heardEl) heardEl.textContent = askText;
+            if (fixWrap) fixWrap.style.display = 'none';
+            if (fixInput) fixInput.value = pendingLowConfSpeech.transcript;
+            if (banner) banner.style.display = 'flex';
+            speakShortHudNotice(askText);
+        }
+
+        function showLowConfFixInput() {
+            const fixWrap = document.getElementById('voiceLowConfFixWrap');
+            const fixInput = document.getElementById('voiceLowConfFixInput');
+            if (fixWrap) fixWrap.style.display = 'flex';
+            if (fixInput) fixInput.focus();
+        }
+
+        function confirmLowConfidenceSpeech(isYes) {
+            const banner = document.getElementById('voiceLowConfBanner');
+            if (banner) banner.style.display = 'none';
+            const pending = pendingLowConfSpeech;
+            pendingLowConfSpeech = null;
+            if (isYes && pending && pending.transcript) {
+                handleVoiceTranscript(pending.transcript, pending.source);
+            } else if (!isYes) {
+                showToast("Cancelled. Speak or type what you meant.");
+            }
+        }
+
+        async function submitLowConfSpeechFix() {
+            const fixInput = document.getElementById('voiceLowConfFixInput');
+            const corrected = (fixInput?.value || '').trim();
+            const pending = pendingLowConfSpeech;
+            const banner = document.getElementById('voiceLowConfBanner');
+            if (banner) banner.style.display = 'none';
+            pendingLowConfSpeech = null;
+            if (!corrected) return;
+            if (pending && pending.transcript && corrected.toLowerCase() !== pending.transcript.toLowerCase()) {
+                try {
+                    await fetch('/api/voice/correction', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            spoken: pending.transcript,
+                            corrected
+                        })
+                    });
+                } catch {}
+            }
+            handleVoiceTranscript(corrected, pending?.source || 'voice_in');
+        }
+
+        function renderV7HubState(snap) {
+            const appsGrid = document.getElementById('myAppsListGrid');
+            if (appsGrid) {
+                const list = Array.isArray(snap.my_apps) ? snap.my_apps : [];
+                appsGrid.innerHTML = list.length === 0
+                    ? '<span style="font-size:0.78rem; color:var(--text-secondary);">No user apps added yet.</span>'
+                    : list.map(a => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px; border:1px solid var(--border); border-radius:6px;">
+                        <div style="min-width:0;"><strong style="font-size:0.82rem;">${escapeHtml(a.name || a.label || a.app_id)}</strong><div class="mono" style="font-size:0.7rem; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.endpoint || a.url || 'local')}</div></div>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="removeCustomMyAppUi('${escapeJsString(a.app_id)}')">Remove</button>
+                    </div>`).join('');
+            }
+            const hubEl = document.getElementById('v7HubStatusReadout');
+            if (hubEl && snap.hub_status) {
+                const h = snap.hub_status;
+                hubEl.textContent = h.connected
+                    ? `Connected (${h.host || 'Local Pi/Mini-PC Hub'} · ${Array.isArray(h.protocols) ? h.protocols.join('/') : 'WiFi/Zigbee/Matter'})`
+                    : (h.status_label || 'Not connected yet.');
+            }
+            const wearEl = document.getElementById('v7WearableStatusReadout');
+            if (wearEl && snap.wearable_status) {
+                const w = snap.wearable_status;
+                wearEl.textContent = w.connected
+                    ? `Connected (${w.mode || 'Bluetooth'} · Standalone Ready)`
+                    : (w.status_label || 'Not connected yet.');
+            }
+        }
+
+        async function addCustomMyAppUi() {
+            const label = (document.getElementById('myAppLabelInput')?.value || '').trim();
+            const url = (document.getElementById('myAppUrlInput')?.value || '').trim();
+            if (!label) return showToast('Enter an app name first.');
+            const res = await fetch('/api/myapps/add', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ label, url: url || undefined })
+            }).then(r => r.json()).catch(err => ({ error: err.message }));
+            if (res.status === 'success') {
+                const lEl = document.getElementById('myAppLabelInput');
+                const uEl = document.getElementById('myAppUrlInput');
+                if (lEl) lEl.value = '';
+                if (uEl) uEl.value = '';
+                showToast(`Added ${label} to MyApps.`);
+                refreshSyncMirror();
+            } else {
+                showHudRuntimeError(res.message || res.error || 'Blocked MyApp');
+                showToast(res.message || res.error || 'Blocked');
+            }
+        }
+
+        async function removeCustomMyAppUi(appId) {
+            const res = await fetch(`/api/myapps/${encodeURIComponent(appId)}`, {
+                method: 'DELETE'
+            }).then(r => r.json()).catch(() => ({}));
+            showToast(res.message || 'MyApp removed and access revoked.');
+            refreshSyncMirror();
+        }
+
+        async function toggleV7HubState(connected) {
+            const res = await fetch('/api/hub/status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ connected: Boolean(connected), host: connected ? 'pi-hub.local' : undefined })
+            }).then(r => r.json()).catch(() => ({}));
+            showToast(res.hub?.status_label || (connected ? 'Hub linked.' : 'Not connected yet.'));
+            refreshSyncMirror();
+        }
+
+        async function toggleV7WearableState(connected) {
+            const res = await fetch('/api/wearable/status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ connected: Boolean(connected), mode: connected ? 'bluetooth' : 'offline' })
+            }).then(r => r.json()).catch(() => ({}));
+            showToast(res.wearable?.status_label || (connected ? 'Wearable connected.' : 'Not connected yet.'));
+            refreshSyncMirror();
+        }
+
         async function loadHubSnapshot() {
             await refreshSyncMirror();
             showToast('Connected Hub synchronized.');
@@ -11467,6 +11785,19 @@
                     }
                 }
             });
+            let savedFace = 'vision';
+            try { savedFace = localStorage.getItem('vision_active_face') || 'vision'; } catch {}
+            setActiveHudFace(savedFace, false);
+
+            window.addEventListener('error', (ev) => {
+                const detail = ev?.error?.message || ev?.message || 'Unhandled HUD script error';
+                showHudRuntimeError(detail);
+            });
+            window.addEventListener('unhandledrejection', (ev) => {
+                const reason = ev?.reason?.message || String(ev?.reason || 'Unhandled promise rejection');
+                showHudRuntimeError(reason);
+            });
+
             window.addEventListener('focus', () => {
                 if (duplexShouldResume) {
                     resumeDuplexVoiceAfterReturn();

@@ -1,18 +1,29 @@
 This project controls ONLY devices and accounts the user owns and has connected with permission. No hacking, no spying, no impersonation, no weapons.
+Own devices only. MCU-inspired, not Marvel. MIT License (`LICENSE`). Zero keys in code.
 
-# V.I.S.I.O.N. Mindscape (JARVIS Nexus v2)
+# V.I.S.I.O.N. Mindscape (v7 — 1 Brain, 8 Engines, 24 Faces)
 
-> A pure-software multi-agent, single-account multi-device, EarPods hands-free, and multimodal assistant platform powered by Node.js, TypeScript, Express, Groq, Google Gemini, MongoDB, WebSocket/SSE sync, IndexedDB mirror, and full offline simulation.
+> Pure-software, local-first multi-device & wearable platform powered by Node.js, TypeScript, Express, Groq, Google Gemini, MongoDB, WebSocket/SSE sync, IndexedDB mirror, and offline `MockModelProvider`.
 
 ---
 
+## Architecture (V7 Locked Spec)
+- **1 Brain, 8 Engines, 24 Faces:** Switching faces changes **voice and style only** while sharing one unified Core Brain and memory.
+  - **8 Engines:** `Memory`, `Search`, `Home`, `Safety`, `Voice/UI`, `Builder/3D`, `Wearable`, `Core`.
+  - **24 Faces:** `VISION`, `JARVIS`, `FRIDAY`, `EDITH`, `TONY STARK AI`, `JOCASTA`, `HEIMDALL`, `VERONICA`, `ZOLA`, `U`, `DUM-E`, `ULTRON` (sim only, JOCASTA-locked), `KAREN`, `WIZEY` (hardware bridge), `BARF`, `GRIOT`, `NATALIE`, `EVIE`, `MISS MINUTES`, `AIDA`, `HERBIE`, `MAINFRAME`, `SUPREME INTELLIGENCE`, and `#24 Reserved` (`T.A.D.A.S.H.I.` fallback slot).
+- **Platform & Signal Flow:** `Earbuds → App/Wearable → Core → Hub → Device → Ear`
+  - **Web:** Dashboard only (no direct physical hardware bridge).
+  - **App:** iOS / Android / Windows / Mac (mic/speaker, wake `"Vision"`).
+  - **Hub:** Pi / Mini-PC (WiFi / Zigbee / Matter).
+  - **Wearable:** Earbuds + Watch (Bluetooth or LTE/WiFi standalone, no phone needed).
+  - **MyApps:** User adds own apps only (no Siri / Gemini / Alexa delegation; removing an app revokes access immediately).
+
 ## What It Does
-V.I.S.I.O.N. Mindscape upgrades JARVIS Nexus from a single-agent framework into a 10-entity autonomous AI mesh and multimodal HUD combining:
+V.I.S.I.O.N. Mindscape combines:
 - **Intelligent Multi-Provider LLM Routing (`src/models.ts`, `src/groqProvider.ts`, `src/geminiProvider.ts`)**: Routes low-latency text and tool-calling turns to **Groq** (`openai/gpt-oss-20b`), routes webcam/screen/image vision turns to **Google Gemini** (`@google/genai`), supports optional Nebius fallback, and runs 100% offline via `MockModelProvider` when API keys are omitted or rate-limited.
-- **Full 10-AI VisionQuest Mindscape Architecture (`src/agent.ts`, `src/mindscape.ts`)**: Supports `@agent` direct summoning, automatic intent classification, multi-agent pipelines, and shared context across all 10 specialized entities (100% pure software, zero physical hardware).
-- **Multimodal Vision, Web Automation & Self-Coding (`src/webAndSelfHeal.ts`, `src/tools.ts`)**: Live camera/screen/image frame analysis, SSRF-guarded URL fetching and multi-step extraction, procedural `build123d` / Three.js 3D script generation, and a V.E.R.O.N.I.C.A.-backed self-healing sandbox loop.
-- **True Full-Duplex Barge-In Voice & Mindscape HUD (`public/index.html`)**: Browser Web Audio API Acoustic Echo Cancellation (`echoCancellation: true`, `noiseSuppression: true`) + real-time Voice Activity Detection (VAD) that cancels active `speechSynthesis` and aborts in-flight `/api/chat` requests via `AbortController` so you can interrupt any agent naturally mid-sentence.
-- **Persistent State, Workspace Security & Cultural Intelligence (`src/stores.ts`, `src/fileManager.ts`, `src/qloo.ts`)**: In-session key-value memory and task lifecycle stores, sandboxed workspace operations (`.txt`, `.md`, `.csv`, `.json`, `.js`, `.py`, `.ts`), automated secret redaction (`[REDACTED]`), and Qloo Cultural Intelligence integration.
+- **Multimodal Vision, Web Automation & Self-Coding (`src/webAndSelfHeal.ts`, `src/tools.ts`)**: Live camera/screen/image frame analysis, SSRF-guarded URL fetching and multi-step extraction, procedural `build123d` / Three.js 3D script generation with printer bed splits + BOM, and a V.E.R.O.N.I.C.A.-backed self-healing sandbox loop.
+- **True Full-Duplex Barge-In Voice & Mindscape HUD (`public/index.html`)**: Browser Web Audio API Acoustic Echo Cancellation (`echoCancellation: true`, `noiseSuppression: true`), Voice Activity Detection (VAD), low-confidence STT verification & accent learning, and instant `"Calm / listen / stop"` voice pause.
+- **Persistent State, Workspace Security & Cultural Intelligence (`src/stores.ts`, `src/fileManager.ts`, `src/qloo.ts`)**: Instant DB memory capture, overdue-aware tasks/reminders, sandboxed workspace operations (`.txt`, `.md`, `.csv`, `.json`, `.js`, `.py`, `.ts`), automated secret redaction (`[REDACTED]`), and J.O.C.A.S.T.A. Asimov-Law guardrails.
 
 ---
 

@@ -2741,6 +2741,28 @@ export function buildProceduralMesh(THREE) {
             "Perform final U.L.T.R.O.N. dimensional, clearance, and functional inspection.",
           ];
 
+  const bedMm: [number, number, number] = [220, 220, 250];
+  const rawWmm = Math.round(((normalizedDimensionsM.width_m as number | undefined) ?? w * meterMultiplier) * 1000);
+  const rawDmm = Math.round(((normalizedDimensionsM.depth_m as number | undefined) ?? d * meterMultiplier) * 1000);
+  const rawHmm = Math.round(((normalizedDimensionsM.height_m as number | undefined) ?? h * meterMultiplier) * 1000);
+  const tilesX = Math.max(1, Math.ceil(Math.max(1, rawWmm) / bedMm[0]));
+  const tilesY = Math.max(1, Math.ceil(Math.max(1, rawDmm) / bedMm[1]));
+  const tilesZ = Math.max(1, Math.ceil(Math.max(1, rawHmm) / bedMm[2]));
+  const totalPrintableParts = tilesX * tilesY * tilesZ;
+  const fitsSingleBed = totalPrintableParts === 1;
+  const printerBedSplit = {
+    bed_mm: bedMm,
+    part_envelope_mm: [rawWmm, rawDmm, rawHmm],
+    fits_single_bed: fitsSingleBed,
+    tiles_x: tilesX,
+    tiles_y: tilesY,
+    tiles_z: tilesZ,
+    total_printable_parts: totalPrintableParts,
+    summary: fitsSingleBed
+      ? `Fits on a single ${bedMm.join("x")}mm print bed (${rawWmm}x${rawDmm}x${rawHmm}mm).`
+      : `Split into ${totalPrintableParts} printable section(s) (${tilesX}×${tilesY}×${tilesZ} grid) for a standard ${bedMm.join("x")}mm bed with alignment dowel joints.`,
+  };
+
   return {
     status: "success",
     framework,
@@ -2750,13 +2772,14 @@ export function buildProceduralMesh(THREE) {
     ...(kind === "table_set" || kind === "chair" ? { chair_count: chairCount } : {}),
     ...(dimensionSummary ? { design_dimensions: designDimensions } : {}),
     ...(dimensionSummary ? { normalized_dimensions_m: normalizedDimensionsM } : {}),
+    printer_bed_split: printerBedSplit,
     ...(dimensionSummary ? { cost_estimate_basis: `Rough estimate scaled to the requested geometry (${dimensionSummary} ${dimensionUnit}); obtain local supplier quotes before purchasing.` } : {}),
     ...(partsSummary.length > 0 ? { parts_summary: partsSummary } : {}),
     bom_items: bomItems,
     bom_total_usd: bomTotalUsd,
     bom_total_ngn: bomTotalNgn,
     currency: "USD / NGN (₦)",
-    build_steps: buildSteps,
+    build_steps: buildSteps.slice(0, 4),
     exported_symbols: exportedSymbols,
     usage_example: usageExample,
     filename,
