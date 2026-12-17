@@ -233,7 +233,7 @@ export class WizeyWebSocketBridgeHub {
 
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
     const urlObj = new URL(req.url || "/", "http://127.0.0.1");
-    if (urlObj.pathname !== "/ws/bridge") {
+    if (urlObj.pathname !== "/ws/bridge" && urlObj.pathname !== "/ws/hologram") {
       return false;
     }
 

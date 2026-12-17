@@ -2195,32 +2195,8 @@
         </div>
 
         <div class="status-zone">
-            <select id="faceSwitcherSelect" class="theme-select" size="1" aria-label="Active V.I.S.I.O.N. Face (Voice &amp; Style Only)" onchange="setActiveHudFace(this.value)" title="Switch Voice &amp; Style Face (1 Brain · 8 Engines · 24 Faces)">
-                <option value="vision" selected>Face: V.I.S.I.O.N.</option>
-                <option value="jarvis">Face: J.A.R.V.I.S.</option>
-                <option value="friday">Face: F.R.I.D.A.Y.</option>
-                <option value="edith">Face: E.D.I.T.H.</option>
-                <option value="tony_stark_ai">Face: TONY STARK AI</option>
-                <option value="jocasta">Face: J.O.C.A.S.T.A.</option>
-                <option value="heimdall">Face: H.E.I.M.D.A.L.L.</option>
-                <option value="veronica">Face: V.E.R.O.N.I.C.A.</option>
-                <option value="zola">Face: Z.O.L.A.</option>
-                <option value="u">Face: U.</option>
-                <option value="dume">Face: D.U.M.-E.</option>
-                <option value="ultron">Face: U.L.T.R.O.N. (Sim Only)</option>
-                <option value="karen">Face: K.A.R.E.N.</option>
-                <option value="wizey">Face: W.I.Z.E.Y. (Bridge)</option>
-                <option value="barf">Face: B.A.R.F.</option>
-                <option value="griot">Face: G.R.I.O.T.</option>
-                <option value="natalie">Face: N.A.T.A.L.I.E.</option>
-                <option value="evie">Face: E.V.I.E.</option>
-                <option value="miss_minutes">Face: MISS MINUTES</option>
-                <option value="aida">Face: A.I.D.A.</option>
-                <option value="herbie">Face: H.E.R.B.I.E.</option>
-                <option value="mainframe">Face: M.A.I.N.F.R.A.M.E.</option>
-                <option value="supreme_intelligence">Face: SUPREME INTEL</option>
-                <option value="reserved">Face: T.A.D.A.S.H.I. (+1)</option>
-            </select>
+            <span id="autoRoutedAiBadge" class="provider-chip" style="border-color:var(--accent-border); color:var(--text-primary);" title="Autonomous Core Brain specialist routing">Auto-Routed: V.I.S.I.O.N. · Core</span>
+            <button id="peppersGhostToggleBtn" type="button" class="btn btn-secondary btn-sm" onclick="togglePeppersGhostProjection()" aria-pressed="false" title="Toggle STANDARD_3D vs 4-Way Pepper's Ghost Pyramid Projection">3D: Standard</button>
             <select id="experienceModeSelect" class="theme-select" size="1" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
                 <option value="guided" selected>Mode: Guided</option>
                 <option value="builder">Mode: Builder CAD</option>
@@ -2335,6 +2311,38 @@
                     </div>
                 </section>
 
+                <section id="holoStageDock" role="region" aria-label="Synthezoid 3D Holographic Display" style="margin-bottom:8px; border:1px solid var(--accent-border); border-radius:10px; background:#03060d; overflow:hidden; flex-shrink:0;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px; border-bottom:1px solid rgba(255,255,255,0.08); background:#070c18;">
+                        <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+                            <span id="holoStageModeBadge" class="mono" style="font-size:0.72rem; font-weight:700; color:var(--accent); letter-spacing:0.04em;">EARTH_GLOBE</span>
+                            <span id="holoStageSubtitle" class="mono" style="font-size:0.68rem; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Otuoke, Bayelsa, Nigeria (4.7897, 6.3208)</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                            <span id="holoStageProjBadge" class="mono" style="font-size:0.66rem; color:#94a3b8;">STANDARD_3D</span>
+                            <button id="handGestureToggleBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHandGestureTracking()" aria-pressed="false" title="Toggle webcam MediaPipe HandLandmarker gesture zoom &amp; orbit (fallback: mouse/touch OrbitControls)" style="padding:2px 8px; font-size:0.68rem;">Hand Track: Off</button>
+                            <button id="holoStageCollapseBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHoloStageDock()" style="padding:2px 8px; font-size:0.68rem;">Hide 3D</button>
+                        </div>
+                    </div>
+                    <div id="holoStageViewport" style="position:relative; width:100%; height:196px; background:#02040a;">
+                        <canvas id="holoStageCanvas" style="width:100%; height:100%; display:block; cursor:grab;"></canvas>
+                        <div style="position:absolute; top:6px; left:8px; pointer-events:none; background:rgba(2,6,23,0.78); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:3px 8px; font-variant-numeric:tabular-nums;">
+                            <span id="coreBrainHudBadge" class="mono" style="font-size:0.64rem; color:#e2e8f0;">Brain: Local Core · 0 turns</span>
+                        </div>
+                        <div style="position:absolute; bottom:6px; left:8px; pointer-events:none; background:rgba(2,6,23,0.78); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:3px 8px; font-variant-numeric:tabular-nums;">
+                            <span id="hubWearableHudBadge" class="mono" style="font-size:0.64rem; color:#94a3b8;">Hub: Standby · Wearable: Standby</span>
+                        </div>
+                        <div style="position:absolute; bottom:6px; right:8px; pointer-events:none; background:rgba(2,6,23,0.78); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:3px 8px;">
+                            <span id="spatialControlModeBadge" class="mono" style="font-size:0.64rem; color:#38bdf8;">OrbitControls: Mouse/Touch</span>
+                        </div>
+                        <video id="handGestureVideo" playsinline muted style="display:none;" aria-hidden="true"></video>
+                        <div id="peppersGhostOverlay" style="display:none; position:absolute; inset:0; pointer-events:none; border:1px dashed rgba(255,255,255,0.16);">
+                            <div style="position:absolute; left:50%; top:0; bottom:0; width:1px; background:rgba(255,255,255,0.14);"></div>
+                            <div style="position:absolute; top:50%; left:0; right:0; height:1px; background:rgba(255,255,255,0.14);"></div>
+                            <span class="mono" style="position:absolute; top:28px; left:8px; font-size:0.62rem; color:rgba(226,232,240,0.72);">PEPPERS_GHOST_4WAY</span>
+                        </div>
+                    </div>
+                </section>
+
                 <div class="control-strip">
                     <div class="control-group">
                         <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
@@ -2373,6 +2381,17 @@
                     <div style="display:flex; gap:6px; flex-shrink:0;">
                         <button id="hudRuntimeFixBtn" type="button" class="btn btn-sm" onclick="attemptHudAutoFix()">Fix</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="dismissHudRuntimeError()">Dismiss</button>
+                    </div>
+                </div>
+
+                <div id="kevinConfirmBanner" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(245,158,11,0.65); background:rgba(120,53,15,0.28); color:#fef3c7; font-size:0.82rem;">
+                    <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
+                        <strong style="font-size:0.76rem; color:#fbbf24;">K.E.V.I.N. MyApps Gate (ASK_FIRST)</strong>
+                        <span id="kevinConfirmMsg" class="mono" style="word-break:break-word;">Action awaiting your confirmation.</span>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-shrink:0;">
+                        <button type="button" class="btn btn-sm" onclick="resolveKevinPendingAction(true)">Approve</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="resolveKevinPendingAction(false)">Deny</button>
                     </div>
                 </div>
 
@@ -5811,7 +5830,7 @@
                 message: msg,
                 persona: 'default',
                 agent: 'auto',
-                face: activeHudFace || 'vision',
+                projection_style: activeProjectionStyle,
                 protocol: activeProtocol || undefined,
                 voice_mode: isVoiceTurn || earpodsModeActive,
                 earpods_mode: earpodsModeActive,
@@ -5986,6 +6005,10 @@
                 accentColor: msgAccent,
                 signatureShape: data.signature_shape
             });
+            setActiveHudFace(activeAgentId, false);
+            if (typeof updateHoloStageFromContract === 'function') {
+                updateHoloStageFromContract(data.hologram || data, outgoingImageData);
+            }
 
             const engineEl = document.getElementById('telemetryEngine');
             const latEl = document.getElementById('telemetryLatency');
@@ -9975,6 +9998,19 @@
                             : `<span class="provider-chip">Local Tactical Mode</span>`;
                     }
                 }
+                const brainBadge = document.getElementById('coreBrainHudBadge');
+                if (brainBadge) {
+                    const turns = Number(data.core_sqlite_turns || 0);
+                    brainBadge.textContent = `${data.core_brain_online ? 'Online' : 'Offline'} · ${data.core_brain_mode || 'Local Core'} · ${turns} turns`;
+                    brainBadge.style.color = data.core_brain_online ? '#4ade80' : '#fbbf24';
+                }
+                const hwBadge = document.getElementById('hubWearableHudBadge');
+                if (hwBadge) {
+                    const hubLabel = data.hub_connected ? 'Linked' : 'Standby';
+                    const wearLabel = data.wearable_connected ? 'Synced' : 'Standby';
+                    hwBadge.textContent = `Hub: ${hubLabel} · Wearable: ${wearLabel}`;
+                    hwBadge.style.color = (data.hub_connected || data.wearable_connected) ? '#38bdf8' : '#94a3b8';
+                }
                 refreshQueueBadges();
             } catch {}
         }
@@ -11015,6 +11051,22 @@
                     let msg = null;
                     try { msg = JSON.parse(ev.data); } catch {}
                     if (!msg) return;
+                    if (msg.type === 'sync_event' && msg.event === 'hologram_state' && msg.data) {
+                        if (msg.data.hologram && typeof updateHoloStageFromContract === 'function') {
+                            updateHoloStageFromContract(msg.data.hologram);
+                        }
+                        if (msg.data.confirmation_id) {
+                            showKevinPendingBanner(
+                                msg.data.confirmation_id,
+                                (msg.data.hologram && msg.data.hologram.hardwareOrAppAction && msg.data.hologram.hardwareOrAppAction.targetAppOrDevice) || 'MyApp',
+                                (msg.data.hologram && msg.data.hologram.hardwareOrAppAction && msg.data.hologram.hardwareOrAppAction.action) || 'write'
+                            );
+                        } else if (msg.data.trigger) {
+                            showToast(`Proactive ${msg.data.trigger}: ${(msg.data.hologram && msg.data.hologram.selectedAI) || 'V.I.S.I.O.N.'}`);
+                        }
+                        loadStatus();
+                        return;
+                    }
                     if (msg.type === 'sync') {
                         refreshSyncMirror();
                         return;
@@ -11297,24 +11349,745 @@
         }
 
         let activeHudFace = 'vision';
+        let activeProjectionStyle = 'STANDARD_3D';
         let pendingLowConfSpeech = null;
         let lastHudErrorDetail = '';
 
-        function setActiveHudFace(faceId, persist) {
+        function setActiveHudFace(faceId, _persist) {
             const cleanFace = String(faceId || 'vision').trim().toLowerCase() || 'vision';
             activeHudFace = cleanFace;
-            const sel = document.getElementById('faceSwitcherSelect');
-            if (sel && sel.value !== cleanFace) {
-                sel.value = cleanFace;
-            }
-            if (persist !== false) {
-                try { localStorage.setItem('vision_active_face', cleanFace); } catch {}
-            }
             const agentObj = mindscapeAgents[cleanFace];
-            if (agentObj) {
-                showToast(`Face switched to ${agentObj.codename || cleanFace} (Voice & Style only — Core Brain preserved).`);
-            } else {
-                showToast(`Face switched to ${cleanFace.toUpperCase()} (Voice & Style only).`);
+            const badge = document.getElementById('autoRoutedAiBadge');
+            if (badge) {
+                const codename = agentObj?.codename || cleanFace.toUpperCase();
+                badge.textContent = `Auto-Routed: ${codename}`;
+            }
+        }
+
+        function togglePeppersGhostProjection() {
+            activeProjectionStyle = activeProjectionStyle === 'PEPPERS_GHOST_4WAY' ? 'STANDARD_3D' : 'PEPPERS_GHOST_4WAY';
+            const btn = document.getElementById('peppersGhostToggleBtn');
+            const badge = document.getElementById('holoStageProjBadge');
+            const overlay = document.getElementById('peppersGhostOverlay');
+            const is4Way = activeProjectionStyle === 'PEPPERS_GHOST_4WAY';
+            if (btn) {
+                btn.textContent = is4Way ? "3D: 4-Way Ghost" : "3D: Standard";
+                btn.setAttribute('aria-pressed', String(is4Way));
+                btn.classList.toggle('active', is4Way);
+            }
+            if (badge) badge.textContent = activeProjectionStyle;
+            if (overlay) overlay.style.display = is4Way ? 'block' : 'none';
+            if (window.__visionHoloStage) {
+                window.__visionHoloStage.setProjectionStyle(activeProjectionStyle);
+            }
+            showToast(is4Way ? "4-Way Pepper's Ghost pyramid projection enabled." : "Standard 3D orbital projection active.");
+        }
+
+        function toggleHoloStageDock() {
+            const vp = document.getElementById('holoStageViewport');
+            const btn = document.getElementById('holoStageCollapseBtn');
+            if (!vp) return;
+            const hidden = vp.style.display === 'none';
+            vp.style.display = hidden ? 'block' : 'none';
+            if (btn) btn.textContent = hidden ? 'Hide 3D' : 'Show 3D';
+            if (hidden && window.__visionHoloStage) {
+                window.__visionHoloStage.resize();
+            }
+        }
+
+        function createEarthCanvasTexture(accentHex) {
+            const texCanvas = document.createElement('canvas');
+            texCanvas.width = 512;
+            texCanvas.height = 256;
+            const ctx = texCanvas.getContext('2d');
+            if (!ctx) return null;
+            ctx.fillStyle = '#041226';
+            ctx.fillRect(0, 0, 512, 256);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+            ctx.lineWidth = 1;
+            for (let gx = 0; gx <= 512; gx += 32) {
+                ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, 256); ctx.stroke();
+            }
+            for (let gy = 0; gy <= 256; gy += 32) {
+                ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(512, gy); ctx.stroke();
+            }
+            // Stylized holographic landmass bands (equirectangular approximation)
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.34)';
+            ctx.strokeStyle = accentHex || '#38bdf8';
+            ctx.lineWidth = 1.4;
+            const drawContinent = (pts) => {
+                ctx.beginPath();
+                pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            };
+            // Africa & West Africa Bight around lon 6E, lat 5N -> x=265, y=121
+            drawContinent([[232,88],[285,84],[312,115],[296,178],[266,184],[252,140],[226,120]]);
+            // Europe / Eurasia
+            drawContinent([[235,44],[350,36],[430,68],[410,115],[342,108],[285,78],[242,74]]);
+            // Americas
+            drawContinent([[85,48],[162,54],[148,108],[172,135],[152,202],[126,192],[112,134],[78,96]]);
+            // Australia
+            drawContinent([[395,152],[448,154],[452,188],[402,190]]);
+            const texture = new THREE.CanvasTexture(texCanvas);
+            texture.needsUpdate = true;
+            return texture;
+        }
+
+        function initVisionHoloStage() {
+            const canvas = document.getElementById('holoStageCanvas');
+            const vp = document.getElementById('holoStageViewport');
+            if (!canvas || !vp || window.__visionHoloStage) return;
+
+            let contractState = {
+                selectedAI: 'V.I.S.I.O.N.',
+                activeEngine: 'Core',
+                hudAccentColor: '#eab308',
+                hologramMode: 'EARTH_GLOBE',
+                projectionStyle: 'STANDARD_3D',
+                hologramPayload: {
+                    earthTarget: {
+                        locationName: 'Otuoke, Bayelsa, Nigeria',
+                        lat: 4.7897,
+                        lon: 6.3208,
+                        zoomAltitude: 1.45,
+                        markers: [{ label: 'Otuoke, Bayelsa (FUO)', lat: 4.7897, lon: 6.3208 }]
+                    }
+                }
+            };
+
+            const prefersReducedMotion = Boolean(
+                window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            );
+
+            // Attempt Three.js WebGL stage with clean software-GL cap and 2D fallback
+            let useWebGL = Boolean(window.THREE);
+            let renderer = null;
+            let isSoftwareGl = false;
+
+            if (useWebGL) {
+                try {
+                    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+                    const gl = renderer.getContext();
+                    const dbgInfo = gl && gl.getExtension('WEBGL_debug_renderer_info');
+                    const glRenderer = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL) || '') : String(gl ? gl.getParameter(gl.RENDERER) || '' : '');
+                    isSoftwareGl = /swiftshader|llvmpipe|softpipe|software/i.test(glRenderer);
+                    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
+                    if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
+                    renderer.setClearColor(0x02040a, 1);
+                } catch {
+                    useWebGL = false;
+                    renderer = null;
+                }
+            }
+
+            let yaw = 0.45;
+            let pitch = 0.28;
+            let dragging = false;
+            let lx = 0, ly = 0;
+            let targetZoomDist = 4.0;
+            let currentZoomDist = 4.0;
+            let disposed = false;
+            let rafId = 0;
+
+            const disposableResources = [];
+            const registerDisposable = (r) => { if (r) disposableResources.push(r); return r; };
+
+            let scene = null;
+            let stageGroup = null;
+            let stdCamera = null;
+            let ghostCameras = null;
+            const ghostTarget = useWebGL ? new THREE.Vector3(0, 0.5, 0) : null;
+            const _ghostUp = [
+                [0, 1, 0],
+                [0, -1, 0],
+                [-1, 0, 0],
+                [1, 0, 0]
+            ];
+
+            function clearStageGroup() {
+                while (disposableResources.length > 0) {
+                    const item = disposableResources.pop();
+                    try { if (item && typeof item.dispose === 'function') item.dispose(); } catch {}
+                }
+                if (stageGroup) {
+                    while (stageGroup.children.length > 0) {
+                        stageGroup.remove(stageGroup.children[0]);
+                    }
+                }
+            }
+
+            function latLonToVec3(lat, lon, radius) {
+                const phi = (90 - Number(lat || 0)) * (Math.PI / 180);
+                const theta = (Number(lon || 0) + 180) * (Math.PI / 180);
+                return new THREE.Vector3(
+                    -radius * Math.sin(phi) * Math.cos(theta),
+                    radius * Math.cos(phi),
+                    radius * Math.sin(phi) * Math.sin(theta)
+                );
+            }
+
+            function rebuildSceneForContract(state, sourceImageDataUrl) {
+                if (!useWebGL || !scene || !stageGroup) return;
+                clearStageGroup();
+                const accentHex = state.hudAccentColor || '#38bdf8';
+                const accentColor = new THREE.Color(accentHex);
+                const mode = state.hologramMode || 'EARTH_GLOBE';
+                const payload = state.hologramPayload || {};
+
+                if (mode === 'EARTH_GLOBE') {
+                    const et = payload.earthTarget || { lat: 4.7897, lon: 6.3208, zoomAltitude: 1.45, markers: [{ label: 'Otuoke', lat: 4.7897, lon: 6.3208 }] };
+                    const earthRadius = 1.15;
+                    const tex = registerDisposable(createEarthCanvasTexture(accentHex));
+                    const sphereGeo = registerDisposable(new THREE.SphereGeometry(earthRadius, isSoftwareGl ? 24 : 36, isSoftwareGl ? 16 : 24));
+                    const sphereMat = registerDisposable(new THREE.MeshStandardMaterial({
+                        map: tex || null,
+                        color: 0xffffff,
+                        roughness: 0.55,
+                        metalness: 0.25,
+                        emissive: accentColor,
+                        emissiveIntensity: 0.14
+                    }));
+                    const earthMesh = new THREE.Mesh(sphereGeo, sphereMat);
+                    earthMesh.position.y = 0.5;
+
+                    const atmoGeo = registerDisposable(new THREE.SphereGeometry(earthRadius * 1.07, 20, 14));
+                    const atmoMat = registerDisposable(new THREE.MeshBasicMaterial({
+                        color: accentColor,
+                        wireframe: true,
+                        transparent: true,
+                        opacity: 0.24
+                    }));
+                    const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
+                    earthMesh.add(atmoMesh);
+
+                    const markers = Array.isArray(et.markers) && et.markers.length > 0 ? et.markers : [{ label: et.locationName || 'Target', lat: et.lat, lon: et.lon }];
+                    const pinGeo = registerDisposable(new THREE.SphereGeometry(0.055, 10, 10));
+                    const pinMat = registerDisposable(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+                    const ringGeo = registerDisposable(new THREE.TorusGeometry(0.11, 0.015, 8, 20));
+                    markers.forEach((mk) => {
+                        const pos = latLonToVec3(mk.lat, mk.lon, earthRadius * 1.03);
+                        const pin = new THREE.Mesh(pinGeo, pinMat);
+                        pin.position.copy(pos);
+                        const ring = new THREE.Mesh(ringGeo, pinMat);
+                        ring.position.copy(pos);
+                        ring.lookAt(0, 0, 0);
+                        earthMesh.add(pin);
+                        earthMesh.add(ring);
+                    });
+
+                    // Rotate Earth cleanly to face target longitude
+                    const targetLonRad = ((Number(et.lon || 6.3208) + 90) * Math.PI) / 180;
+                    yaw = -targetLonRad;
+                    pitch = Math.max(-0.85, Math.min(0.85, (Number(et.lat || 4.7897) * Math.PI) / 180));
+                    const alt = Number(et.zoomAltitude || 1.45);
+                    targetZoomDist = Math.max(2.3, Math.min(5.2, alt * 2.15));
+                    stageGroup.add(earthMesh);
+                } else if (mode === 'IMAGE_TO_3D_MESH') {
+                    const ext = payload.image2DExtrusion || { extrusionDepth: 1.15, wireframeOverlay: true };
+                    const depth = Number(ext.extrusionDepth || 1.15);
+                    const planeGeo = registerDisposable(new THREE.PlaneGeometry(2.6, 1.9, 20, 14));
+                    const posAttr = planeGeo.attributes.position;
+                    for (let i = 0; i < posAttr.count; i++) {
+                        const vx = posAttr.getX(i);
+                        const vy = posAttr.getY(i);
+                        const ridge = Math.cos(vx * 1.65) * Math.cos(vy * 1.85) * 0.48 + Math.sin(vx * 3.1 + vy * 2.4) * 0.16;
+                        posAttr.setZ(i, Math.max(0, ridge * depth));
+                    }
+                    planeGeo.computeVertexNormals();
+                    const meshMat = registerDisposable(new THREE.MeshStandardMaterial({
+                        color: accentColor,
+                        roughness: 0.42,
+                        metalness: 0.35,
+                        side: THREE.DoubleSide
+                    }));
+                    const relief = new THREE.Mesh(planeGeo, meshMat);
+                    relief.rotation.x = -Math.PI / 2.6;
+                    relief.position.y = 0.45;
+                    stageGroup.add(relief);
+                    if (ext.wireframeOverlay !== false) {
+                        const wfMat = registerDisposable(new THREE.MeshBasicMaterial({
+                            color: 0xe2e8f0,
+                            wireframe: true,
+                            transparent: true,
+                            opacity: 0.45
+                        }));
+                        const wf = new THREE.Mesh(planeGeo, wfMat);
+                        wf.rotation.copy(relief.rotation);
+                        wf.position.copy(relief.position);
+                        wf.position.y += 0.01;
+                        stageGroup.add(wf);
+                    }
+                    if (sourceImageDataUrl && sourceImageDataUrl.startsWith('data:image')) {
+                        try {
+                            const texLoader = new THREE.TextureLoader();
+                            const imgTex = registerDisposable(texLoader.load(sourceImageDataUrl));
+                            meshMat.map = imgTex;
+                            meshMat.needsUpdate = true;
+                        } catch {}
+                    }
+                    targetZoomDist = 3.7;
+                } else if (mode === 'PROCEDURAL_3D_CAD') {
+                    const prims = Array.isArray(payload.proceduralPrimitives) && payload.proceduralPrimitives.length > 0
+                        ? payload.proceduralPrimitives
+                        : [{ shape: 'box', position: [0, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1], wireframe: false }];
+                    const baseGrid = new THREE.GridHelper(3.2, 10, accentColor.getHex(), 0x1e293b);
+                    baseGrid.position.y = -0.15;
+                    stageGroup.add(baseGrid);
+                    prims.forEach((p, idx) => {
+                        let geo = null;
+                        if (p.shape === 'sphere') geo = new THREE.SphereGeometry(0.5, 18, 14);
+                        else if (p.shape === 'cylinder') geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 18);
+                        else if (p.shape === 'torus') geo = new THREE.TorusGeometry(0.5, 0.16, 12, 24);
+                        else if (p.shape === 'cone') geo = new THREE.ConeGeometry(0.5, 1, 18);
+                        else if (p.shape === 'icosahedron') geo = new THREE.IcosahedronGeometry(0.5, 0);
+                        else geo = new THREE.BoxGeometry(1, 1, 1);
+                        registerDisposable(geo);
+
+                        const mat = registerDisposable(p.wireframe
+                            ? new THREE.MeshBasicMaterial({ color: accentColor, wireframe: true })
+                            : new THREE.MeshStandardMaterial({
+                                color: idx % 2 === 0 ? accentColor : 0x38bdf8,
+                                roughness: 0.38,
+                                metalness: 0.55
+                            }));
+                        const mesh = new THREE.Mesh(geo, mat);
+                        const pos = Array.isArray(p.position) ? p.position : [0, 0.5, 0];
+                        const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
+                        const scl = Array.isArray(p.scale) ? p.scale : [1, 1, 1];
+                        mesh.position.set(Number(pos[0]) || 0, (Number(pos[1]) || 0) - 0.15, Number(pos[2]) || 0);
+                        mesh.rotation.set(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
+                        mesh.scale.set(Number(scl[0]) || 1, Number(scl[1]) || 1, Number(scl[2]) || 1);
+                        stageGroup.add(mesh);
+                    });
+                    targetZoomDist = 3.85;
+                } else if (mode === 'TELEMETRY_TOPOLOGY') {
+                    const graph = payload.telemetryGraph || {
+                        nodes: [
+                            { id: 'VISION_CORE', status: 'online', metric: 'Active' },
+                            { id: 'LOCAL_HUB', status: 'standby', metric: 'Standby' },
+                            { id: 'WEARABLE_LINK', status: 'standby', metric: 'Standby' }
+                        ],
+                        links: [
+                            { source: 'VISION_CORE', target: 'LOCAL_HUB' },
+                            { source: 'VISION_CORE', target: 'WEARABLE_LINK' }
+                        ]
+                    };
+                    const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+                    const links = Array.isArray(graph.links) ? graph.links : [];
+                    const posMap = {};
+                    const nodeGeo = registerDisposable(new THREE.IcosahedronGeometry(0.18, 1));
+                    nodes.forEach((n, i) => {
+                        const angle = i === 0 ? 0 : ((i - 1) / Math.max(1, nodes.length - 1)) * Math.PI * 2;
+                        const radius = i === 0 ? 0 : 1.25;
+                        const y = i === 0 ? 0.85 : 0.35 + (i % 2) * 0.35;
+                        const x = Math.cos(angle) * radius;
+                        const z = Math.sin(angle) * radius;
+                        posMap[n.id] = new THREE.Vector3(x, y, z);
+                        const isOnline = String(n.status || '').toLowerCase() === 'online';
+                        const mat = registerDisposable(new THREE.MeshStandardMaterial({
+                            color: isOnline ? 0x22c55e : 0xf59e0b,
+                            emissive: isOnline ? 0x16a34a : 0xd97706,
+                            emissiveIntensity: 0.45,
+                            roughness: 0.35,
+                            metalness: 0.4
+                        }));
+                        const m = new THREE.Mesh(nodeGeo, mat);
+                        m.position.copy(posMap[n.id]);
+                        stageGroup.add(m);
+                    });
+                    const linePts = [];
+                    links.forEach((l) => {
+                        const a = posMap[l.source];
+                        const b = posMap[l.target];
+                        if (a && b) {
+                            linePts.push(a.x, a.y, a.z, b.x, b.y, b.z);
+                        }
+                    });
+                    if (linePts.length > 0) {
+                        const lineGeo = registerDisposable(new THREE.BufferGeometry());
+                        lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
+                        const lineMat = registerDisposable(new THREE.LineBasicMaterial({ color: accentColor }));
+                        stageGroup.add(new THREE.LineSegments(lineGeo, lineMat));
+                    }
+                    targetZoomDist = 3.6;
+                } else {
+                    // AI_CORE default
+                    const coreGeo = registerDisposable(new THREE.IcosahedronGeometry(0.68, 1));
+                    const coreMat = registerDisposable(new THREE.MeshStandardMaterial({
+                        color: accentColor,
+                        emissive: accentColor,
+                        emissiveIntensity: 0.32,
+                        wireframe: true
+                    }));
+                    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+                    coreMesh.position.y = 0.55;
+                    stageGroup.add(coreMesh);
+
+                    const orbit1Geo = registerDisposable(new THREE.TorusGeometry(1.02, 0.025, 8, 42));
+                    const orbitMat = registerDisposable(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                    const orbit1 = new THREE.Mesh(orbit1Geo, orbitMat);
+                    orbit1.position.y = 0.55;
+                    orbit1.rotation.x = Math.PI / 3;
+                    stageGroup.add(orbit1);
+
+                    const orbit2 = new THREE.Mesh(orbit1Geo, orbitMat);
+                    orbit2.position.y = 0.55;
+                    orbit2.rotation.y = Math.PI / 3;
+                    stageGroup.add(orbit2);
+                    targetZoomDist = 3.4;
+                }
+            }
+
+            if (useWebGL) {
+                scene = new THREE.Scene();
+                stageGroup = new THREE.Group();
+                scene.add(stageGroup);
+
+                const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.95);
+                const key = new THREE.DirectionalLight(0xffffff, 1.15);
+                key.position.set(3, 5, 4);
+                const fill = new THREE.PointLight(0x38bdf8, 0.8, 12);
+                fill.position.set(-3, 2, -3);
+                scene.add(hemi, key, fill);
+
+                stdCamera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 60);
+                ghostCameras = [
+                    new THREE.PerspectiveCamera(42, 1, 0.1, 60),
+                    new THREE.PerspectiveCamera(42, 1, 0.1, 60),
+                    new THREE.PerspectiveCamera(42, 1, 0.1, 60),
+                    new THREE.PerspectiveCamera(42, 1, 0.1, 60)
+                ];
+                rebuildSceneForContract(contractState);
+            }
+
+            const resize = () => {
+                const w = Math.max(220, vp.clientWidth || 360);
+                const h = Math.max(140, vp.clientHeight || 196);
+                if (useWebGL && renderer) {
+                    renderer.setSize(w, h, false);
+                    if (stdCamera) {
+                        stdCamera.aspect = w / h;
+                        stdCamera.updateProjectionMatrix();
+                    }
+                } else {
+                    if (canvas.width !== w || canvas.height !== h) {
+                        canvas.width = w;
+                        canvas.height = h;
+                    }
+                }
+            };
+
+            const draw2DFallback = () => {
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                const w = Math.max(220, vp.clientWidth || 360);
+                const h = Math.max(140, vp.clientHeight || 196);
+                if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+                ctx.fillStyle = contractState.projectionStyle === 'PEPPERS_GHOST_4WAY' ? '#000000' : '#03060d';
+                ctx.fillRect(0, 0, w, h);
+                const col = contractState.hudAccentColor || '#38bdf8';
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.6;
+                const views = contractState.projectionStyle === 'PEPPERS_GHOST_4WAY'
+                    ? [[w * 0.5, h * 0.25], [w * 0.5, h * 0.75], [w * 0.25, h * 0.5], [w * 0.75, h * 0.5]]
+                    : [[w * 0.5, h * 0.52]];
+                views.forEach(([cx, cy], idx) => {
+                    const r = contractState.projectionStyle === 'PEPPERS_GHOST_4WAY' ? Math.min(w, h) * 0.16 : Math.min(w, h) * 0.34;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.ellipse(cx, cy, r, r * 0.36, yaw + idx * (Math.PI / 2), 0, Math.PI * 2);
+                    ctx.stroke();
+                });
+            };
+
+            const renderTick = () => {
+                if (disposed || !document.body.contains(canvas)) return;
+                if (vp.style.display !== 'none') {
+                    if (!prefersReducedMotion && !dragging) {
+                        yaw += 0.0065;
+                    }
+                    currentZoomDist += (targetZoomDist - currentZoomDist) * 0.08;
+                    if (useWebGL && renderer && scene && stdCamera) {
+                        const size = renderer.getSize(new THREE.Vector2());
+                        const w = Math.max(1, size.x);
+                        const h = Math.max(1, size.y);
+                        if (stageGroup) stageGroup.rotation.y = yaw;
+                        if (contractState.projectionStyle === 'PEPPERS_GHOST_4WAY' && ghostCameras) {
+                            renderer.setClearColor(0x000000, 1);
+                            renderer.setScissorTest(true);
+                            const qW = Math.floor(w * 0.36);
+                            const qH = Math.floor(h * 0.42);
+                            const viewports = [
+                                [Math.floor((w - qW) / 2), h - qH, qW, qH], // Top
+                                [Math.floor((w - qW) / 2), 0, qW, qH],      // Bottom
+                                [0, Math.floor((h - qH) / 2), qW, qH],      // Left
+                                [w - qW, Math.floor((h - qH) / 2), qW, qH]  // Right
+                            ];
+                            const dist = Math.max(2.6, currentZoomDist);
+                            const offsets = [
+                                [0, 0.5, dist],
+                                [0, 0.5, -dist],
+                                [-dist, 0.5, 0],
+                                [dist, 0.5, 0]
+                            ];
+                            for (let i = 0; i < 4; i++) {
+                                const cam = ghostCameras[i];
+                                const [vx, vy, vw, vh] = viewports[i];
+                                cam.aspect = Math.max(0.5, vw / Math.max(1, vh));
+                                cam.updateProjectionMatrix();
+                                cam.position.set(offsets[i][0], offsets[i][1], offsets[i][2]);
+                                cam.up.set(_ghostUp[i][0], _ghostUp[i][1], _ghostUp[i][2]);
+                                cam.lookAt(ghostTarget);
+                                renderer.setViewport(vx, vy, vw, vh);
+                                renderer.setScissor(vx, vy, vw, vh);
+                                renderer.render(scene, cam);
+                            }
+                            renderer.setScissorTest(false);
+                        } else {
+                            renderer.setClearColor(0x02040a, 1);
+                            renderer.setScissorTest(false);
+                            renderer.setViewport(0, 0, w, h);
+                            const dist = currentZoomDist;
+                            stdCamera.position.set(0, 0.5 + Math.sin(pitch) * dist * 0.45, dist);
+                            stdCamera.lookAt(0, 0.48, 0);
+                            renderer.render(scene, stdCamera);
+                        }
+                    } else {
+                        draw2DFallback();
+                    }
+                }
+                if (isSoftwareGl) {
+                    setTimeout(() => { if (!disposed) rafId = requestAnimationFrame(renderTick); }, 45);
+                } else {
+                    rafId = requestAnimationFrame(renderTick);
+                }
+            };
+
+            canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+            window.addEventListener('pointerup', () => { dragging = false; });
+            canvas.addEventListener('pointermove', (e) => {
+                if (!dragging) return;
+                yaw += (e.clientX - lx) * 0.012;
+                pitch = Math.max(-0.9, Math.min(0.9, pitch + (e.clientY - ly) * 0.01));
+                lx = e.clientX;
+                ly = e.clientY;
+            });
+            canvas.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                targetZoomDist = Math.max(1.9, Math.min(6.2, targetZoomDist + e.deltaY * 0.0025));
+            }, { passive: false });
+            window.addEventListener('resize', resize);
+            resize();
+            renderTick();
+
+            window.__visionHoloStage = {
+                resize,
+                adjustCamera(deltaYaw, deltaPitch, deltaZoom) {
+                    yaw += Number(deltaYaw || 0);
+                    pitch = Math.max(-0.9, Math.min(0.9, pitch + Number(deltaPitch || 0)));
+                    targetZoomDist = Math.max(1.9, Math.min(6.2, targetZoomDist - Number(deltaZoom || 0)));
+                },
+                updateContract(nextContract, sourceImageDataUrl) {
+                    if (!nextContract || typeof nextContract !== 'object') return;
+                    contractState = {
+                        ...contractState,
+                        ...nextContract,
+                        projectionStyle: nextContract.projectionStyle || activeProjectionStyle
+                    };
+                    if (nextContract.projectionStyle) {
+                        activeProjectionStyle = nextContract.projectionStyle;
+                    }
+                    const modeEl = document.getElementById('holoStageModeBadge');
+                    const subEl = document.getElementById('holoStageSubtitle');
+                    const projEl = document.getElementById('holoStageProjBadge');
+                    const overlay = document.getElementById('peppersGhostOverlay');
+                    const ghostBtn = document.getElementById('peppersGhostToggleBtn');
+                    if (modeEl) modeEl.textContent = contractState.hologramMode || 'AI_CORE';
+                    if (projEl) projEl.textContent = activeProjectionStyle;
+                    if (overlay) overlay.style.display = activeProjectionStyle === 'PEPPERS_GHOST_4WAY' ? 'block' : 'none';
+                    if (ghostBtn) {
+                        const is4 = activeProjectionStyle === 'PEPPERS_GHOST_4WAY';
+                        ghostBtn.textContent = is4 ? '3D: 4-Way Ghost' : '3D: Standard';
+                        ghostBtn.setAttribute('aria-pressed', String(is4));
+                        ghostBtn.classList.toggle('active', is4);
+                    }
+                    if (subEl) {
+                        const hp = contractState.hologramPayload || {};
+                        if (contractState.hologramMode === 'EARTH_GLOBE' && hp.earthTarget) {
+                            subEl.textContent = `${hp.earthTarget.locationName} (${Number(hp.earthTarget.lat).toFixed(4)}, ${Number(hp.earthTarget.lon).toFixed(4)})`;
+                        } else if (contractState.hologramMode === 'PROCEDURAL_3D_CAD') {
+                            const count = Array.isArray(hp.proceduralPrimitives) ? hp.proceduralPrimitives.length : 0;
+                            subEl.textContent = `${contractState.selectedAI || 'V.I.S.I.O.N.'} · ${count} CAD primitives`;
+                        } else if (contractState.hologramMode === 'TELEMETRY_TOPOLOGY' && hp.telemetryGraph) {
+                            const nCount = Array.isArray(hp.telemetryGraph.nodes) ? hp.telemetryGraph.nodes.length : 0;
+                            subEl.textContent = `${contractState.selectedAI || 'V.I.S.I.O.N.'} · ${nCount} telemetry nodes`;
+                        } else if (contractState.hologramMode === 'IMAGE_TO_3D_MESH' && hp.image2DExtrusion) {
+                            subEl.textContent = `2D-to-3D Extrusion · depth ${hp.image2DExtrusion.extrusionDepth}`;
+                        } else {
+                            subEl.textContent = `${contractState.selectedAI || 'V.I.S.I.O.N.'} · ${contractState.activeEngine || 'Core'} Engine`;
+                        }
+                    }
+                    rebuildSceneForContract(contractState, sourceImageDataUrl);
+                },
+                setProjectionStyle(style) {
+                    contractState.projectionStyle = style === 'PEPPERS_GHOST_4WAY' ? 'PEPPERS_GHOST_4WAY' : 'STANDARD_3D';
+                },
+                dispose() {
+                    disposed = true;
+                    if (rafId) cancelAnimationFrame(rafId);
+                    clearStageGroup();
+                    if (renderer) renderer.dispose();
+                }
+            };
+        }
+
+        let handTrackActive = false;
+        let handTrackStream = null;
+        let handTrackLandmarker = null;
+        let handTrackRaf = 0;
+        let handPrevWrist = null;
+        let handPrevPinch = null;
+
+        function stopHandGestureTracking(labelText) {
+            handTrackActive = false;
+            if (handTrackRaf) { cancelAnimationFrame(handTrackRaf); handTrackRaf = 0; }
+            if (handTrackStream) {
+                try { handTrackStream.getTracks().forEach(t => t.stop()); } catch {}
+                handTrackStream = null;
+            }
+            if (handTrackLandmarker) {
+                try { handTrackLandmarker.close(); } catch {}
+                handTrackLandmarker = null;
+            }
+            handPrevWrist = null;
+            handPrevPinch = null;
+            const btn = document.getElementById('handGestureToggleBtn');
+            const badge = document.getElementById('spatialControlModeBadge');
+            if (btn) {
+                btn.textContent = 'Hand Track: Off';
+                btn.setAttribute('aria-pressed', 'false');
+                btn.classList.remove('active');
+            }
+            if (badge) badge.textContent = labelText || 'OrbitControls: Mouse/Touch';
+        }
+
+        async function toggleHandGestureTracking() {
+            if (handTrackActive) {
+                stopHandGestureTracking('OrbitControls: Mouse/Touch');
+                return;
+            }
+            const btn = document.getElementById('handGestureToggleBtn');
+            const badge = document.getElementById('spatialControlModeBadge');
+            const vid = document.getElementById('handGestureVideo');
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !vid) {
+                if (badge) badge.textContent = 'OrbitControls Fallback (No Webcam)';
+                showToast('Webcam unavailable — OrbitControls mouse/touch remains active.');
+                return;
+            }
+            try {
+                if (badge) badge.textContent = 'Loading HandLandmarker...';
+                handTrackStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240, facingMode: 'user' } });
+                vid.srcObject = handTrackStream;
+                await vid.play();
+                const mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm');
+                const vision = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm');
+                handTrackLandmarker = await mp.HandLandmarker.createFromOptions(vision, {
+                    baseOptions: {
+                        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+                    },
+                    numHands: 1,
+                    runningMode: 'VIDEO'
+                });
+                handTrackActive = true;
+                if (btn) {
+                    btn.textContent = 'Hand Track: On';
+                    btn.setAttribute('aria-pressed', 'true');
+                    btn.classList.add('active');
+                }
+                if (badge) badge.textContent = 'Hand Track: Pinch Zoom / Open Orbit';
+
+                let lastVideoTime = -1;
+                const stepHandTrack = () => {
+                    if (!handTrackActive || !handTrackLandmarker || !vid) return;
+                    if (vid.readyState >= 2 && vid.currentTime !== lastVideoTime) {
+                        lastVideoTime = vid.currentTime;
+                        const res = handTrackLandmarker.detectForVideo(vid, performance.now());
+                        const lm = res && res.landmarks && res.landmarks[0];
+                        if (lm && lm.length >= 21 && window.__visionHoloStage) {
+                            const wrist = lm[0];
+                            const dxP = lm[4].x - lm[8].x;
+                            const dyP = lm[4].y - lm[8].y;
+                            const pinchDist = Math.hypot(dxP, dyP);
+                            if (pinchDist <= 0.065) {
+                                const deltaZoom = handPrevPinch !== null ? Math.max(-0.4, Math.min(0.4, (handPrevPinch - pinchDist) * 8.5)) : 0;
+                                window.__visionHoloStage.adjustCamera(0, 0, deltaZoom);
+                                handPrevPinch = pinchDist;
+                            } else {
+                                handPrevPinch = null;
+                                if (handPrevWrist) {
+                                    const dYaw = (wrist.x - handPrevWrist.x) * -4.2;
+                                    const dPitch = (wrist.y - handPrevWrist.y) * 2.8;
+                                    window.__visionHoloStage.adjustCamera(dYaw, dPitch, 0);
+                                }
+                            }
+                            handPrevWrist = { x: wrist.x, y: wrist.y };
+                        } else {
+                            handPrevWrist = null;
+                            handPrevPinch = null;
+                        }
+                    }
+                    handTrackRaf = requestAnimationFrame(stepHandTrack);
+                };
+                handTrackRaf = requestAnimationFrame(stepHandTrack);
+            } catch {
+                stopHandGestureTracking('OrbitControls Fallback (Camera/WASM Offline)');
+                showToast('Hand tracking unavailable — mouse/touch OrbitControls active.');
+            }
+        }
+
+        let activeKevinConfirmationId = null;
+
+        function showKevinPendingBanner(confirmationId, appName, action) {
+            activeKevinConfirmationId = confirmationId;
+            const banner = document.getElementById('kevinConfirmBanner');
+            const msgEl = document.getElementById('kevinConfirmMsg');
+            if (msgEl) msgEl.textContent = `Approve ${appName} action (${action})? No execution occurs until confirmed.`;
+            if (banner) banner.style.display = 'flex';
+        }
+
+        async function resolveKevinPendingAction(approved) {
+            const cid = activeKevinConfirmationId;
+            const banner = document.getElementById('kevinConfirmBanner');
+            if (banner) banner.style.display = 'none';
+            activeKevinConfirmationId = null;
+            if (!cid) return;
+            try {
+                const res = await fetch('/api/myapps/permissions/confirm', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ confirmation_id: cid, approved: Boolean(approved) })
+                });
+                const data = await res.json();
+                showToast(data.message || (data.record && data.record.status === 'approved' ? `K.E.V.I.N. approved: ${data.record.app_name} executed.` : 'K.E.V.I.N. denied action.'));
+            } catch {
+                showToast('Could not submit K.E.V.I.N. confirmation.');
+            }
+        }
+
+        function updateHoloStageFromContract(contract, sourceImageDataUrl) {
+            if (!window.__visionHoloStage) initVisionHoloStage();
+            if (window.__visionHoloStage) {
+                window.__visionHoloStage.updateContract(contract, sourceImageDataUrl);
+            }
+            if (contract && contract.selectedAI) {
+                const badge = document.getElementById('autoRoutedAiBadge');
+                if (badge) {
+                    badge.textContent = `Auto-Routed: ${contract.selectedAI}${contract.activeEngine ? ` · ${contract.activeEngine}` : ''}`;
+                }
             }
         }
 
@@ -11785,9 +12558,8 @@
                     }
                 }
             });
-            let savedFace = 'vision';
-            try { savedFace = localStorage.getItem('vision_active_face') || 'vision'; } catch {}
-            setActiveHudFace(savedFace, false);
+            setActiveHudFace('vision', false);
+            initVisionHoloStage();
 
             window.addEventListener('error', (ev) => {
                 const detail = ev?.error?.message || ev?.message || 'Unhandled HUD script error';

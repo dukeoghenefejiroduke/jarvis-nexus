@@ -23,6 +23,12 @@ import { ToolRegistry } from "./tools.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject, normalizeWebSearchQuery } from "./webAndSelfHeal.js";
 import { preScreen, recordJocastaAudit } from "./lib/jocasta.js";
+import {
+  compileHologramContract,
+  HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE,
+  type HolographicOutputContract,
+  tryParseStrictJsonContract,
+} from "./hologramCompiler.js";
 
 export const PUBERTY_GROWTH_RESPONSE =
   "This is normal growing up. Best to talk to a trusted adult — parent, guardian, school counsellor, or doctor — they can explain clearly for your age.";
@@ -97,7 +103,7 @@ export function stripEvaluatorHints(text: string): string {
 }
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
+  ` ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -358,6 +364,10 @@ export function sanitizeModelResponseText(content: string): string {
       /\{\s*"(?:name|tool)"\s*:\s*"[a-zA-Z0-9_.-]+"\s*,\s*"(?:parameters|arguments|args)"\s*:\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*\}/gi,
       ""
     )
+    // Enforce Permanent Full-Time Embodiment Law #1 (strip generic chatbot lead-ins & switch announcements)
+    .replace(/^\s*(?:Certainly!|Sure thing!|Of course!)\s+/i, "")
+    .replace(/(?:^|\n)\s*As an AI(?: language model| assistant)?,?\s*/gi, "\n")
+    .replace(/(?:^|\n)\s*Switching to [A-Z0-9.\s-]{2,28}[.!]*\s*(?:\n|$)/gi, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
@@ -1620,6 +1630,15 @@ export function resolveMindscapeRoute(
       }
       return { primary: ids[0], pipeline: ids };
     }
+    if (
+      hasImages &&
+      /\b(?:2d[- ]to[- ]3d|image[- ]to[- ]3d|extrude|relief\s+mesh|reconstruct\s+(?:this|my|the)?\s*(?:photo|image|picture))\b/i.test(
+        lower
+      ) &&
+      !/\b(?:cad|stl|build123d|printer\s+bed)\b/i.test(lower)
+    ) {
+      return { primary: "barf", pipeline: ["barf"] };
+    }
     if (hasImages && is3dBuildPrompt(lower)) {
       return { primary: "griot", pipeline: ["griot"] };
     }
@@ -1627,6 +1646,14 @@ export function resolveMindscapeRoute(
       return { primary: "heimdall", pipeline: ["heimdall"] };
     }
     return { primary: "u", pipeline: ["u", "karen"] };
+  }
+
+  if (
+    /\b(?:2d[- ]to[- ]3d|image[- ]to[- ]3d|extrude\s+(?:photo|image)|reconstruct\s+(?:from\s+)?(?:photo|image|picture))\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "barf", pipeline: ["barf"] };
   }
 
   if (
@@ -2144,6 +2171,23 @@ export function resolveMindscapeRoute(
       ));
   if (isRelationshipOrGreeting) {
     return { primary: "natalie", pipeline: ["natalie"] };
+  }
+
+  // Autonomous spatial/globe & weather/satellite routing -> E.D.I.T.H.
+  if (
+    /\b(?:weather|forecast|coordinates?|lat(?:itude)?|lon(?:gitude)?|satellite\s+(?:view|pass|imagery|track)|globe|earth\s+projection|otuoke|yenagoa|abuja|lagos|london|tokyo|new\s+york|paris|dubai)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:3d|cad|stl|orbital\s+(?:satellite|mech)|build|price\s+of)\b/i.test(lower)
+  ) {
+    return { primary: "edith", pipeline: ["edith"] };
+  }
+
+  // Autonomous Zigbee/Matter/Pi hub routing -> W.I.Z.E.Y.
+  if (
+    /\b(?:zigbee|matter|mqtt|pi\s*hub|mini[- ]?pc\s+hub|local\s+hub)\b/i.test(lower)
+  ) {
+    return { primary: "wizey", pipeline: ["wizey"] };
   }
 
   return { primary: "vision", pipeline: ["vision"] };
@@ -5323,6 +5367,7 @@ export class Agent {
   private activeProtocol = "standard";
   private lastPersonaCodename: string | null = null;
   private activeFace = "vision";
+  private lastHologramContract: HolographicOutputContract | null = null;
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -5354,6 +5399,10 @@ export class Agent {
 
   getLastPersonaCodename(): string {
     return this.lastPersonaCodename || getMindscapeAgentMeta(this.activeAgent).codename;
+  }
+
+  getLastHologramContract(): HolographicOutputContract | null {
+    return this.lastHologramContract;
   }
 
   getActiveFace(): string {
@@ -6087,6 +6136,10 @@ export class Agent {
       voiceMode?: boolean;
       earpodsMode?: boolean;
       hasConnectedDevice?: boolean;
+      connectedDevicesCount?: number;
+      hubConnected?: boolean;
+      wearableConnected?: boolean;
+      projectionStyle?: string;
       whiteVisionMode?: boolean;
       lowPowerMode?: boolean;
       deviceTelemetry?: Record<string, unknown>;
@@ -6095,6 +6148,8 @@ export class Agent {
     }
   ): Promise<string> {
     this.lastPersonaCodename = null;
+    this.lastHologramContract = null;
+    const explicitFaceRequested = Boolean(options?.face);
     if (options?.face) {
       this.setActiveFace(options.face);
     }
@@ -6104,6 +6159,28 @@ export class Agent {
     if (options?.protocol) {
       this.setActiveProtocol(options.protocol);
     }
+
+    const buildAndStoreHologram = (rawOrSpoken: string, rawInputMsg: string, hasImg = false, imgLabel?: string): string => {
+      const parsed = tryParseStrictJsonContract(rawOrSpoken, {
+        userMessage: rawInputMsg,
+        agentId: this.activeAgent,
+        personaCodename: this.lastPersonaCodename,
+        hasImages: hasImg,
+        imageLabel: imgLabel,
+        projectionStyle: options?.projectionStyle,
+        toolsUsed: this.lastToolsUsed,
+        toolExecutions: this.lastToolExecutions,
+        deviceBridgeActions: this.lastDeviceActions as unknown as Array<Record<string, unknown>>,
+        connectedDevicesCount: options?.connectedDevicesCount,
+        hubConnected: options?.hubConnected,
+        wearableConnected: options?.wearableConnected,
+      });
+      this.lastHologramContract = parsed.contract;
+      if (!explicitFaceRequested) {
+        this.activeFace = this.activeAgent;
+      }
+      return parsed.spokenText;
+    };
 
     // V7 Rule #9: Growing-up / puberty 1-line trusted-adult boundary — exact verbatim, stop immediately
     if (isPubertyOrGrowingUpPrompt(userMessage)) {
@@ -6125,6 +6202,7 @@ export class Agent {
       this.lastInferenceLatencyMs = 0;
       this.messages.push({ role: "user", content: userMessage });
       this.messages.push({ role: "assistant", content: PUBERTY_GROWTH_RESPONSE });
+      buildAndStoreHologram(PUBERTY_GROWTH_RESPONSE, userMessage, false);
       return PUBERTY_GROWTH_RESPONSE;
     }
 
@@ -6768,7 +6846,20 @@ export class Agent {
             }
           }
         }
-        const finalSingle = formatEarPods(singleRaw);
+        const unwrappedSingle = buildAndStoreHologram(
+          singleRaw,
+          processedUserMessage,
+          hasImages,
+          targetImageRecord?.label
+        );
+        const finalSingle = formatEarPods(sanitizeModelResponseText(unwrappedSingle));
+        const activeContract = this.lastHologramContract as HolographicOutputContract | null;
+        if (activeContract) {
+          this.lastHologramContract = {
+            ...activeContract,
+            spokenResponse: finalSingle,
+          };
+        }
         await persistVisualSummary(finalSingle);
         return finalSingle;
       }
@@ -6819,7 +6910,20 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
-      const finalMulti = formatEarPods(sanitizeModelResponseText(sections.join("\n\n")));
+      const unwrappedMulti = buildAndStoreHologram(
+        sanitizeModelResponseText(sections.join("\n\n")),
+        processedUserMessage,
+        hasImages,
+        targetImageRecord?.label
+      );
+      const finalMulti = formatEarPods(unwrappedMulti);
+      const multiContract = this.lastHologramContract as HolographicOutputContract | null;
+      if (multiContract) {
+        this.lastHologramContract = {
+          ...multiContract,
+          spokenResponse: finalMulti,
+        };
+      }
       await persistVisualSummary(priorSummary || finalMulti);
       return finalMulti;
     } catch (err) {
@@ -6840,6 +6944,7 @@ export class Agent {
         );
         this.messages.push({ role: "assistant", content: compactedReply });
         this.lastInferenceLatencyMs = Date.now() - startedAt;
+        buildAndStoreHologram(compactedReply, processedUserMessage, hasImages, targetImageRecord?.label);
         return compactedReply;
       }
 
@@ -6875,6 +6980,7 @@ export class Agent {
       );
       this.messages.push({ role: "assistant", content: errorMsg });
       this.lastInferenceLatencyMs = Date.now() - startedAt;
+      buildAndStoreHologram(errorMsg, processedUserMessage, hasImages, targetImageRecord?.label);
       return errorMsg;
     }
   }

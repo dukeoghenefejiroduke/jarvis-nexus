@@ -23,6 +23,7 @@ import {
   type ImageAttachment,
   parseDataUrlImage,
 } from "./src/geminiProvider.js";
+import { compileHologramContract } from "./src/hologramCompiler.js";
 import {
   GroqProvider,
   transcribeAudioWithGroq,
@@ -69,6 +70,9 @@ import {
   webFetchExtract,
   webWorkflow,
 } from "./src/webAndSelfHeal.js";
+import { CoreBrainMemory } from "./server/core/CoreBrainMemory.js";
+import { SystemWatchdog } from "./server/core/SystemWatchdog.js";
+import { HardwareSyncBridge } from "./server/hardware/HardwareSyncBridge.js";
 import {
   attachWizeyWebSocketBridge,
   WizeyWebSocketBridgeHub,
@@ -195,6 +199,9 @@ export interface ServerContext {
   telemetryManager: TelemetryManager;
   mongoPersistence: MongoPersistenceManager;
   wsHub: WizeyWebSocketBridgeHub;
+  coreMemory: CoreBrainMemory;
+  hardwareBridge: HardwareSyncBridge;
+  systemWatchdog: SystemWatchdog;
   attachWebSocketBridge: (server: HttpServer) => () => void;
 }
 
@@ -205,6 +212,7 @@ export function createMindscapeApp(options?: {
   whisperFetchFn?: GroqFetchFn;
   visionRouter?: RouterModelProvider;
   modelProvider?: string;
+  enableCron?: boolean;
 }): ServerContext {
   const rateLimiter = new RateLimiter(40, 60);
 
@@ -342,6 +350,22 @@ export function createMindscapeApp(options?: {
     mindscape
   );
   const telemetryManager = new TelemetryManager();
+  const coreMemory = new CoreBrainMemory({ stateDir: resolvedStateDir });
+  const hardwareBridge = new HardwareSyncBridge({
+    coreMemory,
+    wsHub,
+    mongoPersistence,
+    taskStore,
+    reminderStore,
+    broadcastSse: broadcastSync,
+    enableCronSchedule: Boolean(options?.enableCron),
+  });
+  const systemWatchdog = new SystemWatchdog({
+    coreMemory,
+    wsHub,
+    backupDir: path.join(resolvedStateDir, "backups"),
+    enableCron: Boolean(options?.enableCron),
+  });
 
   const extractProjectsFromMemoryStore = (): ProjectBuildRecord[] => {
     const out: ProjectBuildRecord[] = [];
@@ -627,6 +651,16 @@ export function createMindscapeApp(options?: {
       files: fileManager.listFiles().length,
       snapshots: mindscape.listSnapshots().length,
       active_agent: agent.getActiveAgent(),
+      core_brain_online: geminiConfigured,
+      core_brain_mode: geminiConfigured
+        ? `Online Gemini (${Config.GEMINI_MODEL})`
+        : process.env.OLLAMA_BASE_URL
+          ? `Local Ollama Fallback (${process.env.OLLAMA_MODEL || "llama3.2"})`
+          : "Local Deterministic Fallback",
+      core_sqlite_turns: coreMemory.getSummary().turns,
+      hub_connected: Boolean(mongoPersistence.getHubStatus()?.connected || hardwareBridge.getSnapshot().hub?.connected),
+      wearable_connected: Boolean(mongoPersistence.getWearableStatus()?.connected || hardwareBridge.getSnapshot().wearable?.connected),
+      pending_myapps_confirmations: hardwareBridge.getPendingConfirmations().length,
       ...getDeploymentInfo(),
     });
   });
@@ -1374,6 +1408,9 @@ export function createMindscapeApp(options?: {
     }
   });
 
+  // ---- Subsystem Bridge: CoreBrainMemory + Local Hub Telemetry + Wearable Biometrics + K.E.V.I.N. MyApps Gate ----
+  hardwareBridge.mountRoutes(app);
+
   // ---- V7 Voice & Accent Corrections ----
   app.get("/api/voice/corrections", (_req: Request, res: Response) => {
     const corrections = memoryStore
@@ -1668,6 +1705,15 @@ export function createMindscapeApp(options?: {
     }
 
     const earpodsMode = Boolean(req.body?.earpods_mode);
+    const projectionStyle =
+      typeof req.body?.projection_style === "string"
+        ? req.body.projection_style
+        : typeof req.body?.projectionStyle === "string"
+          ? req.body.projectionStyle
+          : undefined;
+    const connectedDevicesCount = wsHub.getConnectedDevices().length;
+    const hubStatus = mongoPersistence.getHubStatus();
+    const wearableStatus = mongoPersistence.getWearableStatus();
     const hasConnectedDevice =
       typeof req.body?.active_device_session === "boolean"
         ? req.body.active_device_session
@@ -1687,6 +1733,10 @@ export function createMindscapeApp(options?: {
         voiceMode,
         earpodsMode,
         hasConnectedDevice,
+        connectedDevicesCount,
+        hubConnected: Boolean(hubStatus?.connected),
+        wearableConnected: Boolean(wearableStatus?.connected),
+        projectionStyle,
         whiteVisionMode,
         lowPowerMode,
         deviceTelemetry,
@@ -1771,12 +1821,44 @@ export function createMindscapeApp(options?: {
     const effectiveVoiceRate =
       whiteVisionMode && activeAgent === "vision" ? 1.04 : agentMeta.voiceRate;
 
+    const hologramContract =
+      agent.getLastHologramContract() ||
+      compileHologramContract({
+        userMessage: combinedMsg || msg || "",
+        spokenResponse: responseText,
+        agentId: activeAgent,
+        personaCodename: agent.getLastPersonaCodename(),
+        hasImages: images.length > 0,
+        imageLabel: images[0]?.label,
+        projectionStyle,
+        toolsUsed: agent.getLastToolsUsed(),
+        toolExecutions,
+        deviceBridgeActions: agent.getLastDeviceActions() as unknown as Array<Record<string, unknown>>,
+        connectedDevicesCount,
+        hubConnected: Boolean(hubStatus?.connected),
+        wearableConnected: Boolean(wearableStatus?.connected),
+      });
+
+    const coreSessionId = String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
+    if (!isPublicDemo()) {
+      try {
+        coreMemory.persistHologramContract(
+          coreSessionId,
+          activeAgent,
+          combinedMsg || msg || "[vision_frame]",
+          hologramContract
+        );
+      } catch {
+        // non-fatal if transient sqlite contention
+      }
+    }
+
     res.json({
       response: responseText,
       tool_activity: toolActivity,
       voice_mode: voiceMode,
       earpods_mode: earpodsMode,
-      connected_devices_count: wsHub.getConnectedDevices().length,
+      connected_devices_count: connectedDevicesCount,
       white_vision_mode: whiteVisionMode,
       low_power_mode: lowPowerMode,
       all_providers_limited: rateLimitMeta.rate_limited,
@@ -1812,6 +1894,21 @@ export function createMindscapeApp(options?: {
       active_face: agent.getActiveFace(),
       vision_8_engines: VISION_8_ENGINES,
       vision_24_faces: VISION_24_FACES,
+      hologram: hologramContract,
+      selectedAI: hologramContract.selectedAI,
+      activeEngine: hologramContract.activeEngine,
+      hudAccentColor: hologramContract.hudAccentColor,
+      voiceProfile: hologramContract.voiceProfile,
+      hologramMode: hologramContract.hologramMode,
+      projectionStyle: hologramContract.projectionStyle,
+      hologramPayload: hologramContract.hologramPayload,
+      hardwareOrAppAction: hologramContract.hardwareOrAppAction,
+      spokenResponse: hologramContract.spokenResponse,
+      core_brain_summary: {
+        turns: coreMemory.getSharedConversationHistory(coreSessionId, 6).length,
+        spatialAnchor:
+          coreMemory.getLatestSpatialCoordinate(coreSessionId)?.location_name || null,
+      },
     });
   });
 
@@ -2457,6 +2554,24 @@ export function createMindscapeApp(options?: {
     );
   });
 
+  app.post("/api/watchdog/backup", async (_req: Request, res: Response) => {
+    try {
+      const result = systemWatchdog.performBackupAndWalCheckpoint();
+      res.json({ status: "success", ...result });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/watchdog/health", async (_req: Request, res: Response) => {
+    try {
+      const health = await systemWatchdog.checkSystemHealth();
+      res.json({ status: "success", health });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post("/api/log", (req: Request, res: Response) => {
     const level = String(req.body?.level || "info").slice(0, 20);
     const message = redactSecrets(String(req.body?.message || "")).slice(
@@ -2493,6 +2608,9 @@ export function createMindscapeApp(options?: {
     telemetryManager,
     mongoPersistence,
     wsHub,
+    coreMemory,
+    hardwareBridge,
+    systemWatchdog,
     attachWebSocketBridge: (server: HttpServer) =>
       attachWizeyWebSocketBridge(server, wsHub),
   };
@@ -2503,7 +2621,7 @@ const isEntrypoint =
   path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isEntrypoint && process.env.START_SERVER !== "false") {
-  const { app, wsHub } = createMindscapeApp();
+  const { app, wsHub, coreMemory, hardwareBridge, systemWatchdog } = createMindscapeApp({ enableCron: true });
   const port = Number(process.env.PORT) || 3000;
   const httpServer = app.listen(port, "0.0.0.0", () => {
     console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
@@ -2517,6 +2635,9 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down V.I.S.I.O.N. Mindscape Server...`);
+    systemWatchdog.stop();
+    hardwareBridge.stop();
+    coreMemory.close();
     detachWsBridge();
     httpServer.close(() => {
       process.exit(0);
