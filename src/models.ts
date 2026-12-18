@@ -1025,14 +1025,18 @@ export class MockModelProvider implements BaseModelProvider {
         const net = (outputData.network || {}) as Record<string, unknown>;
         const deadlines = (outputData.deadlines || {}) as Record<string, unknown>;
         const advisories = Array.isArray(outputData.advisories) ? (outputData.advisories as string[]) : [];
+        const targetLabel =
+          typeof outputData.target_device === "string"
+            ? ` (${outputData.target_device})`
+            : "";
         const battStr =
           typeof batt.level_pct === "number"
-            ? `${batt.level_pct}% (${batt.charging ? "charging" : "on battery"})`
+            ? `${batt.level_pct}% (${batt.charging === true ? "charging" : batt.charging === false ? "on battery" : "status unknown"})`
             : "awaiting browser battery telemetry";
         const netStr = net.online === false ? "offline" : `online (${net.effective_type || "unknown"})`;
         return {
           content:
-            `Live Telemetry & Diagnostics — Power: **${battStr}**, Network: **${netStr}**, Pending Reminders: **${deadlines.pending_reminders ?? 0}**, Pending Tasks: **${deadlines.pending_tasks ?? 0}**.\n\n` +
+            `Live Telemetry & Diagnostics${targetLabel} — Power: **${battStr}**, Network: **${netStr}**, Pending Reminders: **${deadlines.pending_reminders ?? 0}**, Pending Tasks: **${deadlines.pending_tasks ?? 0}**.\n\n` +
             advisories.map((a) => `- ${a}`).join("\n"),
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
@@ -1874,13 +1878,27 @@ export class MockModelProvider implements BaseModelProvider {
         ) &&
         hasTool("get_device_telemetry")
       ) {
+        const targetDevice = /\b(?:android|phone|mobile)\b/i.test(lower)
+          ? "android"
+          : /\b(?:ios|iphone)\b/i.test(lower)
+            ? "ios"
+            : /\b(?:tablet|ipad)\b/i.test(lower)
+              ? "tablet"
+              : /\bwatch\b/i.test(lower)
+                ? "watch"
+                : /\b(?:pc|windows|laptop|desktop)\b/i.test(lower)
+                  ? "windows"
+                  : undefined;
         return {
           content: null,
           tool_calls: [
             {
               id: "call_device_telemetry_1",
               name: "get_device_telemetry",
-              arguments: { include_integrity: true },
+              arguments: {
+                include_integrity: true,
+                ...(targetDevice ? { target_device: targetDevice } : {}),
+              },
             },
           ],
           provider_mode: "Active (Mock Simulation)",

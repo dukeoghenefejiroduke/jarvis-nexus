@@ -244,6 +244,59 @@ export class WizeyWebSocketBridgeHub {
     });
   }
 
+  async sendDeviceCommand(input: {
+    target: string;
+    command: string;
+    value?: unknown;
+    action?: string;
+    params?: Record<string, unknown>;
+    requestId?: string;
+    timeoutMs?: number;
+  }): Promise<BridgeCommandResult | null> {
+    const resolved = this.findTargetDevice(input.target);
+    const norm = resolved ? resolved.device_id.trim().toLowerCase() : input.target.trim().toLowerCase();
+    const client = this.clients.get(norm);
+    if (!client || client.ws.readyState !== WebSocket.OPEN) return null;
+
+    if (client.registration.permission_granted === false) {
+      return {
+        ok: false,
+        device_id: norm,
+        action: input.action || input.command,
+        dispatch_mode: "permission_denied",
+        message: `Hardware bridge not connected / permission not granted for device '${norm}'.`,
+      };
+    }
+
+    const requestId =
+      input.requestId || `req_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+    return new Promise<BridgeCommandResult>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingCommands.delete(requestId);
+        resolve({
+          ok: false,
+          device_id: norm,
+          action: input.action || input.command,
+          dispatch_mode: "websocket_ack_timeout",
+          message: `Live WebSocket bridge for '${norm}' did not acknowledge command within ${input.timeoutMs ?? 2500}ms.`,
+        });
+      }, input.timeoutMs ?? 2500);
+
+      this.pendingCommands.set(requestId, { resolve, timer });
+      client.sendJson({
+        type: "DEVICE_COMMAND",
+        target: input.target,
+        command: input.command,
+        ...(input.value !== undefined ? { value: input.value } : {}),
+        request_id: requestId,
+        device_id: norm,
+        action: input.action || input.command,
+        ...(input.params ? { params: input.params } : {}),
+        timestamp: new Date().toISOString(),
+      });
+    });
+  }
+
   private attachWebSocketClient(ws: WebSocket, urlObj: URL): void {
     this.anonymousSockets.add(ws);
     const initialDeviceId = (urlObj.searchParams.get("device_id") || "")
@@ -331,6 +384,13 @@ export class WizeyWebSocketBridgeHub {
             permission_granted: msg.permission_granted !== false,
             bridge_type: typeof msg.bridge_type === "string" ? msg.bridge_type.slice(0, 32) : "websocket_live",
           });
+          if (activeDeviceId && msg.telemetry && typeof msg.telemetry === "object") {
+            this.hooks.onDeviceTelemetry?.(activeDeviceId, {
+              ...(msg.telemetry as Record<string, unknown>),
+              platform: devType,
+              label: typeof msg.label === "string" ? msg.label.slice(0, 64) : undefined,
+            });
+          }
           sendWsJson(ws, {
             type: "registered",
             ok: true,
@@ -340,14 +400,19 @@ export class WizeyWebSocketBridgeHub {
           return;
         }
 
-        if (msgType === "heartbeat") {
+        if (msgType === "heartbeat" || msgType === "telemetry") {
           if (activeDeviceId && this.clients.has(activeDeviceId)) {
             const client = this.clients.get(activeDeviceId)!;
             client.lastHeartbeatAt = new Date().toISOString();
             client.isAlive = true;
           }
           if (activeDeviceId && msg.telemetry && typeof msg.telemetry === "object") {
-            this.hooks.onDeviceTelemetry?.(activeDeviceId, msg.telemetry as Record<string, unknown>);
+            const clientReg = this.clients.get(activeDeviceId)?.registration;
+            this.hooks.onDeviceTelemetry?.(activeDeviceId, {
+              ...(msg.telemetry as Record<string, unknown>),
+              ...(clientReg?.platform ? { platform: clientReg.platform } : {}),
+              ...(clientReg?.label ? { label: clientReg.label } : {}),
+            });
           }
           sendWsJson(ws, { type: "heartbeat_ack", timestamp: new Date().toISOString() });
           return;
@@ -418,10 +483,22 @@ export class WizeyWebSocketBridgeHub {
   }
 
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
-    if (urlObj.pathname !== "/ws/bridge" && urlObj.pathname !== "/ws/hologram") {
+    const rawUrl = req.url || "/";
+    const urlObj = new URL(rawUrl, "http://127.0.0.1");
+    if (
+      !urlObj.pathname.startsWith("/ws/bridge") &&
+      !urlObj.pathname.startsWith("/ws/hologram")
+    ) {
       return false;
     }
+
+    socket.on("error", () => {
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+    });
 
     const wsKey = String(req.headers["sec-websocket-key"] || "").trim();
     if (!wsKey) {
@@ -450,6 +527,7 @@ export class WizeyWebSocketBridgeHub {
     }
 
     this.wss.handleUpgrade(req, socket, head, (ws) => {
+      this.wss.emit("connection", ws, req);
       this.attachWebSocketClient(ws, urlObj);
     });
     return true;

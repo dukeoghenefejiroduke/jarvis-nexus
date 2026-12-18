@@ -266,6 +266,7 @@ export function createMindscapeApp(options?: {
   const mongoPersistence = new MongoPersistenceManager(resolvedStateDir);
   const sseClients = new Set<Response>();
   let wsHub!: WizeyWebSocketBridgeHub;
+  let hardwareBridge!: HardwareSyncBridge;
 
   const broadcastSync = (eventName: string, payload: Record<string, unknown>) => {
     const packet = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -287,6 +288,13 @@ export function createMindscapeApp(options?: {
     hooks: {
       onDeviceOnline: (reg) => {
         mindscape.registerLiveBridgeDevice(reg);
+        hardwareBridge?.registerBoundDevice({
+          deviceId: reg.device_id,
+          platform: reg.platform,
+          label: reg.label,
+          capabilities: reg.capabilities,
+          online: true,
+        });
         void mongoPersistence
           .registerOrUpdateDevice({
             device_id: reg.device_id,
@@ -301,6 +309,7 @@ export function createMindscapeApp(options?: {
       },
       onDeviceOffline: (deviceId) => {
         mindscape.markLiveBridgeDeviceOffline(deviceId);
+        hardwareBridge?.markBoundDeviceOffline(deviceId);
         void mongoPersistence
           .markDeviceOffline(deviceId)
           .then(() => broadcastSync("devices_update", { device_id: deviceId, online: false }))
@@ -308,8 +317,15 @@ export function createMindscapeApp(options?: {
       },
       onDeviceTelemetry: (deviceId, telemetry) => {
         mindscape.updateDeviceTelemetry(telemetry);
+        const rec = deviceId
+          ? hardwareBridge?.updateBoundDeviceTelemetry(deviceId, telemetry) || null
+          : null;
         const battPct =
-          typeof telemetry.battery_pct === "number" ? telemetry.battery_pct : undefined;
+          rec?.battery.level_pct !== null && rec?.battery.level_pct !== undefined
+            ? rec.battery.level_pct
+            : typeof telemetry.battery_pct === "number"
+              ? telemetry.battery_pct
+              : undefined;
         const storageGb =
           typeof telemetry.storage_free_gb === "number"
             ? telemetry.storage_free_gb
@@ -318,7 +334,8 @@ export function createMindscapeApp(options?: {
           void mongoPersistence
             .registerOrUpdateDevice({
               device_id: deviceId,
-              battery_pct: battPct,
+              platform: rec?.platform,
+              battery_pct: battPct ?? undefined,
               storage_free_gb: storageGb,
               online: true,
             })
@@ -353,7 +370,7 @@ export function createMindscapeApp(options?: {
   );
   const telemetryManager = new TelemetryManager();
   const coreMemory = new CoreBrainMemory({ stateDir: resolvedStateDir });
-  const hardwareBridge = new HardwareSyncBridge({
+  hardwareBridge = new HardwareSyncBridge({
     coreMemory,
     wsHub,
     mongoPersistence,
@@ -1348,6 +1365,16 @@ export function createMindscapeApp(options?: {
             ? Number(req.body.storage_free_gb)
             : undefined,
       });
+      hardwareBridge.registerBoundDevice({
+        deviceId: device.device_id,
+        platform: device.platform,
+        label: device.label,
+        capabilities: device.capabilities,
+        online: device.online,
+        ...(device.battery_pct !== null && device.battery_pct !== undefined
+          ? { telemetry: { battery_pct: device.battery_pct } }
+          : {}),
+      });
       broadcastSync("devices_update", { device, devices: mongoPersistence.listDevices() });
       res.json({ status: "success", device, devices: mongoPersistence.listDevices() });
     } catch (err) {
@@ -1763,6 +1790,11 @@ export function createMindscapeApp(options?: {
 
     if (deviceTelemetry) {
       mindscape.updateDeviceTelemetry(deviceTelemetry);
+      const tDevId =
+        typeof deviceTelemetry.device_id === "string" ? deviceTelemetry.device_id.trim() : "";
+      if (tDevId) {
+        hardwareBridge.updateBoundDeviceTelemetry(tDevId, deviceTelemetry);
+      }
     }
 
     const images: ImageAttachment[] = [];

@@ -1338,15 +1338,114 @@ export class ToolRegistry {
     // ---- J.A.R.V.I.S. / V.E.R.O.N.I.C.A. Live Device Telemetry & Diagnostics ----
     this.register(
       "get_device_telemetry",
-      "Read live device battery, network latency/online status, ordered model cascade health, workspace integrity, and upcoming deadlines (J.A.R.V.I.S. / V.E.R.O.N.I.C.A.).",
+      "Read live device battery, network latency/online status, ordered model cascade health, workspace integrity, and upcoming deadlines. Optionally pass target_device (e.g. 'android', 'phone', 'windows', 'pc') to read a specific bound device's stored telemetry instead of the local caller.",
       {
         type: "object",
         properties: {
           include_integrity: { type: "boolean" },
+          target_device: {
+            type: "string",
+            description: "Optional bound device ID or platform alias (e.g. 'android', 'phone', 'windows', 'pc').",
+          },
         },
         required: [],
       },
-      () => this.mindscape.getDeviceDiagnostics(Config.GROQ_MODELS as unknown as string[])
+      (args) => {
+        const target = args.target_device ? String(args.target_device).trim() : "";
+        if (target) {
+          const base = this.mindscape.getDeviceDiagnostics(Config.GROQ_MODELS as unknown as string[]);
+          const bound = this.hardwareBridge?.getBoundDeviceTelemetry(target) || null;
+          const isAndroid = /\b(?:android|phone|mobile)\b/i.test(target);
+          const canonicalTarget = isAndroid
+            ? "bound_device/android"
+            : `bound_device/${target.toLowerCase().replace(/^bound_device[/:_-]+/i, "")}`;
+          if (bound) {
+            const batt = bound.battery;
+            const net = bound.network;
+            const statusText = bound.online ? "online" : "offline (last reported)";
+            const battAdvisory =
+              typeof batt.level_pct === "number"
+                ? `${bound.label} [${canonicalTarget}] battery: ${batt.level_pct}% (${batt.charging ? "charging" : "on battery"}), ${statusText}.`
+                : `${bound.label} [${canonicalTarget}] is ${statusText}, awaiting battery reading.`;
+            return {
+              ...base,
+              target_device: canonicalTarget,
+              device_id: bound.device_id,
+              platform: bound.platform,
+              label: bound.label,
+              online: bound.online,
+              last_seen_at: bound.last_seen_at,
+              source: "bound_device",
+              device_telemetry: bound,
+              battery: {
+                level_pct: batt.level_pct,
+                charging: batt.charging,
+                source: canonicalTarget,
+                online: bound.online,
+                last_seen_at: bound.last_seen_at,
+              },
+              network: net,
+              storage: bound.storage,
+              advisories: [
+                battAdvisory,
+                ...(net.online === false
+                  ? [`${bound.label} reports offline link.`]
+                  : [`Network: ${net.effective_type || "unknown"}${typeof net.rtt_ms === "number" ? ` (${net.rtt_ms} ms RTT)` : ""}.`]),
+              ],
+            };
+          }
+          // Fallback to mongoPersistence bound device record if present
+          const persisted = (this.mongoPersistence?.listDevices() || []).find((d) => {
+            const hay = `${d.device_id} ${d.platform} ${d.label}`.toLowerCase();
+            if (isAndroid) return /\b(android|phone|mobile)\b/.test(hay);
+            return hay.includes(target.toLowerCase());
+          });
+          if (persisted) {
+            return {
+              ...base,
+              target_device: canonicalTarget,
+              device_id: persisted.device_id,
+              platform: persisted.platform,
+              label: persisted.label,
+              online: persisted.online,
+              last_seen_at: persisted.last_seen,
+              source: "bound_device",
+              battery: {
+                level_pct: persisted.battery_pct ?? null,
+                charging: null,
+                source: canonicalTarget,
+                online: persisted.online,
+                last_seen_at: persisted.last_seen,
+              },
+              network: { online: persisted.online, effective_type: "unknown", rtt_ms: null },
+              advisories: [
+                typeof persisted.battery_pct === "number"
+                  ? `${persisted.label} [${canonicalTarget}] battery: ${persisted.battery_pct}% (${persisted.online ? "online" : "offline, last reported"}).`
+                  : `${persisted.label} [${canonicalTarget}] is registered (${persisted.online ? "online" : "offline"}), awaiting battery telemetry heartbeat.`,
+              ],
+            };
+          }
+          return {
+            ...base,
+            target_device: canonicalTarget,
+            device_id: null,
+            platform: isAndroid ? "android" : target.toLowerCase(),
+            label: isAndroid ? "Android Device" : target,
+            online: false,
+            source: "bound_device",
+            battery: {
+              level_pct: null,
+              charging: null,
+              note: `No telemetry received yet from ${canonicalTarget}.`,
+            },
+            network: { online: false, effective_type: "unknown", rtt_ms: null },
+            advisories: [
+              `No telemetry received yet from ${canonicalTarget}. Open V.I.S.I.O.N. on that device so its 3s heartbeat reports real battery and network telemetry.`,
+            ],
+          };
+        }
+        return this.mindscape.getDeviceDiagnostics(Config.GROQ_MODELS as unknown as string[]);
+      }
     );
 
     // ---- V.E.R.O.N.I.C.A. Snapshots, Rollback & Sandbox ----
@@ -1969,6 +2068,149 @@ export class ToolRegistry {
         const value = args.value !== undefined ? Number(args.value) : undefined;
         const confirmed = Boolean(args.confirmed);
         const isWrite = !["status", "list", "read"].includes(action);
+
+        const isAndroidTorch =
+          /\b(?:android_torch(?:_on|_off)?|android\s+(?:flashlight|flash\s*light|torch)|(?:phone|mobile)\s+(?:flashlight|flash\s*light|torch))\b/i.test(
+            `${targetRaw} ${action}`
+          ) ||
+          (targetLower.includes("bound_device/android") && /\b(?:torch|flashlight|flash\s*light)\b/i.test(`${targetRaw} ${action}`));
+
+        if (isAndroidTorch) {
+          const wantOff = /\b(?:off|disable|stop|false)\b/i.test(action) || action === "android_torch_off";
+          const torchAction = wantOff ? "android_torch_off" : "android_torch_on";
+          const torchValue = !wantOff;
+          const androidWs = this.wsHub?.findTargetDevice("android") || null;
+          const androidBound = this.hardwareBridge?.getBoundDeviceTelemetry("android") || null;
+          const canonicalId = "bound_device/android";
+          const canonicalLabel = "Android Flashlight (bound_device/android)";
+          const hwAvailable = Boolean(androidWs || androidBound?.online);
+
+          if (!confirmed && !wantOff && this.hardwareBridge) {
+            const decision = this.hardwareBridge.evaluateMyAppExecution({
+              app_id: canonicalId,
+              app_name: canonicalLabel,
+              action: torchAction,
+              is_write_or_actuation: true,
+              payload: { target: "android", command: "torch", value: torchValue },
+            });
+            if (decision.status === "blocked") {
+              return {
+                status: "blocked",
+                gatekeeper: "K.E.V.I.N.",
+                device_id: canonicalId,
+                target_device: canonicalLabel,
+                proposed_action: torchAction,
+                requires_confirmation: true,
+                access_level: decision.access_level,
+                hardware_connected: hwAvailable,
+                message: decision.message,
+              };
+            }
+            if (decision.status === "confirmation_required") {
+              return {
+                status: "confirmation_required",
+                gatekeeper: "K.E.V.I.N.",
+                confirmation_id: decision.confirmation_id,
+                device_id: canonicalId,
+                target_device: canonicalLabel,
+                target: "android",
+                proposed_action: torchAction,
+                command: "torch",
+                value: torchValue,
+                requires_confirmation: true,
+                access_level: decision.access_level,
+                hardware_connected: hwAvailable,
+                bridge_source: androidWs
+                  ? "websocket_bridge"
+                  : androidBound?.online
+                    ? "http_polling_queue"
+                    : "queued_offline",
+                message: `${decision.message} Target: '${canonicalLabel}' (${androidWs ? "Android WebSocket connected" : androidBound?.online ? "Android HTTP heartbeat active" : "Android offline — command will queue on /api/devices/android/commands"}). Reply \`confirm\` to proceed.`,
+              };
+            }
+          }
+
+          if (!confirmed && !wantOff) {
+            return {
+              status: "confirmation_required",
+              gatekeeper: "K.E.V.I.N.",
+              device_id: canonicalId,
+              target_device: canonicalLabel,
+              target: "android",
+              proposed_action: torchAction,
+              command: "torch",
+              value: torchValue,
+              requires_confirmation: true,
+              hardware_connected: hwAvailable,
+              message: `K.E.V.I.N. confirmation required before running '${torchAction}' on '${canonicalLabel}'. Reply 'confirm' to proceed.`,
+            };
+          }
+
+          // Confirmed Android torch dispatch: queue on HTTP-polling fallback AND push live over /ws/bridge
+          const queuedCmd = this.hardwareBridge?.enqueueDeviceCommand({
+            target: "android",
+            deviceId: androidWs?.device_id || androidBound?.device_id || "android",
+            command: "torch",
+            action: torchAction,
+            value: torchValue,
+          });
+          const requestId = queuedCmd?.request_id || `req_${Date.now().toString(36)}`;
+
+          if (androidWs && this.wsHub) {
+            const wsRes = await this.wsHub.sendDeviceCommand({
+              target: "android",
+              command: "torch",
+              value: torchValue,
+              action: torchAction,
+              requestId,
+              timeoutMs: 3000,
+            });
+            if (wsRes?.ok) {
+              this.hardwareBridge?.ackDeviceCommand({
+                request_id: requestId,
+                device_id: wsRes.device_id,
+                ok: true,
+                message: wsRes.message,
+              });
+              return {
+                status: "success",
+                delivered: true,
+                hardware_connected: true,
+                bridge_executed: true,
+                queued_for_polling: Boolean(queuedCmd),
+                request_id: requestId,
+                device_id: canonicalId,
+                target_device: canonicalLabel,
+                target: "android",
+                command: "torch",
+                value: torchValue,
+                action: torchAction,
+                dispatch_mode: "websocket_and_queue",
+                message: wsRes.message || `Android rear camera flashlight turned ${torchValue ? "ON" : "OFF"} via live /ws/bridge.`,
+                data: wsRes.data,
+              };
+            }
+          }
+
+          return {
+            status: "queued_for_android_poll",
+            delivered: Boolean(queuedCmd),
+            hardware_connected: hwAvailable,
+            bridge_executed: false,
+            queued_for_polling: Boolean(queuedCmd),
+            request_id: requestId,
+            device_id: canonicalId,
+            target_device: canonicalLabel,
+            target: "android",
+            command: "torch",
+            value: torchValue,
+            action: torchAction,
+            dispatch_mode: "http_polling_queue",
+            message: androidWs
+              ? `Dispatched \`${torchAction}\` (\`torch: ${torchValue}\`) to \`${canonicalId}\` and queued on \`/api/devices/android/commands\` (awaiting Android camera ACK on next heartbeat).`
+              : `Queued \`${torchAction}\` (\`torch: ${torchValue}\`) for \`${canonicalId}\` on \`/api/devices/android/commands\`. It will execute on the Android device's next 3s heartbeat (no hardware switch claimed yet).`,
+          };
+        }
 
         const wsConnected = this.wsHub?.getConnectedDevices() || [];
         const hwStates = this.coreMemory?.listHardwareStates() || [];

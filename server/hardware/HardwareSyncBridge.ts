@@ -7,6 +7,7 @@ import {
   type HolographicOutputContract,
 } from "../../src/hologramCompiler.js";
 import type { MongoPersistenceManager } from "../../src/mongoPersistence.js";
+import { isPublicDemo } from "../../src/security.js";
 import type { ReminderStore, TaskStore } from "../../src/stores.js";
 import type { WizeyWebSocketBridgeHub } from "../../src/wsBridge.js";
 import type {
@@ -64,7 +65,81 @@ export interface ProactiveHologramAlert {
   created_at: string;
 }
 
+export interface BoundDeviceTelemetryRecord {
+  device_id: string;
+  platform: string;
+  label: string;
+  capabilities: string[];
+  online: boolean;
+  last_seen_at: string;
+  battery: {
+    level_pct: number | null;
+    charging: boolean | null;
+  };
+  network: {
+    online: boolean;
+    effective_type: string;
+    rtt_ms: number | null;
+    downlink_mbps?: number | null;
+  };
+  storage: {
+    quota_mb: number | null;
+    usage_mb: number | null;
+    pct_used: number | null;
+  };
+}
+
+export interface QueuedDeviceCommand {
+  request_id: string;
+  type: "DEVICE_COMMAND";
+  target: string;
+  device_id: string;
+  command: string;
+  action: string;
+  value?: unknown;
+  params?: Record<string, unknown>;
+  created_at: string;
+  expires_at_ms: number;
+  delivered: boolean;
+}
+
+export interface QueuedCommandAckResult {
+  request_id: string;
+  device_id: string;
+  ok: boolean;
+  message: string;
+  data?: Record<string, unknown>;
+  acked_at: string;
+}
+
 const FORBIDDEN_ASSISTANT_BRIDGE_RX = /\b(?:siri|google\s+gemini|gemini\s+assistant|amazon\s+alexa|alexa)\b/i;
+
+function sanitizeDeviceKey(raw: string): string {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^bound_device[/:_-]+/i, "")
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 48);
+}
+
+function normalizePlatformAlias(raw?: string, fallback?: string): string {
+  const hay = `${raw || ""} ${fallback || ""}`.toLowerCase();
+  if (/\bandroid\b/.test(hay) || hay.startsWith("android")) return "android";
+  if (/\b(?:ios|iphone|ipad)\b/.test(hay)) return hay.includes("ipad") ? "tablet" : "ios";
+  if (/\b(?:windows|win32|win64|pc|desktop|laptop|workstation)\b/.test(hay)) return "windows";
+  if (/\b(?:mac|macos|macbook|imac|darwin)\b/.test(hay)) return "mac";
+  if (/\b(?:watch|wearos)\b/.test(hay)) return "watch";
+  if (/\btablet\b/.test(hay)) return "tablet";
+  if (/\bphone|mobile\b/.test(hay)) return "android";
+  return sanitizeDeviceKey(raw || "web") || "web";
+}
+
+function clampPct(v: unknown): number | null {
+  if (typeof v !== "number" || !Number.isFinite(v)) return null;
+  return Math.max(0, Math.min(100, Math.round(v)));
+}
 
 export class HardwareSyncBridge {
   private readonly coreMemory: CoreBrainMemory;
@@ -75,6 +150,13 @@ export class HardwareSyncBridge {
   private readonly broadcastSse?: (eventName: string, data: Record<string, unknown>) => void;
   private readonly pendingConfirmations = new Map<string, PendingMyAppConfirmation>();
   private readonly alertHistory: ProactiveHologramAlert[] = [];
+  private readonly boundDevices = new Map<string, BoundDeviceTelemetryRecord>();
+  private readonly commandQueue = new Map<string, QueuedDeviceCommand[]>();
+  private readonly commandAckResults = new Map<string, QueuedCommandAckResult>();
+  private readonly commandAckWaiters = new Map<
+    string,
+    { resolve: (res: QueuedCommandAckResult) => void; timer: NodeJS.Timeout }
+  >();
   private cronTask: ScheduledTask | null = null;
   private latestHubTelemetry: Record<string, unknown> = { connected: false, devices: [] };
   private latestWearableSync: Record<string, unknown> = { connected: false };
@@ -116,11 +198,425 @@ export class HardwareSyncBridge {
     return {
       hub: this.latestHubTelemetry,
       wearable: this.latestWearableSync,
+      bound_devices: this.listBoundDevices(),
       hardware_states: this.coreMemory.listHardwareStates(),
       myapps_permissions: this.coreMemory.listMyAppPermissions(),
       pending_confirmations: this.getPendingConfirmations(),
       recent_alerts: this.getAlertHistory(10),
     };
+  }
+
+  private persistBoundDeviceRecord(rec: BoundDeviceTelemetryRecord): void {
+    this.boundDevices.set(rec.device_id, rec);
+    this.coreMemory.upsertHardwareState({
+      deviceId: rec.device_id,
+      source: "bound_device",
+      label: rec.label,
+      protocol: rec.platform,
+      status: rec.online ? "online" : "offline",
+      metrics: {
+        platform: rec.platform,
+        battery: rec.battery,
+        battery_pct: rec.battery.level_pct,
+        charging: rec.battery.charging,
+        network: rec.network,
+        storage: rec.storage,
+        capabilities: rec.capabilities,
+        last_seen_at: rec.last_seen_at,
+      },
+    });
+  }
+
+  listBoundDevices(): BoundDeviceTelemetryRecord[] {
+    return Array.from(this.boundDevices.values()).map((d) => ({
+      ...d,
+      capabilities: [...d.capabilities],
+      battery: { ...d.battery },
+      network: { ...d.network },
+      storage: { ...d.storage },
+    }));
+  }
+
+  registerBoundDevice(input: {
+    deviceId: string;
+    platform?: string;
+    label?: string;
+    capabilities?: string[];
+    online?: boolean;
+    telemetry?: Record<string, unknown>;
+  }): BoundDeviceTelemetryRecord | null {
+    const cleanId = sanitizeDeviceKey(input.deviceId);
+    if (!cleanId) return null;
+    const existing = this.boundDevices.get(cleanId);
+    const platform = normalizePlatformAlias(input.platform || existing?.platform, `${cleanId} ${input.label || ""}`);
+    const now = new Date().toISOString();
+    const record: BoundDeviceTelemetryRecord = {
+      device_id: cleanId,
+      platform,
+      label: (input.label || existing?.label || `${platform.toUpperCase()} (${cleanId})`).slice(0, 64),
+      capabilities: Array.isArray(input.capabilities)
+        ? input.capabilities.slice(0, 20).map((c) => String(c).slice(0, 32))
+        : existing?.capabilities || [],
+      online: input.online !== undefined ? Boolean(input.online) : true,
+      last_seen_at: now,
+      battery: existing?.battery || { level_pct: null, charging: null },
+      network: existing?.network || { online: true, effective_type: "unknown", rtt_ms: null },
+      storage: existing?.storage || { quota_mb: null, usage_mb: null, pct_used: null },
+    };
+    this.persistBoundDeviceRecord(record);
+    if (input.telemetry && typeof input.telemetry === "object") {
+      return this.updateBoundDeviceTelemetry(cleanId, {
+        ...input.telemetry,
+        platform,
+        label: record.label,
+      });
+    }
+    return record;
+  }
+
+  markBoundDeviceOffline(deviceId: string): void {
+    const cleanId = sanitizeDeviceKey(deviceId);
+    if (!cleanId) return;
+    const existing = this.boundDevices.get(cleanId);
+    if (!existing) return;
+    this.persistBoundDeviceRecord({
+      ...existing,
+      online: false,
+      last_seen_at: new Date().toISOString(),
+    });
+  }
+
+  updateBoundDeviceTelemetry(
+    deviceId: string,
+    payload: Record<string, unknown>
+  ): BoundDeviceTelemetryRecord | null {
+    const cleanId = sanitizeDeviceKey(deviceId);
+    if (!cleanId) return null;
+    const existing = this.boundDevices.get(cleanId);
+    const platform = normalizePlatformAlias(
+      typeof payload.platform === "string" ? payload.platform : existing?.platform,
+      `${cleanId} ${typeof payload.label === "string" ? payload.label : existing?.label || ""}`
+    );
+    const battRaw = (payload.battery && typeof payload.battery === "object"
+      ? payload.battery
+      : null) as Record<string, unknown> | null;
+    const levelCandidate =
+      battRaw?.level_pct !== undefined
+        ? battRaw.level_pct
+        : payload.battery_pct !== undefined
+          ? payload.battery_pct
+          : undefined;
+    const chargingCandidate =
+      typeof battRaw?.charging === "boolean"
+        ? battRaw.charging
+        : typeof payload.charging === "boolean"
+          ? payload.charging
+          : undefined;
+
+    const netRaw = (payload.network && typeof payload.network === "object"
+      ? payload.network
+      : null) as Record<string, unknown> | null;
+    const storRaw = (payload.storage && typeof payload.storage === "object"
+      ? payload.storage
+      : null) as Record<string, unknown> | null;
+
+    const levelPct =
+      levelCandidate !== undefined
+        ? clampPct(Number(levelCandidate))
+        : existing?.battery.level_pct ?? null;
+    const charging =
+      chargingCandidate !== undefined ? chargingCandidate : existing?.battery.charging ?? null;
+
+    const netOnline =
+      typeof netRaw?.online === "boolean"
+        ? netRaw.online
+        : typeof payload.online === "boolean"
+          ? payload.online
+          : existing?.network.online ?? true;
+    const effectiveType =
+      typeof netRaw?.effective_type === "string"
+        ? netRaw.effective_type.slice(0, 24)
+        : typeof payload.effective_type === "string"
+          ? payload.effective_type.slice(0, 24)
+          : existing?.network.effective_type || "unknown";
+    const rttRaw =
+      typeof netRaw?.rtt_ms === "number" && Number.isFinite(netRaw.rtt_ms)
+        ? Math.max(0, Math.round(netRaw.rtt_ms))
+        : typeof payload.rtt_ms === "number" && Number.isFinite(payload.rtt_ms)
+          ? Math.max(0, Math.round(payload.rtt_ms))
+          : existing?.network.rtt_ms ?? null;
+    const downlinkRaw =
+      typeof netRaw?.downlink_mbps === "number" && Number.isFinite(netRaw.downlink_mbps)
+        ? Math.round(netRaw.downlink_mbps * 10) / 10
+        : existing?.network.downlink_mbps ?? null;
+
+    const record: BoundDeviceTelemetryRecord = {
+      device_id: cleanId,
+      platform,
+      label:
+        typeof payload.label === "string" && payload.label.trim()
+          ? payload.label.trim().slice(0, 64)
+          : existing?.label || `${platform.toUpperCase()} (${cleanId})`,
+      capabilities: Array.isArray(payload.capabilities)
+        ? payload.capabilities.slice(0, 20).map((c) => String(c).slice(0, 32))
+        : existing?.capabilities || [],
+      online: true,
+      last_seen_at: new Date().toISOString(),
+      battery: {
+        level_pct: levelPct,
+        charging,
+      },
+      network: {
+        online: netOnline,
+        effective_type: effectiveType,
+        rtt_ms: rttRaw,
+        downlink_mbps: downlinkRaw,
+      },
+      storage: {
+        quota_mb:
+          typeof storRaw?.quota_mb === "number" && Number.isFinite(storRaw.quota_mb)
+            ? Math.round(storRaw.quota_mb)
+            : existing?.storage.quota_mb ?? null,
+        usage_mb:
+          typeof storRaw?.usage_mb === "number" && Number.isFinite(storRaw.usage_mb)
+            ? Math.round(storRaw.usage_mb * 10) / 10
+            : existing?.storage.usage_mb ?? null,
+        pct_used:
+          typeof storRaw?.pct_used === "number" && Number.isFinite(storRaw.pct_used)
+            ? Math.round(storRaw.pct_used * 10) / 10
+            : existing?.storage.pct_used ?? null,
+      },
+    };
+    this.persistBoundDeviceRecord(record);
+    return record;
+  }
+
+  private matchesTargetAlias(rec: { device_id: string; platform: string; label: string }, targetQuery: string): boolean {
+    const q = sanitizeDeviceKey(targetQuery);
+    if (!q) return false;
+    if (rec.device_id.toLowerCase() === q) return true;
+    const hay = `${rec.device_id} ${rec.platform} ${rec.label}`.toLowerCase();
+    if (q === "android" || q === "phone" || q === "mobile") {
+      return rec.platform === "android" || /\b(android|phone|mobile)\b/.test(hay);
+    }
+    if (q === "ios" || q === "iphone") {
+      return rec.platform === "ios" || /\b(ios|iphone)\b/.test(hay);
+    }
+    if (q === "pc" || q === "windows" || q === "desktop" || q === "laptop" || q === "computer") {
+      return rec.platform === "windows" || rec.platform === "mac" || /\b(windows|pc|desktop|laptop|mac|workstation)\b/.test(hay);
+    }
+    if (q === "mac") return rec.platform === "mac" || /\bmac\b/.test(hay);
+    if (q === "tablet" || q === "ipad") return rec.platform === "tablet" || /\b(tablet|ipad)\b/.test(hay);
+    if (q === "watch") return rec.platform === "watch" || /\bwatch\b/.test(hay);
+    return hay.includes(q);
+  }
+
+  getBoundDeviceTelemetry(targetQuery: string): BoundDeviceTelemetryRecord | null {
+    const candidates = Array.from(this.boundDevices.values())
+      .filter((d) => this.matchesTargetAlias(d, targetQuery))
+      .sort((a, b) => {
+        const aHasBatt = a.battery.level_pct !== null ? 1 : 0;
+        const bHasBatt = b.battery.level_pct !== null ? 1 : 0;
+        if (a.online !== b.online) return a.online ? -1 : 1;
+        if (aHasBatt !== bHasBatt) return bHasBatt - aHasBatt;
+        return b.last_seen_at.localeCompare(a.last_seen_at);
+      });
+    if (candidates[0]) return { ...candidates[0] };
+
+    // Fallback to persisted CoreBrainMemory records (survives restarts)
+    const persisted = this.coreMemory
+      .listHardwareStates()
+      .filter((h) => h.source === "bound_device")
+      .map((h) => {
+        const m = h.metrics || {};
+        const batt = (m.battery && typeof m.battery === "object"
+          ? m.battery
+          : {}) as Record<string, unknown>;
+        const net = (m.network && typeof m.network === "object"
+          ? m.network
+          : {}) as Record<string, unknown>;
+        const stor = (m.storage && typeof m.storage === "object"
+          ? m.storage
+          : {}) as Record<string, unknown>;
+        return {
+          device_id: h.device_id,
+          platform: String(m.platform || h.protocol || "web"),
+          label: h.label,
+          capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [],
+          online: h.status === "online",
+          last_seen_at: String(m.last_seen_at || h.last_seen_at),
+          battery: {
+            level_pct:
+              typeof batt.level_pct === "number"
+                ? batt.level_pct
+                : typeof m.battery_pct === "number"
+                  ? m.battery_pct
+                  : null,
+            charging:
+              typeof batt.charging === "boolean"
+                ? batt.charging
+                : typeof m.charging === "boolean"
+                  ? m.charging
+                  : null,
+          },
+          network: {
+            online: typeof net.online === "boolean" ? net.online : true,
+            effective_type: typeof net.effective_type === "string" ? net.effective_type : "unknown",
+            rtt_ms: typeof net.rtt_ms === "number" ? net.rtt_ms : null,
+            downlink_mbps: typeof net.downlink_mbps === "number" ? net.downlink_mbps : null,
+          },
+          storage: {
+            quota_mb: typeof stor.quota_mb === "number" ? stor.quota_mb : null,
+            usage_mb: typeof stor.usage_mb === "number" ? stor.usage_mb : null,
+            pct_used: typeof stor.pct_used === "number" ? stor.pct_used : null,
+          },
+        } satisfies BoundDeviceTelemetryRecord;
+      })
+      .filter((d) => this.matchesTargetAlias(d, targetQuery))
+      .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
+
+    return persisted[0] || null;
+  }
+
+  private pruneExpiredCommands(key: string): QueuedDeviceCommand[] {
+    const now = Date.now();
+    const list = (this.commandQueue.get(key) || []).filter(
+      (c) => !c.delivered && c.expires_at_ms > now
+    );
+    if (list.length > 0) this.commandQueue.set(key, list);
+    else this.commandQueue.delete(key);
+    return list;
+  }
+
+  enqueueDeviceCommand(input: {
+    target: string;
+    deviceId?: string;
+    command: string;
+    value?: unknown;
+    action?: string;
+    params?: Record<string, unknown>;
+    requestId?: string;
+    ttlMs?: number;
+  }): QueuedDeviceCommand {
+    const targetNorm = normalizePlatformAlias(input.target);
+    const key = sanitizeDeviceKey(input.deviceId || targetNorm) || targetNorm;
+    const requestId =
+      input.requestId || `req_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+    const cmd: QueuedDeviceCommand = {
+      request_id: requestId,
+      type: "DEVICE_COMMAND",
+      target: targetNorm,
+      device_id: key,
+      command: String(input.command || "").trim().slice(0, 48),
+      action: String(input.action || input.command || "").trim().slice(0, 48),
+      ...(input.value !== undefined ? { value: input.value } : {}),
+      ...(input.params ? { params: input.params } : {}),
+      created_at: new Date().toISOString(),
+      expires_at_ms: Date.now() + (input.ttlMs ?? 120_000),
+      delivered: false,
+    };
+    const existing = this.pruneExpiredCommands(key);
+    existing.push(cmd);
+    if (existing.length > 50) existing.splice(0, existing.length - 50);
+    this.commandQueue.set(key, existing);
+    return cmd;
+  }
+
+  pollDeviceCommands(deviceIdOrPlatform: string): QueuedDeviceCommand[] {
+    const cleanId = sanitizeDeviceKey(deviceIdOrPlatform);
+    if (!cleanId) return [];
+    const devRec = this.boundDevices.get(cleanId);
+    const platform = normalizePlatformAlias(devRec?.platform, cleanId);
+    const keysToCheck = Array.from(new Set([cleanId, platform]));
+    const out: QueuedDeviceCommand[] = [];
+    const seen = new Set<string>();
+    const now = Date.now();
+
+    for (const key of keysToCheck) {
+      const list = this.commandQueue.get(key) || [];
+      const kept: QueuedDeviceCommand[] = [];
+      for (const cmd of list) {
+        if (cmd.delivered || cmd.expires_at_ms <= now) continue;
+        cmd.delivered = true;
+        if (!seen.has(cmd.request_id)) {
+          seen.add(cmd.request_id);
+          out.push({ ...cmd });
+        }
+      }
+      if (kept.length === 0) this.commandQueue.delete(key);
+      else this.commandQueue.set(key, kept);
+    }
+
+    // Also match any command queued under a generic alias that matches this device (e.g. queued to android_xxx while polled by android)
+    for (const [key, list] of this.commandQueue.entries()) {
+      if (keysToCheck.includes(key)) continue;
+      const matches =
+        (platform === "android" && key.startsWith("android")) ||
+        (cleanId === "android" && key.startsWith("android")) ||
+        (platform === "windows" && (key === "pc" || key.startsWith("windows")));
+      if (!matches) continue;
+      const remaining: QueuedDeviceCommand[] = [];
+      for (const cmd of list) {
+        if (cmd.delivered || cmd.expires_at_ms <= now) continue;
+        cmd.delivered = true;
+        if (!seen.has(cmd.request_id)) {
+          seen.add(cmd.request_id);
+          out.push({ ...cmd });
+        }
+      }
+      if (remaining.length === 0) this.commandQueue.delete(key);
+      else this.commandQueue.set(key, remaining);
+    }
+
+    return out;
+  }
+
+  ackDeviceCommand(input: {
+    request_id: string;
+    device_id?: string;
+    ok: boolean;
+    message?: string;
+    data?: Record<string, unknown>;
+  }): QueuedCommandAckResult {
+    const rec: QueuedCommandAckResult = {
+      request_id: String(input.request_id || "").trim(),
+      device_id: sanitizeDeviceKey(input.device_id || "unknown") || "unknown",
+      ok: Boolean(input.ok),
+      message: String(input.message || (input.ok ? "Command executed." : "Command failed.")).slice(0, 300),
+      ...(input.data && typeof input.data === "object" ? { data: input.data } : {}),
+      acked_at: new Date().toISOString(),
+    };
+    if (rec.request_id) {
+      for (const [k, list] of this.commandQueue.entries()) {
+        const remaining = list.filter((c) => c.request_id !== rec.request_id);
+        if (remaining.length === 0) this.commandQueue.delete(k);
+        else this.commandQueue.set(k, remaining);
+      }
+      this.commandAckResults.set(rec.request_id, rec);
+      if (this.commandAckResults.size > 100) {
+        const oldest = this.commandAckResults.keys().next().value;
+        if (oldest) this.commandAckResults.delete(oldest);
+      }
+      const waiter = this.commandAckWaiters.get(rec.request_id);
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        this.commandAckWaiters.delete(rec.request_id);
+        waiter.resolve(rec);
+      }
+    }
+    return rec;
+  }
+
+  waitForCommandAck(requestId: string, timeoutMs = 4000): Promise<QueuedCommandAckResult | null> {
+    const existing = this.commandAckResults.get(requestId);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.commandAckWaiters.delete(requestId);
+        resolve(null);
+      }, timeoutMs);
+      this.commandAckWaiters.set(requestId, { resolve, timer });
+    });
   }
 
   pushProactiveHologramAlert(input: {
@@ -629,6 +1125,119 @@ export class HardwareSyncBridge {
       res.json({ status: "success", ...routed });
     });
 
+    app.get("/api/devices/:deviceId/commands", (req: Request, res: Response) => {
+      const deviceId = sanitizeDeviceKey(String(req.params.deviceId || ""));
+      if (!deviceId) {
+        res.status(400).json({ status: "error", message: "Valid deviceId is required." });
+        return;
+      }
+      const commands = this.pollDeviceCommands(deviceId);
+      res.json({
+        status: "success",
+        device_id: deviceId,
+        commands,
+        count: commands.length,
+        timestamp: new Date().toISOString(),
+      });
+    });
+
+    app.post("/api/devices/:deviceId/commands", (req: Request, res: Response) => {
+      if (isPublicDemo()) {
+        res.status(403).json({ status: "error", message: "Device commands are disabled in Public Demo mode." });
+        return;
+      }
+      const deviceId = sanitizeDeviceKey(String(req.params.deviceId || ""));
+      const command = String(req.body?.command || req.body?.action || "").trim();
+      if (!deviceId || !command) {
+        res.status(400).json({ status: "error", message: "deviceId and command are required." });
+        return;
+      }
+      const queued = this.enqueueDeviceCommand({
+        target: String(req.body?.target || deviceId),
+        deviceId,
+        command,
+        action: req.body?.action ? String(req.body.action) : command,
+        ...(req.body?.value !== undefined ? { value: req.body.value } : {}),
+        ...(req.body?.params && typeof req.body.params === "object"
+          ? { params: req.body.params as Record<string, unknown> }
+          : {}),
+        ...(typeof req.body?.request_id === "string" ? { requestId: req.body.request_id } : {}),
+      });
+      res.status(202).json({
+        status: "queued",
+        command: queued,
+      });
+    });
+
+    app.post("/api/devices/:deviceId/commands/ack", (req: Request, res: Response) => {
+      const deviceId = sanitizeDeviceKey(String(req.params.deviceId || ""));
+      const requestId = String(req.body?.request_id || "").trim();
+      if (!requestId) {
+        res.status(400).json({ status: "error", message: "request_id is required." });
+        return;
+      }
+      const ack = this.ackDeviceCommand({
+        request_id: requestId,
+        device_id: deviceId || String(req.body?.device_id || "unknown"),
+        ok: req.body?.ok !== false && req.body?.status !== "error",
+        message: typeof req.body?.message === "string" ? req.body.message : undefined,
+        data: req.body?.data && typeof req.body.data === "object" ? (req.body.data as Record<string, unknown>) : undefined,
+      });
+      res.json({ status: "success", ack });
+    });
+
+    app.get("/api/devices/:deviceId/telemetry", (req: Request, res: Response) => {
+      const deviceId = sanitizeDeviceKey(String(req.params.deviceId || ""));
+      if (!deviceId) {
+        res.status(400).json({ status: "error", message: "Valid deviceId is required." });
+        return;
+      }
+      const rec = this.getBoundDeviceTelemetry(deviceId);
+      if (!rec) {
+        res.status(404).json({
+          status: "not_found",
+          device_id: deviceId,
+          message: `No telemetry stored yet for device '${deviceId}'.`,
+        });
+        return;
+      }
+      res.json({ status: "success", device: rec });
+    });
+
+    app.post("/api/devices/:deviceId/telemetry", async (req: Request, res: Response) => {
+      if (isPublicDemo()) {
+        res.status(403).json({ status: "error", message: "Telemetry updates are disabled in Public Demo mode." });
+        return;
+      }
+      const deviceId = sanitizeDeviceKey(String(req.params.deviceId || ""));
+      if (!deviceId) {
+        res.status(400).json({ status: "error", message: "Valid deviceId is required." });
+        return;
+      }
+      const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const record = this.updateBoundDeviceTelemetry(deviceId, body);
+      if (record) {
+        void this.mongoPersistence
+          .registerOrUpdateDevice({
+            device_id: record.device_id,
+            platform: record.platform,
+            label: record.label,
+            capabilities: record.capabilities,
+            online: true,
+            battery_pct: record.battery.level_pct,
+            storage_free_gb: null,
+          })
+          .catch(() => undefined);
+      }
+      const pendingCommands = this.pollDeviceCommands(deviceId);
+      res.json({
+        status: "success",
+        device: record,
+        pending_commands: pendingCommands,
+        timestamp: new Date().toISOString(),
+      });
+    });
+
     app.get("/api/core/memory", (req: Request, res: Response) => {
       const sessionId = String(req.query.session_id || "default").trim();
       res.json({
@@ -648,5 +1257,9 @@ export class HardwareSyncBridge {
       this.cronTask.stop();
       this.cronTask = null;
     }
+    for (const w of this.commandAckWaiters.values()) {
+      clearTimeout(w.timer);
+    }
+    this.commandAckWaiters.clear();
   }
 }

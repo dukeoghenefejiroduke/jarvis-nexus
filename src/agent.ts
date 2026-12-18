@@ -1480,16 +1480,17 @@ export function classifyImmediateHardwareStopOrTorchOff(userMessage: string): {
   }
 
   if (
-    /^(?:please\s+)?(?:turn|switch|shut|power)\s+off\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light|torch\s+light)(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
+    !/\b(?:android|remote)\b/i.test(cleaned) &&
+    (/^(?:please\s+)?(?:turn|switch|shut|power)\s+off\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light|torch\s+light)(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
       cleaned
     ) ||
-    /^(?:please\s+)?(?:turn|switch|shut|power)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light)\s+off(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
-      cleaned
-    ) ||
-    /^(?:please\s+)?(?:disable|stop|release|kill)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+)?(?:torch|flashlight|flash\s*light)(?:\s+(?:now|please))?[.!?\s]*$/i.test(
-      cleaned
-    ) ||
-    /^(?:please\s+)?(?:torch|flashlight|flash\s*light)\s+(?:off|stop)[.!?\s]*$/i.test(cleaned)
+      /^(?:please\s+)?(?:turn|switch|shut|power)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+|camera\s+)?(?:torch|flashlight|flash\s*light|camera\s+light)\s+off(?:\s+(?:now|please|immediately))?[.!?\s]*$/i.test(
+        cleaned
+      ) ||
+      /^(?:please\s+)?(?:disable|stop|release|kill)\s+(?:the\s+|my\s+)?(?:phone\s+|device\s+)?(?:torch|flashlight|flash\s*light)(?:\s+(?:now|please))?[.!?\s]*$/i.test(
+        cleaned
+      ) ||
+      /^(?:please\s+)?(?:torch|flashlight|flash\s*light)\s+(?:off|stop)[.!?\s]*$/i.test(cleaned))
   ) {
     return { kind: "torch_off" };
   }
@@ -1562,10 +1563,18 @@ export function resolveMindscapeRoute(
     return { primary: "heimdall", pipeline: ["heimdall"] };
   }
   if (
+    !/^@(?:wizey|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim()) &&
+    /\b(?:my\s+)?(?:phone|android|mobile|tablet|ipad|watch|pc|windows)(?:'s)?\s+(?:battery|charge|charging|power\s+level|telemetry)\b|\b(?:battery|charge)\s+(?:level\s+)?(?:on|of)\s+(?:my\s+)?(?:phone|android|mobile|tablet|ipad|watch|pc|windows)\b/i.test(
+      initialLower
+    )
+  ) {
+    return { primary: "jarvis", pipeline: ["jarvis"] };
+  }
+  if (
     (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*conditioning|fan|shutter|shutters|thermostat)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
       initialLower
     ) ||
-      /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
+      /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|wifi|wi-fi|bluetooth)\b|\b(?:android\s+)?(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
         initialLower
       )) &&
     !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim())
@@ -3885,6 +3894,55 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  if (
+    stageAgentId === "jarvis" &&
+    /\b(?:battery|charge|charging|device\s+telemetry|network\s+status|connectivity)\b/i.test(lower)
+  ) {
+    const targetDevice = /\b(?:android|phone|mobile)\b/i.test(lower)
+      ? "android"
+      : /\b(?:ios|iphone)\b/i.test(lower)
+        ? "ios"
+        : /\b(?:tablet|ipad)\b/i.test(lower)
+          ? "tablet"
+          : /\bwatch\b/i.test(lower)
+            ? "watch"
+            : /\b(?:pc|windows|laptop|desktop)\b/i.test(lower)
+              ? "windows"
+              : undefined;
+    const args: Record<string, unknown> = {
+      include_integrity: true,
+      ...(targetDevice ? { target_device: targetDevice } : {}),
+    };
+    const res = (await toolRegistry.execute("get_device_telemetry", args)) as Record<string, unknown>;
+    const batt = (res.battery || {}) as Record<string, unknown>;
+    const net = (res.network || {}) as Record<string, unknown>;
+    const advisories = Array.isArray(res.advisories) ? (res.advisories as string[]) : [];
+    const targetLabel =
+      typeof res.target_device === "string"
+        ? `\`${res.target_device}\``
+        : "local device";
+    const statusLabel =
+      typeof res.online === "boolean"
+        ? res.online
+          ? "online"
+          : "offline (last reported)"
+        : "active";
+    const battStr =
+      typeof batt.level_pct === "number"
+        ? `**${batt.level_pct}%** (${batt.charging === true ? "charging" : batt.charging === false ? "on battery" : "status unknown"}, ${statusLabel})`
+        : "awaiting telemetry heartbeat";
+    const netStr =
+      net.online === false
+        ? "offline"
+        : `online (${String(net.effective_type || "unknown")}${typeof net.rtt_ms === "number" ? `, ${net.rtt_ms} ms RTT` : ""})`;
+    return {
+      handled: true,
+      content: `**J.A.R.V.I.S. Device Telemetry (${targetLabel})** — Battery: ${battStr}, Network: **${netStr}**. ${advisories.join(" ")}`,
+      toolsUsed: ["get_device_telemetry"],
+      toolExecutions: [{ tool: "get_device_telemetry", arguments: args, result: res }],
+    };
+  }
+
   if (stageAgentId === "herbie") {
     if (/\bexplore\s+idea\s*:/i.test(effectiveRequest)) {
       const idea = effectiveRequest.replace(/^.*?\bexplore\s+idea\s*:\s*/i, "").trim();
@@ -4036,6 +4094,9 @@ async function tryZeroTokenFastPath(
       };
     }
 
+    const isAndroidRemoteTorch =
+      /\b(?:android|phone|mobile)\b/i.test(lower) &&
+      /\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower);
     const isTurnOffHardware =
       /\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower) &&
       /\b(?:off|disable|stop)\b/i.test(lower);
@@ -4044,6 +4105,30 @@ async function tryZeroTokenFastPath(
       /\b(?:confirm|confirmed|yes\s+(?:execute|show|list|turn|check)|proceed\s+now|i\s+authorize)\b/i.test(
         lower
       );
+
+    if (isAndroidRemoteTorch) {
+      const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
+      const torchAction = turnOff ? "android_torch_off" : "android_torch_on";
+      const actArgs: Record<string, unknown> = {
+        target_device: "bound_device/android",
+        action: torchAction,
+        confirmed,
+      };
+      const actRes = (await toolRegistry.execute("hardware_actuate_device", actArgs)) as Record<
+        string,
+        unknown
+      >;
+      return {
+        handled: true,
+        content: String(
+          actRes.message ||
+            `W.I.Z.E.Y. / K.E.V.I.N. ${confirmed ? "dispatched" : "gated"} '${torchAction}' for 'bound_device/android'.`
+        ),
+        toolsUsed: ["hardware_actuate_device"],
+        toolExecutions: [{ tool: "hardware_actuate_device", arguments: actArgs, result: actRes }],
+      };
+    }
+
     if (/\b(?:battery|storage|free\s*space|disk\s*space|network|wifi|wi-fi|bluetooth|torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
       if (!confirmed) {
         return {
@@ -4099,9 +4184,19 @@ async function tryZeroTokenFastPath(
           deviceBridgeActions: [actionObj],
         };
       }
-      const telemetry = (await toolRegistry.execute("get_device_telemetry", {
+      const telemetryTarget = /\b(?:android|phone|mobile)\b/i.test(lower)
+        ? "android"
+        : /\b(?:pc|windows|laptop|desktop)\b/i.test(lower)
+          ? "windows"
+          : undefined;
+      const telemetryArgs: Record<string, unknown> = {
         include_integrity: true,
-      })) as Record<string, unknown>;
+        ...(telemetryTarget ? { target_device: telemetryTarget } : {}),
+      };
+      const telemetry = (await toolRegistry.execute("get_device_telemetry", telemetryArgs)) as Record<
+        string,
+        unknown
+      >;
       const battery = (telemetry.battery || {}) as Record<string, unknown>;
       const storage = (telemetry.storage || {}) as Record<string, unknown>;
       const network = (telemetry.network || {}) as Record<string, unknown>;
@@ -4114,7 +4209,7 @@ async function tryZeroTokenFastPath(
             ? `**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser app quota is **${storage.usage_mb} MB used** out of **${storage.quota_mb} MB** (${storage.pct_used ?? 0}%). (Note: web browsers only expose app storage quota, not raw OS disk partitions unless an Android/desktop bridge is connected.)`
             : "Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Own-Device Storage Check:** Browser Storage API telemetry is not connected or unavailable in this session—no fabricated storage numbers reported.",
           toolsUsed: ["get_device_telemetry"],
-          toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
+          toolExecutions: [{ tool: "get_device_telemetry", arguments: telemetryArgs, result: telemetry }],
         };
       }
 
@@ -4126,15 +4221,15 @@ async function tryZeroTokenFastPath(
           handled: true,
           content: `**W.I.Z.E.Y. Confirmed Own-Device Network Check:** Status is **${netOnline ? "online" : "offline"}**, link type: \`${netType}\`, latency: \`${rtt}\`. (Local LAN/Home Assistant endpoints require configuring an explicit local bridge URL.)`,
           toolsUsed: ["get_device_telemetry"],
-          toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
+          toolExecutions: [{ tool: "get_device_telemetry", arguments: telemetryArgs, result: telemetry }],
         };
       }
 
       return {
         handled: true,
-        content: `**W.I.Z.E.Y. Confirmed Own-Device Battery Check:** ${typeof battery.level_pct === "number" ? `${battery.level_pct}% (${battery.charging ? "charging" : "not charging"})` : "Battery telemetry is unavailable in this session."}`,
+        content: `**W.I.Z.E.Y. Confirmed Own-Device Battery Check${telemetry.target_device ? ` (\`${telemetry.target_device}\`)` : ""}:** ${typeof battery.level_pct === "number" ? `${battery.level_pct}% (${battery.charging ? "charging" : "not charging"})` : "Battery telemetry is unavailable in this session."}`,
         toolsUsed: ["get_device_telemetry"],
-        toolExecutions: [{ tool: "get_device_telemetry", arguments: { include_integrity: true }, result: telemetry }],
+        toolExecutions: [{ tool: "get_device_telemetry", arguments: telemetryArgs, result: telemetry }],
       };
     }
 

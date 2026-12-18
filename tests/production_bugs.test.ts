@@ -324,3 +324,222 @@ test("Production Bug 4: Live Hub, Wearable, and WebSocket devices surface in 'ho
     ctx.coreMemory.close();
   }
 });
+
+test("Cross-device Fix 1 & 2: /ws/bridge?query registers in HardwareSyncBridge, HTTP 3s polling fallback syncs commands/telemetry, and 'my phone battery' returns bound_device/android instead of PC 0%", async () => {
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-xdev1-ws-"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-xdev1-st-"));
+  const ctx = createMindscapeApp({ workspaceDir: wsDir, stateDir, modelProvider: "mock", enableCron: false });
+  const { server, baseUrl, port, detachWs } = await listenWithWs(ctx);
+
+  let androidWs: WebSocket | null = null;
+  try {
+    // 1. Query-string /ws/bridge upgrade registers Android in HardwareSyncBridge
+    androidWs = new WebSocket(`ws://127.0.0.1:${port}/ws/bridge?device_id=android_s24&platform=android&label=Galaxy+S24`);
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("WS open timeout")), 3000);
+      androidWs!.on("open", () => {
+        clearTimeout(t);
+        resolve();
+      });
+      androidWs!.on("error", (err) => {
+        clearTimeout(t);
+        reject(err);
+      });
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    const wsBound = ctx.hardwareBridge.getBoundDeviceTelemetry("android");
+    assert.ok(wsBound);
+    assert.equal(wsBound.device_id, "android_s24");
+    assert.equal(wsBound.platform, "android");
+    assert.equal(wsBound.online, true);
+
+    // 2. Android reports 82% charging battery via HTTP telemetry heartbeat
+    const hbRes = await fetch(`${baseUrl}/api/devices/android_s24/telemetry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        platform: "android",
+        label: "Galaxy S24",
+        battery: { level_pct: 82, charging: true },
+        network: { online: true, effective_type: "4g", rtt_ms: 48 },
+      }),
+    });
+    assert.equal(hbRes.status, 200);
+
+    // 3. Query from Windows PC reporting 0% battery -> must return Android 82%, NOT PC 0%
+    const chatRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "what is my android battery?",
+        device_telemetry: {
+          device_id: "win_pc_1",
+          platform: "windows",
+          battery: { level_pct: 0, charging: false },
+          network: { online: true, effective_type: "wifi", rtt_ms: 15 },
+        },
+      }),
+    });
+    assert.equal(chatRes.status, 200);
+    const json = (await chatRes.json()) as {
+      active_agent: string;
+      response: string;
+      tool_activity: Array<{ tool: string; result?: Record<string, unknown> }>;
+    };
+    assert.equal(json.active_agent, "jarvis");
+    assert.match(json.response, /82%/);
+    assert.match(json.response, /bound_device\/android/);
+    assert.equal(/\b0%/.test(json.response), false);
+    const telExec = json.tool_activity.find((t) => t.tool === "get_device_telemetry");
+    assert.ok(telExec);
+    assert.equal(telExec.result?.target_device, "bound_device/android");
+
+    // 4. Verify HTTP-polling command queue fallback works end-to-end
+    const enqueueRes = await fetch(`${baseUrl}/api/devices/android/commands`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: "android", command: "torch", value: true }),
+    });
+    assert.equal(enqueueRes.status, 202);
+    const pollRes = await fetch(`${baseUrl}/api/devices/android_s24/commands`);
+    assert.equal(pollRes.status, 200);
+    const pollJson = (await pollRes.json()) as {
+      commands: Array<{ request_id: string; type: string; command: string; value: boolean }>;
+    };
+    assert.equal(pollJson.commands.length, 1);
+    assert.equal(pollJson.commands[0].type, "DEVICE_COMMAND");
+    assert.equal(pollJson.commands[0].command, "torch");
+    assert.equal(pollJson.commands[0].value, true);
+
+    const ackRes = await fetch(`${baseUrl}/api/devices/android_s24/commands/ack`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ request_id: pollJson.commands[0].request_id, ok: true, message: "Torch ON" }),
+    });
+    assert.equal(ackRes.status, 200);
+  } finally {
+    androidWs?.terminate();
+    detachWs();
+    ctx.systemWatchdog.stop();
+    ctx.hardwareBridge.stop();
+    server.closeAllConnections?.();
+    await new Promise<void>((r) => server.close(() => r()));
+    ctx.coreMemory.close();
+  }
+});
+
+test("Cross-device Fix 3 & 4: PC-to-Android flashlight routes to bound_device/android with DEVICE_COMMAND torch dispatch, and password inputs use semantic forms", async () => {
+  const hudSrc = fs.readFileSync(path.join(process.cwd(), "public/index.html"), "utf8");
+  assert.match(hudSrc, /<form onsubmit="return false">[\s\S]{0,400}id="vaultPassphrase"/);
+  assert.match(hudSrc, /<form onsubmit="return false"[^>]*>[\s\S]{0,160}id="ownerPinInput"/);
+  assert.match(hudSrc, /<form onsubmit="return false">[\s\S]{0,160}id="lockOverlayPinInput"/);
+  assert.match(hudSrc, /async setRemoteTorch\(wantOn\)/);
+  assert.match(hudSrc, /facingMode:\s*'environment'/);
+  assert.match(hudSrc, /applyConstraints\(\{\s*advanced:\s*\[\{\s*torch:\s*true\s*\}\]\s*\}\)/);
+  assert.match(hudSrc, /msg\.type === 'DEVICE_COMMAND'/);
+
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-xdev2-ws-"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-xdev2-st-"));
+  const ctx = createMindscapeApp({ workspaceDir: wsDir, stateDir, modelProvider: "mock", enableCron: false });
+  const { server, baseUrl, port, detachWs } = await listenWithWs(ctx);
+
+  const receivedWsCommands: Array<Record<string, unknown>> = [];
+  let androidWs: WebSocket | null = null;
+  try {
+    // 1. Unconfirmed turn on android flashlight -> confirmation_required for bound_device/android (NEVER Workshop Ambient Lights)
+    const gateRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "turn on my android flashlight" }),
+    });
+    assert.equal(gateRes.status, 200);
+    const gateJson = (await gateRes.json()) as {
+      active_agent: string;
+      response: string;
+      tool_activity: Array<{ tool: string; result?: Record<string, unknown> }>;
+    };
+    assert.equal(gateJson.active_agent, "wizey");
+    assert.equal(/Workshop Ambient Lights/i.test(gateJson.response), false);
+    assert.match(gateJson.response, /bound_device\/android/);
+    assert.match(gateJson.response, /android_torch_on/);
+    const gateExec = gateJson.tool_activity.find((t) => t.tool === "hardware_actuate_device");
+    assert.ok(gateExec);
+    assert.equal(gateExec.result?.status, "confirmation_required");
+
+    // 2. Connect live Android WS client listening for DEVICE_COMMAND
+    androidWs = new WebSocket(`ws://127.0.0.1:${port}/ws/bridge`);
+    const ws = androidWs;
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+      if (msg.type === "DEVICE_COMMAND") {
+        receivedWsCommands.push(msg);
+        ws.send(
+          JSON.stringify({
+            type: "ack",
+            request_id: msg.request_id,
+            device_id: "android_pixel",
+            ok: true,
+            message: `Android rear camera flashlight turned ${msg.value ? "ON" : "OFF"} on android_pixel.`,
+          })
+        );
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.on("open", () => {
+        ws.send(
+          JSON.stringify({
+            type: "register",
+            device_id: "android_pixel",
+            platform: "android",
+            label: "Pixel Android",
+            capabilities: ["torch", "camera"],
+            permission_granted: true,
+          })
+        );
+        resolve();
+      });
+      ws.on("error", reject);
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 3. Confirmed turn on android flashlight dispatches exact DEVICE_COMMAND packet over WS
+    const onRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "confirm turn on my android flashlight" }),
+    });
+    assert.equal(onRes.status, 200);
+    const onJson = (await onRes.json()) as {
+      response: string;
+      tool_activity: Array<{ tool: string; result?: Record<string, unknown> }>;
+    };
+    assert.equal(receivedWsCommands.length, 1);
+    assert.equal(receivedWsCommands[0].type, "DEVICE_COMMAND");
+    assert.equal(receivedWsCommands[0].target, "android");
+    assert.equal(receivedWsCommands[0].command, "torch");
+    assert.equal(receivedWsCommands[0].value, true);
+    assert.match(onJson.response, /turned ON/i);
+
+    // 4. Turn off android flashlight dispatches torch: false without friction
+    const offRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "turn off my android flashlight" }),
+    });
+    assert.equal(offRes.status, 200);
+    assert.equal(receivedWsCommands.length, 2);
+    assert.equal(receivedWsCommands[1].type, "DEVICE_COMMAND");
+    assert.equal(receivedWsCommands[1].command, "torch");
+    assert.equal(receivedWsCommands[1].value, false);
+  } finally {
+    androidWs?.terminate();
+    detachWs();
+    ctx.systemWatchdog.stop();
+    ctx.hardwareBridge.stop();
+    server.closeAllConnections?.();
+    await new Promise<void>((r) => server.close(() => r()));
+    ctx.coreMemory.close();
+  }
+});
+

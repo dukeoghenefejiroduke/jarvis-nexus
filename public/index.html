@@ -2544,15 +2544,17 @@
 
             <div class="card">
                 <h2>AES-256-GCM Vault & Leak Scan (J.A.R.V.I.S.)</h2>
-                <div class="form-grid">
-                    <input type="text" id="vaultPlaintext" placeholder="Secret plaintext or encrypted token">
-                    <input type="password" id="vaultPassphrase" placeholder="Passphrase">
-                </div>
-                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
-                    <button class="btn" onclick="vaultEncrypt()">Encrypt</button>
-                    <button class="btn btn-secondary" onclick="vaultDecrypt()">Decrypt</button>
-                    <button class="btn btn-danger" onclick="runSecretAudit()">Scan Workspace Leaks</button>
-                </div>
+                <form onsubmit="return false">
+                    <div class="form-grid">
+                        <input type="text" id="vaultPlaintext" placeholder="Secret plaintext or encrypted token" autocomplete="off">
+                        <input type="password" id="vaultPassphrase" placeholder="Passphrase" autocomplete="current-password">
+                    </div>
+                    <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                        <button type="button" class="btn" onclick="vaultEncrypt()">Encrypt</button>
+                        <button type="button" class="btn btn-secondary" onclick="vaultDecrypt()">Decrypt</button>
+                        <button type="button" class="btn btn-danger" onclick="runSecretAudit()">Scan Workspace Leaks</button>
+                    </div>
+                </form>
                 <pre id="vaultOutputPre">Vault idle.</pre>
             </div>
 
@@ -2762,11 +2764,11 @@
                 <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">
                     Unified single account (<strong class="mono">owner_primary</strong>) shared across Android, iOS, Windows, Mac, Tablet &amp; Watch with real-time WebSocket/SSE + IndexedDB mirror (<code class="mono">MindscapeVaultDB</code>).
                 </p>
-                <div class="form-grid">
-                    <input type="password" id="ownerPinInput" placeholder="Owner PIN (4–32 chars)" maxlength="32">
+                <form onsubmit="return false" class="form-grid">
+                    <input type="password" id="ownerPinInput" placeholder="Owner PIN (4–32 chars)" maxlength="32" autocomplete="current-password">
                     <button type="button" class="btn" onclick="configureOwnerPin()">Set / Update PIN</button>
                     <button type="button" class="btn btn-secondary" onclick="loginWithOwnerPin()">Verify PIN &amp; Bind Device</button>
-                </div>
+                </form>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
                     <button type="button" class="btn btn-secondary btn-sm" onclick="loadHubSnapshot()">Refresh Sync Hub</button>
                     <button type="button" class="btn btn-secondary btn-sm" onclick="testEarPodsAudioDevices()">Scan BT / EarPods Audio</button>
@@ -10254,6 +10256,73 @@
                 if (strip && !attachedImageData) strip.classList.remove('visible');
                 if (reason) showToast(`Camera & torch released (${reason}).`);
             },
+            async setRemoteTorch(wantOn) {
+                if (this.torchAutoReleaseTimer) {
+                    clearTimeout(this.torchAutoReleaseTimer);
+                    this.torchAutoReleaseTimer = null;
+                }
+                if (!wantOn) {
+                    try {
+                        if (this.torchTrack && typeof this.torchTrack.applyConstraints === 'function') {
+                            await this.torchTrack.applyConstraints({ advanced: [{ torch: false }] });
+                        }
+                    } catch {}
+                    try {
+                        if (this.torchStream && typeof this.torchStream.getTracks === 'function') {
+                            this.torchStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+                        }
+                        if (this.torchTrack) {
+                            try { this.torchTrack.stop(); } catch {}
+                        }
+                    } catch {}
+                    if (window.__visionMediaStreams && this.torchStream) {
+                        window.__visionMediaStreams.delete(this.torchStream);
+                    }
+                    this.torchTrack = null;
+                    this.torchStream = null;
+                    showToast('Remote flashlight turned OFF.');
+                    return { ok: true, message: `Android rear camera flashlight turned OFF on ${currentDeviceId}.` };
+                }
+                try {
+                    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                        return { ok: false, message: 'Camera torch API unavailable in this browser.' };
+                    }
+                    const stream = (this.torchStream && this.torchStream.active)
+                        ? this.torchStream
+                        : registerVisionMediaStream(
+                            await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+                        );
+                    const track = stream.getVideoTracks()[0];
+                    if (!track) {
+                        stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+                        return { ok: false, message: 'No rear camera video track found.' };
+                    }
+                    const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
+                    if (caps && 'torch' in caps && !caps.torch) {
+                        stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+                        if (window.__visionMediaStreams) window.__visionMediaStreams.delete(stream);
+                        this.torchStream = null;
+                        this.torchTrack = null;
+                        return { ok: false, message: 'Device rear camera does not expose hardware torch control.' };
+                    }
+                    await track.applyConstraints({ advanced: [{ torch: true }] });
+                    this.torchStream = stream;
+                    this.torchTrack = track;
+                    showToast('Remote flashlight turned ON.');
+                    return { ok: true, message: `Android rear camera flashlight turned ON on ${currentDeviceId}.` };
+                } catch (err) {
+                    const detail = err && err.message ? err.message : 'permission denied or unsupported';
+                    try {
+                        if (this.torchStream) {
+                            this.torchStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+                        }
+                    } catch {}
+                    this.torchStream = null;
+                    this.torchTrack = null;
+                    showToast(`Torch error: ${detail}`);
+                    return { ok: false, message: `Torch failed on ${currentDeviceId}: ${detail}` };
+                }
+            },
             async executeActions(actions) {
                 if (!Array.isArray(actions) || actions.length === 0) return;
                 for (const act of actions) {
@@ -11057,9 +11126,173 @@
         let wsBridgeReconnectTimer = null;
         let wsBridgeStopped = false;
         let wsBridgeOpenedOnce = false;
+        let deviceTelemetryHeartbeatTimer = null;
+        const processedRemoteCommandIds = new Set();
+
+        async function collectLiveBrowserTelemetryPayload() {
+            const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+            window.__liveDeviceTelemetry = window.__liveDeviceTelemetry || {};
+            window.__liveDeviceTelemetry.network = {
+                online: navigator.onLine !== false,
+                effective_type: conn && conn.effectiveType ? conn.effectiveType : 'unknown',
+                rtt_ms: conn && typeof conn.rtt === 'number' ? conn.rtt : null,
+                downlink_mbps: conn && typeof conn.downlink === 'number' ? conn.downlink : null
+            };
+            if ((!window.__liveDeviceTelemetry.battery || window.__liveDeviceTelemetry.battery.level_pct === null) &&
+                navigator && typeof navigator.getBattery === 'function') {
+                try {
+                    const b = await Promise.race([
+                        navigator.getBattery(),
+                        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 350))
+                    ]);
+                    window.__liveDeviceTelemetry.battery = {
+                        level_pct: Math.round((b.level || 0) * 100),
+                        charging: Boolean(b.charging)
+                    };
+                } catch {}
+            }
+            const t = window.__liveDeviceTelemetry || {};
+            return {
+                device_id: currentDeviceId,
+                platform: currentDevicePlatform,
+                label: `${currentDevicePlatform.toUpperCase()} (${navigator.platform || 'Browser'})`,
+                capabilities: ['camera', 'mic', 'torch', 'audio_output', 'hud_overlay', 'indexeddb_mirror'],
+                battery: t.battery && typeof t.battery.level_pct === 'number'
+                    ? { level_pct: t.battery.level_pct, charging: Boolean(t.battery.charging) }
+                    : { level_pct: null, charging: null },
+                network: t.network || { online: navigator.onLine !== false, effective_type: 'unknown', rtt_ms: null },
+                storage: t.storage || { quota_mb: null, usage_mb: null, pct_used: null }
+            };
+        }
+
+        async function sendRemoteCommandAck(requestId, ok, detail, source) {
+            if (!requestId) return;
+            if (source === 'ws' && bridgeWsSocket && bridgeWsSocket.readyState === WebSocket.OPEN) {
+                try {
+                    bridgeWsSocket.send(JSON.stringify({
+                        type: 'ack',
+                        request_id: requestId,
+                        device_id: currentDeviceId,
+                        ok,
+                        message: detail
+                    }));
+                } catch {}
+            }
+            try {
+                await fetch(`/api/devices/${encodeURIComponent(currentDeviceId)}/commands/ack`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        request_id: requestId,
+                        device_id: currentDeviceId,
+                        ok,
+                        message: detail
+                    })
+                });
+            } catch {}
+        }
+
+        async function handleRemoteDeviceCommand(msg, source) {
+            if (!msg || typeof msg !== 'object') return;
+            const reqId = String(msg.request_id || '');
+            if (reqId) {
+                if (processedRemoteCommandIds.has(reqId)) return;
+                processedRemoteCommandIds.add(reqId);
+                if (processedRemoteCommandIds.size > 200) {
+                    const oldest = processedRemoteCommandIds.values().next().value;
+                    if (oldest) processedRemoteCommandIds.delete(oldest);
+                }
+            }
+            const cmd = String(msg.command || msg.action || '').toLowerCase();
+            let ok = true;
+            let detail = `Executed ${cmd} on ${currentDeviceId}`;
+
+            if (cmd === 'torch' || cmd === 'android_torch_on' || cmd === 'android_torch_off') {
+                const wantOn = cmd === 'torch'
+                    ? Boolean(msg.value)
+                    : cmd === 'android_torch_on';
+                if (window.mindscapeHardwareBridge && typeof window.mindscapeHardwareBridge.setRemoteTorch === 'function') {
+                    const tRes = await window.mindscapeHardwareBridge.setRemoteTorch(wantOn);
+                    ok = Boolean(tRes && tRes.ok);
+                    detail = (tRes && tRes.message) || detail;
+                } else {
+                    ok = false;
+                    detail = 'Torch controller unavailable on this client.';
+                }
+            } else if (cmd === 'camera_off') {
+                if (window.mindscapeHardwareBridge) await window.mindscapeHardwareBridge.releaseAllCameraAndTorch('remote_camera_off');
+            } else if (cmd === 'camera_on') {
+                try {
+                    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera API unavailable');
+                    const s = registerVisionMediaStream(await navigator.mediaDevices.getUserMedia({ video: true }));
+                    activeMediaStream = s;
+                    const vid = document.getElementById('liveVideoPreview');
+                    if (vid) { vid.srcObject = s; vid.style.display = 'block'; }
+                    const strip = document.getElementById('mediaStrip');
+                    if (strip) strip.classList.add('visible');
+                    detail = `Live camera enabled on ${currentDeviceId}`;
+                } catch (e) {
+                    ok = false;
+                    detail = `Camera permission denied or unavailable: ${e && e.message ? e.message : 'blocked'}`;
+                }
+            } else if (cmd === 'lock') {
+                const overlay = document.getElementById('deviceLockOverlay');
+                if (overlay) overlay.style.display = 'flex';
+            } else if (cmd === 'find_ring') {
+                playHudActivationChime();
+                showToast('Find Device Alert: Ringing this device now!');
+            } else if (cmd === 'mute') {
+                const tts = document.getElementById('ttsToggle');
+                if (tts) tts.checked = false;
+                try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+                hudSfxMuted = true;
+                updateHudSfxButton();
+                showToast('Device audio muted via V.I.S.I.O.N. command.');
+            } else if (cmd === 'show') {
+                const txt = (msg.params && (msg.params.message || msg.params.payload_text)) || 'Cross-device HUD card displayed.';
+                appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">CROSS-DEVICE SYNC</span></div>${escapeHtml(txt)}</div>`);
+            }
+
+            await sendRemoteCommandAck(reqId, ok, detail, source);
+        }
+
+        async function runDeviceTelemetryAndCommandHeartbeat() {
+            const payload = await collectLiveBrowserTelemetryPayload();
+            if (bridgeWsSocket && bridgeWsSocket.readyState === WebSocket.OPEN) {
+                try {
+                    bridgeWsSocket.send(JSON.stringify({
+                        type: 'heartbeat',
+                        device_id: currentDeviceId,
+                        telemetry: payload
+                    }));
+                } catch {}
+            }
+            try {
+                const res = await fetch(`/api/devices/${encodeURIComponent(currentDeviceId)}/telemetry`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (!res.ok) return;
+                const data = await res.json().catch(() => null);
+                const pending = data && Array.isArray(data.pending_commands) ? data.pending_commands : [];
+                for (const cmdMsg of pending) {
+                    await handleRemoteDeviceCommand(cmdMsg, 'http_poll');
+                }
+            } catch {}
+        }
+
+        function startDeviceTelemetryHeartbeat() {
+            if (deviceTelemetryHeartbeatTimer) return;
+            void runDeviceTelemetryAndCommandHeartbeat();
+            deviceTelemetryHeartbeatTimer = setInterval(() => {
+                void runDeviceTelemetryAndCommandHeartbeat();
+            }, 3000);
+        }
 
         function connectBrowserWsBridge(forceRetry = false) {
             if (typeof WebSocket === 'undefined') return;
+            startDeviceTelemetryHeartbeat();
             if (forceRetry) {
                 wsBridgeConsecutiveFailures = 0;
                 wsBridgeStopped = false;
@@ -11074,18 +11307,21 @@
                 const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
                 bridgeWsSocket = new WebSocket(`${proto}//${location.host}/ws/bridge`);
                 let openedThisAttempt = false;
-                bridgeWsSocket.onopen = () => {
+                bridgeWsSocket.onopen = async () => {
                     openedThisAttempt = true;
                     wsBridgeOpenedOnce = true;
                     wsBridgeConsecutiveFailures = 0;
                     wsBridgeStopped = false;
+                    const telemetry = await collectLiveBrowserTelemetryPayload();
+                    if (!bridgeWsSocket || bridgeWsSocket.readyState !== WebSocket.OPEN) return;
                     bridgeWsSocket.send(JSON.stringify({
                         type: 'register',
                         device_id: currentDeviceId,
                         platform: currentDevicePlatform,
                         label: `${currentDevicePlatform.toUpperCase()} (${navigator.platform || 'Browser'})`,
-                        capabilities: ['camera', 'mic', 'audio_output', 'hud_overlay', 'indexeddb_mirror'],
-                        permission_granted: true
+                        capabilities: ['camera', 'mic', 'torch', 'audio_output', 'hud_overlay', 'indexeddb_mirror'],
+                        permission_granted: true,
+                        telemetry
                     }));
                 };
                 bridgeWsSocket.onmessage = async (ev) => {
@@ -11112,51 +11348,8 @@
                         refreshSyncMirror();
                         return;
                     }
-                    if (msg.type === 'command') {
-                        const cmd = String(msg.action || '').toLowerCase();
-                        let ok = true;
-                        let detail = `Executed ${cmd} on ${currentDeviceId}`;
-                        if (cmd === 'camera_off') {
-                            if (window.mindscapeHardwareBridge) await window.mindscapeHardwareBridge.releaseAllCameraAndTorch('remote_camera_off');
-                        } else if (cmd === 'camera_on') {
-                            try {
-                                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera API unavailable');
-                                const s = registerVisionMediaStream(await navigator.mediaDevices.getUserMedia({ video: true }));
-                                activeMediaStream = s;
-                                const vid = document.getElementById('liveVideoPreview');
-                                if (vid) { vid.srcObject = s; vid.style.display = 'block'; }
-                                const strip = document.getElementById('mediaStrip');
-                                if (strip) strip.classList.add('visible');
-                                detail = `Live camera enabled on ${currentDeviceId}`;
-                            } catch (e) {
-                                ok = false;
-                                detail = `Camera permission denied or unavailable: ${e && e.message ? e.message : 'blocked'}`;
-                            }
-                        } else if (cmd === 'lock') {
-                            const overlay = document.getElementById('deviceLockOverlay');
-                            if (overlay) overlay.style.display = 'flex';
-                        } else if (cmd === 'find_ring') {
-                            playHudActivationChime();
-                            showToast('Find Device Alert: Ringing this device now!');
-                        } else if (cmd === 'mute') {
-                            const tts = document.getElementById('ttsToggle');
-                            if (tts) tts.checked = false;
-                            try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
-                            hudSfxMuted = true;
-                            updateHudSfxButton();
-                            showToast('Device audio muted via V.I.S.I.O.N. command.');
-                        } else if (cmd === 'show') {
-                            const txt = (msg.params && msg.params.message) || 'Cross-device HUD card displayed.';
-                            appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">CROSS-DEVICE SYNC</span></div>${escapeHtml(txt)}</div>`);
-                        }
-                        if (bridgeWsSocket && bridgeWsSocket.readyState === WebSocket.OPEN) {
-                            bridgeWsSocket.send(JSON.stringify({
-                                type: 'ack',
-                                request_id: msg.request_id,
-                                ok,
-                                message: detail
-                            }));
-                        }
+                    if (msg.type === 'DEVICE_COMMAND' || msg.type === 'command') {
+                        await handleRemoteDeviceCommand(msg, 'ws');
                     }
                 };
                 bridgeWsSocket.onerror = () => {
@@ -12796,8 +12989,10 @@
         <div class="card" style="max-width:360px; width:100%; border-color:var(--accent-border); text-align:center;">
             <h2>V.I.S.I.O.N. Device Lock</h2>
             <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px;">Locked cleanly via cross-device command. Enter your Owner PIN (if set) or unlock.</p>
-            <input type="password" id="lockOverlayPinInput" placeholder="Owner PIN" style="margin-bottom:10px;">
-            <button type="button" class="btn" onclick="unlockLockOverlay()">Unlock Device</button>
+            <form onsubmit="return false">
+                <input type="password" id="lockOverlayPinInput" placeholder="Owner PIN" autocomplete="current-password" style="margin-bottom:10px;">
+                <button type="button" class="btn" onclick="unlockLockOverlay()">Unlock Device</button>
+            </form>
         </div>
     </div>
 
