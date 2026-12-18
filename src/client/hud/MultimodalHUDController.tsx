@@ -243,7 +243,7 @@ export const MultimodalHUDController: React.FC<MultimodalHUDControllerProps> = (
       }
 
       const vision = await FilesetResolver.forVisionTasks(
-        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm"
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm"
       );
       const landmarker = await HandLandmarker.createFromOptions(vision, {
         baseOptions: {

@@ -1077,6 +1077,73 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
+      if (toolName === "zola_log_forensics") {
+        const errSamples = Array.isArray(outputData.error_samples)
+          ? (outputData.error_samples as Array<{ line?: number; text?: string }>)
+          : [];
+        const warnSamples = Array.isArray(outputData.warn_samples)
+          ? (outputData.warn_samples as Array<{ line?: number; text?: string }>)
+          : [];
+        const sampleLines = errSamples
+          .slice(0, 6)
+          .map((e) => `- Line ${e.line ?? "?"}: \`${String(e.text || "").slice(0, 140)}\``)
+          .join("\n");
+        const warnLines = warnSamples
+          .slice(0, 3)
+          .map((w) => `- Line ${w.line ?? "?"}: \`${String(w.text || "").slice(0, 140)}\``)
+          .join("\n");
+        return {
+          content:
+            `**U. / Z.O.L.A. Stack-Trace & Log Forensics** (${outputData.lines_scanned ?? 0} lines scanned · ${outputData.error_count ?? errSamples.length} error line(s), ${outputData.warn_count ?? warnSamples.length} warning line(s); URL scraping suppressed):\n\n` +
+            (sampleLines ? `**Key Error Signals:**\n${sampleLines}\n\n` : "") +
+            (warnLines ? `**Warnings:**\n${warnLines}\n\n` : "") +
+            `**Root-Cause Debugging Focus:**\n` +
+            `1. For \`/ws/bridge\` WebSocket handshake failures, verify \`http.createServer(app)\` binds \`WebSocketServer\` before \`listen()\` and use exponential reconnect backoff.\n` +
+            `2. For \`@mediapipe/tasks-vision\` 404/ESM errors, pin a verified 200-OK CDN version (\`@0.10.21/vision_bundle.mjs\`) with local fallback.\n` +
+            `3. Inspect local route handlers and client event hooks directly instead of scraping pasted error URLs.`,
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "mainframe_fleet_status") {
+        const inv = Array.isArray(outputData.connected_inventory)
+          ? (outputData.connected_inventory as Array<{
+              device_id?: string;
+              label?: string;
+              source?: string;
+              protocol?: string;
+              status?: string;
+            }>)
+          : [];
+        const totalConn = Number(outputData.total_connected_devices ?? inv.length);
+        const listStr = inv
+          .map(
+            (d) =>
+              `- **${d.label || d.device_id}** (\`${d.device_id}\` · ${d.source || "bridge"} · ${d.protocol || "wifi"} · ${d.status || "online"})`
+          )
+          .join("\n");
+        return {
+          content:
+            `**M.A.I.N.F.R.A.M.E. Live Device Inventory** — **${totalConn}** external device(s)/node(s) actively connected ` +
+            `(WebSocket: ${outputData.live_ws_count ?? 0}, Pi/Mini-PC Hub nodes: ${outputData.hub_nodes_count ?? 0}, Wearables: ${outputData.wearable_nodes_count ?? 0}, Bound online: ${outputData.bound_online_count ?? 0}; HUD sessions: ${outputData.online_count ?? 0}/${outputData.total_devices ?? 0}).` +
+            (listStr ? `\n\n${listStr}` : ""),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (toolName === "hardware_actuate_device") {
+        return {
+          content: String(
+            outputData.message ||
+              `W.I.Z.E.Y. / K.E.V.I.N. status for **${outputData.target_device || "device"}**: \`${outputData.status || "unknown"}\`.`
+          ),
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
       // Mindscape specialized fallback formatting
       return {
         content: `### ${toolName}\n\`\`\`json\n${JSON.stringify(outputData, null, 2)}\n\`\`\``,
@@ -1244,6 +1311,59 @@ export class MockModelProvider implements BaseModelProvider {
     }
 
     if (tools && tools.length > 0) {
+      // Bug 3 Guard: Stack traces and console error logs route directly to log forensics / code debugging (never URL scraping)
+      const isStackTraceOrConsoleErr =
+        /WebSocket connection to\s+['"]?wss?:\/\//i.test(userContent) ||
+        /\bnet::ERR_[A-Z0-9_]+\b/.test(userContent) ||
+        /\b(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError|Error):\s+[^\n]{4,}/.test(userContent) ||
+        /\bat\s+(?:Object\.|async\s+)?[A-Za-z0-9_.$<>[\]]+\s*\(/.test(userContent) ||
+        /\bUncaught\s+\(in promise\)/i.test(userContent) ||
+        /@\s*\(index\):\d+/i.test(userContent) ||
+        /\bawait in [A-Za-z0-9_.$]+\s*\(async\)/i.test(userContent);
+
+      if (isStackTraceOrConsoleErr) {
+        if (hasTool("zola_log_forensics")) {
+          return {
+            content: null,
+            tool_calls: [
+              {
+                id: "call_stack_forensics_1",
+                name: "zola_log_forensics",
+                arguments: { log_text: userContent.slice(0, 12000) },
+              },
+            ],
+            provider_mode: "Active (Mock Simulation)",
+          };
+        }
+        return {
+          content:
+            "Analyzed the pasted console error / stack trace directly without fetching embedded URLs:\n" +
+            "1. Inspect the failing endpoint/module (`server.ts`, `src/wsBridge.ts`, or `public/index.html`) matching the error line.\n" +
+            "2. Verify `/ws/bridge` is attached to the active `http.Server` and static/CDN asset versions return HTTP 200.",
+          tool_calls: [],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
+      if (
+        (/\b(?:how\s+many|what|which|list|show|check)\s+devices?\s+(?:are\s+)?connected\b|\bdevices?\s+connected\s+to\b|\bconnected\s+devices?\b|\bdevice\s+fleet\b/i.test(
+          lower
+        )) &&
+        hasTool("mainframe_fleet_status")
+      ) {
+        return {
+          content: null,
+          tool_calls: [
+            {
+              id: "call_mainframe_fleet_1",
+              name: "mainframe_fleet_status",
+              arguments: { action: "status" },
+            },
+          ],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
+
       // Mindscape tool triggers
       if (
         (lower.includes("encrypt") || lower.includes("vault")) &&

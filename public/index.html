@@ -11053,13 +11053,32 @@
             } catch {}
         }
 
-        function connectBrowserWsBridge() {
+        let wsBridgeConsecutiveFailures = 0;
+        let wsBridgeReconnectTimer = null;
+        let wsBridgeStopped = false;
+        let wsBridgeOpenedOnce = false;
+
+        function connectBrowserWsBridge(forceRetry = false) {
             if (typeof WebSocket === 'undefined') return;
+            if (forceRetry) {
+                wsBridgeConsecutiveFailures = 0;
+                wsBridgeStopped = false;
+            }
+            if (wsBridgeStopped || wsBridgeConsecutiveFailures >= 5) return;
             if (bridgeWsSocket && (bridgeWsSocket.readyState === WebSocket.OPEN || bridgeWsSocket.readyState === WebSocket.CONNECTING)) return;
+            if (wsBridgeReconnectTimer) {
+                clearTimeout(wsBridgeReconnectTimer);
+                wsBridgeReconnectTimer = null;
+            }
             try {
                 const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
                 bridgeWsSocket = new WebSocket(`${proto}//${location.host}/ws/bridge`);
+                let openedThisAttempt = false;
                 bridgeWsSocket.onopen = () => {
+                    openedThisAttempt = true;
+                    wsBridgeOpenedOnce = true;
+                    wsBridgeConsecutiveFailures = 0;
+                    wsBridgeStopped = false;
                     bridgeWsSocket.send(JSON.stringify({
                         type: 'register',
                         device_id: currentDeviceId,
@@ -11140,9 +11159,28 @@
                         }
                     }
                 };
+                bridgeWsSocket.onerror = () => {
+                    // Handled cleanly in onclose with bounded exponential backoff
+                };
                 bridgeWsSocket.onclose = () => {
                     bridgeWsSocket = null;
-                    setTimeout(() => connectBrowserWsBridge(), 4000);
+                    if (!openedThisAttempt) {
+                        wsBridgeConsecutiveFailures += 1;
+                    } else {
+                        wsBridgeConsecutiveFailures = 1;
+                    }
+                    if (wsBridgeConsecutiveFailures >= 5) {
+                        wsBridgeStopped = true;
+                        if (wsBridgeOpenedOnce) {
+                            console.warn('V.I.S.I.O.N. /ws/bridge paused auto-reconnect after 5 consecutive failures.');
+                        }
+                        return;
+                    }
+                    const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.max(0, wsBridgeConsecutiveFailures - 1)));
+                    wsBridgeReconnectTimer = setTimeout(() => {
+                        wsBridgeReconnectTimer = null;
+                        connectBrowserWsBridge();
+                    }, delayMs);
                 };
             } catch {}
         }
@@ -12061,8 +12099,16 @@
                 handTrackStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240, facingMode: 'user' } });
                 vid.srcObject = handTrackStream;
                 await vid.play();
-                const mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm');
-                const vision = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm');
+                let mp = null;
+                let wasmBase = '/vendor/mediapipe/wasm';
+                try {
+                    mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs');
+                    wasmBase = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm';
+                } catch {
+                    mp = await import('/vendor/mediapipe/vision_bundle.mjs');
+                    wasmBase = '/vendor/mediapipe/wasm';
+                }
+                const vision = await mp.FilesetResolver.forVisionTasks(wasmBase);
                 handTrackLandmarker = await mp.HandLandmarker.createFromOptions(vision, {
                     baseOptions: {
                         modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'

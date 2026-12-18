@@ -607,6 +607,10 @@ export function classifyHologramMode(input: CompileHologramInput): HologramMode 
       [
         "home_assistant_command",
         "device_bridge_command",
+        "hardware_actuate_device",
+        "wizie_smart_home",
+        "mainframe_fleet_status",
+        "send_device_command",
         "get_device_telemetry",
         "redteam_audit",
         "scan_secrets",
@@ -614,7 +618,7 @@ export function classifyHologramMode(input: CompileHologramInput): HologramMode 
         "defrag_stores",
       ].includes(t)
     ) ||
-    /\b(?:smart\s*home|zigbee|matter|mqtt|wi-?fi\s+hub|pi\s*hub|mini-?pc|device\s+fleet|battery|storage|network\s+status|telemetry|front\s+door|living\s+room\s+light|torch|flashlight|earbuds|watch\s+vitals|heart\s+rate|spo2|security\s+audit|red[- ]?team|secret\s+scan|scan\s+secrets?|lock\s+pc|ring\s+phone|myapps|topology)\b/i.test(
+    /\b(?:smart\s*home|zigbee|matter|mqtt|wi-?fi\s+hub|pi\s*hub|mini-?pc|device\s+fleet|connected\s+devices?|devices?\s+(?:are\s+)?connected|pc\s+light|desk\s+lamp|battery|storage|network\s+status|telemetry|front\s+door|living\s+room\s+light|torch|flashlight|earbuds|watch\s+vitals|heart\s+rate|spo2|security\s+audit|red[- ]?team|secret\s+scan|scan\s+secrets?|lock\s+pc|ring\s+phone|myapps|topology)\b/i.test(
       lower
     )
   ) {
@@ -648,6 +652,32 @@ export function detectHardwareOrAppAction(input: CompileHologramInput): Hardware
       targetAppOrDevice: String(args.app || args.url || "External App"),
       action: "launch_app_or_url",
       requiresUserConfirmation: true,
+    };
+  }
+
+  const hwExec = (input.toolExecutions || []).find(
+    (t) =>
+      t.tool === "hardware_actuate_device" ||
+      t.tool === "send_device_command" ||
+      (t.tool === "wizie_smart_home" &&
+        !["list", "status"].includes(String(t.arguments?.action || "list").toLowerCase()))
+  );
+  if (hwExec) {
+    const res = (hwExec.result && typeof hwExec.result === "object"
+      ? hwExec.result
+      : {}) as Record<string, unknown>;
+    const args = hwExec.arguments || {};
+    const requiresConfirm =
+      res.requires_confirmation !== undefined
+        ? Boolean(res.requires_confirmation)
+        : res.status === "confirmation_required";
+    return {
+      triggered: Boolean(res.bridge_executed || res.delivered || res.status === "dispatched_to_hub_ws"),
+      targetAppOrDevice: String(
+        res.target_device || res.device_name || args.target_device || args.device_id || "Hardware Device"
+      ),
+      action: String(res.proposed_action || args.action || args.command || "hardware_actuation"),
+      requiresUserConfirmation: requiresConfirm,
     };
   }
 

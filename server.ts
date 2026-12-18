@@ -1,6 +1,6 @@
 import express, { Express, NextFunction, Request, Response } from "express";
 import fs from "node:fs";
-import type { Server as HttpServer } from "node:http";
+import http, { type Server as HttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -362,6 +362,12 @@ export function createMindscapeApp(options?: {
     broadcastSse: broadcastSync,
     enableCronSchedule: Boolean(options?.enableCron),
   });
+  toolRegistry.attachDeviceInfrastructure({
+    wsHub,
+    mongoPersistence,
+    coreMemory,
+    hardwareBridge,
+  });
   const systemWatchdog = new SystemWatchdog({
     coreMemory,
     wsHub,
@@ -534,6 +540,9 @@ export function createMindscapeApp(options?: {
   }
 
   const app = express();
+  if (["true", "1", "yes"].includes((process.env.JARVIS_TRUST_PROXY || "true").toLowerCase())) {
+    app.set("trust proxy", true);
+  }
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -580,6 +589,21 @@ export function createMindscapeApp(options?: {
   });
 
   app.use(express.static(publicDir, { index: false }));
+
+  const mediapipeVendorDir = fs.existsSync(path.join(process.cwd(), "node_modules/@mediapipe/tasks-vision"))
+    ? path.join(process.cwd(), "node_modules/@mediapipe/tasks-vision")
+    : path.resolve(__dirname, "..", "node_modules/@mediapipe/tasks-vision");
+  if (fs.existsSync(mediapipeVendorDir)) {
+    app.use("/vendor/mediapipe", express.static(mediapipeVendorDir, { index: false }));
+  }
+
+  app.get(["/ws/bridge", "/ws/hologram"], (_req: Request, res: Response) => {
+    res.status(426).json({
+      error: "Upgrade Required: connect using WebSocket (ws:// or wss://).",
+      ws_bridge_path: "/ws/bridge",
+      ws_hologram_path: "/ws/hologram",
+    });
+  });
 
   app.get("/health", (_req: Request, res: Response) => {
     res.json({
@@ -2717,10 +2741,11 @@ const isEntrypoint =
 if (isEntrypoint && process.env.START_SERVER !== "false") {
   const { app, wsHub, coreMemory, hardwareBridge, systemWatchdog } = createMindscapeApp({ enableCron: true });
   const port = Number(process.env.PORT) || 3000;
-  const httpServer = app.listen(port, "0.0.0.0", () => {
+  const httpServer = http.createServer(app);
+  const detachWsBridge = attachWizeyWebSocketBridge(httpServer, wsHub);
+  httpServer.listen(port, "0.0.0.0", () => {
     console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
   });
-  const detachWsBridge = attachWizeyWebSocketBridge(httpServer, wsHub);
 
   httpServer.on("error", (err) => {
     console.error(`[SERVER ERROR] Failed to bind port ${port}:`, err);

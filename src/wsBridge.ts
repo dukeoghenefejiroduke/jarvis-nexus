@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
-
-const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
 
 export interface LiveBridgeDeviceRegistration {
   device_id: string;
@@ -33,51 +32,11 @@ export interface WizeyBridgeHooks {
 interface ConnectedBridgeSocket {
   deviceId: string;
   registration: LiveBridgeDeviceRegistration;
-  socket: Duplex;
+  ws: WebSocket;
   connectedAt: string;
   lastHeartbeatAt: string;
+  isAlive: boolean;
   sendJson: (payload: Record<string, unknown>) => void;
-}
-
-function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
-  const len = payload.length;
-  let header: Buffer;
-  if (len < 126) {
-    header = Buffer.alloc(2);
-    header[0] = 0x80 | (opcode & 0x0f);
-    header[1] = len;
-  } else if (len < 65536) {
-    header = Buffer.alloc(4);
-    header[0] = 0x80 | (opcode & 0x0f);
-    header[1] = 126;
-    header.writeUInt16BE(len, 2);
-  } else {
-    header = Buffer.alloc(10);
-    header[0] = 0x80 | (opcode & 0x0f);
-    header[1] = 127;
-    header.writeBigUInt64BE(BigInt(len), 2);
-  }
-  return Buffer.concat([header, payload]);
-}
-
-function sendWsText(socket: Duplex, text: string): void {
-  if (socket.destroyed || !socket.writable) return;
-  socket.write(encodeWsFrame(0x1, Buffer.from(text, "utf8")));
-}
-
-function sendWsPong(socket: Duplex, payload: Buffer): void {
-  if (socket.destroyed || !socket.writable) return;
-  socket.write(encodeWsFrame(0xA, payload.subarray(0, 125)));
-}
-
-function sendWsClose(socket: Duplex): void {
-  if (socket.destroyed || !socket.writable) return;
-  try {
-    socket.write(encodeWsFrame(0x8, Buffer.alloc(0)));
-  } catch {
-    // ignore close write errors
-  }
-  socket.end();
 }
 
 function safeTokenEquals(a: string, b: string): boolean {
@@ -87,8 +46,18 @@ function safeTokenEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function sendWsJson(ws: WebSocket, payload: Record<string, unknown>): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // ignore closed socket race
+  }
+}
+
 export class WizeyWebSocketBridgeHub {
   private readonly clients = new Map<string, ConnectedBridgeSocket>();
+  private readonly anonymousSockets = new Set<WebSocket>();
   private readonly pendingCommands = new Map<
     string,
     {
@@ -98,15 +67,59 @@ export class WizeyWebSocketBridgeHub {
   >();
   private readonly hooks: WizeyBridgeHooks;
   private readonly requiredToken?: string;
+  private readonly wss: WebSocketServer;
+  private readonly keepaliveTimer: NodeJS.Timeout;
 
   constructor(options?: { hooks?: WizeyBridgeHooks; authToken?: string }) {
     this.hooks = options?.hooks || {};
     this.requiredToken = (options?.authToken || process.env.VISION_BRIDGE_TOKEN || "").trim() || undefined;
+    this.wss = new WebSocketServer({
+      noServer: true,
+      perMessageDeflate: false,
+      maxPayload: 1024 * 1024,
+    });
+    this.wss.on("error", () => {
+      // suppress uncaught emitter errors during transient client disconnects
+    });
+
+    // Keep connections alive across Render/Cloudflare TLS reverse-proxy idle timeouts
+    this.keepaliveTimer = setInterval(() => {
+      for (const client of this.clients.values()) {
+        if (client.ws.readyState !== WebSocket.OPEN) continue;
+        if (!client.isAlive) {
+          try {
+            client.ws.terminate();
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        client.isAlive = false;
+        try {
+          client.ws.ping();
+        } catch {
+          // ignore
+        }
+      }
+      for (const ws of this.anonymousSockets) {
+        if (ws.readyState !== WebSocket.OPEN) {
+          this.anonymousSockets.delete(ws);
+          continue;
+        }
+        try {
+          ws.ping();
+        } catch {
+          this.anonymousSockets.delete(ws);
+        }
+      }
+    }, 25_000);
+    this.keepaliveTimer.unref?.();
   }
 
   getConnectedDevices(): Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> {
     const out: Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> = [];
     for (const c of this.clients.values()) {
+      if (c.ws.readyState !== WebSocket.OPEN && c.ws.readyState !== WebSocket.CONNECTING) continue;
       out.push({
         ...c.registration,
         online: true,
@@ -119,7 +132,7 @@ export class WizeyWebSocketBridgeHub {
 
   hasAnyConnectedDevice(): boolean {
     for (const c of this.clients.values()) {
-      if (!c.socket.destroyed) return true;
+      if (c.ws.readyState === WebSocket.OPEN) return true;
     }
     return false;
   }
@@ -133,7 +146,7 @@ export class WizeyWebSocketBridgeHub {
     if (!q) return null;
 
     const exact = this.clients.get(q);
-    if (exact && !exact.socket.destroyed) return exact.registration;
+    if (exact && exact.ws.readyState === WebSocket.OPEN) return exact.registration;
 
     const matchAlias = (reg: LiveBridgeDeviceRegistration): boolean => {
       const hay = `${reg.device_id} ${reg.label || ""} ${reg.type || ""} ${reg.platform || ""}`.toLowerCase();
@@ -159,7 +172,7 @@ export class WizeyWebSocketBridgeHub {
     };
 
     for (const c of this.clients.values()) {
-      if (!c.socket.destroyed && matchAlias(c.registration)) {
+      if (c.ws.readyState === WebSocket.OPEN && matchAlias(c.registration)) {
         return c.registration;
       }
     }
@@ -175,7 +188,7 @@ export class WizeyWebSocketBridgeHub {
       timestamp: new Date().toISOString(),
     };
     for (const c of this.clients.values()) {
-      if (!c.socket.destroyed) {
+      if (c.ws.readyState === WebSocket.OPEN) {
         c.sendJson(msg);
         delivered++;
       }
@@ -193,7 +206,7 @@ export class WizeyWebSocketBridgeHub {
     const resolved = this.findTargetDevice(input.device_id);
     const norm = resolved ? resolved.device_id.trim().toLowerCase() : input.device_id.trim().toLowerCase();
     const client = this.clients.get(norm);
-    if (!client || client.socket.destroyed) return null;
+    if (!client || client.ws.readyState !== WebSocket.OPEN) return null;
 
     if (client.registration.permission_granted === false) {
       return {
@@ -231,47 +244,8 @@ export class WizeyWebSocketBridgeHub {
     });
   }
 
-  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
-    if (urlObj.pathname !== "/ws/bridge" && urlObj.pathname !== "/ws/hologram") {
-      return false;
-    }
-
-    const wsKey = String(req.headers["sec-websocket-key"] || "").trim();
-    if (!wsKey) {
-      socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
-      socket.destroy();
-      return true;
-    }
-
-    if (this.requiredToken) {
-      const authHeader = String(req.headers.authorization || "");
-      const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-      const qToken = (urlObj.searchParams.get("token") || "").trim();
-      const supplied = bearer || qToken;
-      if (!supplied || !safeTokenEquals(supplied, this.requiredToken)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
-        return true;
-      }
-    }
-
-    const accept = crypto
-      .createHash("sha1")
-      .update(wsKey + WS_GUID)
-      .digest("base64");
-
-    socket.write(
-      [
-        "HTTP/1.1 101 Switching Protocols",
-        "Upgrade: websocket",
-        "Connection: Upgrade",
-        `Sec-WebSocket-Accept: ${accept}`,
-        "",
-        "",
-      ].join("\r\n")
-    );
-
+  private attachWebSocketClient(ws: WebSocket, urlObj: URL): void {
+    this.anonymousSockets.add(ws);
     const initialDeviceId = (urlObj.searchParams.get("device_id") || "")
       .trim()
       .toLowerCase()
@@ -289,6 +263,7 @@ export class WizeyWebSocketBridgeHub {
         .slice(0, 48);
       if (!cleanId) return;
       activeDeviceId = cleanId;
+      this.anonymousSockets.delete(ws);
       const entry: ConnectedBridgeSocket = {
         deviceId: cleanId,
         registration: {
@@ -297,10 +272,11 @@ export class WizeyWebSocketBridgeHub {
           platform: reg.platform || reg.type || "device",
           permission_granted: reg.permission_granted !== false,
         },
-        socket,
+        ws,
         connectedAt: this.clients.get(cleanId)?.connectedAt || nowIso,
         lastHeartbeatAt: new Date().toISOString(),
-        sendJson: (payload) => sendWsText(socket, JSON.stringify(payload)),
+        isAlive: true,
+        sendJson: (payload) => sendWsJson(ws, payload),
       };
       this.clients.set(cleanId, entry);
       this.hooks.onDeviceOnline?.(entry.registration);
@@ -322,8 +298,6 @@ export class WizeyWebSocketBridgeHub {
         bridge_type: "websocket_live",
       });
     }
-
-    let recvBuffer = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
 
     const processMessageText = (text: string) => {
       if (!text || text.length > 65536) return;
@@ -357,26 +331,25 @@ export class WizeyWebSocketBridgeHub {
             permission_granted: msg.permission_granted !== false,
             bridge_type: typeof msg.bridge_type === "string" ? msg.bridge_type.slice(0, 32) : "websocket_live",
           });
-          sendWsText(
-            socket,
-            JSON.stringify({
-              type: "registered",
-              ok: true,
-              device_id: activeDeviceId,
-              timestamp: new Date().toISOString(),
-            })
-          );
+          sendWsJson(ws, {
+            type: "registered",
+            ok: true,
+            device_id: activeDeviceId,
+            timestamp: new Date().toISOString(),
+          });
           return;
         }
 
         if (msgType === "heartbeat") {
           if (activeDeviceId && this.clients.has(activeDeviceId)) {
-            this.clients.get(activeDeviceId)!.lastHeartbeatAt = new Date().toISOString();
+            const client = this.clients.get(activeDeviceId)!;
+            client.lastHeartbeatAt = new Date().toISOString();
+            client.isAlive = true;
           }
           if (activeDeviceId && msg.telemetry && typeof msg.telemetry === "object") {
             this.hooks.onDeviceTelemetry?.(activeDeviceId, msg.telemetry as Record<string, unknown>);
           }
-          sendWsText(socket, JSON.stringify({ type: "heartbeat_ack", timestamp: new Date().toISOString() }));
+          sendWsJson(ws, { type: "heartbeat_ack", timestamp: new Date().toISOString() });
           return;
         }
 
@@ -406,100 +379,109 @@ export class WizeyWebSocketBridgeHub {
       }
     };
 
-    const parseFrames = () => {
-      while (recvBuffer.length >= 2) {
-        const b0 = recvBuffer[0];
-        const b1 = recvBuffer[1];
-        const opcode = b0 & 0x0f;
-        const masked = (b1 & 0x80) !== 0;
-        let payloadLen = b1 & 0x7f;
-        let offset = 2;
-
-        if (payloadLen === 126) {
-          if (recvBuffer.length < 4) return;
-          payloadLen = recvBuffer.readUInt16BE(2);
-          offset = 4;
-        } else if (payloadLen === 127) {
-          if (recvBuffer.length < 10) return;
-          const bigLen = recvBuffer.readBigUInt64BE(2);
-          if (bigLen > BigInt(1024 * 1024)) {
-            sendWsClose(socket);
-            return;
-          }
-          payloadLen = Number(bigLen);
-          offset = 10;
-        }
-
-        const maskBytes = masked ? 4 : 0;
-        const totalLen = offset + maskBytes + payloadLen;
-        if (recvBuffer.length < totalLen) return;
-
-        const payload = Buffer.alloc(payloadLen);
-        if (masked) {
-          const maskKey = recvBuffer.subarray(offset, offset + 4);
-          const rawData = recvBuffer.subarray(offset + 4, totalLen);
-          for (let i = 0; i < payloadLen; i++) {
-            payload[i] = rawData[i] ^ maskKey[i % 4];
-          }
-        } else {
-          recvBuffer.copy(payload, 0, offset, totalLen);
-        }
-
-        recvBuffer = recvBuffer.subarray(totalLen);
-
-        if (opcode === 0x8) {
-          sendWsClose(socket);
-          return;
-        }
-        if (opcode === 0x9) {
-          sendWsPong(socket, payload);
-          continue;
-        }
-        if (opcode === 0x1) {
-          processMessageText(payload.toString("utf8"));
-        }
-      }
-    };
-
     const cleanup = () => {
+      this.anonymousSockets.delete(ws);
       if (activeDeviceId) {
         const current = this.clients.get(activeDeviceId);
-        if (current && current.socket === socket) {
+        if (current && current.ws === ws) {
           this.clients.delete(activeDeviceId);
           this.hooks.onDeviceOffline?.(activeDeviceId);
         }
       }
     };
 
-    socket.on("data", (chunk: Buffer) => {
-      recvBuffer = Buffer.concat([recvBuffer, chunk]);
-      parseFrames();
+    ws.on("pong", () => {
+      if (activeDeviceId && this.clients.has(activeDeviceId)) {
+        this.clients.get(activeDeviceId)!.isAlive = true;
+      }
     });
-    socket.on("close", cleanup);
-    socket.on("end", cleanup);
-    socket.on("error", cleanup);
+    ws.on("message", (data: RawData) => {
+      const text =
+        typeof data === "string"
+          ? data
+          : Array.isArray(data)
+            ? Buffer.concat(data).toString("utf8")
+            : Buffer.isBuffer(data)
+              ? data.toString("utf8")
+              : Buffer.from(data).toString("utf8");
+      processMessageText(text);
+    });
+    ws.on("close", cleanup);
+    ws.on("error", cleanup);
 
-    sendWsText(
-      socket,
-      JSON.stringify({
-        type: "welcome",
-        bridge: "W.I.Z.E.Y.",
-        path: "/ws/bridge",
-        timestamp: nowIso,
-      })
-    );
+    sendWsJson(ws, {
+      type: "welcome",
+      bridge: "W.I.Z.E.Y.",
+      path: urlObj.pathname,
+      timestamp: nowIso,
+    });
+  }
+
+  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
+    if (urlObj.pathname !== "/ws/bridge" && urlObj.pathname !== "/ws/hologram") {
+      return false;
+    }
+
+    const wsKey = String(req.headers["sec-websocket-key"] || "").trim();
+    if (!wsKey) {
+      socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+      socket.destroy();
+      return true;
+    }
+
+    if (this.requiredToken) {
+      const authHeader = String(req.headers.authorization || "");
+      const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const qToken = (urlObj.searchParams.get("token") || "").trim();
+      const supplied = bearer || qToken;
+      if (!supplied || !safeTokenEquals(supplied, this.requiredToken)) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return true;
+      }
+    }
+
+    if ("setNoDelay" in socket && typeof (socket as { setNoDelay?: (b: boolean) => void }).setNoDelay === "function") {
+      (socket as { setNoDelay: (b: boolean) => void }).setNoDelay(true);
+    }
+    if ("setTimeout" in socket && typeof (socket as { setTimeout?: (ms: number) => void }).setTimeout === "function") {
+      (socket as { setTimeout: (ms: number) => void }).setTimeout(0);
+    }
+
+    this.wss.handleUpgrade(req, socket, head, (ws) => {
+      this.attachWebSocketClient(ws, urlObj);
+    });
     return true;
   }
 
   closeAll(): void {
+    clearInterval(this.keepaliveTimer);
     for (const p of this.pendingCommands.values()) {
       clearTimeout(p.timer);
     }
     this.pendingCommands.clear();
     for (const c of this.clients.values()) {
-      sendWsClose(c.socket);
+      try {
+        c.ws.close();
+      } catch {
+        // ignore
+      }
     }
     this.clients.clear();
+    for (const ws of this.anonymousSockets) {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.anonymousSockets.clear();
+    try {
+      this.wss.close();
+    } catch {
+      // ignore
+    }
   }
 }
 

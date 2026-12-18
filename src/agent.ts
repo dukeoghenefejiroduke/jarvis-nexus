@@ -460,12 +460,14 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "defrag_optimize_store",
     "inspect_audit_traces",
     "check_workspace_integrity",
+    "zola_log_forensics",
     "analyze_visual_media",
     "self_heal_script",
     "inspect_csv",
     "inspect_json",
     "list_files",
     "read_file",
+    "search_files",
   ],
   dume: [
     "watchdog_status",
@@ -603,8 +605,10 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "search_files",
   ],
   wizey: [
+    "hardware_actuate_device",
     "wizie_smart_home",
     "send_device_command",
+    "mainframe_fleet_status",
     "set_reminder",
     "list_reminders",
     "get_time_context",
@@ -678,6 +682,7 @@ function selectToolsForStage(
     staticAllowed.add(name);
   };
   const lower = userMessage.toLowerCase();
+  const isErrorLog = isStackTraceOrErrorLogPrompt(userMessage);
 
   if (/\b(?:prepare|plan(?:\s+out)?|organize|schedule)\s+(?:my\s+)?(?:own\s+)?day\b|\bmorning\s+briefing\b/i.test(lower)) {
     ["get_time_context", "list_tasks", "list_reminders", "barf_replay_project"].forEach(addDyn);
@@ -708,13 +713,13 @@ function selectToolsForStage(
   if (/\b(qloo|cultural|trending|movie|artist|music|book|recommend)\b/.test(lower)) {
     ["qloo_recommend", "qloo_trending", "qloo_geographic", "qloo_compare"].forEach(addDyn);
   }
-  if (/https?:\/\/|\b(web|fetch|scrape|url)\b/.test(lower)) {
+  if (!isErrorLog && (/https?:\/\/|\b(web|fetch|scrape|url)\b/.test(lower))) {
     ["web_fetch_extract", "web_workflow", "web_search_quick", "open_app_or_url"].forEach(addDyn);
   }
-  if (/\b(search|look up|google|duckduckgo)\b/.test(lower)) {
+  if (!isErrorLog && /\b(search|look up|google|duckduckgo)\b/.test(lower)) {
     addDyn("web_search_quick");
   }
-  if (/\b(open|launch|whatsapp|youtube|gmail|github|calendar)\b/.test(lower)) {
+  if (!isErrorLog && /\b(open|launch|whatsapp|youtube|gmail|github|calendar)\b/.test(lower)) {
     addDyn("open_app_or_url");
   }
   if (/\b(reminder|reminders|remind me)\b/.test(lower)) {
@@ -753,8 +758,11 @@ function selectToolsForStage(
   if (/\b(skill|skills)\b/.test(lower)) {
     ["list_skills", "get_skill_info"].forEach(addDyn);
   }
-  if (/\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt)\b/.test(lower)) {
-    addDyn("wizie_smart_home");
+  if (
+    /\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt)\b/.test(lower) ||
+    /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|room|workshop|living\s+room|kitchen|bedroom)\s+)?(?:light|lights|lamp|relay|fan|ac|heater)\b/i.test(lower)
+  ) {
+    ["hardware_actuate_device", "wizie_smart_home"].forEach(addDyn);
   }
   if (/\b(?:lock\s+(?:my\s+)?pc|ring\s+(?:my\s+)?phone|find\s*\/\s*ring|mute\s+(?:my\s+)?tablet|show\s+on\s+(?:my\s+)?pc|turn\s+(?:on|off)\s+(?:my\s+)?pc\s+camera)\b/i.test(lower)) {
     addDyn("send_device_command");
@@ -765,7 +773,10 @@ function selectToolsForStage(
   if (/\b(barf|replay\s+project|past\s+project|project\s+replay|memory\s+replay|holographic\s+memory)\b/.test(lower)) {
     addDyn("barf_replay_project");
   }
-  if (/\b(mainframe|device\s+fleet|fleet\s+status|connected\s+devices)\b/.test(lower)) {
+  if (
+    /\b(mainframe|device\s+fleet|fleet\s+status|connected\s+devices?)\b/.test(lower) ||
+    /\b(?:how\s+many|what|which|list|show|check)\s+devices?\s+(?:are\s+)?connected\b|\bdevices?\s+connected\s+to\b/i.test(lower)
+  ) {
     addDyn("mainframe_fleet_status");
   }
   if (/\b(heimdall|home\s*cam|home\s*camera|opt[- ]?in\s+device|personal\s+device\s+status|track\s+(?:someone|anyone|my\s+phone))\b/.test(lower)) {
@@ -777,8 +788,8 @@ function selectToolsForStage(
   if (/\b(worldmind|w\.o\.r\.l\.d\.m\.i\.n\.d|multi-variable|trade[- ]?offs?|physics\s+simulation|compare\s+options)\b/.test(lower)) {
     addDyn("worldmind_analyze_tradeoffs");
   }
-  if (/\b(log\s+forensics|error\s+logs?|stack\s+trace|regex\s+scan)\b/.test(lower)) {
-    addDyn("zola_log_forensics");
+  if (isErrorLog || /\b(log\s+forensics|error\s+logs?|stack\s+trace|regex\s+scan)\b/.test(lower)) {
+    ["zola_log_forensics", "read_file", "list_files", "search_files", "inspect_audit_traces"].forEach(addDyn);
   }
   if (/\b(ocr|translate|translation|document\s+summary)\b/.test(lower)) {
     addDyn("aida_translate_or_ocr_summary");
@@ -791,6 +802,13 @@ function selectToolsForStage(
   }
   if (/\b(read|open|inspect|locate|find|search|file|passphrase|src\/)\b|\.(ts|js|json|md|txt|py)\b/.test(lower)) {
     ["read_file", "list_files", "search_files"].forEach(addDyn);
+  }
+
+  if (isErrorLog) {
+    for (const blockedUrlTool of ["web_fetch_extract", "web_workflow", "open_app_or_url"]) {
+      dynamicAllowed.delete(blockedUrlTool);
+      staticAllowed.delete(blockedUrlTool);
+    }
   }
 
   const ordered = [
@@ -1491,6 +1509,22 @@ export function classifyImmediateHardwareStopOrTorchOff(userMessage: string): {
   return null;
 }
 
+export function isStackTraceOrErrorLogPrompt(userMessage: string): boolean {
+  const text = userMessage || "";
+  if (!text.trim()) return false;
+  return [
+    /WebSocket connection to\s+['"]?wss?:\/\//i,
+    /\bnet::ERR_[A-Z0-9_]+\b/,
+    /\b(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError|Error):\s+[^\n]{4,}/,
+    /\bat\s+(?:Object\.|async\s+)?[A-Za-z0-9_.$<>[\]]+\s*\(/,
+    /\bUncaught\s+\(in promise\)/i,
+    /@\s*\(index\):\d+/i,
+    /\bawait in [A-Za-z0-9_.$]+\s*\(async\)/i,
+    /Traceback \(most recent call last\):/i,
+    /\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_CONNECTION_REFUSED)\b/,
+  ].some((rx) => rx.test(text));
+}
+
 export function resolveMindscapeRoute(
   userMessage: string,
   hasImages: boolean,
@@ -1531,7 +1565,7 @@ export function resolveMindscapeRoute(
     (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*conditioning|fan|shutter|shutters|thermostat)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
       initialLower
     ) ||
-      /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch)\s+(?:on|off)\s+(?:my\s+)?(?:phone\s+)?(?:torch|touch|flashlight|flash\s*light|light|lamp|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
+      /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|wifi|wi-fi|bluetooth)\b|\b(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
         initialLower
       )) &&
     !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim())
@@ -1548,6 +1582,15 @@ export function resolveMindscapeRoute(
     return { primary: id, pipeline: [id] };
   }
 
+  if (
+    !/^@(?:jarvis|veronica|wizey|heimdall|vision|edith|friday|u)\b/i.test(userMessage.trim()) &&
+    /\b(?:how\s+many|what|which|list|show|check)\s+devices?\s+(?:are\s+)?connected\b|\bdevices?\s+connected\s+to\b/i.test(
+      initialLower
+    )
+  ) {
+    return { primary: "mainframe", pipeline: ["mainframe"] };
+  }
+
   // Collect @agent mentions AND explicit bare specialist names (e.g. Ultron, Veronica, Griot, Miss Minutes, Zola, Natalie, Aida)
   const explicitHits: Array<{ id: MindscapeAgentId; index: number }> = [];
   const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_.-]+)/g));
@@ -1556,6 +1599,11 @@ export function resolveMindscapeRoute(
     if (AGENT_ALIASES[key]) {
       explicitHits.push({ id: AGENT_ALIASES[key], index: m.index ?? 0 });
     }
+  }
+
+  // Route pasted console errors / stack traces BEFORE bareNamePatterns so substrings like "tasks-vision" or "jarvis-nexus" never trigger vision/web_fetch_extract
+  if (explicitHits.length === 0 && isStackTraceOrErrorLogPrompt(userMessage)) {
+    return { primary: "u", pipeline: ["u"] };
   }
 
   const bareNamePatterns: Array<{ id: MindscapeAgentId; rx: RegExp }> = [
@@ -2104,6 +2152,9 @@ export function resolveMindscapeRoute(
         "device fleet",
         "fleet status",
         "connected devices",
+        "connected device",
+        "devices connected",
+        "how many devices",
       ],
     },
     {
@@ -4137,6 +4188,20 @@ async function tryZeroTokenFastPath(
       };
     }
 
+    const explicitTargetMatch = lower.match(
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|smart\s+plug|thermostat)\b/i
+    );
+    const extractedTarget = explicitTargetMatch
+      ? explicitTargetMatch[0].trim().replace(/\s+/g, " ")
+      : /\bthermostat|\bac\b/i.test(lower)
+        ? "lab_thermostat"
+        : /\bplug|3d\s*printer\b/i.test(lower)
+          ? "smart_plug_1"
+          : "workshop_lights";
+    const isCustomHardwareTarget =
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|bedroom\s+lights?|kitchen\s+lights?|relay)\b/i.test(
+        lower
+      );
     const deviceId = /\bthermostat|\bac\b/i.test(lower)
       ? "lab_thermostat"
       : /\bplug|3d\s*printer\b/i.test(lower)
@@ -4165,6 +4230,28 @@ async function tryZeroTokenFastPath(
           "**W.I.Z.E.Y. Permission Confirmation Required:** Before I access or display your user-owned smart-home devices or states, please confirm explicitly (e.g., reply `confirm show smart home devices`).",
         toolsUsed: [],
         toolExecutions: [],
+      };
+    }
+
+    if (isCustomHardwareTarget && action !== "list") {
+      const actArgs: Record<string, unknown> = {
+        target_device: extractedTarget,
+        action,
+        confirmed,
+        ...(value !== undefined ? { value } : {}),
+      };
+      const actRes = (await toolRegistry.execute("hardware_actuate_device", actArgs)) as Record<
+        string,
+        unknown
+      >;
+      return {
+        handled: true,
+        content: String(
+          actRes.message ||
+            `W.I.Z.E.Y. / K.E.V.I.N. checked '${extractedTarget}' (${String(actRes.status || "checked")}).`
+        ),
+        toolsUsed: ["hardware_actuate_device"],
+        toolExecutions: [{ tool: "hardware_actuate_device", arguments: actArgs, result: actRes }],
       };
     }
 
@@ -4201,7 +4288,7 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7h. M.A.I.N.F.R.A.M.E. Device Fleet Status
+  // 7h. M.A.I.N.F.R.A.M.E. Device Fleet & Connected Hub Inventory Status
   if (stageAgentId === "mainframe") {
     const res = (await toolRegistry.execute("mainframe_fleet_status", {
       action: "status",
@@ -4209,10 +4296,32 @@ async function tryZeroTokenFastPath(
     const devices = Array.isArray(res.devices)
       ? (res.devices as Array<{ label: string; online: boolean; battery_pct: number | null }>)
       : [];
+    const connectedInv = Array.isArray(res.connected_inventory)
+      ? (res.connected_inventory as Array<{
+          device_id: string;
+          label: string;
+          source: string;
+          protocol: string;
+          status: string;
+        }>)
+      : [];
     const alerts = Array.isArray(res.low_battery_alerts)
       ? (res.low_battery_alerts as string[])
       : [];
-    const content = `**M.A.I.N.F.R.A.M.E. Device Fleet** — ${res.online_count ?? devices.length}/${res.total_devices ?? devices.length} device(s) online.${alerts.length ? ` Low battery: ${alerts.join("; ")}.` : " All battery levels nominal."}`;
+    const totalExternal = Number(res.total_connected_devices ?? connectedInv.length);
+    const invSummary =
+      connectedInv.length > 0
+        ? ` Active nodes: ${connectedInv
+            .slice(0, 8)
+            .map((d) => `${d.label} [${d.source}/${d.protocol}]`)
+            .join(", ")}.`
+        : " No external WebSocket, Pi/Mini-PC Hub, or Wearable hardware nodes are currently connected.";
+    const content =
+      `**M.A.I.N.F.R.A.M.E. Live Device Inventory** — **${totalExternal}** external device(s)/node(s) connected ` +
+      `(WebSocket: ${res.live_ws_count ?? 0}, Pi/Mini-PC Hub: ${res.hub_nodes_count ?? 0}, Wearables: ${res.wearable_nodes_count ?? 0}, Bound: ${res.bound_online_count ?? 0}; ` +
+      `HUD Fleet: ${res.online_count ?? devices.length}/${res.total_devices ?? devices.length} online).` +
+      invSummary +
+      `${alerts.length ? ` Low battery: ${alerts.join("; ")}.` : ""}`;
     return {
       handled: true,
       content,
@@ -5996,6 +6105,23 @@ export class Agent {
             this.mindscape.listSnapshots().length === 0
           ) {
             this.mindscape.createSnapshot(`auto_guardrail_before_${tc.name}`);
+          }
+
+          // Bug 3 runtime defense-in-depth: never fetch URLs embedded inside pasted stack traces/error logs
+          if (
+            isStackTraceOrErrorLogPrompt(stageMessage) &&
+            (tc.name === "web_fetch_extract" || tc.name === "web_workflow" || tc.name === "open_app_or_url")
+          ) {
+            this.messages.push({
+              role: "tool",
+              name: tc.name,
+              content: JSON.stringify({
+                status: "blocked",
+                error: "URL scraping is disabled for stack traces and error logs. Inspect the error trace and local files directly.",
+              }),
+              tool_call_id: tc.id,
+            });
+            continue;
           }
 
           stageTools.push(tc.name);

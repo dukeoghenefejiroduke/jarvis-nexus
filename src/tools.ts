@@ -8,6 +8,8 @@ import { MindscapeService, UserProfile } from "./mindscape.js";
 import type { MongoPersistenceManager } from "./mongoPersistence.js";
 import { ToolDefinition } from "./models.js";
 import type { WizeyWebSocketBridgeHub } from "./wsBridge.js";
+import type { CoreBrainMemory } from "../server/core/CoreBrainMemory.js";
+import type { HardwareSyncBridge } from "../server/hardware/HardwareSyncBridge.js";
 import {
   handleCulturalCompare,
   handleCulturalGeographic,
@@ -139,6 +141,8 @@ export class ToolRegistry {
   public readonly mindscape: MindscapeService;
   private wsHub: WizeyWebSocketBridgeHub | null = null;
   private mongoPersistence: MongoPersistenceManager | null = null;
+  private coreMemory: CoreBrainMemory | null = null;
+  private hardwareBridge: HardwareSyncBridge | null = null;
 
   constructor(
     private memoryStore: MemoryStore,
@@ -162,9 +166,13 @@ export class ToolRegistry {
   attachDeviceInfrastructure(deps: {
     wsHub?: WizeyWebSocketBridgeHub | null;
     mongoPersistence?: MongoPersistenceManager | null;
+    coreMemory?: CoreBrainMemory | null;
+    hardwareBridge?: HardwareSyncBridge | null;
   }): void {
     if (deps.wsHub !== undefined) this.wsHub = deps.wsHub;
     if (deps.mongoPersistence !== undefined) this.mongoPersistence = deps.mongoPersistence;
+    if (deps.coreMemory !== undefined) this.coreMemory = deps.coreMemory;
+    if (deps.hardwareBridge !== undefined) this.hardwareBridge = deps.hardwareBridge;
   }
 
   register(
@@ -1753,7 +1761,7 @@ export class ToolRegistry {
 
     this.register(
       "mainframe_fleet_status",
-      "M.A.I.N.F.R.A.M.E. user-owned device fleet dashboard: reports connected devices, battery alerts, and network posture, or records a device heartbeat.",
+      "M.A.I.N.F.R.A.M.E. user-owned device fleet & live hardware hub dashboard: reports live WebSocket bridges, Pi/Mini-PC Zigbee/Matter Hub nodes, Wearable sync, bound devices, and battery posture.",
       {
         type: "object",
         properties: {
@@ -1798,7 +1806,376 @@ export class ToolRegistry {
               : undefined,
           });
         }
-        return this.mindscape.getMainframeFleetStatus();
+        const baseFleet = this.mindscape.getMainframeFleetStatus();
+        const wsConnected = this.wsHub?.getConnectedDevices() || [];
+        const hwStates = this.coreMemory?.listHardwareStates() || [];
+        const bridgeSnap = this.hardwareBridge?.getSnapshot() || null;
+        const boundDevices = this.mongoPersistence?.listDevices() || [];
+        const smartHomeRes = this.mindscape.listSmartHomeDevices();
+        const smartDevices = Array.isArray(smartHomeRes.devices)
+          ? (smartHomeRes.devices as Array<{
+              id: string;
+              name: string;
+              kind?: string;
+              state?: string;
+              bridge_connected?: boolean;
+              online?: boolean;
+            }>)
+          : [];
+
+        const inventoryMap = new Map<
+          string,
+          {
+            device_id: string;
+            label: string;
+            source: string;
+            protocol: string;
+            status: string;
+            online: boolean;
+            last_seen_at?: string;
+          }
+        >();
+
+        for (const wsDev of wsConnected) {
+          const id = String(wsDev.device_id || "").toLowerCase();
+          if (!id) continue;
+          inventoryMap.set(id, {
+            device_id: id,
+            label: wsDev.label || wsDev.device_id,
+            source: "websocket_bridge",
+            protocol: wsDev.platform || wsDev.bridge_type || "wss",
+            status: "online",
+            online: true,
+            last_seen_at: wsDev.last_heartbeat_at,
+          });
+        }
+
+        for (const hw of hwStates) {
+          const id = String(hw.device_id || "").toLowerCase();
+          if (!id) continue;
+          const isOnline = String(hw.status || "").toLowerCase() === "online";
+          if (!isOnline && inventoryMap.has(id)) continue;
+          if (!inventoryMap.has(id)) {
+            inventoryMap.set(id, {
+              device_id: id,
+              label: hw.label || id,
+              source: hw.source,
+              protocol: hw.protocol || "wifi",
+              status: hw.status,
+              online: isOnline,
+              last_seen_at: hw.last_seen_at,
+            });
+          }
+        }
+
+        for (const bd of boundDevices) {
+          const id = String(bd.device_id || "").toLowerCase();
+          if (!id) continue;
+          if (!inventoryMap.has(id)) {
+            inventoryMap.set(id, {
+              device_id: id,
+              label: bd.label || bd.device_id,
+              source: "bound_device",
+              protocol: bd.platform || "app",
+              status: bd.online ? "online" : "offline",
+              online: Boolean(bd.online),
+              last_seen_at: bd.last_seen,
+            });
+          }
+        }
+
+        for (const sd of smartDevices) {
+          const id = String(sd.id || "").toLowerCase();
+          if (!id || !sd.bridge_connected) continue;
+          if (!inventoryMap.has(id)) {
+            inventoryMap.set(id, {
+              device_id: id,
+              label: sd.name,
+              source: "smart_home_bridge",
+              protocol: sd.kind || "mqtt_http",
+              status: sd.state || "online",
+              online: true,
+            });
+          }
+        }
+
+        const connectedInventory = Array.from(inventoryMap.values()).filter((d) => d.online);
+        const hubNodesOnline = hwStates.filter(
+          (h) => h.source === "local_hub" && String(h.status).toLowerCase() === "online"
+        ).length;
+        const wearableNodesOnline = hwStates.filter(
+          (h) => h.source === "wearable" && String(h.status).toLowerCase() === "online"
+        ).length;
+
+        const baseDevices = Array.isArray(baseFleet.devices) ? baseFleet.devices : [];
+        const activeFleetSessions = baseDevices.filter(
+          (d: { online?: boolean; device_id?: string }) =>
+            Boolean(d.online) && d.device_id !== "active_hud"
+        ).length;
+
+        return {
+          ...baseFleet,
+          live_ws_count: wsConnected.length,
+          hub_connected: Boolean((bridgeSnap?.hub as { connected?: boolean } | undefined)?.connected) || hubNodesOnline > 0,
+          hub_nodes_count: hubNodesOnline,
+          wearable_connected:
+            Boolean((bridgeSnap?.wearable as { connected?: boolean } | undefined)?.connected) || wearableNodesOnline > 0,
+          wearable_nodes_count: wearableNodesOnline,
+          bound_online_count: boundDevices.filter((d) => d.online).length,
+          fleet_heartbeats_online_count: activeFleetSessions,
+          total_connected_devices: connectedInventory.length,
+          connected_inventory: connectedInventory,
+          all_known_inventory: Array.from(inventoryMap.values()),
+          smart_home_devices_configured: smartDevices.length,
+          pending_confirmations_count: bridgeSnap?.pending_confirmations?.length ?? 0,
+        };
+      }
+    );
+
+    this.register(
+      "hardware_actuate_device",
+      "Check live Pi/Mini-PC Hub, Zigbee/Matter, Wearable, WebSocket, and smart-home devices or gate hardware actuation through K.E.V.I.N. MyApps ASK_FIRST confirmation before execution.",
+      {
+        type: "object",
+        properties: {
+          target_device: {
+            type: "string",
+            description: "Target device name or ID (e.g. 'pc light', 'workshop_lights', 'desk lamp', 'thermostat').",
+          },
+          action: {
+            type: "string",
+            description: "turn_on | turn_off | toggle | set_brightness | set_temperature | status",
+          },
+          value: { type: "number" },
+          confirmed: {
+            type: "boolean",
+            description: "True only if the operator explicitly confirmed the write/actuation.",
+          },
+        },
+        required: [],
+      },
+      async (args) => {
+        if (isPublicDemo()) {
+          return {
+            status: "error",
+            delivered: false,
+            requires_confirmation: false,
+            message: "Hardware actuation is disabled in Public Demo mode.",
+          };
+        }
+        const targetRaw = String(args.target_device || "pc light").trim();
+        const targetLower = targetRaw.toLowerCase();
+        const action = String(args.action || "turn_on").trim().toLowerCase();
+        const value = args.value !== undefined ? Number(args.value) : undefined;
+        const confirmed = Boolean(args.confirmed);
+        const isWrite = !["status", "list", "read"].includes(action);
+
+        const wsConnected = this.wsHub?.getConnectedDevices() || [];
+        const hwStates = this.coreMemory?.listHardwareStates() || [];
+        const smartListRes = this.mindscape.listSmartHomeDevices();
+        const smartDevices = Array.isArray(smartListRes.devices)
+          ? (smartListRes.devices as Array<{
+              id: string;
+              name: string;
+              kind?: string;
+              state?: string;
+              bridge_connected?: boolean;
+              endpoint_url?: string;
+            }>)
+          : [];
+
+        const scoreMatch = (id: string, label: string, extra = ""): number => {
+          const hay = `${id} ${label} ${extra}`.toLowerCase();
+          if (id.toLowerCase() === targetLower || label.toLowerCase() === targetLower) return 100;
+          if (hay.includes(targetLower)) return 80;
+          const tokens = targetLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+          if (tokens.length === 0) return 0;
+          let hits = 0;
+          for (const tok of tokens) {
+            if (hay.includes(tok)) hits++;
+          }
+          if (hits === tokens.length) return 70;
+          if (hits > 0) return 30 + hits * 10;
+          return 0;
+        };
+
+        const wsMatch =
+          this.wsHub?.findTargetDevice(targetLower) ||
+          wsConnected
+            .map((d) => ({ dev: d, score: scoreMatch(d.device_id, d.label || "", d.platform || "") }))
+            .filter((x) => x.score >= 30)
+            .sort((a, b) => b.score - a.score)[0]?.dev ||
+          null;
+
+        const hwMatch =
+          hwStates
+            .map((h) => ({ hw: h, score: scoreMatch(h.device_id, h.label, `${h.source} ${h.protocol}`) }))
+            .filter((x) => x.score >= 30)
+            .sort((a, b) => b.score - a.score)[0]?.hw || null;
+
+        const smartMatch =
+          smartDevices
+            .map((s) => ({ dev: s, score: scoreMatch(s.id, s.name, s.kind || "") }))
+            .filter((x) => x.score >= 30)
+            .sort((a, b) => b.score - a.score)[0]?.dev || null;
+
+        const resolvedId =
+          wsMatch?.device_id ||
+          hwMatch?.device_id ||
+          smartMatch?.id ||
+          targetLower.replace(/[^a-z0-9_.-]+/g, "_");
+        const resolvedLabel =
+          hwMatch?.label ||
+          wsMatch?.label ||
+          smartMatch?.name ||
+          targetRaw;
+
+        if (!confirmed && isWrite && this.hardwareBridge) {
+          const decision = this.hardwareBridge.evaluateMyAppExecution({
+            app_id: resolvedId,
+            app_name: resolvedLabel,
+            action,
+            is_write_or_actuation: true,
+            payload: { target_device: targetRaw, ...(value !== undefined ? { value } : {}) },
+          });
+          if (decision.status === "blocked") {
+            return {
+              status: "blocked",
+              gatekeeper: "K.E.V.I.N.",
+              device_id: resolvedId,
+              target_device: resolvedLabel,
+              requires_confirmation: true,
+              access_level: decision.access_level,
+              hardware_connected: Boolean(wsMatch || hwMatch?.status === "online" || smartMatch?.bridge_connected),
+              message: decision.message,
+            };
+          }
+          if (decision.status === "confirmation_required") {
+            return {
+              status: "confirmation_required",
+              gatekeeper: "K.E.V.I.N.",
+              confirmation_id: decision.confirmation_id,
+              device_id: resolvedId,
+              target_device: resolvedLabel,
+              proposed_action: action,
+              requires_confirmation: true,
+              access_level: decision.access_level,
+              hardware_connected: Boolean(wsMatch || hwMatch?.status === "online" || smartMatch?.bridge_connected),
+              bridge_source: wsMatch
+                ? "websocket_bridge"
+                : hwMatch
+                  ? hwMatch.source
+                  : smartMatch?.bridge_connected
+                    ? "smart_home_bridge"
+                    : "unlinked",
+              message: `${decision.message} Target: '${resolvedLabel}' (${wsMatch ? "WebSocket connected" : hwMatch ? `Hub/Telemetry ${hwMatch.protocol} (${hwMatch.status})` : "no live hardware bridge linked yet"}).`,
+            };
+          }
+        }
+
+        if (!confirmed && isWrite) {
+          return {
+            status: "confirmation_required",
+            gatekeeper: "K.E.V.I.N.",
+            device_id: resolvedId,
+            target_device: resolvedLabel,
+            proposed_action: action,
+            requires_confirmation: true,
+            hardware_connected: Boolean(wsMatch || hwMatch?.status === "online" || smartMatch?.bridge_connected),
+            message: `K.E.V.I.N. confirmation required before running '${action}' on '${resolvedLabel}'. Reply 'confirm' to proceed.`,
+          };
+        }
+
+        // Confirmed write execution path
+        if (wsMatch && this.wsHub) {
+          const wsRes = await this.wsHub.sendCommand({
+            device_id: wsMatch.device_id,
+            action,
+            ...(value !== undefined ? { value } : {}),
+            timeoutMs: 2500,
+          });
+          if (wsRes?.ok) {
+            if (this.coreMemory && hwMatch) {
+              this.coreMemory.upsertHardwareState({
+                deviceId: hwMatch.device_id,
+                source: hwMatch.source,
+                label: hwMatch.label,
+                protocol: hwMatch.protocol,
+                status: action === "turn_off" ? "off" : "online",
+                metrics: { ...hwMatch.metrics, last_action: action },
+              });
+            }
+            return {
+              status: "success",
+              delivered: true,
+              hardware_connected: true,
+              bridge_executed: true,
+              device_id: wsMatch.device_id,
+              target_device: resolvedLabel,
+              dispatch_mode: wsRes.dispatch_mode,
+              message: wsRes.message || `Executed '${action}' on '${resolvedLabel}' over live WebSocket bridge.`,
+              data: wsRes.data,
+            };
+          }
+        }
+
+        if (smartMatch) {
+          const mappedAction: "turn_on" | "turn_off" | "set_brightness" | "set_temperature" =
+            action === "turn_off"
+              ? "turn_off"
+              : action === "set_brightness" || action === "dim"
+                ? "set_brightness"
+                : action === "set_temperature"
+                  ? "set_temperature"
+                  : "turn_on";
+          const smRes = await this.mindscape.controlSmartHomeDevice({
+            device_id: smartMatch.id,
+            action: mappedAction,
+            value,
+            confirmed: true,
+          });
+          return {
+            ...smRes,
+            target_device: resolvedLabel,
+          };
+        }
+
+        if (hwMatch) {
+          const wsDelivered =
+            this.wsHub?.broadcastSyncEvent("hardware_command", {
+              device_id: hwMatch.device_id,
+              label: hwMatch.label,
+              protocol: hwMatch.protocol,
+              action,
+              ...(value !== undefined ? { value } : {}),
+              confirmed: true,
+            }) ?? 0;
+          return {
+            status: wsDelivered > 0 ? "dispatched_to_hub_ws" : "hub_node_offline_or_passive",
+            delivered: wsDelivered > 0,
+            hardware_connected: wsDelivered > 0,
+            bridge_executed: false,
+            device_id: hwMatch.device_id,
+            target_device: hwMatch.label,
+            protocol: hwMatch.protocol,
+            message:
+              wsDelivered > 0
+                ? `Broadcast '${action}' for '${hwMatch.label}' (${hwMatch.protocol}) to ${wsDelivered} active hub WebSocket listener(s); awaiting hardware ACK.`
+                : `'${hwMatch.label}' (${hwMatch.protocol}) reported passive telemetry only and has no active WebSocket actuator listener connected, so no physical switch occurred.`,
+          };
+        }
+
+        return {
+          status: "offline",
+          delivered: false,
+          hardware_connected: false,
+          bridge_executed: false,
+          device_id: resolvedId,
+          target_device: resolvedLabel,
+          known_ws_devices: wsConnected.map((d) => ({ device_id: d.device_id, label: d.label })),
+          known_hub_devices: hwStates.map((h) => ({ device_id: h.device_id, label: h.label, status: h.status })),
+          message: `No live device or hub node matching '${targetRaw}' is currently connected to /ws/bridge or /api/hub/telemetry. Hardware command was not faked.`,
+        };
       }
     );
 
