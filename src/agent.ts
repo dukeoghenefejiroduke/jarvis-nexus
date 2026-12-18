@@ -8,15 +8,19 @@ import {
 import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider, OpenAICompatibleProvider, screenPromptSafety } from "./groqProvider.js";
 import {
+  type AudienceTier,
   buildMindscapeSelfKnowledgeSummary,
   getMindscapeAgentMeta,
   MINDSCAPE_AGENTS,
   type MindscapeAgentId,
   MindscapeService,
   OPERATOR_SAFETY_LOCK,
+  resolveAudienceTier,
   TADASHI_FALLBACK_PERSONA,
+  TEMPAD_PERSONA,
   VISION_8_ENGINES,
   VISION_24_FACES,
+  WORLDMIND_PERSONA,
 } from "./mindscape.js";
 import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
@@ -27,6 +31,7 @@ import {
   compileHologramContract,
   HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE,
   type HolographicOutputContract,
+  type ParallelSubAgentSpec,
   tryParseStrictJsonContract,
 } from "./hologramCompiler.js";
 
@@ -522,6 +527,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "save_memory",
     "list_memories",
     "simulate_what_if",
+    "tempad_timeline_status",
   ],
   zola: [
     "save_memory",
@@ -535,6 +541,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "list_files",
     "read_file",
     "get_project_context",
+    "zola_log_forensics",
   ],
   natalie: [
     "generate_3d_script",
@@ -558,6 +565,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "read_file",
     "list_files",
     "search_files",
+    "aida_translate_or_ocr_summary",
   ],
   vision: [
     "get_time_context",
@@ -587,6 +595,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   supreme_intelligence: [
     "solve_payoff_matrix",
     "simulate_what_if",
+    "worldmind_analyze_tradeoffs",
     "get_project_context",
     "calculate_expr",
     "list_files",
@@ -762,6 +771,18 @@ function selectToolsForStage(
   if (/\b(heimdall|home\s*cam|home\s*camera|opt[- ]?in\s+device|personal\s+device\s+status|track\s+(?:someone|anyone|my\s+phone))\b/.test(lower)) {
     addDyn("heimdall_optin_status");
   }
+  if (/\b(tempad|t\.e\.m\.p\.a\.d|wal\s+checkpoint|backup\s+rotation|timeline\s+rollback|state\s+diff)\b/.test(lower)) {
+    addDyn("tempad_timeline_status");
+  }
+  if (/\b(worldmind|w\.o\.r\.l\.d\.m\.i\.n\.d|multi-variable|trade[- ]?offs?|physics\s+simulation|compare\s+options)\b/.test(lower)) {
+    addDyn("worldmind_analyze_tradeoffs");
+  }
+  if (/\b(log\s+forensics|error\s+logs?|stack\s+trace|regex\s+scan)\b/.test(lower)) {
+    addDyn("zola_log_forensics");
+  }
+  if (/\b(ocr|translate|translation|document\s+summary)\b/.test(lower)) {
+    addDyn("aida_translate_or_ocr_summary");
+  }
   if (/\b(update|delete).*memory\b/.test(lower)) {
     ["update_memory", "delete_memory"].forEach(addDyn);
   }
@@ -825,7 +846,82 @@ const AGENT_ALIASES: Record<string, MindscapeAgentId> = {
   reserved: "vision",
   tadashi: "vision",
   "t.a.d.a.s.h.i": "vision",
+  tempad: "miss_minutes",
+  "t.e.m.p.a.d": "miss_minutes",
+  worldmind: "supreme_intelligence",
+  "w.o.r.l.d.m.i.n.d": "supreme_intelligence",
 };
+
+export function resolveSpecialistOverlay(
+  userMessage: string,
+  primaryAgentId: MindscapeAgentId
+): { codename: string; meta: ReturnType<typeof getMindscapeAgentMeta> } | null {
+  const msg = (userMessage || "").trim();
+  const lower = msg.toLowerCase();
+  if (
+    /@tadashi\b|\bt\.?a\.?d\.?a\.?s\.?h\.?i\.?\b/i.test(msg) ||
+    (primaryAgentId === "vision" &&
+      /\b(?:heart\s*rate|spo2|blood\s*oxygen|pulse|fatigue\s+triage|wearable\s+vitals)\b/i.test(lower))
+  ) {
+    return { codename: TADASHI_FALLBACK_PERSONA.codename, meta: TADASHI_FALLBACK_PERSONA };
+  }
+  if (
+    /@tempad\b|\bt\.?e\.?m\.?p\.?a\.?d\.?\b|\b(?:wal\s+checkpoint|backup\s+rotation|timeline\s+rollback|state\s+diff)\b/i.test(
+      msg
+    )
+  ) {
+    return { codename: TEMPAD_PERSONA.codename, meta: TEMPAD_PERSONA };
+  }
+  if (
+    /@worldmind\b|\bw\.?o\.?r\.?l\.?d\.?m\.?i\.?n\.?d\.?\b|\b(?:multi-variable|physics\s+simulation|deep\s+research)\b/i.test(
+      msg
+    )
+  ) {
+    return { codename: WORLDMIND_PERSONA.codename, meta: WORLDMIND_PERSONA };
+  }
+  return null;
+}
+
+export function deriveParallelSubAgents(
+  userMessage: string,
+  primaryCodename: string,
+  toolsUsed: string[],
+  handoffs: AgentHandoffRecord[]
+): ParallelSubAgentSpec[] {
+  const results: ParallelSubAgentSpec[] = [];
+  const pushUnique = (aiName: string, task: string, engine: string) => {
+    if (results.length >= 2) return;
+    if (aiName.toLowerCase() === primaryCodename.toLowerCase()) return;
+    if (results.some((r) => r.aiName.toLowerCase() === aiName.toLowerCase())) return;
+    results.push({ aiName, task, status: "DONE", engine });
+  };
+
+  for (const h of handoffs) {
+    if (h.codename !== primaryCodename) {
+      pushUnique(
+        h.codename,
+        h.toolsUsed.length > 0 ? `Executed ${h.toolsUsed.slice(0, 2).join(", ")}` : h.designation,
+        getMindscapeAgentMeta(h.agentId).mcuEngine
+      );
+    }
+  }
+
+  const lower = (userMessage || "").toLowerCase();
+  if (toolsUsed.some((t) => ["home_assistant_command", "device_bridge_command", "wizie_smart_home", "send_device_command"].includes(t))) {
+    pushUnique("J.O.C.A.S.T.A.", "Verified K.E.V.I.N. confirmation gate", "Security/Archives");
+  }
+  if (toolsUsed.includes("generate_3d_script") || /\b(?:3d|cad|stl|mesh|reactor|drone)\b/.test(lower)) {
+    pushUnique("U.L.T.R.O.N.", "Structural & thermal tolerance pre-check", "Security/Archives");
+  }
+  if (toolsUsed.some((t) => ["create_task", "set_reminder", "write_file", "delete_file"].includes(t))) {
+    pushUnique("T.E.M.P.A.D.", "SQLite WAL continuity sync", "Temporal");
+  }
+  if (toolsUsed.includes("web_search_quick") || /\b(?:otuoke|bayelsa|weather|coordinates|globe)\b/.test(lower)) {
+    pushUnique("E.D.I.T.H.", "Spatial anchor & telemetry lock", "Spatial/Recon");
+  }
+
+  return results.slice(0, 2);
+}
 
 export type UserEmotionSignal = "stressed" | "confused" | "celebratory" | "neutral";
 
@@ -1741,6 +1837,22 @@ export function resolveMindscapeRoute(
     return { primary: "evie", pipeline: ["evie"] };
   }
 
+  if (
+    /@tempad\b|\bt\.?e\.?m\.?p\.?a\.?d\.?\b|\b(?:wal\s+checkpoint|backup\s+rotation|timeline\s+rollback|state\s+diff)\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "miss_minutes", pipeline: ["miss_minutes"] };
+  }
+
+  if (
+    /@worldmind\b|\bw\.?o\.?r\.?l\.?d\.?m\.?i\.?n\.?d\.?\b|\b(?:multi-variable|physics\s+simulation|deep\s+research)\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "supreme_intelligence", pipeline: ["supreme_intelligence"] };
+  }
+
   // Multi-intent specialist detector: scans for all matched specialist intents in appearance order
   interface SpecialistPattern {
     id: MindscapeAgentId;
@@ -2195,9 +2307,13 @@ export function resolveMindscapeRoute(
 
 export function getPersonaPrompt(persona: string): string {
   const pLower = (persona || "default").toLowerCase().replace(/^@/, "");
+  const overlayMeta = getMindscapeAgentMeta(pLower);
+  if (pLower.includes("tempad") || pLower.includes("worldmind") || pLower.includes("tadashi")) {
+    return overlayMeta.personaPrompt + DEFAULT_TOOL_INSTRUCTIONS;
+  }
   if (AGENT_ALIASES[pLower]) {
     return (
-      MINDSCAPE_AGENTS[AGENT_ALIASES[pLower]].personaPrompt +
+      getMindscapeAgentMeta(AGENT_ALIASES[pLower]).personaPrompt +
       DEFAULT_TOOL_INSTRUCTIONS
     );
   }
@@ -5604,7 +5720,8 @@ export class Agent {
       }
     }
 
-    const agentMeta = MINDSCAPE_AGENTS[stageAgentId];
+    const overlaySpec = resolveSpecialistOverlay(stageMessage, stageAgentId);
+    const agentMeta = overlaySpec ? overlaySpec.meta : getMindscapeAgentMeta(stageAgentId);
     const profile = this.mindscape?.getUserProfile();
     const calibrationNote = profile
       ? ` User Calibration: depth=${profile.response_depth}, pacing=${profile.pacing}, tone=${profile.preferred_tone}, training_wheels=${Boolean(profile.training_wheels)}.`
@@ -5613,6 +5730,14 @@ export class Agent {
     const trainingWheelsNote = profile?.training_wheels
       ? " Training Wheels ACTIVE: Explain step-by-step simply."
       : "";
+
+    const activeTier: AudienceTier = resolveAudienceTier(agentMeta.id, stageMessage);
+    const tierDirective =
+      activeTier === "plainspoken"
+        ? " Audience Tier [plainspoken]: Everyday words, clear result first, and one practical next step."
+        : activeTier === "deep_tech"
+          ? " Audience Tier [deep_tech]: Full technical precision, exact ports, logs, tolerances, and root causes."
+          : " Audience Tier [builder]: Practical engineering clarity, exact specs, and working configs.";
 
     const emotionSignal = detectUserEmotion(stageMessage);
     const emotionDirective =
@@ -5627,7 +5752,7 @@ export class Agent {
     const rawBasePrompt =
       personaOption && personaOption !== "default" && !explicitAgent
         ? getPersonaPrompt(personaOption)
-        : agentMeta.personaPrompt + DEFAULT_TOOL_INSTRUCTIONS;
+        : agentMeta.personaPrompt + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
 
     const basePrompt =
       rawBasePrompt.length > 1350
@@ -6161,10 +6286,23 @@ export class Agent {
     }
 
     const buildAndStoreHologram = (rawOrSpoken: string, rawInputMsg: string, hasImg = false, imgLabel?: string): string => {
+      const overlay = resolveSpecialistOverlay(rawInputMsg, this.activeAgent);
+      const effectiveCodename =
+        this.lastPersonaCodename || overlay?.codename || getMindscapeAgentMeta(this.activeAgent).codename;
+      const effectiveAgentKey = overlay?.meta.id || this.activeAgent;
+      const audienceTier = resolveAudienceTier(effectiveAgentKey, rawInputMsg);
+      const parallelSubAgents = deriveParallelSubAgents(
+        rawInputMsg,
+        effectiveCodename,
+        this.lastToolsUsed,
+        this.lastHandoffs
+      );
       const parsed = tryParseStrictJsonContract(rawOrSpoken, {
         userMessage: rawInputMsg,
-        agentId: this.activeAgent,
-        personaCodename: this.lastPersonaCodename,
+        agentId: effectiveAgentKey,
+        personaCodename: effectiveCodename,
+        audienceTier,
+        parallelSubAgents,
         hasImages: hasImg,
         imageLabel: imgLabel,
         projectionStyle: options?.projectionStyle,
@@ -6177,7 +6315,9 @@ export class Agent {
       });
       this.lastHologramContract = parsed.contract;
       if (!explicitFaceRequested) {
-        this.activeFace = this.activeAgent;
+        this.activeFace = effectiveAgentKey === "tadashi" || effectiveAgentKey === "tempad" || effectiveAgentKey === "worldmind"
+          ? "reserved"
+          : this.activeAgent;
       }
       return parsed.spokenText;
     };
@@ -6781,12 +6921,12 @@ export class Agent {
 
     try {
       if (route.pipeline.length === 1) {
-        const isTadashi = /@tadashi\b|\btadashi\b/i.test(processedUserMessage);
+        const overlay = resolveSpecialistOverlay(processedUserMessage, route.pipeline[0]);
         const stageStart = Date.now();
         const res = await this.runStage(
           route.pipeline[0],
           processedUserMessage,
-          isTadashi ? TADASHI_FALLBACK_PERSONA.codename : pipelineChainStr,
+          overlay ? overlay.codename : pipelineChainStr,
           options?.persona,
           options?.agent,
           effectiveImages,
@@ -6798,9 +6938,9 @@ export class Agent {
           options?.selfOrigin
         );
         const stageLatency = Date.now() - stageStart;
-        const meta = isTadashi ? TADASHI_FALLBACK_PERSONA : MINDSCAPE_AGENTS[route.pipeline[0]];
-        if (isTadashi) {
-          this.lastPersonaCodename = TADASHI_FALLBACK_PERSONA.codename;
+        const meta = overlay ? overlay.meta : getMindscapeAgentMeta(route.pipeline[0]);
+        if (overlay) {
+          this.lastPersonaCodename = overlay.codename;
         }
         this.lastHandoffs = [
           {

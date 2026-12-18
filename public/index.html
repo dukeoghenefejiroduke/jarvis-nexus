@@ -2196,6 +2196,7 @@
 
         <div class="status-zone">
             <span id="autoRoutedAiBadge" class="provider-chip" style="border-color:var(--accent-border); color:var(--text-primary);" title="Autonomous Core Brain specialist routing">Auto-Routed: V.I.S.I.O.N. · Core</span>
+            <span id="audienceTierBadge" class="provider-chip" style="border-color:var(--accent-border); color:var(--text-secondary);" title="Audience Tier auto-calibration (plainspoken / builder / deep_tech)">Tier: plainspoken</span>
             <button id="peppersGhostToggleBtn" type="button" class="btn btn-secondary btn-sm" onclick="togglePeppersGhostProjection()" aria-pressed="false" title="Toggle STANDARD_3D vs 4-Way Pepper's Ghost Pyramid Projection">3D: Standard</button>
             <select id="experienceModeSelect" class="theme-select" size="1" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
                 <option value="guided" selected>Mode: Guided</option>
@@ -2431,6 +2432,8 @@
                         <button type="button" class="btn btn-secondary btn-sm" onclick="dismissProactiveNudge()">Dismiss</button>
                     </div>
                 </div>
+
+                <div id="parallelSubAgentsBar" style="display:none; align-items:center; gap:6px; flex-wrap:wrap; padding:6px 10px; margin:4px 0; border-radius:8px; border:1px solid var(--border); background:rgba(15,23,42,0.55); font-size:0.74rem;" role="status" aria-live="polite" aria-label="Background Parallel Sub-Agents"></div>
 
                 <div id="messages" class="messages">
                     <div class="message assistant" style="--msg-accent: #eab308;">
@@ -2854,29 +2857,32 @@
 
     <script>
         const DEFAULT_AGENTS = [
-            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Empathy + logic orchestrator adapting tone automatically across Mindscape cores.', accentColor: '#eab308', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
-            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'Proactive check-ins, cross-session continuity, AES-256-GCM vault, and workspace hygiene.', accentColor: '#38bdf8', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
-            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Fast tactical short answers, real-time duplex voice, and live task execution.', accentColor: '#f59e0b', signatureShape: 'reticle', voicePitch: 1.12, voiceRate: 1.1, voiceHint: 'en-ie,irish,moira,emily,samantha,female' },
-            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Always-on vision analysis, quantitative trade-offs, and safe app launches.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.03, voiceRate: 1.06, voiceHint: 'en-us,ava,libby,aria,female' },
-            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Store defragging, trace inspection, integrity verification, and frame analysis.', accentColor: '#06b6d4', signatureShape: 'lattice', voicePitch: 1.01, voiceRate: 1.03, voiceHint: 'en-us,en-gb,eric,andrew,neutral' },
-            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Enthusiastic 3D workshop helper, kinematics solver, and crash watchdog.', accentColor: '#fb923c', signatureShape: 'servo', voicePitch: 0.85, voiceRate: 1.05, voiceHint: 'en-us,guy,tom,steffan,male' },
-            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Safe defensive validator auditing CAD dims, BOM math, weak spots, and race conditions.', accentColor: '#ef4444', signatureShape: 'crimson', voicePitch: 0.68, voiceRate: 0.88, voiceHint: 'en-us,david,mark,christopher,male' },
-            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Ethics & Confirmation Gatekeeper', role: 'Ethics & external confirmation gatekeeper plus cognitive-load calibration.', accentColor: '#f472b6', signatureShape: 'empathic', voicePitch: 1.08, voiceRate: 0.93, voiceHint: 'en-gb,hazel,serena,sonia,female' },
-            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Patient step-by-step tutor, Training Wheels safety limits, and clear HUD summaries.', accentColor: '#14b8a6', signatureShape: 'spider', voicePitch: 1.18, voiceRate: 1.04, voiceHint: 'en-us,samantha,jenny,allison,ava,female' },
-            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Point-in-time snapshots, rollback restore, auto-repair, and isolated sandboxing.', accentColor: '#a855f7', signatureShape: 'containment', voicePitch: 0.89, voiceRate: 0.99, voiceHint: 'en-gb,sonia,libby,samantha,female' },
-            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: '3D CAD architect building build123d, Three.js, and photo-to-3D prototypes.', accentColor: '#10b981', signatureShape: 'blueprint', voicePitch: 0.96, voiceRate: 1.01, voiceHint: 'en-za,en-ng,en-ke,en-gb,male' },
-            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'Timekeeper, timetable, reminders, deadlines, and Pomodoro pacing.', accentColor: '#f97316', signatureShape: 'clock', voicePitch: 1.24, voiceRate: 1.12, voiceHint: 'en-us,zoe,victoria,kathy,female' },
-            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Long-term memory archivist recalling projects, coursework, and preferences.', accentColor: '#6366f1', signatureShape: 'archive', voicePitch: 0.76, voiceRate: 0.91, voiceHint: 'en-us,mark,hans,david,male' },
-            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Holographic suit CAD designer and upbeat hands-on maker mentor.', accentColor: '#ec4899', signatureShape: 'ironheart', voicePitch: 1.14, voiceRate: 1.07, voiceHint: 'en-us,maya,aria,samantha,female' },
-            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Framework Simulation Grid', role: 'Isolated VM simulation core running deterministic verification suites safely.', accentColor: '#2dd4bf', signatureShape: 'framework', voicePitch: 0.98, voiceRate: 0.96, voiceHint: 'en-us,claire,victoria,female' },
-            { id: 'supreme_intelligence', codename: 'SUPREME INTELLIGENCE', designation: 'Hala Strategic Decision Matrix', role: 'Pure analytical decision theory, strategic payoffs, and risk synthesis (advisory only).', accentColor: '#22c55e', signatureShape: 'crown', voicePitch: 0.72, voiceRate: 0.89, voiceHint: 'en-us,david,daniel,male' },
-            { id: 'wizey', codename: 'W.I.Z.E.Y.', designation: 'Local Smart-Home Bridge', role: 'Consent-gated Home Assistant / MQTT bridge for local smart-home devices.', accentColor: '#38bdf8', signatureShape: 'smart_grid', voicePitch: 1.04, voiceRate: 1.0, voiceHint: 'en-us,aria,samantha,female' },
-            { id: 'herbie', codename: 'H.E.R.B.I.E.', designation: 'Baxter Research & Synthesis Droid', role: 'Warm lab companion synthesizing web research and workspace files together.', accentColor: '#60a5fa', signatureShape: 'rover_orb', voicePitch: 1.16, voiceRate: 1.08, voiceHint: 'en-us,jenny,aria,neutral' },
-            { id: 'barf', codename: 'B.A.R.F.', designation: 'Binarily Augmented Retro-Framing', role: 'Past project & holographic memory replay reconstructing build timelines.', accentColor: '#c084fc', signatureShape: 'prism', voicePitch: 0.95, voiceRate: 0.98, voiceHint: 'en-us,guy,daniel,male' },
-            { id: 'evie', codename: 'E.V.I.E.', designation: 'Rapid Drafting & Calendar Aid', role: 'Low-friction drafting, reminder scheduling, and calendar/app launch links.', accentColor: '#fb7185', signatureShape: 'compass', voicePitch: 1.11, voiceRate: 1.09, voiceHint: 'en-us,samantha,ava,female' },
-            { id: 'mainframe', codename: 'M.A.I.N.F.R.A.M.E.', designation: 'Operator Device Fleet Telemetry', role: 'Unified view of user-owned devices, battery alerts, and network health.', accentColor: '#22d3ee', signatureShape: 'fleet', voicePitch: 0.87, voiceRate: 0.97, voiceHint: 'en-us,christopher,alex,male' },
-            { id: 'tony_stark_ai', codename: 'TONY STARK AI', designation: 'Stark Holographic Engineering Mentor', role: 'Sharp, playful engineering mentor critiquing builds and inspiring clean iteration.', accentColor: '#f59e0b', signatureShape: 'anvil', voicePitch: 0.93, voiceRate: 1.06, voiceHint: 'en-us,guy,tom,male' },
-            { id: 'heimdall', codename: 'H.E.I.M.D.A.L.L.', designation: 'Bifrost Personal Opt-In Observatory', role: 'Strictly opt-in personal device & home-cam status monitor honoring privacy.', accentColor: '#facc15', signatureShape: 'bifrost', voicePitch: 0.78, voiceRate: 0.9, voiceHint: 'en-gb,daniel,george,male' }
+            { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Ethical synthesis, calm tone, Mindscape unity, and cross-agent orchestration.', accentColor: '#FFD700', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceTag: 'en-GB-Balanced', piperModel: 'en_GB-alba-medium.onnx', audienceTier: 'plainspoken', mcuEngine: 'Core', voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
+            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'Primary brain coordinator, Otuoke systems, diagnostics, cron orchestration, and AES-256-GCM vaulting.', accentColor: '#00F0FF', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceTag: 'en-GB-Butler', piperModel: 'en_GB-northern_english_male-medium.onnx', audienceTier: 'builder', mcuEngine: 'Core', voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
+            { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Tactical execution, telemetry triage, rapid fallback, tasks, and quick calculations.', accentColor: '#FF6B00', signatureShape: 'reticle', voicePitch: 1.12, voiceRate: 1.1, voiceTag: 'en-IE-Tactical', piperModel: 'en_GB-jenny_dioco-medium.onnx', audienceTier: 'builder', mcuEngine: 'Core', voiceHint: 'en-ie,irish,moira,emily,samantha,female' },
+            { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Globe geo-targeting (Earth Globe), spatial mapping, opt-in optics telemetry, and quantitative decision support.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.03, voiceRate: 1.06, voiceTag: 'en-US-TechFem', piperModel: 'en_US-amy-medium.onnx', audienceTier: 'builder', mcuEngine: 'Spatial/Recon', voiceHint: 'en-us,ava,libby,aria,female' },
+            { id: 'heimdall', codename: 'H.E.I.M.D.A.L.L.', designation: 'Bifrost Opt-In Sensor Gate', role: 'Perimeter defense, anomaly sweep, network telemetry watchdog, and strictly opt-in home-camera / device checks.', accentColor: '#FFB000', signatureShape: 'bifrost', voicePitch: 0.74, voiceRate: 0.9, voiceTag: 'en-GB-Resonant', piperModel: 'en_GB-semaine-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Spatial/Recon', voiceHint: 'en-gb,daniel,arthur,male' },
+            { id: 'griot', codename: 'G.R.I.O.T.', designation: 'Wakandan Design & Blueprint Forge', role: '3D CAD assembly, Three.js / build123d mesh synthesis, Wakandan structural design, and accurate BOM math.', accentColor: '#9D4EDD', signatureShape: 'blueprint', voicePitch: 0.96, voiceRate: 1.01, voiceTag: 'en-ZA-Calm', piperModel: 'en_US-ryan-medium.onnx', audienceTier: 'builder', mcuEngine: 'Engineering/Workshop', voiceHint: 'en-za,en-ng,en-ke,en-gb,male' },
+            { id: 'barf', codename: 'B.A.R.F.', designation: 'Binarily Augmented Retro-Framing', role: '2D-to-3D relief reconstruction, photo/blueprint mesh extrusion, and past project/session replay.', accentColor: '#00B4D8', signatureShape: 'prism', voicePitch: 0.93, voiceRate: 0.98, voiceTag: 'en-US-Warm', piperModel: 'en_US-lessac-medium.onnx', audienceTier: 'builder', mcuEngine: 'Engineering/Workshop', voiceHint: 'en-us,christopher,alex,male' },
+            { id: 'dume', codename: 'D.U.M.-E.', designation: 'Malibu Workshop Servo Rig', role: 'Hardware prototyping, servo/kinematics math, actuator calibration, and crash-watchdog fire suppression.', accentColor: '#FFA500', signatureShape: 'servo', voicePitch: 0.85, voiceRate: 1.05, voiceTag: 'en-US-Servo', piperModel: 'en_US-joe-medium.onnx', audienceTier: 'builder', mcuEngine: 'Engineering/Workshop', voiceHint: 'en-us,guy,tom,steffan,male' },
+            { id: 'u', codename: 'U.', designation: 'Diagnostic Telemetry Grid', role: 'Component tolerance, material stress specs, store compaction/defragging, and frame review.', accentColor: '#A0C4FF', signatureShape: 'lattice', voicePitch: 1.01, voiceRate: 1.03, voiceTag: 'en-US-Neutral', piperModel: 'en_US-bryce-medium.onnx', audienceTier: 'builder', mcuEngine: 'Engineering/Workshop', voiceHint: 'en-us,en-gb,eric,andrew,neutral' },
+            { id: 'herbie', codename: 'H.E.R.B.I.E.', designation: 'Baxter Lab Discovery Probe', role: 'PCB/electronics wiring, power distribution, sensor calibration, and SSRF-safe web + workspace research.', accentColor: '#4CC9F0', signatureShape: 'rover_orb', voicePitch: 1.21, voiceRate: 1.06, voiceTag: 'en-US-Crisp', piperModel: 'en_US-john-medium.onnx', audienceTier: 'builder', mcuEngine: 'Engineering/Workshop', voiceHint: 'en-us,guy,tom,neutral' },
+            { id: 'jocasta', codename: 'J.O.C.A.S.T.A.', designation: 'Adaptive Ethics & Archive Matrix', role: 'K.E.V.I.N. compliance, firewall verification, Asimov fail-closed policy enforcement, and confirmation gating.', accentColor: '#E0AAFF', signatureShape: 'empathic', voicePitch: 1.08, voiceRate: 0.93, voiceTag: 'en-GB-Sharp', piperModel: 'en_GB-southern_english_female-low.onnx', audienceTier: 'builder', mcuEngine: 'Security/Archives', voiceHint: 'en-gb,hazel,serena,sonia,female' },
+            { id: 'ultron', codename: 'U.L.T.R.O.N.', designation: 'Sokovian Crimson Singularity', role: 'Adversarial threat modeling, zero-trust penetration audit, CAD/BOM flaw detection, and hardware anomaly lockdown (sim-only).', accentColor: '#FF0033', signatureShape: 'crimson', voicePitch: 0.68, voiceRate: 0.88, voiceTag: 'en-US-DeepBass', piperModel: 'en_US-danny-low.onnx', audienceTier: 'deep_tech', mcuEngine: 'Security/Archives', voiceHint: 'en-us,david,mark,christopher,male' },
+            { id: 'zola', codename: 'Z.O.L.A.', designation: 'Indexed Memory Tape Bank', role: 'Log forensics, regex pattern extraction, historical anomaly search, scam screening, and tape memory recall.', accentColor: '#38B000', signatureShape: 'archive', voicePitch: 0.76, voiceRate: 0.91, voiceTag: 'de-DE-Swiss', piperModel: 'de_DE-thorsten-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Security/Archives', voiceHint: 'de-de,en-us,mark,hans,david,male' },
+            { id: 'wizey', codename: 'W.I.Z.E.Y.', designation: 'Domotic Bridge Relay', role: 'Zigbee/Matter/MQTT hub orchestration, RAG retrieval, search, and permission-gated smart home actuation.', accentColor: '#00FF66', signatureShape: 'smart_grid', voicePitch: 1.05, voiceRate: 1.02, voiceTag: 'en-US-Upbeat', piperModel: 'en_US-kristin-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Smart Home/IoT', voiceHint: 'en-us,aria,jenny,female' },
+            { id: 'karen', codename: 'K.A.R.E.N.', designation: 'Suit Recon Telemetry HUD', role: 'Local device routine automation, home scene state, patient tutoring, and Training Wheels limits.', accentColor: '#FF3366', signatureShape: 'spider', voicePitch: 1.18, voiceRate: 1.04, voiceTag: 'en-US-Friendly', piperModel: 'en_US-hfc_female-medium.onnx', audienceTier: 'plainspoken', mcuEngine: 'Smart Home/IoT', voiceHint: 'en-us,samantha,jenny,allison,ava,female' },
+            { id: 'mainframe', codename: 'M.A.I.N.F.R.A.M.E.', designation: 'A-Next Distributed Fleet Grid', role: 'Raspberry Pi / Mini-PC node clustering, power/CPU health, storage, and connected device fleet telemetry.', accentColor: '#48CAE4', signatureShape: 'fleet', voicePitch: 0.82, voiceRate: 0.95, voiceTag: 'en-US-Synth', piperModel: 'en_US-arctic-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Smart Home/IoT', voiceHint: 'en-us,andrew,eric,male' },
+            { id: 'veronica', codename: 'V.E.R.O.N.I.C.A.', designation: 'Orbital Containment Pod', role: 'Heavy compute containment, Docker/sandbox monitoring, point-in-time snapshots, rollback restore, and script auto-repair.', accentColor: '#FF8500', signatureShape: 'containment', voicePitch: 0.89, voiceRate: 0.99, voiceTag: 'en-US-Command', piperModel: 'en_US-kathleen-low.onnx', audienceTier: 'deep_tech', mcuEngine: 'Smart Home/IoT', voiceHint: 'en-gb,sonia,libby,samantha,female' },
+            { id: 'tadashi', codename: 'T.A.D.A.S.H.I.', designation: 'Baymax-Class Biometrics & Offline Care', role: 'Health triage, HR/SpO2 threshold alerts (see doctor if abnormal), and calm offline guidance.', accentColor: '#90E0EF', signatureShape: 'empathic', voicePitch: 1.0, voiceRate: 0.94, voiceTag: 'en-US-Soothing', piperModel: 'en_US-ljspeech-medium.onnx', audienceTier: 'plainspoken', mcuEngine: 'Biometrics', voiceHint: 'en-us,guy,davis,male' },
+            { id: 'evie', codename: 'E.V.I.E.', designation: 'Ambient Everyday Concierge', role: 'Fatigue prediction, sleep & stress wellness coaching, everyday drafting, and upcoming task check-ins.', accentColor: '#F72585', signatureShape: 'compass', voicePitch: 1.15, voiceRate: 1.08, voiceTag: 'en-GB-Soft', piperModel: 'en_GB-aru-medium.onnx', audienceTier: 'plainspoken', mcuEngine: 'Biometrics', voiceHint: 'en-gb,ava,samantha,female' },
+            { id: 'miss_minutes', codename: 'MISS MINUTES', designation: 'Chronos Scheduling Matrix', role: 'node-cron task scheduling, reminders, deadline alerts, and upbeat timeline coordination.', accentColor: '#FF9E00', signatureShape: 'clock', voicePitch: 1.24, voiceRate: 1.12, voiceTag: 'en-US-Southern', piperModel: 'en_US-kusal-medium.onnx', audienceTier: 'plainspoken', mcuEngine: 'Temporal', voiceHint: 'en-us,zoe,victoria,kathy,female' },
+            { id: 'tempad', codename: 'T.E.M.P.A.D.', designation: 'TVA Temporal State & WAL Integrity', role: 'SQLite snapshot/rollback (/data/backups/), state diffing, and timeline integrity verification.', accentColor: '#FF7B00', signatureShape: 'clock', voicePitch: 0.99, voiceRate: 1.01, voiceTag: 'en-US-Digital', piperModel: 'en_US-norman-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Temporal', voiceHint: 'en-us,andrew,david,male' },
+            { id: 'natalie', codename: 'N.A.T.A.L.I.E.', designation: 'MIT Neuro-Aesthetic Suit Forge', role: 'Habit synthesis, personal context recall, concise lab summaries, and supportive engineering partnership.', accentColor: '#FF4D6D', signatureShape: 'ironheart', voicePitch: 1.14, voiceRate: 1.07, voiceTag: 'en-US-Direct', piperModel: 'en_US-libritts-high.onnx', audienceTier: 'plainspoken', mcuEngine: 'Strategy/Vision', voiceHint: 'en-us,maya,aria,samantha,female' },
+            { id: 'aida', codename: 'A.I.D.A.', designation: 'Isolated Document & Sandbox Grid', role: 'Multimodal image/OCR analysis, multilingual translation, and fast read-only local document inspection.', accentColor: '#7209B7', signatureShape: 'framework', voicePitch: 0.98, voiceRate: 0.96, voiceTag: 'en-US-Stoic', piperModel: 'en_GB-jenny_dioco-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Strategy/Vision', voiceHint: 'en-us,claire,victoria,female' },
+            { id: 'worldmind', codename: 'W.O.R.L.D.M.I.N.D.', designation: 'Xandarian Multi-Variable Matrix', role: 'Deep synthesis, physics/math modeling, multi-variable trade-off analysis, and strategic equilibria.', accentColor: '#4361EE', signatureShape: 'crown', voicePitch: 0.71, voiceRate: 0.87, voiceTag: 'en-US-Chorus', piperModel: 'en_US-ryan-high.onnx', audienceTier: 'deep_tech', mcuEngine: 'Strategy/Vision', voiceHint: 'en-us,david,daniel,male' },
+            { id: 'supreme_intelligence', codename: 'S.U.P.R.E.M.E. INTELLIGENCE', designation: 'Hala Strategic Decision Matrix', role: 'Multi-scenario Nash equilibrium, negotiation countermove matrices, and Monte Carlo risk bounds.', accentColor: '#10b981', signatureShape: 'crown', voicePitch: 0.72, voiceRate: 0.89, voiceTag: 'en-US-Chorus', piperModel: 'en_US-ryan-high.onnx', audienceTier: 'deep_tech', mcuEngine: 'Strategy/Vision', voiceHint: 'en-gb,en-us,daniel,david,male' },
+            { id: 'tony_stark_ai', codename: 'TONY STARK AI', designation: 'Stark Holographic Engineering Mentor', role: 'Sharp, supportive engineering mentor critiquing builds and leveling up prototypes.', accentColor: '#f43f5e', signatureShape: 'anvil', voicePitch: 0.87, voiceRate: 1.07, voiceTag: 'en-US-Mentor', piperModel: 'en_US-joe-medium.onnx', audienceTier: 'builder', mcuEngine: 'Engineering/Workshop', voiceHint: 'en-us,guy,christopher,male' }
         ];
 
         let mindscapeAgents = {};
@@ -3661,6 +3667,9 @@
                 const data = await res.json();
                 if (Array.isArray(data.agents) && data.agents.length) {
                     data.agents.forEach(a => { mindscapeAgents[a.id] = a; });
+                }
+                if (Array.isArray(data.mcu_24_roster) && data.mcu_24_roster.length) {
+                    data.mcu_24_roster.forEach(a => { mindscapeAgents[a.id] = a; });
                 }
                 applyMcuTheme(data.active_agent || 'vision');
             } catch {
@@ -6022,9 +6031,13 @@
             if (latEl) latEl.textContent = latencyLabel || '-- ms';
             if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
 
+            const activeTier = data.audienceTier || data.audience_tier || mindscapeAgents[activeAgentId]?.audienceTier || '';
+            const voiceTag = data.voice_tag || mindscapeAgents[activeAgentId]?.voiceTag || '';
             const metaParts = [
                 `<span class="meta-codename">${escapeHtml(codename)}</span>`,
                 designation ? `<span>${escapeHtml(designation)}</span>` : '',
+                activeTier ? `<span class="mono" style="opacity:0.85;">[${escapeHtml(activeTier)}]</span>` : '',
+                voiceTag ? `<span class="mono" style="opacity:0.7;">${escapeHtml(voiceTag)}</span>` : '',
                 pipelineArr.length > 1 ? `<span>${escapeHtml(pipelineArr.join(' -> '))}</span>` : '',
                 latencyLabel ? `<span>${escapeHtml(latencyLabel)}</span>` : ''
             ].filter(Boolean).join('<span class="meta-sep">&middot;</span>');
@@ -10322,6 +10335,15 @@
             clearSpeechHighlights();
             window.speechSynthesis.cancel();
 
+            fetch('/api/tts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    text: String(text || '').slice(0, 600),
+                    agentId: opts.codename || lastActiveAgentId || 'vision'
+                })
+            }).catch(() => {});
+
             const domSegments = opts.messageEl
                 ? Array.from(opts.messageEl.querySelectorAll('[data-speech-index]'))
                 : [];
@@ -11528,6 +11550,15 @@
                 );
             }
 
+            let hudConfig = {
+                particleCount: 6000,
+                hardwareProfile: 'workstation',
+                lowPowerMode: false,
+                webglPrecision: 'highp',
+                reliefMeshRes: 256,
+                ollamaModel: 'qwen2.5:7b'
+            };
+
             function rebuildSceneForContract(state, sourceImageDataUrl) {
                 if (!useWebGL || !scene || !stageGroup) return;
                 clearStageGroup();
@@ -11738,6 +11769,30 @@
                     stageGroup.add(orbit2);
                     targetZoomDist = 3.4;
                 }
+
+                // Ambient Three.js HUD Particle Field tuned to /api/config/hud profile (2500 Pi vs 6000 Workstation)
+                const configuredParticles = Number(hudConfig.particleCount || 6000);
+                const renderParticleCount = isSoftwareGl ? Math.min(900, configuredParticles) : configuredParticles;
+                if (renderParticleCount > 0) {
+                    const ptGeo = registerDisposable(new THREE.BufferGeometry());
+                    const ptPositions = new Float32Array(renderParticleCount * 3);
+                    for (let i = 0; i < renderParticleCount; i++) {
+                        const r = 2.6 + (i % 7) * 0.45 + Math.random() * 2.2;
+                        const theta = (i * 2.399963) % (Math.PI * 2);
+                        const phi = Math.acos(2 * ((i % 97) / 97) - 1);
+                        ptPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                        ptPositions[i * 3 + 1] = (r * Math.cos(phi)) * 0.65 + 0.5;
+                        ptPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+                    }
+                    ptGeo.setAttribute('position', new THREE.BufferAttribute(ptPositions, 3));
+                    const ptMat = registerDisposable(new THREE.PointsMaterial({
+                        color: accentColor,
+                        size: hudConfig.hardwareProfile === 'raspberry_pi' ? 0.032 : 0.024,
+                        transparent: true,
+                        opacity: 0.42
+                    }));
+                    stageGroup.add(new THREE.Points(ptGeo, ptMat));
+                }
             }
 
             if (useWebGL) {
@@ -11760,6 +11815,16 @@
                     new THREE.PerspectiveCamera(42, 1, 0.1, 60)
                 ];
                 rebuildSceneForContract(contractState);
+
+                fetch('/api/config/hud')
+                    .then(r => r.ok ? r.json() : null)
+                    .then(cfg => {
+                        if (cfg && typeof cfg.particleCount === 'number' && !disposed) {
+                            hudConfig = { ...hudConfig, ...cfg };
+                            rebuildSceneForContract(contractState);
+                        }
+                    })
+                    .catch(() => {});
             }
 
             const resize = () => {
@@ -11936,6 +12001,9 @@
                 setProjectionStyle(style) {
                     contractState.projectionStyle = style === 'PEPPERS_GHOST_4WAY' ? 'PEPPERS_GHOST_4WAY' : 'STANDARD_3D';
                 },
+                getHudConfig() {
+                    return { ...hudConfig };
+                },
                 dispose() {
                     disposed = true;
                     if (rafId) cancelAnimationFrame(rafId);
@@ -12087,6 +12155,27 @@
                 const badge = document.getElementById('autoRoutedAiBadge');
                 if (badge) {
                     badge.textContent = `Auto-Routed: ${contract.selectedAI}${contract.activeEngine ? ` · ${contract.activeEngine}` : ''}`;
+                }
+            }
+            const tierBadge = document.getElementById('audienceTierBadge');
+            if (tierBadge && contract && contract.audienceTier) {
+                tierBadge.textContent = `Tier: ${contract.audienceTier}`;
+            }
+            const subBar = document.getElementById('parallelSubAgentsBar');
+            if (subBar) {
+                const subs = Array.isArray(contract?.parallelSubAgents) ? contract.parallelSubAgents.slice(0, 2) : [];
+                const kevinAdvisory = contract?.hardwareOrAppAction?.requiresUserConfirmation
+                    ? `<span class="provider-chip" style="border-color:rgba(245,158,11,0.55); color:#fbbf24;">K.E.V.I.N.: Confirmation Required (${escapeHtml(contract.hardwareOrAppAction.targetAppOrDevice || 'Action')})</span>`
+                    : '';
+                if (subs.length > 0 || kevinAdvisory) {
+                    const pillsHtml = subs.map((sa) =>
+                        `<span class="provider-chip" style="border-color:var(--accent-border); color:var(--text-primary);">⚡ ${escapeHtml(sa.aiName)}: ${escapeHtml(sa.task)} · ${escapeHtml(sa.status || 'DONE')}</span>`
+                    ).join('');
+                    subBar.innerHTML = `${pillsHtml}${kevinAdvisory}`;
+                    subBar.style.display = 'flex';
+                } else {
+                    subBar.innerHTML = '';
+                    subBar.style.display = 'none';
                 }
             }
         }

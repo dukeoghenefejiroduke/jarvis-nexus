@@ -12,6 +12,6 @@
     "resolveJsonModule": true,
     "jsx": "react-jsx"
   },
-  "include": ["server.ts", "src/**/*.ts", "server/**/*.ts", "client/**/*.tsx"],
+  "include": ["server.ts", "src/**/*.ts", "server/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

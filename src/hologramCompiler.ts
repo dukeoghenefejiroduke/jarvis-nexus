@@ -1,7 +1,10 @@
 import {
+  AudienceTier,
   getMindscapeAgentMeta,
+  MCU_24_AI_ROSTER,
   MindscapeAgentId,
   MINDSCAPE_AGENTS,
+  resolveAudienceTier,
   VisionEngineName,
 } from "./mindscape.js";
 
@@ -82,14 +85,29 @@ export interface HardwareOrAppActionSpec {
   requiresUserConfirmation: boolean;
 }
 
+export interface ParallelSubAgentSpec {
+  aiName: string;
+  task: string;
+  status: "DONE";
+  engine?: string;
+}
+
+export interface HologramStructuredPayload {
+  domainData: Record<string, unknown>;
+  spatialOrStructuralData: HologramPayload;
+}
+
 export interface HolographicOutputContract {
   selectedAI: string;
   activeEngine: VisionEngineName;
+  audienceTier: AudienceTier;
   hudAccentColor: string;
   voiceProfile: string;
+  parallelSubAgents: ParallelSubAgentSpec[];
   hologramMode: HologramMode;
   projectionStyle: ProjectionStyle;
   hologramPayload: HologramPayload;
+  payload: HologramStructuredPayload;
   hardwareOrAppAction: HardwareOrAppActionSpec;
   spokenResponse: string;
 }
@@ -99,6 +117,9 @@ export interface CompileHologramInput {
   spokenResponse: string;
   agentId: MindscapeAgentId | string;
   personaCodename?: string | null;
+  audienceTier?: AudienceTier;
+  parallelSubAgents?: ParallelSubAgentSpec[];
+  domainData?: Record<string, unknown>;
   hasImages?: boolean;
   imageLabel?: string;
   projectionStyle?: string;
@@ -296,13 +317,16 @@ export const AGENT_TO_ENGINE: Record<string, VisionEngineName> = {
   mainframe: "Wearable",
   tony_stark_ai: "Builder/3D",
   heimdall: "Wearable",
-  tadashi: "Core",
+  tadashi: "Wearable",
+  tempad: "Memory",
+  worldmind: "Search",
   reserved: "Core",
 };
 
 export const HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE =
   "V.I.S.I.O.N. v7 OS Lock: NEVER use generic AI filler ('As an AI', 'Certainly!', 'Sure thing!', 'Switching to...'). Become the routed MCU specialist immediately. " +
-  "Maintain unified memory continuity across all 24 Faces. Hardware/write/smart-home/MyApps control requires explicit user confirmation. " +
+  "Calibrate vocabulary via Audience Tier (plainspoken / builder / deep_tech) and honor 'keep it simple' or 'raw logs' / 'full code' overrides immediately. " +
+  "Maintain unified SQLite WAL memory continuity across all 24 Faces. K.E.V.I.N. Protocol: read/diagnostic/research immediate; hardware/write/smart-home/MyApps actuation requires explicit confirmation. " +
   "Spatial HUD modes: EARTH_GLOBE (default Otuoke Bayelsa 4.7897, 6.3208), IMAGE_TO_3D_MESH, PROCEDURAL_3D_CAD, TELEMETRY_TOPOLOGY, AI_CORE.";
 
 function clampNumber(val: number, min: number, max: number): number {
@@ -313,7 +337,7 @@ function clampNumber(val: number, min: number, max: number): number {
 export function resolveVoiceProfileId(agentId: string): string {
   const clean = (agentId || "vision").toLowerCase().trim() || "vision";
   const meta = getMindscapeAgentMeta(clean);
-  return `${clean}-${meta.voiceTimbre}`;
+  return `${meta.voiceTag} :: piper:${meta.piperModel}`;
 }
 
 export function resolveActiveEngine(
@@ -686,6 +710,10 @@ export function compileHologramContract(input: CompileHologramInput): Holographi
   const hologramMode = classifyHologramMode(input);
   const projectionStyle = resolveProjectionStyle(input.userMessage, input.projectionStyle);
   const activeEngine = resolveActiveEngine(agentId, hologramMode, input.toolsUsed);
+  const audienceTier = input.audienceTier || resolveAudienceTier(agentId, input.userMessage);
+  const parallelSubAgents = Array.isArray(input.parallelSubAgents)
+    ? input.parallelSubAgents.slice(0, 2)
+    : [];
 
   let earthTarget: EarthTargetPayload | null = null;
   let image2DExtrusion: Image2DExtrusionPayload | null = null;
@@ -708,19 +736,35 @@ export function compileHologramContract(input: CompileHologramInput): Holographi
     telemetryGraph = buildTelemetryTopology(input);
   }
 
+  const hologramPayload: HologramPayload = {
+    earthTarget,
+    image2DExtrusion,
+    proceduralPrimitives,
+    telemetryGraph,
+  };
+
+  const payload: HologramStructuredPayload = {
+    domainData: {
+      engineCategory: meta.mcuEngine,
+      piperModel: meta.piperModel,
+      voiceTag: meta.voiceTag,
+      toolsUsed: input.toolsUsed || [],
+      ...(input.domainData || {}),
+    },
+    spatialOrStructuralData: hologramPayload,
+  };
+
   return {
     selectedAI,
     activeEngine,
+    audienceTier,
     hudAccentColor: meta.accentColor,
     voiceProfile: resolveVoiceProfileId(agentId),
+    parallelSubAgents,
     hologramMode,
     projectionStyle,
-    hologramPayload: {
-      earthTarget,
-      image2DExtrusion,
-      proceduralPrimitives,
-      telemetryGraph,
-    },
+    hologramPayload,
+    payload,
     hardwareOrAppAction: detectHardwareOrAppAction(input),
     spokenResponse: input.spokenResponse,
   };
@@ -762,29 +806,61 @@ export function tryParseStrictJsonContract(
             ? obj.projectionStyle
             : baseline.projectionStyle;
 
-        const matchedAgent = Object.values(MINDSCAPE_AGENTS).find(
-          (a) => a.codename.toLowerCase() === String(obj.selectedAI || "").toLowerCase()
+        const normalizedSelected = String(obj.selectedAI || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const matchedAgent = [...MCU_24_AI_ROSTER, ...Object.values(MINDSCAPE_AGENTS)].find(
+          (a) =>
+            a.codename.toLowerCase() === String(obj.selectedAI || "").toLowerCase() ||
+            a.codename.toLowerCase().replace(/[^a-z0-9]/g, "") === normalizedSelected ||
+            a.id.toLowerCase() === normalizedSelected
         );
+
+        const validTier: AudienceTier =
+          obj.audienceTier === "plainspoken" || obj.audienceTier === "builder" || obj.audienceTier === "deep_tech"
+            ? obj.audienceTier
+            : baseline.audienceTier;
+
+        const validSubAgents: ParallelSubAgentSpec[] = Array.isArray(obj.parallelSubAgents)
+          ? obj.parallelSubAgents
+              .slice(0, 2)
+              .filter((s) => s && typeof s.aiName === "string" && typeof s.task === "string")
+              .map((s) => ({
+                aiName: String(s.aiName),
+                task: String(s.task),
+                status: "DONE" as const,
+                engine: typeof s.engine === "string" ? s.engine : undefined,
+              }))
+          : baseline.parallelSubAgents;
+
+        const mergedHologramPayload: HologramPayload = {
+          earthTarget: obj.hologramPayload?.earthTarget ?? baseline.hologramPayload.earthTarget ?? null,
+          image2DExtrusion: obj.hologramPayload?.image2DExtrusion ?? baseline.hologramPayload.image2DExtrusion ?? null,
+          proceduralPrimitives:
+            Array.isArray(obj.hologramPayload?.proceduralPrimitives) &&
+            obj.hologramPayload!.proceduralPrimitives!.length >= 3
+              ? obj.hologramPayload!.proceduralPrimitives!.slice(0, 12)
+              : baseline.hologramPayload.proceduralPrimitives,
+          telemetryGraph: obj.hologramPayload?.telemetryGraph ?? baseline.hologramPayload.telemetryGraph ?? null,
+        };
 
         const contract: HolographicOutputContract = {
           selectedAI: matchedAgent ? matchedAgent.codename : baseline.selectedAI,
           activeEngine: baseline.activeEngine,
+          audienceTier: validTier,
           hudAccentColor:
             typeof obj.hudAccentColor === "string" && /^#[0-9a-f]{3,8}$/i.test(obj.hudAccentColor)
               ? obj.hudAccentColor
               : matchedAgent?.accentColor || baseline.hudAccentColor,
           voiceProfile: typeof obj.voiceProfile === "string" && obj.voiceProfile ? obj.voiceProfile : baseline.voiceProfile,
+          parallelSubAgents: validSubAgents,
           hologramMode: validMode,
           projectionStyle: validProj,
-          hologramPayload: {
-            earthTarget: obj.hologramPayload?.earthTarget ?? baseline.hologramPayload.earthTarget ?? null,
-            image2DExtrusion: obj.hologramPayload?.image2DExtrusion ?? baseline.hologramPayload.image2DExtrusion ?? null,
-            proceduralPrimitives:
-              Array.isArray(obj.hologramPayload?.proceduralPrimitives) &&
-              obj.hologramPayload!.proceduralPrimitives!.length >= 3
-                ? obj.hologramPayload!.proceduralPrimitives!.slice(0, 12)
-                : baseline.hologramPayload.proceduralPrimitives,
-            telemetryGraph: obj.hologramPayload?.telemetryGraph ?? baseline.hologramPayload.telemetryGraph ?? null,
+          hologramPayload: mergedHologramPayload,
+          payload: {
+            domainData:
+              obj.payload?.domainData && typeof obj.payload.domainData === "object"
+                ? { ...baseline.payload.domainData, ...obj.payload.domainData }
+                : baseline.payload.domainData,
+            spatialOrStructuralData: mergedHologramPayload,
           },
           hardwareOrAppAction: obj.hardwareOrAppAction ?? baseline.hardwareOrAppAction,
           spokenResponse: spokenText,

@@ -16,6 +16,7 @@ import {
 import {
   getMindscapeAgentMeta,
   type MindscapeAgentId,
+  resolveAudienceTier,
 } from "../../src/mindscape.js";
 
 export type MyAppAccessLevel = "READ_ONLY" | "ASK_FIRST" | "TRUSTED" | "BLOCKED";
@@ -97,8 +98,23 @@ export const V7_JSON_CONTRACT_SCHEMA = {
   properties: {
     selectedAI: { type: "string" },
     activeEngine: { type: "string" },
+    audienceTier: {
+      type: "string",
+      enum: ["plainspoken", "builder", "deep_tech"],
+    },
     hudAccentColor: { type: "string" },
     voiceProfile: { type: "string" },
+    parallelSubAgents: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          aiName: { type: "string" },
+          task: { type: "string" },
+          status: { type: "string" },
+        },
+      },
+    },
     hologramMode: {
       type: "string",
       enum: [
@@ -634,13 +650,14 @@ export class CoreBrainMemory {
   }): Promise<CoreBrainRouteResult> {
     const sessionId = input.sessionId || "default";
     const meta = getMindscapeAgentMeta(input.agentId);
+    const activeTier = resolveAudienceTier(input.agentId, input.userMessage);
     const sharedTurns = this.getSharedConversationHistory(sessionId, 8);
     const latestCoord = this.getLatestSpatialCoordinate(sessionId);
     const recentCad = this.listCadAssemblies(2);
     const hardware = this.listHardwareStates();
 
     const sharedContextBlock = [
-      `Active Specialist: ${meta.codename} (${meta.title})`,
+      `Active Specialist: ${meta.codename} (${meta.title}) | Tier: ${activeTier} | Engine: ${meta.mcuEngine}`,
       meta.personaPrompt,
       HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE,
       sharedTurns.length > 0
@@ -791,6 +808,7 @@ export class CoreBrainMemory {
       spokenResponse: deterministicSpoken,
       agentId: input.agentId,
       personaCodename: meta.codename,
+      audienceTier: activeTier,
       projectionStyle: input.projectionStyle,
       connectedDevicesCount: hardware.filter((h) => h.status === "online").length,
     });

@@ -30,6 +30,8 @@ import {
   type GroqFetchFn,
 } from "./src/groqProvider.js";
 import {
+  getMindscapeAgentMeta,
+  MCU_24_AI_ROSTER,
   MINDSCAPE_AGENTS,
   MindscapeService,
   UserProfile,
@@ -583,7 +585,87 @@ export function createMindscapeApp(options?: {
     res.json({
       status: "healthy",
       service: "vision-mindscape",
+      sqlite_wal: true,
+      roster_count: MCU_24_AI_ROSTER.length,
+      engines_count: VISION_8_ENGINES.length,
       ...getDeploymentInfo(),
+    });
+  });
+
+  app.get("/api/config/hud", (_req: Request, res: Response) => {
+    const lowPower =
+      String(process.env.JARVIS_LOW_POWER_MODE || "").toLowerCase() === "true";
+    const envParticlesRaw =
+      process.env.VISION_HUD_PARTICLES || process.env.VISON_HUD_PARTICLES;
+    const parsedParticles = Number(envParticlesRaw);
+    const particleCount =
+      Number.isFinite(parsedParticles) && parsedParticles >= 500 && parsedParticles <= 20000
+        ? Math.round(parsedParticles)
+        : lowPower
+          ? 2500
+          : 6000;
+    const meshResRaw = Number(process.env.RELIEF_MESH_RES);
+    const reliefMeshRes =
+      Number.isFinite(meshResRaw) && meshResRaw >= 32 && meshResRaw <= 512
+        ? Math.round(meshResRaw)
+        : lowPower
+          ? 128
+          : 256;
+    res.json({
+      particleCount,
+      hardwareProfile: lowPower || particleCount <= 3000 ? "raspberry_pi" : "workstation",
+      lowPowerMode: lowPower,
+      webglPrecision: process.env.WEBGL_PRECISION || (lowPower ? "mediump" : "highp"),
+      reliefMeshRes,
+      piperTtsCaching: String(process.env.PIPER_TTS_CACHING || "true").toLowerCase() === "true",
+      ollamaModel: process.env.OLLAMA_MODEL || (lowPower ? "qwen2.5:1.5b" : "qwen2.5:7b"),
+    });
+  });
+
+  app.post("/api/tts", async (req: Request, res: Response) => {
+    const text = String(req.body?.text || "").trim().slice(0, 1200);
+    const agentKey = String(req.body?.agentId || req.body?.selectedAI || "vision").trim();
+    const meta = getMindscapeAgentMeta(agentKey);
+    const modelsDir = path.resolve(
+      process.cwd(),
+      String(process.env.PIPER_MODELS_DIR || "piper-models").replace(/\.\./g, "")
+    );
+    const safeModelFile = path.basename(meta.piperModel);
+    const modelPath = path.join(modelsDir, safeModelFile);
+    const piperBin = process.env.PIPER_BIN || "piper";
+    const modelExists = fs.existsSync(modelPath);
+
+    if (!text) {
+      res.status(400).json({ error: "Missing 'text' for TTS synthesis." });
+      return;
+    }
+
+    if (modelExists && process.env.PIPER_BIN) {
+      res.json({
+        status: "piper_ready",
+        engine: "piper_onnx",
+        piperBin,
+        modelPath,
+        piperModel: safeModelFile,
+        voiceTag: meta.voiceTag,
+        voicePitch: meta.voicePitch,
+        voiceRate: meta.voiceRate,
+        voiceHint: meta.voiceHint,
+        selectedAI: meta.codename,
+      });
+      return;
+    }
+
+    res.json({
+      status: "browser_fallback",
+      engine: "web_speech_fallback",
+      piperInstalled: modelExists,
+      piperModel: safeModelFile,
+      voiceTag: meta.voiceTag,
+      voicePitch: meta.voicePitch,
+      voiceRate: meta.voiceRate,
+      voiceHint: meta.voiceHint,
+      selectedAI: meta.codename,
     });
   });
 
@@ -1745,7 +1827,8 @@ export function createMindscapeApp(options?: {
       }
     );
     const activeAgent = agent.getActiveAgent();
-    const agentMeta = MINDSCAPE_AGENTS[activeAgent];
+    const activePersonaKey = agent.getLastPersonaCodename() || activeAgent;
+    const agentMeta = getMindscapeAgentMeta(activePersonaKey);
     if (!isPublicDemo()) {
       await mongoPersistence.appendSyncedChat({
         role: "user",
@@ -1877,13 +1960,19 @@ export function createMindscapeApp(options?: {
       voice_rate: effectiveVoiceRate,
       voice_timbre: agentMeta.voiceTimbre,
       voice_hint: agentMeta.voiceHint,
-      agent_pipeline: pipeline.map((id) => MINDSCAPE_AGENTS[id].codename),
-      pipeline: pipeline.map((id) => ({
-        id,
-        codename: MINDSCAPE_AGENTS[id].codename,
-        designation: MINDSCAPE_AGENTS[id].designation,
-        accentColor: MINDSCAPE_AGENTS[id].accentColor,
-      })),
+      voice_tag: agentMeta.voiceTag,
+      piper_model: agentMeta.piperModel,
+      audience_tier: hologramContract.audienceTier,
+      agent_pipeline: pipeline.map((id) => getMindscapeAgentMeta(id).codename),
+      pipeline: pipeline.map((id) => {
+        const pm = getMindscapeAgentMeta(id);
+        return {
+          id,
+          codename: pm.codename,
+          designation: pm.designation,
+          accentColor: pm.accentColor,
+        };
+      }),
       handoffs,
       inference_latency_ms: latencyMs,
       turn_provider_mode: turnProviderMode,
@@ -1897,11 +1986,14 @@ export function createMindscapeApp(options?: {
       hologram: hologramContract,
       selectedAI: hologramContract.selectedAI,
       activeEngine: hologramContract.activeEngine,
+      audienceTier: hologramContract.audienceTier,
       hudAccentColor: hologramContract.hudAccentColor,
       voiceProfile: hologramContract.voiceProfile,
+      parallelSubAgents: hologramContract.parallelSubAgents,
       hologramMode: hologramContract.hologramMode,
       projectionStyle: hologramContract.projectionStyle,
       hologramPayload: hologramContract.hologramPayload,
+      payload: hologramContract.payload,
       hardwareOrAppAction: hologramContract.hardwareOrAppAction,
       spokenResponse: hologramContract.spokenResponse,
       core_brain_summary: {
@@ -2084,9 +2176,11 @@ export function createMindscapeApp(options?: {
   });
 
   // ---- Mindscape 8-Engine / 24-Face & Specialized Routes ----
-  app.get("/api/mindscape/agents", (_req: Request, res: Response) => {
+  app.get(["/api/mindscape/agents", "/api/roster"], (_req: Request, res: Response) => {
     res.json({
       agents: Object.values(MINDSCAPE_AGENTS),
+      mcu_24_roster: MCU_24_AI_ROSTER,
+      roster_count: MCU_24_AI_ROSTER.length,
       active_agent: agent.getActiveAgent(),
       active_face: agent.getActiveFace(),
       last_pipeline: agent.getLastPipeline(),

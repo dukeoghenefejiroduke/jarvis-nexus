@@ -12,7 +12,7 @@ import {
   mapHandGestureToOrbitZoom,
   normalizeVoiceTranscriptForChat,
   type Point3D,
-} from "../client/hud/MultimodalHUDController.js";
+} from "../src/client/hud/MultimodalHUDController.js";
 import { CoreBrainMemory } from "../server/core/CoreBrainMemory.js";
 import { createMindscapeApp } from "../server.js";
 import { compileHologramContract } from "../src/hologramCompiler.js";

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { Config } from "./config.js";
 import { ContextManager } from "./context.js";
 import { FileManager } from "./fileManager.js";
@@ -2008,6 +2010,191 @@ export class ToolRegistry {
           limit: args.limit !== undefined ? Number(args.limit) : 8,
           offset: args.offset !== undefined ? Number(args.offset) : 0,
         })
+    );
+
+    this.register(
+      "tempad_timeline_status",
+      "T.E.M.P.A.D. timeline status: inspects SQLite backup snapshots (/data/backups, 7-snapshot retention) and diffs current state counts.",
+      {
+        type: "object",
+        properties: {
+          backup_dir: { type: "string", description: "Optional relative backup directory (default: data/backups)." },
+        },
+        required: [],
+      },
+      (args) => {
+        const relDir = String(args.backup_dir || "data/backups").replace(/^\/+/, "");
+        const resolvedDir = path.resolve(process.cwd(), relDir.includes("..") ? "data/backups" : relDir);
+        let backups: Array<{ name: string; sizeBytes: number; mtimeIso: string }> = [];
+        if (fs.existsSync(resolvedDir)) {
+          backups = fs
+            .readdirSync(resolvedDir)
+            .filter((f) => /\.(?:db|sqlite|gz|bak)$/i.test(f))
+            .map((name) => {
+              const st = fs.statSync(path.join(resolvedDir, name));
+              return { name, sizeBytes: st.size, mtimeIso: st.mtime.toISOString() };
+            })
+            .sort((a, b) => b.mtimeIso.localeCompare(a.mtimeIso))
+            .slice(0, 7);
+        }
+        return {
+          status: "success",
+          retention_cap: 7,
+          backup_dir: relDir,
+          backups_found: backups.length,
+          backups,
+          active_state: {
+            memories: this.memoryStore.listMemories().length,
+            tasks: this.taskStore.listTasks().length,
+            reminders: this.mindscape.reminderStore.listReminders().length,
+            snapshots: this.mindscape.listSnapshots().length,
+          },
+        };
+      }
+    );
+
+    this.register(
+      "worldmind_analyze_tradeoffs",
+      "W.O.R.L.D.M.I.N.D. quantitative multi-variable scoring and safe engineering formula evaluator.",
+      {
+        type: "object",
+        properties: {
+          expression: { type: "string", description: "Optional mathematical expression to evaluate." },
+          options: {
+            type: "array",
+            description: "Candidate options with numeric criteria scores (0-10).",
+            items: { type: "object" },
+          },
+          weights: { type: "object", description: "Criterion weights mapping." },
+        },
+        required: [],
+      },
+      (args) => {
+        const exprResult =
+          typeof args.expression === "string" && args.expression.trim()
+            ? safeMathEvaluate(args.expression.trim())
+            : null;
+        const opts = Array.isArray(args.options)
+          ? (args.options as Array<Record<string, unknown>>).slice(0, 10)
+          : [];
+        const weights =
+          args.weights && typeof args.weights === "object"
+            ? (args.weights as Record<string, number>)
+            : {};
+
+        const scored = opts
+          .map((opt, idx) => {
+            const label = String(opt.name || opt.label || `Option ${idx + 1}`);
+            let total = 0;
+            let totalWeight = 0;
+            for (const [k, rawVal] of Object.entries(opt)) {
+              if (k === "name" || k === "label" || typeof rawVal !== "number" || !Number.isFinite(rawVal)) {
+                continue;
+              }
+              const w = Number.isFinite(Number(weights[k])) ? Number(weights[k]) : 1;
+              total += rawVal * w;
+              totalWeight += Math.abs(w);
+            }
+            const normalized = totalWeight > 0 ? Number((total / totalWeight).toFixed(3)) : Number(total.toFixed(3));
+            return { label, score: normalized, rawTotal: Number(total.toFixed(3)) };
+          })
+          .sort((a, b) => b.score - a.score);
+
+        return {
+          status: "success",
+          formula_evaluation: exprResult,
+          ranked_options: scored,
+          top_recommendation: scored[0]?.label || null,
+        };
+      }
+    );
+
+    this.register(
+      "zola_log_forensics",
+      "Z.O.L.A. safe bounded log forensics & pattern extraction over a workspace log file or supplied log snippet.",
+      {
+        type: "object",
+        properties: {
+          filename: { type: "string", description: "Optional workspace file path to inspect." },
+          log_text: { type: "string", description: "Optional bounded raw log snippet (max 12000 chars)." },
+          keyword: { type: "string", description: "Optional literal filter term." },
+        },
+        required: [],
+      },
+      async (args) => {
+        let text = typeof args.log_text === "string" ? args.log_text.slice(0, 12000) : "";
+        let source = "inline_snippet";
+        if (!text && typeof args.filename === "string" && args.filename.trim()) {
+          const readRes = (await this.execute("read_file", {
+            filename: args.filename.trim(),
+          })) as { content?: string; error?: string };
+          if (readRes.error) {
+            return { status: "error", error: readRes.error };
+          }
+          text = String(readRes.content || "").slice(0, 12000);
+          source = args.filename.trim();
+        }
+        const lines = text.split(/\r?\n/).slice(0, 400);
+        const keyword = typeof args.keyword === "string" ? args.keyword.trim().toLowerCase() : "";
+        const errorLines: Array<{ line: number; text: string }> = [];
+        const warnLines: Array<{ line: number; text: string }> = [];
+        const keywordHits: Array<{ line: number; text: string }> = [];
+        const secretIndicators = /(?:sk-[a-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]+PRIVATE KEY-----)/;
+        let potentialSecretLines = 0;
+
+        lines.forEach((line, idx) => {
+          const low = line.toLowerCase();
+          if (/\b(?:error|exception|fatal|panic|uncaught|failed|econnrefused|enoent)\b/.test(low)) {
+            if (errorLines.length < 15) errorLines.push({ line: idx + 1, text: line.slice(0, 200) });
+          } else if (/\b(?:warn|warning|retry|timeout|degraded)\b/.test(low)) {
+            if (warnLines.length < 10) warnLines.push({ line: idx + 1, text: line.slice(0, 200) });
+          }
+          if (keyword && low.includes(keyword) && keywordHits.length < 15) {
+            keywordHits.push({ line: idx + 1, text: line.slice(0, 200) });
+          }
+          if (secretIndicators.test(line)) {
+            potentialSecretLines++;
+          }
+        });
+
+        return {
+          status: "success",
+          source,
+          lines_scanned: lines.length,
+          error_count: errorLines.length,
+          warn_count: warnLines.length,
+          potential_secret_exposures: potentialSecretLines,
+          error_samples: errorLines,
+          warn_samples: warnLines,
+          ...(keyword ? { keyword, keyword_hits: keywordHits } : {}),
+        };
+      }
+    );
+
+    this.register(
+      "aida_translate_or_ocr_summary",
+      "A.I.D.A. read-only structural inspection of bounded text/documents inside isolated sandbox boundaries.",
+      {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "Bounded text to analyze (max 8000 chars)." },
+          target_language: { type: "string", description: "Requested target language if translating." },
+        },
+        required: ["text"],
+      },
+      (args) => {
+        const raw = String(args.text || "").slice(0, 8000);
+        const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        const wordCount = raw.trim() ? raw.trim().split(/\s+/).length : 0;
+        return {
+          status: "success",
+          char_count: raw.length,
+          word_count: wordCount,
+          non_empty_lines: lines.length,
+          target_language: args.target_language ? String(args.target_language) : "auto",
+          excerpt_lines: lines.slice(0, 8).map((l) => l.slice(0, 180)),
+        };
+      }
     );
   }
 }
