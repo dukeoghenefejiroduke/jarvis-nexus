@@ -912,8 +912,10 @@ export function resolveSpecialistOverlay(
   const lower = msg.toLowerCase();
   if (
     /@tadashi\b|\bt\.?a\.?d\.?a\.?s\.?h\.?i\.?\b/i.test(msg) ||
-    (primaryAgentId === "vision" &&
-      /\b(?:heart\s*rate|spo2|blood\s*oxygen|pulse|fatigue\s+triage|wearable\s+vitals)\b/i.test(lower))
+    (!/^@(?!tadashi\b)[a-z_]+/i.test(msg) &&
+      /\b(?:heart\s*rate|spo2|blood\s*oxygen|pulse|fatigue\s+(?:triage|diagnostics?|check)|wearable\s+(?:vitals|biometrics)|biometric\s+(?:triage|wellness|diagnostics?)|ergonomics?|posture\s+check|clinical\s+wellness)\b/i.test(
+        lower
+      ))
   ) {
     return { codename: TADASHI_FALLBACK_PERSONA.codename, meta: TADASHI_FALLBACK_PERSONA };
   }
@@ -973,6 +975,272 @@ export function deriveParallelSubAgents(
   }
 
   return results.slice(0, 2);
+}
+
+export interface ParallelSecondaryToolPlan {
+  aiName: string;
+  engine: string;
+  tool: string;
+  args: Record<string, unknown>;
+  label: string;
+}
+
+export interface ParallelExecutionOutcome {
+  subAgents: ParallelSubAgentSpec[];
+  executions: Array<{ tool: string; arguments: Record<string, unknown>; result: unknown }>;
+  summaryLine: string;
+}
+
+function summarizeParallelToolResult(tool: string, result: unknown): string {
+  const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
+  if (obj.status === "error") {
+    return String(obj.error || obj.message || "unavailable").slice(0, 72);
+  }
+  switch (tool) {
+    case "get_device_telemetry": {
+      const bat =
+        typeof obj.battery_pct === "number"
+          ? `${obj.battery_pct}% battery`
+          : typeof (obj.battery as Record<string, unknown> | undefined)?.level_pct === "number"
+            ? `${(obj.battery as Record<string, unknown>).level_pct}% battery`
+            : "";
+      const mem =
+        typeof obj.memory_used_pct === "number"
+          ? `${obj.memory_used_pct}% RAM`
+          : typeof obj.heap_mb === "number"
+            ? `${obj.heap_mb} MB heap`
+            : "";
+      return [bat, mem].filter(Boolean).join(", ") || "host telemetry nominal";
+    }
+    case "get_time_context":
+      return String(obj.formatted || obj.local_time || obj.iso || "clock synced").slice(0, 64);
+    case "list_tasks": {
+      const items = Array.isArray(obj.tasks) ? obj.tasks : [];
+      return `${items.length} task(s)`;
+    }
+    case "list_reminders": {
+      const items = Array.isArray(obj.reminders) ? obj.reminders : [];
+      return `${items.length} reminder(s)`;
+    }
+    case "list_memories": {
+      const items = Array.isArray(obj.memories) ? obj.memories : [];
+      return `${items.length} memory item(s)`;
+    }
+    case "scan_secrets": {
+      const findings = Array.isArray(obj.findings) ? obj.findings.length : 0;
+      return findings > 0 ? `${findings} finding(s)` : "clean (0 leaks)";
+    }
+    case "watchdog_status":
+      return String(obj.overall || obj.health || obj.status || "nominal").slice(0, 64);
+    case "mainframe_fleet_status": {
+      const online =
+        typeof obj.online_count === "number"
+          ? obj.online_count
+          : Array.isArray(obj.devices)
+            ? obj.devices.length
+            : 0;
+      return `${online} device(s) online`;
+    }
+    case "heimdall_optin_status": {
+      const enabled = obj.enabled === true ? "opt-in enabled" : "opt-in paused";
+      return enabled;
+    }
+    case "tempad_timeline_status": {
+      const count =
+        typeof obj.snapshot_count === "number"
+          ? obj.snapshot_count
+          : Array.isArray(obj.snapshots)
+            ? obj.snapshots.length
+            : 0;
+      return `${count} snapshot(s)`;
+    }
+    case "check_workspace_integrity":
+      return String(obj.integrity || obj.status || "verified").slice(0, 64);
+    default:
+      return String(obj.summary || obj.status || "done").slice(0, 64);
+  }
+}
+
+export function planParallelSecondaryTools(
+  userMessage: string,
+  primaryAgentId: MindscapeAgentId,
+  primaryToolsUsed: string[]
+): ParallelSecondaryToolPlan[] {
+  const text = (userMessage || "").trim();
+  const lower = text.toLowerCase();
+  if (!text || text.length < 18) return [];
+  // Require a multi-part request connector (avoid slowing down simple single-intent queries)
+  const hasMultiPartConnector =
+    /\b(?:and|also|plus|along\s+with|as\s+well\s+as|meanwhile|simultaneously|while)\b|[,;]/i.test(lower);
+  if (!hasMultiPartConnector) return [];
+
+  const primaryCodename = getMindscapeAgentMeta(primaryAgentId).codename.toLowerCase();
+  const used = new Set(primaryToolsUsed);
+  const candidates: Array<ParallelSecondaryToolPlan & { match: RegExp }> = [
+    {
+      match: /\b(?:battery|telemetry|cpu|ram|host\s+status|system\s+load|device\s+status)\b/i,
+      aiName: "J.A.R.V.I.S.",
+      engine: "Core",
+      tool: "get_device_telemetry",
+      args: {},
+      label: "Telemetry check",
+    },
+    {
+      match: /\b(?:fleet|hub|zigbee|matter|connected\s+devices?|devices?\s+online|iot\s+nodes?)\b/i,
+      aiName: "M.A.I.N.F.R.A.M.E.",
+      engine: "Smart Home/IoT",
+      tool: "mainframe_fleet_status",
+      args: {},
+      label: "Fleet status",
+    },
+    {
+      match: /\b(?:snapshots?|backups?|wal\s+checkpoint|timeline|rollback\s+points?)\b/i,
+      aiName: "T.E.M.P.A.D.",
+      engine: "Temporal",
+      tool: "tempad_timeline_status",
+      args: {},
+      label: "Timeline check",
+    },
+    {
+      match: /\b(?:secret\s+scan|leak\s+scan|api\s+key\s+leak|credentials?\s+check)\b/i,
+      aiName: "U.L.T.R.O.N.",
+      engine: "Security/Archives",
+      tool: "scan_secrets",
+      args: {},
+      label: "Secret scan",
+    },
+    {
+      match: /\b(?:watchdog|health\s+check|self[- ]check|uptime)\b/i,
+      aiName: "V.E.R.O.N.I.C.A.",
+      engine: "Security/Archives",
+      tool: "watchdog_status",
+      args: {},
+      label: "Watchdog check",
+    },
+    {
+      match: /\b(?:tasks?|to-?do|backlog)\b/i,
+      aiName: "E.V.I.E.",
+      engine: "Voice/UI",
+      tool: "list_tasks",
+      args: {},
+      label: "Task list check",
+    },
+    {
+      match: /\b(?:reminders?|alarms?|scheduled\s+alerts?)\b/i,
+      aiName: "MISS MINUTES",
+      engine: "Voice/UI",
+      tool: "list_reminders",
+      args: {},
+      label: "Reminder check",
+    },
+    {
+      match: /\b(?:memories|saved\s+notes|recall\s+notes)\b/i,
+      aiName: "B.A.R.F.",
+      engine: "Memory",
+      tool: "list_memories",
+      args: {},
+      label: "Memory check",
+    },
+    {
+      match: /\b(?:opt[- ]?in|home\s+cam(?:era)?\s+status|sensor\s+status)\b/i,
+      aiName: "H.E.I.M.D.A.L.L.",
+      engine: "Spatial/Recon",
+      tool: "heimdall_optin_status",
+      args: {},
+      label: "Opt-in sensor check",
+    },
+    {
+      match: /\b(?:current\s+time|what\s+time|time\s+context|clock\s+sync|date\s+today)\b/i,
+      aiName: "MISS MINUTES",
+      engine: "Voice/UI",
+      tool: "get_time_context",
+      args: {},
+      label: "Time context",
+    },
+    {
+      match: /\b(?:workspace\s+integrity|integrity\s+check|verify\s+files?)\b/i,
+      aiName: "V.E.R.O.N.I.C.A.",
+      engine: "Security/Archives",
+      tool: "check_workspace_integrity",
+      args: {},
+      label: "Workspace integrity",
+    },
+  ];
+
+  const matched = candidates.filter((c) => c.match.test(lower));
+  // Require at least 2 distinct domain signals so single-topic prompts stay single-stage
+  if (matched.length < 2) return [];
+
+  const plans: ParallelSecondaryToolPlan[] = [];
+  for (const c of matched) {
+    if (plans.length >= 2) break;
+    if (used.has(c.tool)) continue;
+    if (c.aiName.toLowerCase() === primaryCodename) continue;
+    if (plans.some((p) => p.tool === c.tool || p.aiName.toLowerCase() === c.aiName.toLowerCase())) {
+      continue;
+    }
+    plans.push({
+      aiName: c.aiName,
+      engine: c.engine,
+      tool: c.tool,
+      args: c.args,
+      label: c.label,
+    });
+  }
+  return plans;
+}
+
+export async function executeParallelSubAgents(
+  plans: ParallelSecondaryToolPlan[],
+  toolRegistry: ToolRegistry
+): Promise<ParallelExecutionOutcome> {
+  const capped = plans.slice(0, 2);
+  if (capped.length === 0) {
+    return { subAgents: [], executions: [], summaryLine: "" };
+  }
+  const settled = await Promise.allSettled(
+    capped.map(async (plan) => {
+      const result = await toolRegistry.execute(plan.tool, plan.args);
+      return { plan, result };
+    })
+  );
+
+  const subAgents: ParallelSubAgentSpec[] = [];
+  const executions: Array<{ tool: string; arguments: Record<string, unknown>; result: unknown }> = [];
+  const parts: string[] = [];
+
+  for (let i = 0; i < settled.length; i++) {
+    const entry = settled[i];
+    const plan = capped[i];
+    if (entry.status === "fulfilled") {
+      const summary = summarizeParallelToolResult(plan.tool, entry.value.result);
+      subAgents.push({
+        aiName: plan.aiName,
+        task: `${plan.label}: ${summary}`,
+        status: "DONE",
+        engine: plan.engine,
+      });
+      executions.push({
+        tool: plan.tool,
+        arguments: plan.args,
+        result: entry.value.result,
+      });
+      parts.push(`**${plan.aiName}:** ${summary}`);
+    } else {
+      subAgents.push({
+        aiName: plan.aiName,
+        task: `${plan.label}: skipped`,
+        status: "DONE",
+        engine: plan.engine,
+      });
+    }
+  }
+
+  return {
+    subAgents: subAgents.slice(0, 2),
+    executions,
+    summaryLine: parts.length > 0 ? `Parallel check — ${parts.join(" · ")}` : "",
+  };
 }
 
 export type UserEmotionSignal = "stressed" | "confused" | "celebratory" | "neutral";
@@ -1565,7 +1833,8 @@ export function resolveMindscapeRoute(
   hasImages: boolean,
   explicitAgent?: string,
   activeProtocol?: string,
-  selfOrigin?: string
+  selfOrigin?: string,
+  imageLabel?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
   // Deterministic stop / release commands route cleanly before any LLM or vision fallback
   const stopCmd = classifyImmediateHardwareStopOrTorchOff(userMessage);
@@ -1817,17 +2086,38 @@ export function resolveMindscapeRoute(
       }
       return { primary: ids[0], pipeline: ids };
     }
-    if (
-      hasImages &&
-      /\b(?:2d[- ]to[- ]3d|image[- ]to[- ]3d|extrude|relief\s+mesh|reconstruct\s+(?:this|my|the)?\s*(?:photo|image|picture))\b/i.test(
+    const imgLabelLower = (imageLabel || "").toLowerCase();
+    const isTaggedScreenShare = imgLabelLower.includes("screen_share");
+    const is2dTo3dReconstruct =
+      /\b(?:2d[- ]to[- ]3d|image[- ]to[- ]3d|extrude|relief\s+mesh|depth\s+map|3d\s+scan|object\s+reconstruction|turn\s+(?:this|it)\s+into\s+(?:a\s+)?3d|convert\s+(?:this|it)\s+to\s+3d|reconstruct\s+(?:this|my|the)?\s*(?:photo|image|picture|object|scene)|mesh\s+from\s+(?:this|the)?\s*(?:photo|image|frame|camera))\b/i.test(
         lower
-      ) &&
-      !/\b(?:cad|stl|build123d|printer\s+bed)\b/i.test(lower)
-    ) {
+      );
+    const wantsCadOrPrintable = /\b(?:cad|stl|build123d|printer\s+bed|blueprint|parametric)\b/i.test(lower);
+    if (hasImages && is2dTo3dReconstruct && !wantsCadOrPrintable) {
       return { primary: "barf", pipeline: ["barf"] };
+    }
+    if (hasImages && is2dTo3dReconstruct && wantsCadOrPrintable) {
+      return { primary: "barf", pipeline: ["barf", "griot"] };
     }
     if (hasImages && is3dBuildPrompt(lower)) {
       return { primary: "griot", pipeline: ["griot"] };
+    }
+    const isVisualCircuitOrCodeInspect =
+      /\b(?:circuit|pcb|wiring|solder|breadboard|resistor|capacitor|microcontroller|arduino|esp32|schematic|pinout|code|stack\s*trace|syntax\s+error|type\s*error|console\s+error|terminal\s+error|bug|debug|visual\s+inspect(?:ion)?|inspect\s+(?:this|the)\s+(?:frame|screen|board|circuit|code|photo|image))\b/i.test(
+        lower
+      );
+    const isVisualSafetyAudit =
+      /\b(?:safety\s+(?:audit|check|inspect(?:ion)?)|ethics?\s+check|compliance\s+check|hazard\s+(?:check|inspect(?:ion)?)|privacy\s+(?:check|audit))\b/i.test(
+        lower
+      );
+    if (hasImages && isVisualCircuitOrCodeInspect && isVisualSafetyAudit) {
+      return { primary: "edith", pipeline: ["edith", "jocasta"] };
+    }
+    if (hasImages && isVisualSafetyAudit) {
+      return { primary: "jocasta", pipeline: ["jocasta"] };
+    }
+    if (hasImages && (isVisualCircuitOrCodeInspect || isTaggedScreenShare)) {
+      return { primary: "edith", pipeline: ["edith"] };
     }
     if (/\b(home cam|home camera|opt[- ]?in device|heimdall)\b/i.test(lower)) {
       return { primary: "heimdall", pipeline: ["heimdall"] };
@@ -6550,18 +6840,31 @@ export class Agent {
       this.setActiveProtocol(options.protocol);
     }
 
-    const buildAndStoreHologram = (rawOrSpoken: string, rawInputMsg: string, hasImg = false, imgLabel?: string): string => {
+    const buildAndStoreHologram = (
+      rawOrSpoken: string,
+      rawInputMsg: string,
+      hasImg = false,
+      imgLabel?: string,
+      executedParallelSubAgents?: ParallelSubAgentSpec[]
+    ): string => {
       const overlay = resolveSpecialistOverlay(rawInputMsg, this.activeAgent);
       const effectiveCodename =
         this.lastPersonaCodename || overlay?.codename || getMindscapeAgentMeta(this.activeAgent).codename;
       const effectiveAgentKey = overlay?.meta.id || this.activeAgent;
       const audienceTier = resolveAudienceTier(effectiveAgentKey, rawInputMsg);
-      const parallelSubAgents = deriveParallelSubAgents(
+      const derivedParallel = deriveParallelSubAgents(
         rawInputMsg,
         effectiveCodename,
         this.lastToolsUsed,
         this.lastHandoffs
       );
+      const parallelSubAgents: ParallelSubAgentSpec[] = [];
+      for (const item of [...(executedParallelSubAgents || []), ...derivedParallel]) {
+        if (parallelSubAgents.length >= 2) break;
+        if (!parallelSubAgents.some((p) => p.aiName.toLowerCase() === item.aiName.toLowerCase())) {
+          parallelSubAgents.push(item);
+        }
+      }
       const parsed = tryParseStrictJsonContract(rawOrSpoken, {
         userMessage: rawInputMsg,
         agentId: effectiveAgentKey,
@@ -6580,9 +6883,7 @@ export class Agent {
       });
       this.lastHologramContract = parsed.contract;
       if (!explicitFaceRequested) {
-        this.activeFace = effectiveAgentKey === "tadashi" || effectiveAgentKey === "tempad" || effectiveAgentKey === "worldmind"
-          ? "reserved"
-          : this.activeAgent;
+        this.activeFace = effectiveAgentKey === "tadashi" ? "tadashi" : this.activeAgent;
       }
       return parsed.spokenText;
     };
@@ -7193,7 +7494,8 @@ export class Agent {
           hasImages,
           options?.agent,
           options?.protocol || this.activeProtocol,
-          options?.selfOrigin
+          options?.selfOrigin,
+          targetImageRecord?.label
         );
     this.activeAgent = route.primary;
     this.lastPipeline = route.pipeline;
@@ -7378,11 +7680,31 @@ export class Agent {
             }
           }
         }
+        const parallelPlans = planParallelSecondaryTools(
+          processedUserMessage,
+          route.pipeline[0],
+          this.lastToolsUsed
+        );
+        const parallelOutcome =
+          parallelPlans.length > 0
+            ? await executeParallelSubAgents(parallelPlans, this.toolRegistry)
+            : { subAgents: [], executions: [], summaryLine: "" };
+        for (const exec of parallelOutcome.executions) {
+          if (!this.lastToolsUsed.includes(exec.tool)) {
+            this.lastToolsUsed.push(exec.tool);
+          }
+          this.lastToolExecutions.push(exec);
+        }
+        const mergedSingleRaw =
+          parallelOutcome.summaryLine && !singleRaw.includes(parallelOutcome.summaryLine)
+            ? `${singleRaw.trim()}\n\n${parallelOutcome.summaryLine}`
+            : singleRaw;
         const unwrappedSingle = buildAndStoreHologram(
-          singleRaw,
+          mergedSingleRaw,
           processedUserMessage,
           hasImages,
-          targetImageRecord?.label
+          targetImageRecord?.label,
+          parallelOutcome.subAgents
         );
         const finalSingle = formatEarPods(sanitizeModelResponseText(unwrappedSingle));
         const activeContract = this.lastHologramContract as HolographicOutputContract | null;
@@ -7442,11 +7764,30 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
+      const multiParallelPlans = planParallelSecondaryTools(
+        processedUserMessage,
+        this.activeAgent,
+        this.lastToolsUsed
+      );
+      const multiParallelOutcome =
+        multiParallelPlans.length > 0
+          ? await executeParallelSubAgents(multiParallelPlans, this.toolRegistry)
+          : { subAgents: [], executions: [], summaryLine: "" };
+      for (const exec of multiParallelOutcome.executions) {
+        if (!this.lastToolsUsed.includes(exec.tool)) {
+          this.lastToolsUsed.push(exec.tool);
+        }
+        this.lastToolExecutions.push(exec);
+      }
+      const mergedMultiRaw = multiParallelOutcome.summaryLine
+        ? `${sections.join("\n\n")}\n\n${multiParallelOutcome.summaryLine}`
+        : sections.join("\n\n");
       const unwrappedMulti = buildAndStoreHologram(
-        sanitizeModelResponseText(sections.join("\n\n")),
+        sanitizeModelResponseText(mergedMultiRaw),
         processedUserMessage,
         hasImages,
-        targetImageRecord?.label
+        targetImageRecord?.label,
+        multiParallelOutcome.subAgents
       );
       const finalMulti = formatEarPods(unwrappedMulti);
       const multiContract = this.lastHologramContract as HolographicOutputContract | null;

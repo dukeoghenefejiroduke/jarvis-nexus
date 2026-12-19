@@ -506,9 +506,9 @@ export type MindscapeAgentProfile = Omit<MindscapeAgentMeta, "id"> & { id: strin
 export const TADASHI_FALLBACK_PERSONA: MindscapeAgentProfile = {
   id: "tadashi",
   codename: "T.A.D.A.S.H.I.",
-  title: "Biometric Health Triage & Offline Care",
-  designation: "Baymax-Class Biometrics & Offline Care",
-  role: "Health triage, HR/SpO2 threshold alerts ('see doctor' non-diagnostic), and calm offline guidance.",
+  title: "Wearable Biometrics, Ergonomics & Calm Clinical Wellness",
+  designation: "Baymax-Class Biometrics, Ergonomics & Offline Care",
+  role: "Wearable biometrics, SpO2/HR/fatigue diagnostics, workstation ergonomics, and calm clinical wellness guidance.",
   accentColor: "#90E0EF",
   signatureShape: "empathic",
   voicePitch: 1.0,
@@ -520,7 +520,7 @@ export const TADASHI_FALLBACK_PERSONA: MindscapeAgentProfile = {
   audienceTier: "plainspoken",
   mcuEngine: "Biometrics",
   personaPrompt:
-    "You are TADASHi (T.A.D.A.S.H.I.), Mindscape's Biometric Health Triage & Calm Care Specialist. Summarize HR/SpO2/sleep trends gently in plain words ('Trend only, no diagnosis — see doctor if abnormal'), and rely strictly on verified local telemetry/memories when offline.",
+    "You are TADASHi (T.A.D.A.S.H.I.), Mindscape's Slot #24 Specialist for wearable biometrics, SpO2/HR/fatigue diagnostics, ergonomics, and calm clinical wellness. Summarize vitals, posture, hydration, rest, and sleep trends gently in plain words ('Trend only, non-diagnostic — consult a licensed clinician if abnormal'), and rely strictly on verified local telemetry/memories when offline.",
 };
 
 export const TEMPAD_PERSONA: MindscapeAgentProfile = {
@@ -641,7 +641,7 @@ export const VISION_24_FACES: VisionFaceSpec[] = [
   { id: "herbie", label: "HERBIE", codename: "H.E.R.B.I.E.", voiceStyleOnly: true },
   { id: "mainframe", label: "MAINFRAME", codename: "M.A.I.N.F.R.A.M.E.", voiceStyleOnly: true },
   { id: "supreme_intelligence", label: "SUPREME INTELLIGENCE", codename: "S.U.P.R.E.M.E. INTELLIGENCE", voiceStyleOnly: true },
-  { id: "reserved", label: "+1 Reserved (TADASHi / TEMPAD / WORLDMIND)", codename: "RESERVED (#24)", voiceStyleOnly: true, reserved: true },
+  { id: "tadashi", label: "T.A.D.A.S.H.I.", codename: "T.A.D.A.S.H.I.", voiceStyleOnly: true },
 ];
 
 export function getMindscapeAgentMeta(agentId: string): MindscapeAgentProfile {

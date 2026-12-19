@@ -52,7 +52,8 @@ test("VISION v7 architecture: 1 Brain, 8 Engines, 24 Faces, and UI controls", ()
     "Core",
   ]);
   assert.equal(VISION_24_FACES.length, 24);
-  assert.ok(VISION_24_FACES.some((f) => f.id === "reserved"));
+  assert.ok(VISION_24_FACES.some((f) => f.id === "tadashi" && f.codename === "T.A.D.A.S.H.I."));
+  assert.ok(!VISION_24_FACES.some((f) => f.reserved || f.id === "reserved"));
   assert.ok(VISION_24_FACES.some((f) => f.id === "ultron" && f.simOnly && f.jocastaLocked));
 
   const hudHtml = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");

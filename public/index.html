@@ -2902,6 +2902,7 @@
         let activeChatAbortController = null;
         let attachedImageData = '';
         let attachedImageLabel = 'hud_capture';
+        let activeMediaSource = 'hud_capture';
         let attachedComposerFiles = [];
         let ownerSessionToken = null;
         let ownerAccountState = null;
@@ -4716,6 +4717,7 @@
                 activeMediaStream = registerVisionMediaStream(
                     await navigator.mediaDevices.getUserMedia({ video: true })
                 );
+                activeMediaSource = 'camera_frame';
                 const video = document.getElementById('liveVideoPreview');
                 const strip = document.getElementById('mediaStrip');
                 const capBtn = document.getElementById('captureFrameBtn');
@@ -4724,7 +4726,7 @@
                     video.style.display = 'block';
                     strip.classList.add('visible');
                     if (capBtn) capBtn.style.display = 'inline-block';
-                    document.getElementById('mediaStatusText').textContent = 'Live camera active — click Capture Frame.';
+                    document.getElementById('mediaStatusText').textContent = 'Live camera active — click Capture Frame (routes to B.A.R.F./G.R.I.O.T. or E.D.I.T.H.).';
                 }
             } catch {
                 showToast('Camera access denied or unavailable.');
@@ -4741,6 +4743,7 @@
                 activeMediaStream = registerVisionMediaStream(
                     await navigator.mediaDevices.getDisplayMedia({ video: true })
                 );
+                activeMediaSource = 'screen_share';
                 const video = document.getElementById('liveVideoPreview');
                 const strip = document.getElementById('mediaStrip');
                 const capBtn = document.getElementById('captureFrameBtn');
@@ -4749,7 +4752,7 @@
                     video.style.display = 'block';
                     strip.classList.add('visible');
                     if (capBtn) capBtn.style.display = 'inline-block';
-                    document.getElementById('mediaStatusText').textContent = 'Screen share active — click Capture Frame.';
+                    document.getElementById('mediaStatusText').textContent = 'Screen share active — click Capture Frame (routes to E.D.I.T.H./J.O.C.A.S.T.A.).';
                 }
             } catch {
                 showToast('Screen share cancelled or unavailable.');
@@ -4805,7 +4808,8 @@
             canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
             const ctx = canvas.getContext('2d');
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            setAttachedImage(canvas.toDataURL('image/jpeg', 0.78), 'Captured frame (1024px JPEG)');
+            const sourceTag = activeMediaSource === 'screen_share' ? 'screen_share' : 'camera_frame';
+            setAttachedImage(canvas.toDataURL('image/jpeg', 0.78), `${sourceTag} (1024px JPEG)`);
         }
 
         function loadRetainedImagesFromStorage() {
@@ -5031,6 +5035,7 @@
             stopLiveMediaStream();
             attachedImageData = '';
             attachedImageLabel = 'hud_capture';
+            activeMediaSource = 'hud_capture';
             const img = document.getElementById('capturedImagePreview');
             if (img) {
                 img.src = '';
@@ -12980,6 +12985,7 @@
                 <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Workspace Files</button>
                 <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this); loadHubSnapshot();">Connected Hub &amp; Devices</button>
                 <div class="side-menu-divider"></div>
+                <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Link Devices</button>
                 <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Link Devices</button>
                 <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Global Permissions &amp; Opt-In</button>
                 <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Owner Profile</button>
