@@ -65,11 +65,28 @@ export interface ProactiveHologramAlert {
   created_at: string;
 }
 
+export interface DeviceCapabilityFlags {
+  torch_supported?: boolean;
+  mqtt_entity_linked?: boolean;
+  rtsp_configured?: boolean;
+}
+
+export interface PreFlightCheckResult {
+  ready: boolean;
+  reason: string;
+  targetLabel: string;
+  deviceId: string | null;
+  bridgeSource: "websocket_bridge" | "http_polling_queue" | "smart_home_bridge" | "unlinked";
+  missingCapability?: "torch_supported" | "mqtt_entity_linked" | "rtsp_configured" | "device_offline" | "device_unlinked";
+}
+
 export interface BoundDeviceTelemetryRecord {
   device_id: string;
   platform: string;
   label: string;
+  device_number?: number;
   capabilities: string[];
+  capability_flags?: DeviceCapabilityFlags;
   online: boolean;
   last_seen_at: string;
   battery: {
@@ -139,6 +156,24 @@ function normalizePlatformAlias(raw?: string, fallback?: string): string {
 function clampPct(v: unknown): number | null {
   if (typeof v !== "number" || !Number.isFinite(v)) return null;
   return Math.max(0, Math.min(100, Math.round(v)));
+}
+
+function udevMatchByQuery<
+  T extends { device_id: string; display_label: string; platform: string; device_number: number }
+>(udevs: T[], query: string): T | null {
+  const q = query.toLowerCase().trim();
+  if (!q) return null;
+  const exact = udevs.find(
+    (d) => d.device_id.toLowerCase() === q || d.display_label.toLowerCase() === q
+  );
+  if (exact) return exact;
+  if (/\b(?:android|phone|mobile)\b/.test(q)) {
+    return udevs.find((d) => d.platform.toLowerCase().includes("android")) || null;
+  }
+  if (/\b(?:windows|pc|laptop|desktop)\b/.test(q)) {
+    return udevs.find((d) => d.platform.toLowerCase().includes("win")) || null;
+  }
+  return udevs.find((d) => `${d.device_id} ${d.display_label} ${d.platform}`.toLowerCase().includes(q)) || null;
 }
 
 export class HardwareSyncBridge {
@@ -216,12 +251,14 @@ export class HardwareSyncBridge {
       status: rec.online ? "online" : "offline",
       metrics: {
         platform: rec.platform,
+        device_number: rec.device_number,
         battery: rec.battery,
         battery_pct: rec.battery.level_pct,
         charging: rec.battery.charging,
         network: rec.network,
         storage: rec.storage,
         capabilities: rec.capabilities,
+        capability_flags: rec.capability_flags || {},
         last_seen_at: rec.last_seen_at,
       },
     });
@@ -231,6 +268,7 @@ export class HardwareSyncBridge {
     return Array.from(this.boundDevices.values()).map((d) => ({
       ...d,
       capabilities: [...d.capabilities],
+      ...(d.capability_flags ? { capability_flags: { ...d.capability_flags } } : {}),
       battery: { ...d.battery },
       network: { ...d.network },
       storage: { ...d.storage },
@@ -241,7 +279,9 @@ export class HardwareSyncBridge {
     deviceId: string;
     platform?: string;
     label?: string;
+    deviceNumber?: number;
     capabilities?: string[];
+    capabilityFlags?: DeviceCapabilityFlags;
     online?: boolean;
     telemetry?: Record<string, unknown>;
   }): BoundDeviceTelemetryRecord | null {
@@ -253,10 +293,15 @@ export class HardwareSyncBridge {
     const record: BoundDeviceTelemetryRecord = {
       device_id: cleanId,
       platform,
+      device_number: input.deviceNumber ?? existing?.device_number,
       label: (input.label || existing?.label || `${platform.toUpperCase()} (${cleanId})`).slice(0, 64),
       capabilities: Array.isArray(input.capabilities)
         ? input.capabilities.slice(0, 20).map((c) => String(c).slice(0, 32))
         : existing?.capabilities || [],
+      capability_flags: {
+        ...(existing?.capability_flags || {}),
+        ...(input.capabilityFlags || {}),
+      },
       online: input.online !== undefined ? Boolean(input.online) : true,
       last_seen_at: now,
       battery: existing?.battery || { level_pct: null, charging: null },
@@ -350,9 +395,32 @@ export class HardwareSyncBridge {
         ? Math.round(netRaw.downlink_mbps * 10) / 10
         : existing?.network.downlink_mbps ?? null;
 
+    const rawFlags = (payload.capability_flags && typeof payload.capability_flags === "object"
+      ? payload.capability_flags
+      : null) as Record<string, unknown> | null;
+    const mergedFlags: DeviceCapabilityFlags = {
+      ...(existing?.capability_flags || {}),
+      ...(typeof rawFlags?.torch_supported === "boolean"
+        ? { torch_supported: rawFlags.torch_supported }
+        : typeof payload.torch_supported === "boolean"
+          ? { torch_supported: payload.torch_supported }
+          : {}),
+      ...(typeof rawFlags?.mqtt_entity_linked === "boolean"
+        ? { mqtt_entity_linked: rawFlags.mqtt_entity_linked }
+        : typeof payload.mqtt_entity_linked === "boolean"
+          ? { mqtt_entity_linked: payload.mqtt_entity_linked }
+          : {}),
+      ...(typeof rawFlags?.rtsp_configured === "boolean"
+        ? { rtsp_configured: rawFlags.rtsp_configured }
+        : typeof payload.rtsp_configured === "boolean"
+          ? { rtsp_configured: payload.rtsp_configured }
+          : {}),
+    };
+
     const record: BoundDeviceTelemetryRecord = {
       device_id: cleanId,
       platform,
+      device_number: existing?.device_number,
       label:
         typeof payload.label === "string" && payload.label.trim()
           ? payload.label.trim().slice(0, 64)
@@ -360,6 +428,7 @@ export class HardwareSyncBridge {
       capabilities: Array.isArray(payload.capabilities)
         ? payload.capabilities.slice(0, 20).map((c) => String(c).slice(0, 32))
         : existing?.capabilities || [],
+      capability_flags: mergedFlags,
       online: true,
       last_seen_at: new Date().toISOString(),
       battery: {
@@ -476,6 +545,169 @@ export class HardwareSyncBridge {
       .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
 
     return persisted[0] || null;
+  }
+
+  /**
+   * Honest Pre-Flight Gate: Checks live WS/heartbeat status and real capability flags
+   * (torch_supported, mqtt_entity_linked, rtsp_configured) BEFORE asking "Confirm?".
+   * Returns ready=false with a crisp 1-2 sentence explanation when unlinked or offline.
+   */
+  runPreFlightCheck(input: {
+    userId?: string;
+    targetQuery: string;
+    action: string;
+    smartDeviceLinked?: boolean;
+  }): PreFlightCheckResult {
+    const q = String(input.targetQuery || "").trim();
+    const act = String(input.action || "").trim();
+    const hay = `${q} ${act}`.toLowerCase();
+
+    const isTorchReq = /\b(?:torch|flashlight|flash\s*light)\b/.test(hay);
+    const isCameraReq = /\b(?:cctv|camera|rtsp|nvr|security\s*cam|surveillance|doorbell\s*cam)\b/.test(hay);
+    const isSmartHomeReq =
+      /\b(?:ac|air\s*cond(?:itioner)?|thermostat|hvac|tv|television|smart\s*tv|light|lamp|bulb|fan|heater|plug|switch|lock|blinds|garage|curtain|fridge|freezer|socket)\b/.test(
+        hay
+      );
+
+    // Check explicit Device #N reference if present
+    const devNumMatch = q.match(/device\s*#?\s*(\d+)/i);
+    let userDeviceMatch = null;
+    if (input.userId) {
+      const udevs = this.coreMemory.listUserDevices(input.userId);
+      if (devNumMatch) {
+        const num = Number(devNumMatch[1]);
+        userDeviceMatch = udevs.find((d) => d.device_number === num) || null;
+      }
+      if (!userDeviceMatch) {
+        userDeviceMatch =
+          udevMatchByQuery(udevs, q) ||
+          null;
+      }
+    }
+
+    const boundMatch =
+      (userDeviceMatch && this.boundDevices.get(userDeviceMatch.device_id)) ||
+      this.getBoundDeviceTelemetry(userDeviceMatch?.device_id || q);
+    const wsMatch =
+      (userDeviceMatch && this.wsHub.findTargetDevice(userDeviceMatch.device_id)) ||
+      this.wsHub.findTargetDevice(q);
+
+    const hwStates = this.coreMemory.listHardwareStates();
+    const hwMatch =
+      hwStates.find((h) => h.device_id === userDeviceMatch?.device_id) ||
+      hwStates.find((h) =>
+        `${h.device_id} ${h.label} ${h.protocol}`.toLowerCase().includes(q.toLowerCase())
+      ) ||
+      null;
+
+    const targetLabel =
+      userDeviceMatch?.display_label ||
+      boundMatch?.label ||
+      wsMatch?.label ||
+      hwMatch?.label ||
+      (q || "requested device");
+    const resolvedId = userDeviceMatch?.device_id || boundMatch?.device_id || wsMatch?.device_id || hwMatch?.device_id || null;
+
+    if (isCameraReq) {
+      const rtspOk =
+        Boolean(boundMatch?.capability_flags?.rtsp_configured) ||
+        Boolean(userDeviceMatch?.capabilities?.rtsp_configured) ||
+        Boolean((hwMatch?.metrics as Record<string, unknown> | undefined)?.rtsp_configured);
+      if (!rtspOk) {
+        return {
+          ready: false,
+          reason: `No RTSP camera feed is configured for '${targetLabel}'. Link an RTSP/ONVIF stream in the Connected Hub before requesting camera actions.`,
+          targetLabel,
+          deviceId: resolvedId,
+          bridgeSource: "unlinked",
+          missingCapability: "rtsp_configured",
+        };
+      }
+    }
+
+    if (isSmartHomeReq && !isTorchReq) {
+      const mqttOk =
+        Boolean(input.smartDeviceLinked) ||
+        Boolean(boundMatch?.capability_flags?.mqtt_entity_linked) ||
+        Boolean(userDeviceMatch?.capabilities?.mqtt_entity_linked) ||
+        Boolean((hwMatch?.metrics as Record<string, unknown> | undefined)?.mqtt_entity_linked) ||
+        Boolean(wsMatch && wsMatch.capabilities?.includes("smart_home"));
+      if (!mqttOk) {
+        return {
+          ready: false,
+          reason: `'${targetLabel}' is not linked via Home Assistant, MQTT, Zigbee, or Matter yet. Connect the smart-home bridge in Connected Hub first so I can control real hardware.`,
+          targetLabel,
+          deviceId: resolvedId,
+          bridgeSource: "unlinked",
+          missingCapability: "mqtt_entity_linked",
+        };
+      }
+    }
+
+    if (isTorchReq) {
+      const hasLiveLink = Boolean(
+        wsMatch || boundMatch?.online || userDeviceMatch?.online
+      );
+      if (!hasLiveLink) {
+        return {
+          ready: false,
+          reason: `'${targetLabel}' is currently offline or not linked to this session. Open V.I.S.I.O.N. on that phone and reconnect before toggling its flashlight.`,
+          targetLabel,
+          deviceId: resolvedId,
+          bridgeSource: "unlinked",
+          missingCapability: "device_offline",
+        };
+      }
+      const explicitTorchFalse =
+        boundMatch?.capability_flags?.torch_supported === false ||
+        userDeviceMatch?.capabilities?.torch_supported === false;
+      if (explicitTorchFalse) {
+        return {
+          ready: false,
+          reason: `'${targetLabel}' reported that camera torch/flashlight control is not supported on this browser or device.`,
+          targetLabel,
+          deviceId: resolvedId,
+          bridgeSource: wsMatch ? "websocket_bridge" : "http_polling_queue",
+          missingCapability: "torch_supported",
+        };
+      }
+      return {
+        ready: true,
+        reason: "Device online and ready for torch command.",
+        targetLabel,
+        deviceId: resolvedId || "android",
+        bridgeSource: wsMatch ? "websocket_bridge" : "http_polling_queue",
+      };
+    }
+
+    if (wsMatch) {
+      return {
+        ready: true,
+        reason: "Live WebSocket bridge connected.",
+        targetLabel,
+        deviceId: wsMatch.device_id,
+        bridgeSource: "websocket_bridge",
+      };
+    }
+
+    if (boundMatch?.online || input.smartDeviceLinked || hwMatch?.status === "online") {
+      return {
+        ready: true,
+        reason: "Device online and ready.",
+        targetLabel,
+        deviceId: resolvedId,
+        bridgeSource: input.smartDeviceLinked ? "smart_home_bridge" : "http_polling_queue",
+      };
+    }
+
+    return {
+      ready: false,
+      reason: `'${targetLabel}' is not linked or currently offline. Connect it in the Connected Hub before running '${act || "this command"}'.`,
+      targetLabel,
+      deviceId: resolvedId,
+      bridgeSource: "unlinked",
+      missingCapability: resolvedId ? "device_offline" : "device_unlinked",
+    };
   }
 
   private pruneExpiredCommands(key: string): QueuedDeviceCommand[] {

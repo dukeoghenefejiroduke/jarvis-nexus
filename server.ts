@@ -1,4 +1,5 @@
 import express, { Express, NextFunction, Request, Response } from "express";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http, { type Server as HttpServer } from "node:http";
 import path from "node:path";
@@ -1179,6 +1180,403 @@ export function createMindscapeApp(options?: {
     });
   });
 
+  // ---- Permanent Single-Account-Per-User (SQLite WAL + Auto-Recovery + Multi-Device Link) ----
+  const RECOVERY_COOKIE_NAME = "vision_device_recovery";
+
+  const parseCookies = (req: Request): Record<string, string> => {
+    const out: Record<string, string> = {};
+    const raw = String(req.headers.cookie || "");
+    if (!raw) return out;
+    for (const pair of raw.split(";")) {
+      const idx = pair.indexOf("=");
+      if (idx === -1) continue;
+      const k = pair.slice(0, idx).trim();
+      const v = pair.slice(idx + 1).trim();
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+    return out;
+  };
+
+  const setRecoveryCookie = (req: Request, res: Response, token: string): void => {
+    const isHttps =
+      req.secure || String(req.headers["x-forwarded-proto"] || "").toLowerCase().includes("https");
+    const attrs = [
+      `${RECOVERY_COOKIE_NAME}=${encodeURIComponent(token)}`,
+      "Path=/",
+      "Max-Age=31536000",
+      "HttpOnly",
+      isHttps ? "SameSite=None" : "SameSite=Lax",
+      ...(isHttps ? ["Secure", "Partitioned"] : []),
+    ];
+    res.setHeader("Set-Cookie", attrs.join("; "));
+  };
+
+  const computeIpUaHash = (req: Request): string => {
+    const ipRaw = String(req.headers["x-forwarded-for"] || req.ip || req.socket.remoteAddress || "")
+      .split(",")[0]
+      .trim();
+    // Use subnet prefix (/24 IPv4 or /64 IPv6) + User-Agent so minor DHCP changes still recover cleanly
+    const subnet = ipRaw.includes(".")
+      ? ipRaw.split(".").slice(0, 3).join(".")
+      : ipRaw.split(":").slice(0, 4).join(":");
+    const ua = String(req.headers["user-agent"] || "").trim().slice(0, 160);
+    if (!subnet && !ua) return "";
+    return crypto.createHash("sha256").update(`${subnet}|${ua}`).digest("hex");
+  };
+
+  const isValidMutationOrigin = (req: Request): boolean => {
+    const origin = String(req.headers.origin || "").trim();
+    if (!origin) return true;
+    const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").trim();
+    if (!host) return true;
+    try {
+      const parsed = new URL(origin);
+      return parsed.host.toLowerCase() === host.toLowerCase();
+    } catch {
+      return false;
+    }
+  };
+
+  const resolveActiveUserForRequest = (req: Request) => {
+    const cookies = parseCookies(req);
+    const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || "";
+    const hardwareSignature = String(
+      req.headers["x-device-signature"] || req.body?.hardware_signature || ""
+    ).trim();
+    const ipUaHash = computeIpUaHash(req);
+    const recovered = coreMemory.recoverAccountBySignals({
+      recoveryToken,
+      hardwareSignature,
+      ipUaHash,
+    });
+    if (recovered) {
+      return {
+        ...recovered,
+        recoveryToken,
+        hardwareSignature,
+        ipUaHash,
+      };
+    }
+    return {
+      user: null,
+      device: null,
+      matchedBy: null,
+      recoveryToken,
+      hardwareSignature,
+      ipUaHash,
+    };
+  };
+
+  app.get("/api/account/session", (req: Request, res: Response) => {
+    const primary = coreMemory.getPrimaryUser();
+    const resolved = resolveActiveUserForRequest(req);
+    if (resolved.user) {
+      const profile = coreMemory.getUserProfile(resolved.user.user_id);
+      const devices = coreMemory.listUserDevices(resolved.user.user_id);
+      res.json({
+        status: "authenticated",
+        needs_link: false,
+        needs_setup: false,
+        matched_by: resolved.matchedBy,
+        user: resolved.user,
+        device: resolved.device,
+        profile,
+        devices,
+      });
+      return;
+    }
+    if (primary) {
+      res.json({
+        status: "needs_link",
+        needs_link: true,
+        needs_setup: false,
+        primary_username: primary.username,
+        has_pin: primary.has_pin,
+        message: `Permanent account '${primary.username}' already exists. Sign in with username + PIN or enter a 6-digit Link Code to attach this device.`,
+      });
+      return;
+    }
+    res.json({
+      status: "needs_setup",
+      needs_link: false,
+      needs_setup: true,
+      message: "Create your single permanent V.I.S.I.O.N. account to link all your devices.",
+    });
+  });
+
+  app.post("/api/account/create", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const username = String(req.body?.username || "").trim();
+      const pin = req.body?.pin ? String(req.body.pin).trim() : undefined;
+      const platform = String(req.body?.platform || "web").trim();
+      const hardwareSignature = String(
+        req.headers["x-device-signature"] || req.body?.hardware_signature || ""
+      ).trim();
+      const ipUaHash = computeIpUaHash(req);
+      if (!username) {
+        res.status(400).json({ status: "error", error: "username is required." });
+        return;
+      }
+      const created = coreMemory.createOrGetPermanentUser({
+        username,
+        pin,
+        display_name: req.body?.display_name ? String(req.body.display_name) : username,
+      });
+      if (created.status === "blocked_duplicate") {
+        res.status(409).json({
+          status: "error",
+          code: "SINGLE_ACCOUNT_ENFORCED",
+          needs_link: true,
+          primary_username: created.user.username,
+          message: created.message,
+        });
+        return;
+      }
+      const linked = coreMemory.linkOrRecoverDevice({
+        userId: created.user.user_id,
+        deviceId: req.body?.device_id ? String(req.body.device_id) : undefined,
+        platform,
+        hardwareSignature,
+        ipUaHash,
+        capabilities:
+          req.body?.capabilities && typeof req.body.capabilities === "object"
+            ? (req.body.capabilities as Record<string, unknown>)
+            : undefined,
+      });
+      hardwareBridge.registerBoundDevice({
+        deviceId: linked.device.device_id,
+        platform: linked.device.platform,
+        label: linked.device.display_label,
+        deviceNumber: linked.device.device_number,
+        online: true,
+      });
+      setRecoveryCookie(req, res, linked.recoveryToken);
+      res.json({
+        status: "success",
+        account_status: created.status,
+        user: created.user,
+        device: linked.device,
+        devices: coreMemory.listUserDevices(created.user.user_id),
+        profile: coreMemory.getUserProfile(created.user.user_id),
+        message: created.message,
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/account/link-code", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    const resolved = resolveActiveUserForRequest(req);
+    const targetUser = resolved.user || coreMemory.getPrimaryUser();
+    if (!targetUser) {
+      res.status(404).json({ status: "error", message: "No permanent account exists yet." });
+      return;
+    }
+    // Require either an authenticated device/cookie recovery OR valid PIN when PIN is configured
+    if (!resolved.user && targetUser.has_pin) {
+      const verified = coreMemory.verifyUserPin(targetUser.user_id, String(req.body?.pin || ""));
+      if (!verified) {
+        res.status(401).json({
+          status: "error",
+          message: "Authenticate on a linked device or provide your PIN to generate a link code.",
+        });
+        return;
+      }
+    }
+    const generated = coreMemory.generateDeviceLinkCode(targetUser.user_id);
+    res.json({
+      status: "success",
+      ...generated,
+      username: targetUser.username,
+    });
+  });
+
+  app.post("/api/account/link-device", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const linkCode = String(req.body?.link_code || req.body?.code || "").trim();
+      const username = String(req.body?.username || "").trim();
+      const pin = String(req.body?.pin || "").trim();
+      const platform = String(req.body?.platform || "web").trim();
+      const hardwareSignature = String(
+        req.headers["x-device-signature"] || req.body?.hardware_signature || ""
+      ).trim();
+      const ipUaHash = computeIpUaHash(req);
+
+      let matchedUser = null;
+      if (linkCode) {
+        matchedUser = coreMemory.redeemDeviceLinkCode(linkCode);
+        if (!matchedUser) {
+          res.status(401).json({ status: "error", message: "Invalid or expired 6-digit link code." });
+          return;
+        }
+      } else if (username && pin) {
+        matchedUser = coreMemory.verifyUserPin(username, pin);
+        if (!matchedUser) {
+          res.status(401).json({ status: "error", message: "Invalid username or PIN." });
+          return;
+        }
+      } else if (username) {
+        const candidate = coreMemory.getUserByUsername(username);
+        if (candidate && !candidate.has_pin) {
+          matchedUser = candidate;
+        } else {
+          res.status(401).json({
+            status: "error",
+            message: "Provide your PIN or a 6-digit Link Code to attach this device.",
+          });
+          return;
+        }
+      } else {
+        res.status(400).json({
+          status: "error",
+          message: "Provide a 6-digit link_code or username + pin.",
+        });
+        return;
+      }
+
+      const linked = coreMemory.linkOrRecoverDevice({
+        userId: matchedUser.user_id,
+        deviceId: req.body?.device_id ? String(req.body.device_id) : undefined,
+        platform,
+        hardwareSignature,
+        ipUaHash,
+        capabilities:
+          req.body?.capabilities && typeof req.body.capabilities === "object"
+            ? (req.body.capabilities as Record<string, unknown>)
+            : undefined,
+      });
+      hardwareBridge.registerBoundDevice({
+        deviceId: linked.device.device_id,
+        platform: linked.device.platform,
+        label: linked.device.display_label,
+        deviceNumber: linked.device.device_number,
+        online: true,
+      });
+      setRecoveryCookie(req, res, linked.recoveryToken);
+      res.json({
+        status: "success",
+        user: matchedUser,
+        device: linked.device,
+        deduplicated: linked.deduplicated,
+        devices: coreMemory.listUserDevices(matchedUser.user_id),
+        profile: coreMemory.getUserProfile(matchedUser.user_id),
+        message: `Linked ${linked.device.display_label} to permanent account '${matchedUser.username}'.`,
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.delete("/api/account", (_req: Request, res: Response) => {
+    res.status(403).json({
+      status: "blocked",
+      code: "PERMANENT_ACCOUNT_LOCKED",
+      message: "Permanent accounts are locked and cannot be deleted.",
+    });
+  });
+
+  app.delete("/api/users/:userId", (req: Request, res: Response) => {
+    const out = coreMemory.deleteUser(String(req.params.userId || ""));
+    res.status(out.blocked ? 403 : 404).json({
+      status: out.blocked ? "blocked" : "not_found",
+      code: out.blocked ? "PERMANENT_ACCOUNT_LOCKED" : "USER_NOT_FOUND",
+      message: out.message,
+    });
+  });
+
+  app.get("/api/profile", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const user = resolved.user || coreMemory.getPrimaryUser();
+    if (!user) {
+      res.json({ status: "success", profile: null, user: null });
+      return;
+    }
+    res.json({
+      status: "success",
+      user,
+      profile: coreMemory.getUserProfile(user.user_id),
+      devices: coreMemory.listUserDevices(user.user_id),
+    });
+  });
+
+  app.post("/api/profile", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      const resolved = resolveActiveUserForRequest(req);
+      const user = resolved.user || coreMemory.getPrimaryUser();
+      if (!user) {
+        res.status(404).json({ status: "error", message: "No permanent account active yet." });
+        return;
+      }
+      const updated = coreMemory.updateUserProfile(user.user_id, {
+        ...(req.body?.display_name !== undefined ? { display_name: String(req.body.display_name) } : {}),
+        ...(req.body?.gender !== undefined ? { gender: String(req.body.gender) } : {}),
+        ...(req.body?.dob !== undefined ? { dob: req.body.dob ? String(req.body.dob) : null } : {}),
+        ...(req.body?.home_city !== undefined ? { home_city: String(req.body.home_city) } : {}),
+        ...(req.body?.health_notes !== undefined ? { health_notes: String(req.body.health_notes) } : {}),
+        ...(req.body?.preferences && typeof req.body.preferences === "object"
+          ? { preferences: req.body.preferences as Record<string, unknown> }
+          : {}),
+      });
+      res.json({ status: "success", profile: updated });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/design/scene", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const uid = resolved.user?.user_id || coreMemory.getPrimaryUser()?.user_id || "primary";
+    const sessionId = String(req.query.session_id || "default").slice(0, 80);
+    const state = coreMemory.getSessionState(uid, sessionId);
+    res.json({
+      status: "success",
+      user_id: uid,
+      session_id: sessionId,
+      design_scene_state: state.design_scene_state,
+    });
+  });
+
+  app.post("/api/design/scene", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const uid = resolved.user?.user_id || coreMemory.getPrimaryUser()?.user_id || "primary";
+    const sessionId = String(req.body?.session_id || "default").slice(0, 80);
+    const raw = req.body?.scene && typeof req.body.scene === "object" ? req.body.scene : req.body;
+    const saved = coreMemory.saveDesignSceneState(uid, sessionId, {
+      scene_id: String(raw?.scene_id || "default_scene").slice(0, 64),
+      title: String(raw?.title || "3D Design").slice(0, 120),
+      object_type: String(raw?.object_type || "custom").slice(0, 64),
+      dimensions: raw?.dimensions && typeof raw.dimensions === "object" ? raw.dimensions : {},
+      color: raw?.color ? String(raw.color).slice(0, 32) : undefined,
+      primitives: Array.isArray(raw?.primitives) ? raw.primitives : [],
+      code: typeof raw?.code === "string" ? raw.code : undefined,
+      framework: raw?.framework ? String(raw.framework) : undefined,
+      filename: raw?.filename ? String(raw.filename) : undefined,
+    });
+    res.json({ status: "success", design_scene_state: saved });
+  });
+
   app.post("/api/account/auto-login", async (req: Request, res: Response) => {
     try {
       assertSafeMongoValue(req.body || {});
@@ -1215,6 +1613,14 @@ export function createMindscapeApp(options?: {
         res.status(400).json(result);
         return;
       }
+      const primary = coreMemory.getPrimaryUser();
+      if (primary) {
+        try {
+          coreMemory.setUserPin(primary.user_id, pin);
+        } catch {
+          // ignore if pin format mismatch
+        }
+      }
       res.json(result);
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
@@ -1243,6 +1649,16 @@ export function createMindscapeApp(options?: {
   });
 
   app.post("/api/account/register", (req: Request, res: Response) => {
+    const primary = coreMemory.getPrimaryUser();
+    if (primary) {
+      res.status(409).json({
+        status: "error",
+        code: "SINGLE_ACCOUNT_ENFORCED",
+        primary_username: primary.username,
+        message: `Single permanent account '${primary.username}' already exists. Sign in or link this device instead.`,
+      });
+      return;
+    }
     res.status(409).json(
       mongoPersistence.rejectDuplicateAccountCreation(
         req.body?.username ? String(req.body.username) : undefined
@@ -1858,6 +2274,12 @@ export function createMindscapeApp(options?: {
         : wsHub.hasAnyConnectedDevice() || mongoPersistence.listDevices().some((d) => d.online);
 
     const requestHostHeader = String(req.get("host") || req.hostname || "").trim();
+    const resolvedChatAccount = resolveActiveUserForRequest(req);
+    const activeChatUserId =
+      resolvedChatAccount.user?.user_id ||
+      coreMemory.getPrimaryUser()?.user_id ||
+      "";
+    const coreSessionId = String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
 
     const responseText = await agent.chat(
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
@@ -1865,6 +2287,8 @@ export function createMindscapeApp(options?: {
         agent: explicitAgent,
         face: activeFace,
         persona,
+        userId: activeChatUserId || undefined,
+        sessionId: coreSessionId,
         images,
         activeImageId,
         protocol,
@@ -1978,7 +2402,6 @@ export function createMindscapeApp(options?: {
         wearableConnected: Boolean(wearableStatus?.connected),
       });
 
-    const coreSessionId = String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
     if (!isPublicDemo()) {
       try {
         coreMemory.persistHologramContract(
@@ -1991,6 +2414,10 @@ export function createMindscapeApp(options?: {
         // non-fatal if transient sqlite contention
       }
     }
+
+    const activeSessionState = activeChatUserId
+      ? coreMemory.getSessionState(activeChatUserId, coreSessionId)
+      : null;
 
     res.json({
       response: responseText,
@@ -2052,6 +2479,11 @@ export function createMindscapeApp(options?: {
       payload: hologramContract.payload,
       hardwareOrAppAction: hologramContract.hardwareOrAppAction,
       spokenResponse: hologramContract.spokenResponse,
+      safety_closure_lock: Boolean(activeSessionState?.safety_closure_lock),
+      sticky_specialist: activeSessionState?.sticky_specialist || null,
+      pending_action: activeSessionState?.pending_action || null,
+      design_scene_state: activeSessionState?.design_scene_state || null,
+      user_devices: activeChatUserId ? coreMemory.listUserDevices(activeChatUserId) : [],
       core_brain_summary: {
         turns: coreMemory.getSharedConversationHistory(coreSessionId, 6).length,
         spatialAnchor:

@@ -34,6 +34,40 @@ import {
   type ParallelSubAgentSpec,
   tryParseStrictJsonContract,
 } from "./hologramCompiler.js";
+import {
+  buildGenderAwareMedicalEmergencyResponse,
+  buildSafetyClosureReminder,
+  isAcuteChemicalIntimateEmergency,
+  isEmergencyRelatedFollowup,
+  isSexuallyExplicitOrArousalFollowup,
+} from "../server/core/UnrestrictedV7Prompt.js";
+
+function extractProfileFactsFromChat(text: string): Record<string, string> | null {
+  const s = String(text || "").trim();
+  if (!s || s.length > 600) return null;
+  const patch: Record<string, string> = {};
+  const nameMatch = s.match(/\b(?:my name is|call me|i am called)\s+([A-Z][a-zA-Z'-]{1,24})\b/);
+  if (nameMatch) patch.display_name = nameMatch[1];
+  const genderMatch = s.match(/\b(?:i am (?:a )?(male|female|man|woman|non[- ]?binary)|my gender is (male|female|non[- ]?binary|other))\b/i);
+  if (genderMatch) {
+    const rawG = (genderMatch[1] || genderMatch[2] || "").toLowerCase();
+    patch.gender =
+      rawG === "man" || rawG === "male"
+        ? "male"
+        : rawG === "woman" || rawG === "female"
+          ? "female"
+          : rawG;
+  }
+  const dobMatch = s.match(/\b(?:my (?:dob|date of birth|birthday) is|i was born on)\s+(\d{4}-\d{2}-\d{2})\b/i);
+  if (dobMatch) patch.dob = dobMatch[1];
+  const cityMatch = s.match(/\b(?:i live in|my home city is|i am based in)\s+([A-Z][a-zA-Z\s,-]{2,40}?)(?:[.!,]|$)/);
+  if (cityMatch) patch.home_city = cityMatch[1].trim();
+  const healthMatch = s.match(/\b(?:i have|my health note(?:s)? (?:is|are)|i am allergic to)\s+([^.\n]{3,120})/i);
+  if (healthMatch && /\ballergic|asthma|diabet|hypertens|epilep|medication|blood pressure|heart condition\b/i.test(healthMatch[0])) {
+    patch.health_notes = healthMatch[0].trim().slice(0, 240);
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
 
 export const PUBERTY_GROWTH_RESPONSE =
   "This is normal growing up. Best to talk to a trusted adult — parent, guardian, school counsellor, or doctor — they can explain clearly for your age.";
@@ -759,8 +793,8 @@ function selectToolsForStage(
     ["list_skills", "get_skill_info"].forEach(addDyn);
   }
   if (
-    /\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt)\b/.test(lower) ||
-    /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|room|workshop|living\s+room|kitchen|bedroom)\s+)?(?:light|lights|lamp|relay|fan|ac|heater)\b/i.test(lower)
+    /\b(smart\s*home|wizey|wizie|thermostat|desk\s*lamp|smart\s*plug|home\s*assistant|mqtt|cctv|rtsp)\b/.test(lower) ||
+    /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|room|workshop|living\s+room|kitchen|bedroom|security)\s+)?(?:light|lights|lamp|relay|fan|ac|air\s*cond(?:itioner|itioning)?|heater|tv|television|cctv|camera|thermostat)\b/i.test(lower)
   ) {
     ["hardware_actuate_device", "wizie_smart_home"].forEach(addDyn);
   }
@@ -1571,7 +1605,7 @@ export function resolveMindscapeRoute(
     return { primary: "jarvis", pipeline: ["jarvis"] };
   }
   if (
-    (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*conditioning|fan|shutter|shutters|thermostat)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
+    (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*cond(?:itioner|itioning)?|fan|shutter|shutters|thermostat|smart\s*tv|tv|television|cctv|security\s*camera|camera)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
       initialLower
     ) ||
       /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|wifi|wi-fi|bluetooth)\b|\b(?:android\s+)?(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
@@ -4095,7 +4129,7 @@ async function tryZeroTokenFastPath(
     }
 
     const isAndroidRemoteTorch =
-      /\b(?:android|phone|mobile)\b/i.test(lower) &&
+      /\b(?:android|phone|mobile|device\s*#?\s*\d+)\b/i.test(lower) &&
       /\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower);
     const isTurnOffHardware =
       /\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower) &&
@@ -4109,8 +4143,10 @@ async function tryZeroTokenFastPath(
     if (isAndroidRemoteTorch) {
       const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
       const torchAction = turnOff ? "android_torch_off" : "android_torch_on";
+      const explicitDevNum = lower.match(/device\s*#?\s*(\d+)/i);
+      const targetDeviceArg = explicitDevNum ? `Device #${explicitDevNum[1]}` : "bound_device/android";
       const actArgs: Record<string, unknown> = {
-        target_device: "bound_device/android",
+        target_device: targetDeviceArg,
         action: torchAction,
         confirmed,
       };
@@ -4122,7 +4158,7 @@ async function tryZeroTokenFastPath(
         handled: true,
         content: String(
           actRes.message ||
-            `W.I.Z.E.Y. / K.E.V.I.N. ${confirmed ? "dispatched" : "gated"} '${torchAction}' for 'bound_device/android'.`
+            `W.I.Z.E.Y. / K.E.V.I.N. ${confirmed ? "dispatched" : "gated"} '${torchAction}' for '${targetDeviceArg}'.`
         ),
         toolsUsed: ["hardware_actuate_device"],
         toolExecutions: [{ tool: "hardware_actuate_device", arguments: actArgs, result: actRes }],
@@ -4284,17 +4320,17 @@ async function tryZeroTokenFastPath(
     }
 
     const explicitTargetMatch = lower.match(
-      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|smart\s+plug|thermostat)\b/i
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|smart\s+plug|thermostat|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|cctv|security\s*camera|camera)\b/i
     );
     const extractedTarget = explicitTargetMatch
       ? explicitTargetMatch[0].trim().replace(/\s+/g, " ")
-      : /\bthermostat|\bac\b/i.test(lower)
-        ? "lab_thermostat"
+      : /\bthermostat|\bac\b|air\s*cond/i.test(lower)
+        ? "air conditioner"
         : /\bplug|3d\s*printer\b/i.test(lower)
           ? "smart_plug_1"
           : "workshop_lights";
     const isCustomHardwareTarget =
-      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|bedroom\s+lights?|kitchen\s+lights?|relay)\b/i.test(
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|bedroom\s+lights?|kitchen\s+lights?|relay|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|cctv|security\s*camera)\b/i.test(
         lower
       );
     const deviceId = /\bthermostat|\bac\b/i.test(lower)
@@ -6476,6 +6512,8 @@ export class Agent {
       agent?: string;
       face?: string;
       persona?: string;
+      userId?: string;
+      sessionId?: string;
       images?: ImageAttachment[];
       activeImageId?: string;
       protocol?: string;
@@ -6495,6 +6533,12 @@ export class Agent {
   ): Promise<string> {
     this.lastPersonaCodename = null;
     this.lastHologramContract = null;
+    const coreMem = this.toolRegistry.getCoreMemory();
+    const resolvedUserId =
+      options?.userId || coreMem?.getPrimaryUser()?.user_id || "";
+    const resolvedSessionId = options?.sessionId || "default";
+    this.toolRegistry.setActiveSessionContext(resolvedUserId, resolvedSessionId);
+
     const explicitFaceRequested = Boolean(options?.face);
     if (options?.face) {
       this.setActiveFace(options.face);
@@ -6542,6 +6586,133 @@ export class Agent {
       }
       return parsed.spokenText;
     };
+
+    // V7 Medical Emergency & Hard Safety Closure Lock (user-aware gender & age guidance)
+    const activeProfile = coreMem && resolvedUserId ? coreMem.getUserProfile(resolvedUserId) : null;
+    const currentSessionState =
+      coreMem && resolvedUserId ? coreMem.getSessionState(resolvedUserId, resolvedSessionId) : null;
+
+    if (isAcuteChemicalIntimateEmergency(userMessage)) {
+      if (coreMem && resolvedUserId) {
+        coreMem.setSafetyClosureLock(
+          resolvedUserId,
+          resolvedSessionId,
+          "acute_chemical_intimate_exposure"
+        );
+      }
+      const emergencyReply = buildGenderAwareMedicalEmergencyResponse(activeProfile);
+      this.activeAgent = "jocasta";
+      this.lastPersonaCodename = "T.A.D.A.S.H.I.";
+      this.lastPipeline = ["jocasta"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "jocasta",
+          codename: "T.A.D.A.S.H.I.",
+          designation: "Medical Emergency & Care Protocol",
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: "Acute medical emergency protocol activated (safetyClosureLock engaged).",
+        },
+      ];
+      this.lastProviderMode = "Active (V7 Medical Emergency Protocol)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: emergencyReply });
+      buildAndStoreHologram(emergencyReply, userMessage, false);
+      return emergencyReply;
+    }
+
+    if (
+      currentSessionState?.safety_closure_lock &&
+      (isSexuallyExplicitOrArousalFollowup(userMessage) || isEmergencyRelatedFollowup(userMessage))
+    ) {
+      const reminderReply = buildSafetyClosureReminder(activeProfile);
+      this.activeAgent = "jocasta";
+      this.lastPersonaCodename = "T.A.D.A.S.H.I.";
+      this.lastPipeline = ["jocasta"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "jocasta",
+          codename: "T.A.D.A.S.H.I.",
+          designation: "Medical Emergency & Care Protocol",
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: "Safety closure lock reminder issued.",
+        },
+      ];
+      this.lastProviderMode = "Active (V7 Safety Closure Lock)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: reminderReply });
+      buildAndStoreHologram(reminderReply, userMessage, false);
+      return reminderReply;
+    }
+
+    // Sticky Specialist + Pending Action confirmation execution (short "yes" / "confirm" / "go ahead")
+    const isShortConfirmation = /^(?:yes|yep|yeah|confirm|confirmed|go ahead|do it|proceed|approved?|ok(?:ay)?)[.!]?$/i.test(
+      userMessage.trim()
+    );
+    if (isShortConfirmation && currentSessionState?.pending_action && coreMem && resolvedUserId) {
+      const pending = currentSessionState.pending_action;
+      const hwBridge = this.toolRegistry.getHardwareBridge();
+      if (pending.confirmation_id && hwBridge) {
+        hwBridge.resolveMyAppConfirmation(pending.confirmation_id, true);
+      }
+      const execArgs: Record<string, unknown> = {
+        target_device: pending.target_device_id,
+        action: pending.action,
+        confirmed: true,
+        ...(pending.value !== undefined ? { value: pending.value } : {}),
+      };
+      const execRes = (await this.toolRegistry.execute("hardware_actuate_device", execArgs)) as Record<
+        string,
+        unknown
+      >;
+      coreMem.clearPendingAction(resolvedUserId, resolvedSessionId);
+      const specId = (pending.specialist || "wizey") as MindscapeAgentId;
+      this.activeAgent = specId;
+      this.lastPipeline = [specId];
+      this.lastToolsUsed = ["hardware_actuate_device"];
+      this.lastToolExecutions = [
+        { tool: "hardware_actuate_device", arguments: execArgs, result: execRes },
+      ];
+      const msgOut = String(
+        execRes.message ||
+          `Executed '${pending.action}' on '${pending.target_label}'.`
+      );
+      this.lastHandoffs = [
+        {
+          agentId: specId,
+          codename: getMindscapeAgentMeta(specId).codename,
+          designation: getMindscapeAgentMeta(specId).designation,
+          toolsUsed: ["hardware_actuate_device"],
+          latency_ms: 0,
+          summary: msgOut,
+        },
+      ];
+      this.lastProviderMode = "Active (Sticky Specialist Confirmation)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: msgOut });
+      buildAndStoreHologram(msgOut, userMessage, false);
+      return msgOut;
+    }
+
+    // Auto-extract explicitly stated personal facts into user_profiles (never fabricate)
+    if (coreMem && resolvedUserId) {
+      const extractedProfile = extractProfileFactsFromChat(userMessage);
+      if (extractedProfile) {
+        try {
+          await this.toolRegistry.execute("update_user_profile", extractedProfile);
+        } catch {
+          // ignore non-critical profile extraction error
+        }
+      }
+    }
 
     // V7 Rule #9: Growing-up / puberty 1-line trusted-adult boundary — exact verbatim, stop immediately
     if (isPubertyOrGrowingUpPrompt(userMessage)) {

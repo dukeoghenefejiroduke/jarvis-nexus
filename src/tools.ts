@@ -175,6 +175,29 @@ export class ToolRegistry {
     if (deps.hardwareBridge !== undefined) this.hardwareBridge = deps.hardwareBridge;
   }
 
+  getCoreMemory(): CoreBrainMemory | null {
+    return this.coreMemory;
+  }
+
+  getHardwareBridge(): HardwareSyncBridge | null {
+    return this.hardwareBridge;
+  }
+
+  private activeContextUserId = "";
+  private activeContextSessionId = "default";
+
+  setActiveSessionContext(userId: string, sessionId = "default"): void {
+    this.activeContextUserId = String(userId || "").trim();
+    this.activeContextSessionId = String(sessionId || "default").trim() || "default";
+  }
+
+  getActiveSessionContext(): { userId: string; sessionId: string } {
+    return {
+      userId: this.activeContextUserId,
+      sessionId: this.activeContextSessionId,
+    };
+  }
+
   register(
     name: string,
     description: string,
@@ -1721,9 +1744,57 @@ export class ToolRegistry {
         } catch {
           // ignore non-critical memory record error
         }
-        return guardrailSnapId
-          ? { ...finalGenerated, guardrail_snapshot_id: guardrailSnapId }
-          : finalGenerated;
+        let designSceneState: Record<string, unknown> | null = null;
+        try {
+          if (this.coreMemory) {
+            const uid = this.activeContextUserId || this.coreMemory.getPrimaryUser()?.user_id || "primary";
+            const sid = this.activeContextSessionId || "default";
+            const existingScene = this.coreMemory.getSessionState(uid, sid).design_scene_state;
+            const dDims = ((finalGenerated.design_dimensions as Record<string, unknown> | undefined) || {
+              width: args.width ?? 1,
+              height: args.height ?? 1,
+              depth: args.depth ?? 1,
+              radius: args.radius ?? 0.5,
+            }) as Record<string, unknown>;
+            const sceneId =
+              String(args.scene_id || "").trim() ||
+              existingScene?.scene_id ||
+              `scene_${String(finalGenerated.object_type || shapeSlug).replace(/[^a-z0-9_]+/gi, "_").toLowerCase()}`;
+            const rawColor =
+              typeof args.color === "string"
+                ? args.color
+                : typeof args.prompt === "string"
+                  ? args.prompt.match(/\b(red|gold|blue|cyan|green|amber|white|black|silver|titanium|chrome)\b/i)?.[1]
+                  : undefined;
+            const savedScene = this.coreMemory.saveDesignSceneState(uid, sid, {
+              scene_id: sceneId,
+              title: String(args.prompt || finalGenerated.shape || finalGenerated.object_type || "3D Design").slice(0, 120),
+              object_type: String(finalGenerated.object_type || shapeSlug),
+              dimensions: dDims,
+              color: rawColor || existingScene?.color || "cyan",
+              primitives: Array.isArray((finalGenerated as Record<string, unknown>).primitives)
+                ? ((finalGenerated as Record<string, unknown>).primitives as Array<Record<string, unknown>>)
+                : Array.isArray(finalGenerated.parts_summary)
+                  ? finalGenerated.parts_summary.map((p, idx) => ({
+                      id: `part_${idx + 1}`,
+                      label: String(p),
+                      shape: "box",
+                    }))
+                  : [],
+              code: typeof finalGenerated.code === "string" ? finalGenerated.code : undefined,
+              framework: String(finalGenerated.framework || "threejs"),
+              filename: String(finalGenerated.filename || ""),
+            });
+            designSceneState = savedScene as unknown as Record<string, unknown>;
+          }
+        } catch {
+          // ignore non-critical scene state persistence error
+        }
+        return {
+          ...finalGenerated,
+          ...(guardrailSnapId ? { guardrail_snapshot_id: guardrailSnapId } : {}),
+          ...(designSceneState ? { scene_spec: designSceneState } : {}),
+        };
       }
     );
 
@@ -2075,15 +2146,71 @@ export class ToolRegistry {
           ) ||
           (targetLower.includes("bound_device/android") && /\b(?:torch|flashlight|flash\s*light)\b/i.test(`${targetRaw} ${action}`));
 
+        const activeCtxUid =
+          (args.user_id ? String(args.user_id) : "") ||
+          this.activeContextUserId ||
+          this.coreMemory?.getPrimaryUser()?.user_id ||
+          "";
+        const activeCtxSid =
+          (args.session_id ? String(args.session_id) : "") ||
+          this.activeContextSessionId ||
+          "default";
+        const explicitDevNum = targetRaw.match(/device\s*#?\s*(\d+)/i);
+        const explicitUserDevice =
+          explicitDevNum && activeCtxUid && this.coreMemory
+            ? this.coreMemory
+                .listUserDevices(activeCtxUid)
+                .find((d) => d.device_number === Number(explicitDevNum[1])) || null
+            : null;
+
         if (isAndroidTorch) {
           const wantOff = /\b(?:off|disable|stop|false)\b/i.test(action) || action === "android_torch_off";
           const torchAction = wantOff ? "android_torch_off" : "android_torch_on";
           const torchValue = !wantOff;
-          const androidWs = this.wsHub?.findTargetDevice("android") || null;
-          const androidBound = this.hardwareBridge?.getBoundDeviceTelemetry("android") || null;
-          const canonicalId = "bound_device/android";
-          const canonicalLabel = "Android Flashlight (bound_device/android)";
+          const androidWs =
+            (explicitUserDevice && this.wsHub?.findTargetDevice(explicitUserDevice.device_id)) ||
+            this.wsHub?.findTargetDevice("android") ||
+            null;
+          const androidBound =
+            (explicitUserDevice && this.hardwareBridge?.getBoundDeviceTelemetry(explicitUserDevice.device_id)) ||
+            this.hardwareBridge?.getBoundDeviceTelemetry("android") ||
+            null;
+          const canonicalId = explicitUserDevice ? explicitUserDevice.device_id : "bound_device/android";
+          const canonicalLabel = explicitUserDevice
+            ? `${explicitUserDevice.display_label} Flashlight (${explicitUserDevice.device_id})`
+            : "Android Flashlight (bound_device/android)";
           const hwAvailable = Boolean(androidWs || androidBound?.online);
+
+          // Pre-flight capability gate: reject explicitly unsupported torch or offline explicit Device #N honestly
+          if (!wantOff && this.hardwareBridge) {
+            const explicitUnsupported =
+              androidBound?.capability_flags?.torch_supported === false ||
+              explicitUserDevice?.capabilities?.torch_supported === false;
+            if (explicitUnsupported) {
+              return {
+                status: "pre_flight_blocked",
+                gatekeeper: "K.E.V.I.N.",
+                device_id: canonicalId,
+                target_device: canonicalLabel,
+                requires_confirmation: false,
+                hardware_connected: hwAvailable,
+                missing_capability: "torch_supported",
+                message: `${explicitUserDevice?.display_label || "This Android device"} reported that camera flashlight control is not supported. Connect a device with torch support to use this command.`,
+              };
+            }
+            if (explicitUserDevice && !hwAvailable) {
+              return {
+                status: "pre_flight_blocked",
+                gatekeeper: "K.E.V.I.N.",
+                device_id: canonicalId,
+                target_device: canonicalLabel,
+                requires_confirmation: false,
+                hardware_connected: false,
+                missing_capability: "device_offline",
+                message: `${explicitUserDevice.display_label} is currently offline. Open V.I.S.I.O.N. on that device first before toggling its flashlight.`,
+              };
+            }
+          }
 
           if (!confirmed && !wantOff && this.hardwareBridge) {
             const decision = this.hardwareBridge.evaluateMyAppExecution({
@@ -2091,7 +2218,7 @@ export class ToolRegistry {
               app_name: canonicalLabel,
               action: torchAction,
               is_write_or_actuation: true,
-              payload: { target: "android", command: "torch", value: torchValue },
+              payload: { target: explicitUserDevice?.device_id || "android", command: "torch", value: torchValue },
             });
             if (decision.status === "blocked") {
               return {
@@ -2107,13 +2234,26 @@ export class ToolRegistry {
               };
             }
             if (decision.status === "confirmation_required") {
+              if (this.coreMemory && activeCtxUid) {
+                this.coreMemory.setPendingAction(activeCtxUid, activeCtxSid, {
+                  action_id: decision.confirmation_id || `act_${Date.now().toString(36)}`,
+                  specialist: "wizey",
+                  target_device_id: explicitUserDevice?.device_id || "android",
+                  target_label: canonicalLabel,
+                  command: "torch",
+                  action: torchAction,
+                  value: torchValue,
+                  confirmation_id: decision.confirmation_id,
+                  created_at: new Date().toISOString(),
+                });
+              }
               return {
                 status: "confirmation_required",
                 gatekeeper: "K.E.V.I.N.",
                 confirmation_id: decision.confirmation_id,
                 device_id: canonicalId,
                 target_device: canonicalLabel,
-                target: "android",
+                target: explicitUserDevice?.device_id || "android",
                 proposed_action: torchAction,
                 command: "torch",
                 value: torchValue,
@@ -2131,12 +2271,24 @@ export class ToolRegistry {
           }
 
           if (!confirmed && !wantOff) {
+            if (this.coreMemory && activeCtxUid) {
+              this.coreMemory.setPendingAction(activeCtxUid, activeCtxSid, {
+                action_id: `act_${Date.now().toString(36)}`,
+                specialist: "wizey",
+                target_device_id: explicitUserDevice?.device_id || "android",
+                target_label: canonicalLabel,
+                command: "torch",
+                action: torchAction,
+                value: torchValue,
+                created_at: new Date().toISOString(),
+              });
+            }
             return {
               status: "confirmation_required",
               gatekeeper: "K.E.V.I.N.",
               device_id: canonicalId,
               target_device: canonicalLabel,
-              target: "android",
+              target: explicitUserDevice?.device_id || "android",
               proposed_action: torchAction,
               command: "torch",
               value: torchValue,
@@ -2272,6 +2424,29 @@ export class ToolRegistry {
           smartMatch?.name ||
           targetRaw;
 
+        // Honest Pre-Flight Gate before asking "Confirm?" on smart-home / CCTV / unlinked hardware
+        if (!confirmed && isWrite && this.hardwareBridge) {
+          const preFlight = this.hardwareBridge.runPreFlightCheck({
+            userId: activeCtxUid || undefined,
+            targetQuery: targetRaw,
+            action,
+            smartDeviceLinked: Boolean(smartMatch?.bridge_connected || wsMatch?.capabilities?.includes("smart_home")),
+          });
+          if (!preFlight.ready) {
+            return {
+              status: "pre_flight_blocked",
+              gatekeeper: "K.E.V.I.N.",
+              device_id: preFlight.deviceId || resolvedId,
+              target_device: preFlight.targetLabel,
+              requires_confirmation: false,
+              hardware_connected: false,
+              bridge_source: preFlight.bridgeSource,
+              missing_capability: preFlight.missingCapability,
+              message: preFlight.reason,
+            };
+          }
+        }
+
         if (!confirmed && isWrite && this.hardwareBridge) {
           const decision = this.hardwareBridge.evaluateMyAppExecution({
             app_id: resolvedId,
@@ -2293,6 +2468,19 @@ export class ToolRegistry {
             };
           }
           if (decision.status === "confirmation_required") {
+            if (this.coreMemory && activeCtxUid) {
+              this.coreMemory.setPendingAction(activeCtxUid, activeCtxSid, {
+                action_id: decision.confirmation_id || `act_${Date.now().toString(36)}`,
+                specialist: "wizey",
+                target_device_id: resolvedId,
+                target_label: resolvedLabel,
+                command: action,
+                action,
+                value,
+                confirmation_id: decision.confirmation_id,
+                created_at: new Date().toISOString(),
+              });
+            }
             return {
               status: "confirmation_required",
               gatekeeper: "K.E.V.I.N.",
@@ -2812,6 +3000,53 @@ export class ToolRegistry {
           non_empty_lines: lines.length,
           target_language: args.target_language ? String(args.target_language) : "auto",
           excerpt_lines: lines.slice(0, 8).map((l) => l.slice(0, 180)),
+        };
+      }
+    );
+
+    this.register(
+      "update_user_profile",
+      "Update the authenticated user's permanent personal identity profile (display_name, gender, dob, home_city, health_notes, preferences). Never fabricate unstated fields.",
+      {
+        type: "object",
+        properties: {
+          display_name: { type: "string" },
+          gender: { type: "string" },
+          dob: { type: "string", description: "Date of birth in YYYY-MM-DD format." },
+          home_city: { type: "string" },
+          health_notes: { type: "string" },
+          preferences: { type: "object" },
+        },
+      },
+      (args) => {
+        if (!this.coreMemory) {
+          return { status: "error", message: "CoreBrainMemory is not attached." };
+        }
+        const uid =
+          (args.user_id ? String(args.user_id) : "") ||
+          this.activeContextUserId ||
+          this.coreMemory.getPrimaryUser()?.user_id ||
+          "";
+        if (!uid) {
+          return {
+            status: "needs_account",
+            message: "No permanent user account is active yet. Sign in or create your account first.",
+          };
+        }
+        const updated = this.coreMemory.updateUserProfile(uid, {
+          ...(args.display_name !== undefined ? { display_name: String(args.display_name) } : {}),
+          ...(args.gender !== undefined ? { gender: String(args.gender) } : {}),
+          ...(args.dob !== undefined ? { dob: args.dob ? String(args.dob) : null } : {}),
+          ...(args.home_city !== undefined ? { home_city: String(args.home_city) } : {}),
+          ...(args.health_notes !== undefined ? { health_notes: String(args.health_notes) } : {}),
+          ...(args.preferences && typeof args.preferences === "object"
+            ? { preferences: args.preferences as Record<string, unknown> }
+            : {}),
+        });
+        return {
+          status: "success",
+          profile: updated,
+          message: `Updated personal profile for ${updated.display_name || "user"}.`,
         };
       }
     );

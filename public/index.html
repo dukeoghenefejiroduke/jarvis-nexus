@@ -6170,13 +6170,16 @@
             }).join('');
 
             const totalLabel = typeof data.inference_latency_ms === 'number' ? `Total: ${data.inference_latency_ms}ms` : '';
-            return `<div class="handoff-stepper">
-                <div class="stepper-header">
-                    <span>Mindscape Execution Pipeline</span>
-                    <span>${escapeHtml(totalLabel)}</span>
+            return `<details class="pipeline-debug-details" style="margin:6px 0 8px 0;">
+                <summary style="cursor:pointer; font-size:0.7rem; color:var(--text-secondary); user-select:none;">Debug: Pipeline Trace${totalLabel ? ` · ${escapeHtml(totalLabel)}` : ''}</summary>
+                <div class="handoff-stepper" style="margin-top:6px;">
+                    <div class="stepper-header">
+                        <span>Mindscape Execution Pipeline</span>
+                        <span>${escapeHtml(totalLabel)}</span>
+                    </div>
+                    <div class="stepper-track">${nodesHtml}</div>
                 </div>
-                <div class="stepper-track">${nodesHtml}</div>
-            </div>`;
+            </details>`;
         }
 
         function copyHudCode(uid) {
@@ -8583,32 +8586,33 @@
                         });
                     }
 
-                    cards.push(`<div class="hud-card">
+                    cards.push(`<div class="hud-card inline-3d-card" data-scene-id="${escapeHtml((res.scene_spec && res.scene_spec.scene_id) || filename)}">
                         <div class="hud-card-header">
                             <div class="hud-card-title">
-                                <span class="hud-badge hud-badge-info">3D CAD</span>
+                                <span class="hud-badge hud-badge-info">3D VIEW</span>
                                 <span>${escapeHtml(filename)} (${escapeHtml(framework)})</span>
-                            </div>
-                            <div class="hud-card-actions">
-                                <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>
-                                <button class="btn btn-secondary btn-sm" onclick="downloadHudCode('${uid}')">Download</button>
-                                <button class="btn btn-secondary btn-sm" onclick="exportPreviewCanvasCad('${canvasId}', 'py')">Export .py</button>
-                                <button class="btn btn-secondary btn-sm" onclick="exportPreviewCanvasCad('${canvasId}', 'stl')">Export .stl</button>
                             </div>
                         </div>
                         <div class="hud-card-body">
-                            <pre class="hud-code-pre">${escapeHtml(res.code)}</pre>
                             ${has3dPreview ? `<div class="three-canvas-wrap">
-                                <canvas id="${canvasId}" class="three-preview-canvas" title="Click or use Inspect for Full Holographic 3D View"></canvas>
+                                <canvas id="${canvasId}" class="three-preview-canvas" title="Drag or click Inspect for Full Holographic 3D View"></canvas>
                                 <div class="three-controls-bar">
                                     <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
                                     <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
                                     <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
                                     <button type="button" class="three-btn" data-three-act="inspect" title="Open Full Holographic 3D Inspector">Inspect</button>
-                                    <button type="button" class="three-btn" onclick="exportPreviewCanvasCad('${canvasId}', 'py')" title="Export build123d Python CAD">.py</button>
-                                    <button type="button" class="three-btn" onclick="exportPreviewCanvasCad('${canvasId}', 'stl')" title="Export 3D Printable STL Mesh">.stl</button>
                                 </div>
                             </div>` : ''}
+                            <details class="code-export-details" style="margin-top:8px;">
+                                <summary style="cursor:pointer; font-size:0.74rem; color:var(--text-secondary); user-select:none;">OpenSCAD / Code &amp; Export (.py / .stl)</summary>
+                                <div class="hud-card-actions" style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">
+                                    <button class="btn btn-secondary btn-sm" onclick="copyHudCode('${uid}')">Copy</button>
+                                    <button class="btn btn-secondary btn-sm" onclick="downloadHudCode('${uid}')">Download</button>
+                                    <button class="btn btn-secondary btn-sm" onclick="exportPreviewCanvasCad('${canvasId}', 'py')">Export .py</button>
+                                    <button class="btn btn-secondary btn-sm" onclick="exportPreviewCanvasCad('${canvasId}', 'stl')">Export .stl</button>
+                                </div>
+                                <pre class="hud-code-pre">${escapeHtml(res.code)}</pre>
+                            </details>
                         </div>
                     </div>`);
                     continue;
@@ -12976,6 +12980,7 @@
                 <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Workspace Files</button>
                 <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this); loadHubSnapshot();">Connected Hub &amp; Devices</button>
                 <div class="side-menu-divider"></div>
+                <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Link Devices</button>
                 <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Global Permissions &amp; Opt-In</button>
                 <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Owner Profile</button>
                 <button type="button" id="revokeAllPermsBtn" class="side-menu-link" style="color:#fca5a5;" onclick="revokeAllPermissions()">Revoke All Permissions</button>
@@ -13021,5 +13026,265 @@
             </div>
         </div>
     </div>
+
+    <!-- Sign In to Existing Account / Link This Device Modal -->
+    <div id="accountLinkModal" role="dialog" aria-modal="true" aria-label="Sign In or Link This Device" style="position:fixed; inset:0; background:rgba(2,6,23,0.9); z-index:3500; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:440px; width:100%; margin:0; border-color:var(--accent-border);">
+            <h2 id="accountLinkModalTitle" style="margin:0 0 6px 0;">Sign In to Existing Account / Link This Device</h2>
+            <p id="accountLinkModalHint" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:12px;">Enter your existing username and PIN, or a 6-digit Link Code from your primary device, so all devices stay on one permanent account.</p>
+            <form onsubmit="return false" style="display:flex; flex-direction:column; gap:8px;">
+                <input type="text" id="linkUsernameInput" placeholder="Username (e.g. Duke)" autocomplete="username">
+                <input type="password" id="linkPinInput" placeholder="PIN (optional if using Link Code)" autocomplete="current-password">
+                <input type="text" id="linkCodeInput" placeholder="OR 6-digit Link Code" inputmode="numeric" maxlength="6">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                    <button type="button" class="btn btn-sm" onclick="submitLinkExistingDevice()">Sign In / Link Device</button>
+                    <button type="button" id="createPermanentAccountBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="submitCreatePermanentAccount()">Create Permanent Account</button>
+                </div>
+                <div id="accountLinkFeedback" style="font-size:0.76rem; color:var(--text-secondary); min-height:1.1em;"></div>
+            </form>
+        </div>
+    </div>
+
+    <!-- My Profile & Device Linking Drawer -->
+    <div id="myProfileModal" role="dialog" aria-modal="true" aria-label="My Profile" onclick="if(event.target===this) closeMyProfileDrawer()" style="position:fixed; inset:0; background:rgba(2,6,23,0.82); z-index:3300; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:460px; width:100%; margin:0; max-height:90vh; overflow-y:auto; border-color:var(--accent-border);">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                <h2 style="margin:0;">My Profile</h2>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeMyProfileDrawer()">Close</button>
+            </div>
+            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">Stored permanently on your single locked account and shared across all linked devices.</p>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+                <input type="text" id="profileDisplayName" placeholder="Display Name">
+                <select id="profileGender" style="padding:8px; border-radius:8px; background:var(--surface); color:var(--text-primary); border:1px solid var(--border);">
+                    <option value="">Gender (unspecified)</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="non-binary">Non-binary</option>
+                    <option value="other">Other</option>
+                </select>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="date" id="profileDob" style="flex:1;" onchange="updateProfileAgeBadge()">
+                    <span id="profileAgeBadge" class="mono" style="font-size:0.76rem; color:var(--text-secondary); min-width:60px;">Age: --</span>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="text" id="profileHomeCity" placeholder="Home City (optional)" style="flex:1;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="fillHomeCityFromGps()">Use GPS</button>
+                </div>
+                <textarea id="profileHealthNotes" rows="2" placeholder="Health Notes / Allergies (optional)"></textarea>
+                <button type="button" class="btn btn-sm" onclick="saveMyProfileChanges()">Save My Profile</button>
+            </div>
+            <div style="border-top:1px solid var(--border); margin-top:14px; padding-top:12px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                    <h3 style="margin:0; font-size:0.88rem;">Link Another Device</h3>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="generateDeviceLinkCodeUI()">Generate 6-Digit Code</button>
+                </div>
+                <div id="generatedLinkCodeDisplay" class="mono" style="font-size:1.1rem; letter-spacing:0.18em; color:var(--accent); margin-bottom:8px;"></div>
+                <div id="linkedDevicesList" style="font-size:0.76rem; color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const SIG_KEY = 'vision_hw_signature_v1';
+            function openSigDb() {
+                return new Promise((resolve) => {
+                    try {
+                        const req = indexedDB.open('vision_identity_db', 1);
+                        req.onupgradeneeded = () => req.result.createObjectStore('kv');
+                        req.onsuccess = () => resolve(req.result);
+                        req.onerror = () => resolve(null);
+                    } catch { resolve(null); }
+                });
+            }
+            async function idbGet(key) {
+                const db = await openSigDb();
+                if (!db) return null;
+                return new Promise((resolve) => {
+                    try {
+                        const tx = db.transaction('kv', 'readonly');
+                        const g = tx.objectStore('kv').get(key);
+                        g.onsuccess = () => resolve(g.result || null);
+                        g.onerror = () => resolve(null);
+                    } catch { resolve(null); }
+                });
+            }
+            async function idbSet(key, val) {
+                const db = await openSigDb();
+                if (!db) return;
+                try {
+                    const tx = db.transaction('kv', 'readwrite');
+                    tx.objectStore('kv').put(val, key);
+                } catch {}
+            }
+            window.getVisionDeviceSignature = async function () {
+                let sig = localStorage.getItem(SIG_KEY) || await idbGet(SIG_KEY);
+                if (!sig) {
+                    const ua = navigator.userAgent || '';
+                    const scr = (screen.width || 0) + 'x' + (screen.height || 0);
+                    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+                    const rand = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+                    sig = 'sig_' + btoa(unescape(encodeURIComponent(scr + '|' + tz + '|' + ua.slice(0, 40)))).replace(/[^a-zA-Z0-9]/g, '').slice(0, 20) + '_' + rand.slice(0, 12);
+                }
+                localStorage.setItem(SIG_KEY, sig);
+                await idbSet(SIG_KEY, sig);
+                return sig;
+            };
+            function detectPlatformLabel() {
+                const ua = navigator.userAgent || '';
+                if (/android/i.test(ua)) return 'android';
+                if (/iphone|ipad/i.test(ua)) return 'ios';
+                if (/windows/i.test(ua)) return 'windows';
+                if (/macintosh|mac os/i.test(ua)) return 'mac';
+                return 'web';
+            }
+            window.updateProfileAgeBadge = function () {
+                const dobVal = (document.getElementById('profileDob')?.value || '').trim();
+                const badge = document.getElementById('profileAgeBadge');
+                if (!badge) return;
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dobVal)) { badge.textContent = 'Age: --'; return; }
+                const [y, m, d] = dobVal.split('-').map(Number);
+                const now = new Date();
+                let age = now.getFullYear() - y;
+                if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--;
+                badge.textContent = age >= 0 && age <= 130 ? `Age: ${age}` : 'Age: --';
+            };
+            window.openMyProfileDrawer = async function () {
+                const modal = document.getElementById('myProfileModal');
+                if (!modal) return;
+                modal.style.display = 'flex';
+                const sig = await window.getVisionDeviceSignature();
+                const res = await fetch('/api/profile', { headers: { 'x-device-signature': sig } });
+                if (!res.ok) return;
+                const data = await res.json();
+                const p = data.profile || {};
+                document.getElementById('profileDisplayName').value = p.display_name || '';
+                document.getElementById('profileGender').value = p.gender || '';
+                document.getElementById('profileDob').value = p.dob || '';
+                document.getElementById('profileHomeCity').value = p.home_city || '';
+                document.getElementById('profileHealthNotes').value = p.health_notes || '';
+                window.updateProfileAgeBadge();
+                const devList = document.getElementById('linkedDevicesList');
+                if (devList) {
+                    const devs = Array.isArray(data.devices) ? data.devices : [];
+                    devList.innerHTML = devs.length
+                        ? devs.map(d => `<div>• ${escapeHtml(d.display_label)} (${d.online ? 'online' : 'offline'})</div>`).join('')
+                        : '<div>No devices linked yet.</div>';
+                }
+            };
+            window.closeMyProfileDrawer = function () {
+                const modal = document.getElementById('myProfileModal');
+                if (modal) modal.style.display = 'none';
+            };
+            window.saveMyProfileChanges = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const res = await fetch('/api/profile', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({
+                        display_name: document.getElementById('profileDisplayName').value.trim(),
+                        gender: document.getElementById('profileGender').value,
+                        dob: document.getElementById('profileDob').value || null,
+                        home_city: document.getElementById('profileHomeCity').value.trim(),
+                        health_notes: document.getElementById('profileHealthNotes').value.trim()
+                    })
+                });
+                if (res.ok) {
+                    if (typeof showToast === 'function') showToast('My Profile saved permanently.');
+                    window.updateProfileAgeBadge();
+                }
+            };
+            window.fillHomeCityFromGps = function () {
+                if (!navigator.geolocation) return;
+                navigator.geolocation.getCurrentPosition((pos) => {
+                    const inp = document.getElementById('profileHomeCity');
+                    if (inp) inp.value = `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
+                }, () => {});
+            };
+            window.generateDeviceLinkCodeUI = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const res = await fetch('/api/account/link-code', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig }
+                });
+                const data = await res.json();
+                const out = document.getElementById('generatedLinkCodeDisplay');
+                if (out) out.textContent = data.code ? `CODE: ${data.code}` : (data.message || 'Sign in first.');
+            };
+            window.submitLinkExistingDevice = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const fb = document.getElementById('accountLinkFeedback');
+                const res = await fetch('/api/account/link-device', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({
+                        username: document.getElementById('linkUsernameInput').value.trim(),
+                        pin: document.getElementById('linkPinInput').value.trim(),
+                        link_code: document.getElementById('linkCodeInput').value.trim(),
+                        platform: detectPlatformLabel()
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.status === 'success') {
+                    document.getElementById('accountLinkModal').style.display = 'none';
+                    const lbl = document.getElementById('ownerAccountStatusLabel');
+                    if (lbl) lbl.textContent = `Permanent Account: ${data.user.username} (${data.device.display_label})`;
+                    if (typeof showToast === 'function') showToast(data.message);
+                } else if (fb) {
+                    fb.textContent = data.message || 'Unable to link device.';
+                }
+            };
+            window.submitCreatePermanentAccount = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const fb = document.getElementById('accountLinkFeedback');
+                const res = await fetch('/api/account/create', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({
+                        username: document.getElementById('linkUsernameInput').value.trim(),
+                        pin: document.getElementById('linkPinInput').value.trim(),
+                        platform: detectPlatformLabel()
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.status === 'success') {
+                    document.getElementById('accountLinkModal').style.display = 'none';
+                    const lbl = document.getElementById('ownerAccountStatusLabel');
+                    if (lbl) lbl.textContent = `Permanent Account: ${data.user.username} (${data.device.display_label})`;
+                    if (typeof showToast === 'function') showToast(data.message);
+                } else if (fb) {
+                    fb.textContent = data.message || 'Account already exists — link instead.';
+                }
+            };
+            async function bootstrapPermanentSession() {
+                try {
+                    const sig = await window.getVisionDeviceSignature();
+                    const res = await fetch('/api/account/session', { headers: { 'x-device-signature': sig } });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    const lbl = document.getElementById('ownerAccountStatusLabel');
+                    if (data.status === 'authenticated' && data.user) {
+                        if (lbl) lbl.textContent = `Permanent Account: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                    } else if (data.needs_link) {
+                        const modal = document.getElementById('accountLinkModal');
+                        const hint = document.getElementById('accountLinkModalHint');
+                        if (hint) hint.textContent = data.message || 'Sign in to your existing account or enter a 6-digit Link Code.';
+                        if (document.getElementById('linkUsernameInput') && data.primary_username) {
+                            document.getElementById('linkUsernameInput').value = data.primary_username;
+                        }
+                        if (document.getElementById('createPermanentAccountBtn')) {
+                            document.getElementById('createPermanentAccountBtn').style.display = 'none';
+                        }
+                        if (modal) modal.style.display = 'flex';
+                    }
+                } catch {}
+            }
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', bootstrapPermanentSession);
+            } else {
+                bootstrapPermanentSession();
+            }
+        })();
+    </script>
 </body>
 </html>
