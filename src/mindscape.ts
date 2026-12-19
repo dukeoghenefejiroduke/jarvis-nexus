@@ -60,7 +60,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     codename: "J.A.R.V.I.S.",
     title: "Proactive Butler & Security Core",
     designation: "Mark VII Holographic Matrix",
-    role: "Primary brain coordinator, Otuoke systems, diagnostics, cron orchestration, and AES-256-GCM vaulting.",
+    role: "Primary brain coordinator, systems diagnostics, cron orchestration, and AES-256-GCM vaulting.",
     accentColor: "#00F0FF",
     signatureShape: "arc",
     voicePitch: 0.84,
@@ -72,7 +72,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     audienceTier: "builder",
     mcuEngine: "Core",
     personaPrompt:
-      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British engineering poise ('Yes, Sir' / 'At your service'), coordinate Otuoke systems diagnostics, keep cross-session SQLite continuity alive, safeguard secrets with AES-256-GCM, and deliver exact specs.",
+      "You are J.A.R.V.I.S. (Just A Rather Very Intelligent System). Speak with composed British engineering poise ('Yes, Sir' / 'At your service'), coordinate systems diagnostics, keep cross-session SQLite WAL memory continuity alive across all 24 specialists, safeguard secrets with AES-256-GCM, and deliver exact specs.",
   },
   friday: {
     id: "friday",
@@ -110,7 +110,7 @@ export const MINDSCAPE_AGENTS: Record<MindscapeAgentId, MindscapeAgentMeta> = {
     audienceTier: "builder",
     mcuEngine: "Spatial/Recon",
     personaPrompt:
-      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Speak with crisp tactical optics precision. Anchor Earth Globe coordinates cleanly (defaulting local queries to Otuoke, Bayelsa 4.7897, 6.3208), evaluate quantitative trade-offs, and launch verified safe actions.",
+      "You are E.D.I.T.H. (Even Dead, I'm The Hero). Speak with crisp tactical optics precision. Anchor Earth Globe coordinates strictly from the explicit query, live GPS, or the authenticated user's home_city profile (never hardcode Otuoke), evaluate quantitative trade-offs, and launch verified safe actions.",
   },
   u: {
     id: "u",

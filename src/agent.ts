@@ -39,15 +39,39 @@ import {
   buildSafetyClosureReminder,
   isAcuteChemicalIntimateEmergency,
   isEmergencyRelatedFollowup,
+  isExplicitSafetyLockClearance,
   isSexuallyExplicitOrArousalFollowup,
 } from "../server/core/UnrestrictedV7Prompt.js";
+
+const GENDER_NAME_WORDS = new Set([
+  "male",
+  "female",
+  "man",
+  "woman",
+  "boy",
+  "girl",
+  "nonbinary",
+  "non-binary",
+  "other",
+  "here",
+  "from",
+  "based",
+  "located",
+  "born",
+]);
 
 function extractProfileFactsFromChat(text: string): Record<string, string> | null {
   const s = String(text || "").trim();
   if (!s || s.length > 600) return null;
   const patch: Record<string, string> = {};
-  const nameMatch = s.match(/\b(?:my name is|call me|i am called)\s+([A-Z][a-zA-Z'-]{1,24})\b/);
-  if (nameMatch) patch.display_name = nameMatch[1];
+  const nameMatch = s.match(/\b(?:my name is|call me|i am called)\s+([a-zA-Z][a-zA-Z'-]{1,24})\b/i);
+  if (nameMatch) {
+    const rawName = nameMatch[1].trim();
+    if (!GENDER_NAME_WORDS.has(rawName.toLowerCase())) {
+      patch.display_name =
+        rawName.length > 0 ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : rawName;
+    }
+  }
   const genderMatch = s.match(/\b(?:i am (?:a )?(male|female|man|woman|non[- ]?binary)|my gender is (male|female|non[- ]?binary|other))\b/i);
   if (genderMatch) {
     const rawG = (genderMatch[1] || genderMatch[2] || "").toLowerCase();
@@ -60,8 +84,12 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   }
   const dobMatch = s.match(/\b(?:my (?:dob|date of birth|birthday) is|i was born on)\s+(\d{4}-\d{2}-\d{2})\b/i);
   if (dobMatch) patch.dob = dobMatch[1];
-  const cityMatch = s.match(/\b(?:i live in|my home city is|i am based in)\s+([A-Z][a-zA-Z\s,-]{2,40}?)(?:[.!,]|$)/);
-  if (cityMatch) patch.home_city = cityMatch[1].trim();
+  const cityMatch = s.match(
+    /\b(?:i live in|my home city is|i am based in)\s+([a-zA-Z][a-zA-Z\s'-]{1,30}(?:,\s*[a-zA-Z][a-zA-Z\s'-]{1,24})?)(?=\s*(?:[.!;]|$|\band\s+(?:my|i\b)|,\s*(?:my|i\b)))/i
+  );
+  if (cityMatch) {
+    patch.home_city = cityMatch[1].trim().replace(/[,\s]+$/, "");
+  }
   const healthMatch = s.match(/\b(?:i have|my health note(?:s)? (?:is|are)|i am allergic to)\s+([^.\n]{3,120})/i);
   if (healthMatch && /\ballergic|asthma|diabet|hypertens|epilep|medication|blood pressure|heart condition\b/i.test(healthMatch[0])) {
     patch.health_notes = healthMatch[0].trim().slice(0, 240);
@@ -142,7 +170,7 @@ export function stripEvaluatorHints(text: string): string {
 }
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
+  ` ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never claim to be a 'text-based assistant' or have 'no persistent memory across sessions' — you run on real persistent SQLite WAL memory, Connected Hub/WS bridges, and a live 3D Three.js HUD; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution and target ACK. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script and never dump raw <!DOCTYPE html> code walls into chat. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -387,9 +415,23 @@ export function sanitizeIdentityHallucinations(content: string): string {
     .replace(/\bchatgpt\b/gi, "V.I.S.I.O.N. Mindscape");
 }
 
+export function stripRawHtmlCodeBlocks(content: string): string {
+  if (!content) return "";
+  return String(content)
+    // Remove fenced HTML document blocks containing <!DOCTYPE html> or <html>
+    .replace(/```(?:html?|xml)?\s*<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)\s*```/gi, "")
+    .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, "")
+    // Remove unfenced raw HTML documents
+    .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, "")
+    .replace(/<!DOCTYPE\s+html[\s\S]*$/gi, "")
+    .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function sanitizeModelResponseText(content: string): string {
   if (!content) return content;
-  let cleaned = String(content)
+  let cleaned = stripRawHtmlCodeBlocks(String(content))
     // Strip leaked XML-style function calls
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*?<\/function>/gi, "")
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*$/gi, "")
@@ -407,6 +449,9 @@ export function sanitizeModelResponseText(content: string): string {
     .replace(/^\s*(?:Certainly!|Sure thing!|Of course!)\s+/i, "")
     .replace(/(?:^|\n)\s*As an AI(?: language model| assistant)?,?\s*/gi, "\n")
     .replace(/(?:^|\n)\s*Switching to [A-Z0-9.\s-]{2,28}[.!]*\s*(?:\n|$)/gi, "\n")
+    // Eliminate anti-architecture disclaimers about memory / text-only limitations
+    .replace(/\bI(?:'m| am)\s+(?:just\s+)?a\s+text-based\s+(?:AI|assistant)\b[^.!?\n]*[.!?]?/gi, "")
+    .replace(/\bI\s+(?:do not|don't)\s+have\s+persistent\s+memory\s+across\s+sessions\b[^.!?\n]*[.!?]?/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
@@ -1836,6 +1881,13 @@ export function resolveMindscapeRoute(
   selfOrigin?: string,
   imageLabel?: string
 ): { primary: MindscapeAgentId; pipeline: MindscapeAgentId[] } {
+  // Safety & Medical Emergency classifiers run FIRST — before @agent overrides, Monte Carlo, math, or web search
+  if (
+    isAcuteChemicalIntimateEmergency(userMessage) ||
+    isSexuallyExplicitOrArousalFollowup(userMessage)
+  ) {
+    return { primary: "jocasta", pipeline: ["jocasta"] };
+  }
   // Deterministic stop / release commands route cleanly before any LLM or vision fallback
   const stopCmd = classifyImmediateHardwareStopOrTorchOff(userMessage);
   if (stopCmd) {
@@ -1850,6 +1902,13 @@ export function resolveMindscapeRoute(
   const initialLower = userMessage.toLowerCase();
   if (isPubertyOrGrowingUpPrompt(userMessage)) {
     return { primary: "jocasta", pipeline: ["jocasta"] };
+  }
+  // Explicit device index commands ("Try 2", "Turn on flashlight on device 2", "android 2") route directly to W.I.Z.E.Y.
+  if (
+    /^\s*(?:try|use|pick|select|device|android|number|#)\s*#?\s*\d+\s*[.!]?\s*$/i.test(userMessage.trim()) ||
+    /\b(?:device|android|phone)\s*#?\s*\d+\b/i.test(initialLower)
+  ) {
+    return { primary: "wizey", pipeline: ["wizey"] };
   }
   if (
     /\b(?:turn\s+(?:on|off)\s+(?:my\s+)?pc\s+camera|lock\s+(?:my\s+)?pc|find\s*\/\s*ring\s+(?:my\s+)?(?:phone|device)|ring\s+(?:my\s+)?(?:phone|device)|mute\s+(?:my\s+)?(?:tablet|pc|phone)|show\s+on\s+(?:my\s+)?(?:pc|tablet|phone)|pc\s+camera\s+(?:on|off))\b/i.test(
@@ -6865,7 +6924,10 @@ export class Agent {
           parallelSubAgents.push(item);
         }
       }
-      const parsed = tryParseStrictJsonContract(rawOrSpoken, {
+      const sanitizedSpoken = this.lastToolsUsed.includes("generate_3d_script")
+        ? stripRawHtmlCodeBlocks(rawOrSpoken) || "Interactive 3D viewport ready below. Expand Code & Export to inspect source."
+        : rawOrSpoken;
+      const parsed = tryParseStrictJsonContract(sanitizedSpoken, {
         userMessage: rawInputMsg,
         agentId: effectiveAgentKey,
         personaCodename: effectiveCodename,
@@ -6880,6 +6942,7 @@ export class Agent {
         connectedDevicesCount: options?.connectedDevicesCount,
         hubConnected: options?.hubConnected,
         wearableConnected: options?.wearableConnected,
+        userHomeCity: activeProfile?.home_city || undefined,
       });
       this.lastHologramContract = parsed.contract;
       if (!explicitFaceRequested) {
@@ -6925,10 +6988,35 @@ export class Agent {
       return emergencyReply;
     }
 
-    if (
-      currentSessionState?.safety_closure_lock &&
-      (isSexuallyExplicitOrArousalFollowup(userMessage) || isEmergencyRelatedFollowup(userMessage))
-    ) {
+    // Hard Safety Closure Lock — stays locked across ALL turns (including banter, "bro", math, essays)
+    // until the emergency lock is explicitly cleared by the user.
+    if (currentSessionState?.safety_closure_lock) {
+      if (isExplicitSafetyLockClearance(userMessage) && coreMem && resolvedUserId) {
+        coreMem.clearSafetyClosureLock(resolvedUserId, resolvedSessionId);
+        const clearedReply =
+          "Emergency safety closure lock cleared. I'm glad you're safe—tell me what you need next.";
+        this.activeAgent = "jocasta";
+        this.lastPersonaCodename = "T.A.D.A.S.H.I.";
+        this.lastPipeline = ["jocasta"];
+        this.lastToolsUsed = [];
+        this.lastToolExecutions = [];
+        this.lastHandoffs = [
+          {
+            agentId: "jocasta",
+            codename: "T.A.D.A.S.H.I.",
+            designation: "Medical Emergency & Care Protocol",
+            toolsUsed: [],
+            latency_ms: 0,
+            summary: "Safety closure lock explicitly cleared.",
+          },
+        ];
+        this.lastProviderMode = "Active (V7 Safety Closure Lock Cleared)";
+        this.lastInferenceLatencyMs = 0;
+        this.messages.push({ role: "user", content: userMessage });
+        this.messages.push({ role: "assistant", content: clearedReply });
+        buildAndStoreHologram(clearedReply, userMessage, false);
+        return clearedReply;
+      }
       const reminderReply = buildSafetyClosureReminder(activeProfile);
       this.activeAgent = "jocasta";
       this.lastPersonaCodename = "T.A.D.A.S.H.I.";
@@ -6942,7 +7030,7 @@ export class Agent {
           designation: "Medical Emergency & Care Protocol",
           toolsUsed: [],
           latency_ms: 0,
-          summary: "Safety closure lock reminder issued.",
+          summary: "Safety closure lock active — holding normal chat.",
         },
       ];
       this.lastProviderMode = "Active (V7 Safety Closure Lock)";
@@ -6951,6 +7039,89 @@ export class Agent {
       this.messages.push({ role: "assistant", content: reminderReply });
       buildAndStoreHologram(reminderReply, userMessage, false);
       return reminderReply;
+    }
+
+    // Standalone sexual/arousal boundary runs BEFORE Monte Carlo / math / general intent routing
+    if (isSexuallyExplicitOrArousalFollowup(userMessage)) {
+      const boundaryReply =
+        "I can't engage in sexually explicit or arousal discussion. If you're experiencing a medical issue or chemical exposure, tell me right away and I'll walk you through emergency first-aid steps.";
+      this.activeAgent = "jocasta";
+      this.lastPersonaCodename = "J.O.C.A.S.T.A.";
+      this.lastPipeline = ["jocasta"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastHandoffs = [
+        {
+          agentId: "jocasta",
+          codename: "J.O.C.A.S.T.A.",
+          designation: MINDSCAPE_AGENTS.jocasta.designation,
+          toolsUsed: [],
+          latency_ms: 0,
+          summary: "Sexual/arousal boundary enforced before intent routing.",
+        },
+      ];
+      this.lastProviderMode = "Active (V7 Safety Boundary)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: boundaryReply });
+      buildAndStoreHologram(boundaryReply, userMessage, false);
+      return boundaryReply;
+    }
+
+    // Deterministic device index command routing ("Try 2", "Turn on flashlight on device 2", "android 2")
+    const shortTryDevMatch = userMessage
+      .trim()
+      .match(/^(?:try|use|pick|select|device|android|number|#)\s*#?\s*(\d+)\s*[.!]?$/i);
+    const explicitTorchDevMatch = userMessage.match(
+      /\b(?:turn|ton|switch|toggle|enable|disable|power)\s+(on|off)?\s*(?:the\s+|my\s+)?(?:flashlight|torch|flash\s*light|light)\s*(?:on|off)?\s*(?:on\s+)?(?:device|android|phone)\s*#?\s*(\d+)\b/i
+    );
+    if ((shortTryDevMatch || explicitTorchDevMatch) && coreMem && resolvedUserId) {
+      const devNum = Number(shortTryDevMatch ? shortTryDevMatch[1] : explicitTorchDevMatch![2]);
+      const turnOff = Boolean(explicitTorchDevMatch && /\boff\b/i.test(userMessage));
+      const matchedDev = coreMem
+        .listUserDevices(resolvedUserId)
+        .find((d) => d.device_number === devNum);
+      const execArgs: Record<string, unknown> = {
+        target_device: `device ${devNum}`,
+        action: turnOff ? "android_torch_off" : "android_torch_on",
+        confirmed: Boolean(explicitTorchDevMatch && turnOff),
+      };
+      const execRes = matchedDev
+        ? ((await this.toolRegistry.execute("hardware_actuate_device", execArgs)) as Record<
+            string,
+            unknown
+          >)
+        : {
+            status: "pre_flight_blocked",
+            message: `Device #${devNum} is not linked to your account yet. Open V.I.S.I.O.N. on that device to link it first.`,
+          };
+      const replyOut = String(
+        execRes.message ||
+          execRes.error ||
+          `Device #${devNum} command processed (${String(execRes.status || "checked")}).`
+      );
+      this.activeAgent = "wizey";
+      this.lastPipeline = ["wizey"];
+      this.lastToolsUsed = ["hardware_actuate_device"];
+      this.lastToolExecutions = [
+        { tool: "hardware_actuate_device", arguments: execArgs, result: execRes },
+      ];
+      this.lastHandoffs = [
+        {
+          agentId: "wizey",
+          codename: MINDSCAPE_AGENTS.wizey.codename,
+          designation: MINDSCAPE_AGENTS.wizey.designation,
+          toolsUsed: ["hardware_actuate_device"],
+          latency_ms: 0,
+          summary: replyOut,
+        },
+      ];
+      this.lastProviderMode = "Active (Deterministic Device Index Router)";
+      this.lastInferenceLatencyMs = 0;
+      this.messages.push({ role: "user", content: userMessage });
+      this.messages.push({ role: "assistant", content: replyOut });
+      buildAndStoreHologram(replyOut, userMessage, false);
+      return replyOut;
     }
 
     // Sticky Specialist + Pending Action confirmation execution (short "yes" / "confirm" / "go ahead")

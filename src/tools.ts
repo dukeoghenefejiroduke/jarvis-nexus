@@ -2156,12 +2156,14 @@ export class ToolRegistry {
           this.activeContextSessionId ||
           "default";
         const explicitDevNum = targetRaw.match(/device\s*#?\s*(\d+)/i);
+        const userDevicesForCtx =
+          activeCtxUid && this.coreMemory ? this.coreMemory.listUserDevices(activeCtxUid) : [];
         const explicitUserDevice =
-          explicitDevNum && activeCtxUid && this.coreMemory
-            ? this.coreMemory
-                .listUserDevices(activeCtxUid)
-                .find((d) => d.device_number === Number(explicitDevNum[1])) || null
-            : null;
+          (explicitDevNum
+            ? userDevicesForCtx.find((d) => d.device_number === Number(explicitDevNum[1]))
+            : null) ||
+          userDevicesForCtx.find((d) => d.device_id.toLowerCase() === targetLower) ||
+          null;
 
         if (isAndroidTorch) {
           const wantOff = /\b(?:off|disable|stop|false)\b/i.test(action) || action === "android_torch_off";
@@ -2299,9 +2301,12 @@ export class ToolRegistry {
           }
 
           // Confirmed Android torch dispatch: queue on HTTP-polling fallback AND push live over /ws/bridge
+          const targetDevId =
+            explicitUserDevice?.device_id || androidWs?.device_id || androidBound?.device_id || "android";
+          const targetDisplayLabel = explicitUserDevice?.display_label || `Android (${targetDevId})`;
           const queuedCmd = this.hardwareBridge?.enqueueDeviceCommand({
-            target: "android",
-            deviceId: androidWs?.device_id || androidBound?.device_id || "android",
+            target: explicitUserDevice?.device_id || "android",
+            deviceId: targetDevId,
             command: "torch",
             action: torchAction,
             value: torchValue,
@@ -2310,12 +2315,12 @@ export class ToolRegistry {
 
           if (androidWs && this.wsHub) {
             const wsRes = await this.wsHub.sendDeviceCommand({
-              target: "android",
+              target: explicitUserDevice?.device_id || "android",
               command: "torch",
               value: torchValue,
               action: torchAction,
               requestId,
-              timeoutMs: 3000,
+              timeoutMs: 2000,
             });
             if (wsRes?.ok) {
               this.hardwareBridge?.ackDeviceCommand({
@@ -2327,40 +2332,65 @@ export class ToolRegistry {
               return {
                 status: "success",
                 delivered: true,
+                acknowledged: true,
                 hardware_connected: true,
                 bridge_executed: true,
                 queued_for_polling: Boolean(queuedCmd),
                 request_id: requestId,
                 device_id: canonicalId,
                 target_device: canonicalLabel,
-                target: "android",
+                target: targetDevId,
                 command: "torch",
                 value: torchValue,
                 action: torchAction,
                 dispatch_mode: "websocket_and_queue",
-                message: wsRes.message || `Android rear camera flashlight turned ${torchValue ? "ON" : "OFF"} via live /ws/bridge.`,
+                message: wsRes.message || `${targetDisplayLabel} rear camera flashlight turned ${torchValue ? "ON" : "OFF"} (acknowledged by client).`,
                 data: wsRes.data,
               };
             }
           }
 
+          // No live WS ACK — wait up to 2s for HTTP-polling client ACK before answering honestly
+          const pollAck =
+            this.hardwareBridge && queuedCmd
+              ? await this.hardwareBridge.waitForCommandAck(requestId, 2000)
+              : null;
+          if (pollAck?.ok) {
+            return {
+              status: "success",
+              delivered: true,
+              acknowledged: true,
+              hardware_connected: true,
+              bridge_executed: true,
+              queued_for_polling: true,
+              request_id: requestId,
+              device_id: canonicalId,
+              target_device: canonicalLabel,
+              target: targetDevId,
+              command: "torch",
+              value: torchValue,
+              action: torchAction,
+              dispatch_mode: "http_polling_ack",
+              message: pollAck.message || `${targetDisplayLabel} rear camera flashlight turned ${torchValue ? "ON" : "OFF"} (acknowledged via polling).`,
+            };
+          }
+
           return {
             status: "queued_for_android_poll",
             delivered: Boolean(queuedCmd),
+            acknowledged: false,
             hardware_connected: hwAvailable,
             bridge_executed: false,
             queued_for_polling: Boolean(queuedCmd),
             request_id: requestId,
             device_id: canonicalId,
             target_device: canonicalLabel,
-            target: "android",
+            target: targetDevId,
             command: "torch",
             value: torchValue,
             action: torchAction,
             dispatch_mode: "http_polling_queue",
-            message: androidWs
-              ? `Dispatched \`${torchAction}\` (\`torch: ${torchValue}\`) to \`${canonicalId}\` and queued on \`/api/devices/android/commands\` (awaiting Android camera ACK on next heartbeat).`
-              : `Queued \`${torchAction}\` (\`torch: ${torchValue}\`) for \`${canonicalId}\` on \`/api/devices/android/commands\`. It will execute on the Android device's next 3s heartbeat (no hardware switch claimed yet).`,
+            message: `Command queued for ${targetDisplayLabel}, awaiting active browser wake/acknowledgment on that phone.`,
           };
         }
 

@@ -2316,7 +2316,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px; border-bottom:1px solid rgba(255,255,255,0.08); background:#070c18;">
                         <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
                             <span id="holoStageModeBadge" class="mono" style="font-size:0.72rem; font-weight:700; color:var(--accent); letter-spacing:0.04em;">EARTH_GLOBE</span>
-                            <span id="holoStageSubtitle" class="mono" style="font-size:0.68rem; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Otuoke, Bayelsa, Nigeria (4.7897, 6.3208)</span>
+                            <span id="holoStageSubtitle" class="mono" style="font-size:0.68rem; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Global Orbit (set home city or GPS)</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                             <span id="holoStageProjBadge" class="mono" style="font-size:0.66rem; color:#94a3b8;">STANDARD_3D</span>
@@ -2860,7 +2860,7 @@
     <script>
         const DEFAULT_AGENTS = [
             { id: 'vision', codename: 'V.I.S.I.O.N.', designation: 'Synthezoid Mind-Stone Lattice', role: 'Ethical synthesis, calm tone, Mindscape unity, and cross-agent orchestration.', accentColor: '#FFD700', signatureShape: 'solar', voicePitch: 0.91, voiceRate: 0.97, voiceTag: 'en-GB-Balanced', piperModel: 'en_GB-alba-medium.onnx', audienceTier: 'plainspoken', mcuEngine: 'Core', voiceHint: 'en-gb,en-us,guy,christopher,alex,male' },
-            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'Primary brain coordinator, Otuoke systems, diagnostics, cron orchestration, and AES-256-GCM vaulting.', accentColor: '#00F0FF', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceTag: 'en-GB-Butler', piperModel: 'en_GB-northern_english_male-medium.onnx', audienceTier: 'builder', mcuEngine: 'Core', voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
+            { id: 'jarvis', codename: 'J.A.R.V.I.S.', designation: 'Mark VII Holographic Matrix', role: 'Primary brain coordinator, systems diagnostics, cron orchestration, and AES-256-GCM vaulting.', accentColor: '#00F0FF', signatureShape: 'arc', voicePitch: 0.84, voiceRate: 0.94, voiceTag: 'en-GB-Butler', piperModel: 'en_GB-northern_english_male-medium.onnx', audienceTier: 'builder', mcuEngine: 'Core', voiceHint: 'en-gb,british,daniel,arthur,george,ryan,male' },
             { id: 'friday', codename: 'F.R.I.D.A.Y.', designation: 'Mark XLVI Tactical Flight HUD', role: 'Tactical execution, telemetry triage, rapid fallback, tasks, and quick calculations.', accentColor: '#FF6B00', signatureShape: 'reticle', voicePitch: 1.12, voiceRate: 1.1, voiceTag: 'en-IE-Tactical', piperModel: 'en_GB-jenny_dioco-medium.onnx', audienceTier: 'builder', mcuEngine: 'Core', voiceHint: 'en-ie,irish,moira,emily,samantha,female' },
             { id: 'edith', codename: 'E.D.I.T.H.', designation: 'Augmented Tactical Optics', role: 'Globe geo-targeting (Earth Globe), spatial mapping, opt-in optics telemetry, and quantitative decision support.', accentColor: '#818cf8', signatureShape: 'orbital', voicePitch: 1.03, voiceRate: 1.06, voiceTag: 'en-US-TechFem', piperModel: 'en_US-amy-medium.onnx', audienceTier: 'builder', mcuEngine: 'Spatial/Recon', voiceHint: 'en-us,ava,libby,aria,female' },
             { id: 'heimdall', codename: 'H.E.I.M.D.A.L.L.', designation: 'Bifrost Opt-In Sensor Gate', role: 'Perimeter defense, anomaly sweep, network telemetry watchdog, and strictly opt-in home-camera / device checks.', accentColor: '#FFB000', signatureShape: 'bifrost', voicePitch: 0.74, voiceRate: 0.9, voiceTag: 'en-GB-Resonant', piperModel: 'en_GB-semaine-medium.onnx', audienceTier: 'deep_tech', mcuEngine: 'Spatial/Recon', voiceHint: 'en-gb,daniel,arthur,male' },
@@ -10694,7 +10694,14 @@
             if (!text) return '';
             const strText = String(text).trim();
             if (strText.startsWith('<div')) return strText;
-            const lines = String(text).split('\n');
+            const cleanedText = String(text)
+                .replace(/```(?:html?|xml)?\s*<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
+                .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
+                .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, '')
+                .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, '')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            const lines = (cleanedText || (strText.includes('<!DOCTYPE html') ? 'Interactive 3D viewport ready below. Expand Code & Export to inspect source.' : '')).split('\n');
             const htmlLines = [];
             let inTable = false;
             let tableRows = [];
@@ -11710,11 +11717,11 @@
                 projectionStyle: 'STANDARD_3D',
                 hologramPayload: {
                     earthTarget: {
-                        locationName: 'Otuoke, Bayelsa, Nigeria',
-                        lat: 4.7897,
-                        lon: 6.3208,
-                        zoomAltitude: 1.45,
-                        markers: [{ label: 'Otuoke, Bayelsa (FUO)', lat: 4.7897, lon: 6.3208 }]
+                        locationName: 'Global Orbit (Set home city or enable GPS)',
+                        lat: 0,
+                        lon: 0,
+                        zoomAltitude: 3.1,
+                        markers: []
                     }
                 }
             };
@@ -11808,7 +11815,7 @@
                 const payload = state.hologramPayload || {};
 
                 if (mode === 'EARTH_GLOBE') {
-                    const et = payload.earthTarget || { lat: 4.7897, lon: 6.3208, zoomAltitude: 1.45, markers: [{ label: 'Otuoke', lat: 4.7897, lon: 6.3208 }] };
+                    const et = payload.earthTarget || { lat: 0, lon: 0, zoomAltitude: 3.1, markers: [] };
                     const earthRadius = 1.15;
                     const tex = registerDisposable(createEarthCanvasTexture(accentHex));
                     const sphereGeo = registerDisposable(new THREE.SphereGeometry(earthRadius, isSoftwareGl ? 24 : 36, isSoftwareGl ? 16 : 24));
@@ -11833,7 +11840,7 @@
                     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
                     earthMesh.add(atmoMesh);
 
-                    const markers = Array.isArray(et.markers) && et.markers.length > 0 ? et.markers : [{ label: et.locationName || 'Target', lat: et.lat, lon: et.lon }];
+                    const markers = Array.isArray(et.markers) ? et.markers : [];
                     const pinGeo = registerDisposable(new THREE.SphereGeometry(0.055, 10, 10));
                     const pinMat = registerDisposable(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
                     const ringGeo = registerDisposable(new THREE.TorusGeometry(0.11, 0.015, 8, 20));
@@ -11849,10 +11856,10 @@
                     });
 
                     // Rotate Earth cleanly to face target longitude
-                    const targetLonRad = ((Number(et.lon || 6.3208) + 90) * Math.PI) / 180;
+                    const targetLonRad = ((Number(et.lon || 0) + 90) * Math.PI) / 180;
                     yaw = -targetLonRad;
-                    pitch = Math.max(-0.85, Math.min(0.85, (Number(et.lat || 4.7897) * Math.PI) / 180));
-                    const alt = Number(et.zoomAltitude || 1.45);
+                    pitch = Math.max(-0.85, Math.min(0.85, (Number(et.lat || 0) * Math.PI) / 180));
+                    const alt = Number(et.zoomAltitude || 3.1);
                     targetZoomDist = Math.max(2.3, Math.min(5.2, alt * 2.15));
                     stageGroup.add(earthMesh);
                 } else if (mode === 'IMAGE_TO_3D_MESH') {

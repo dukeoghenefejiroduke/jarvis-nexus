@@ -1059,9 +1059,16 @@ export class CoreBrainMemory {
     }
     const existing = this.getUserProfile(cleanId);
     const now = new Date().toISOString();
-    const displayName =
+    const candidateName =
       patch.display_name !== undefined
         ? String(patch.display_name).trim().slice(0, 64)
+        : undefined;
+    const isGenderWord =
+      candidateName !== undefined &&
+      /^(?:male|female|man|woman|boy|girl|non[- ]?binary|other|unspecified)$/i.test(candidateName);
+    const displayName =
+      candidateName !== undefined && !isGenderWord && candidateName.length > 0
+        ? candidateName
         : existing?.display_name || "";
     const gender =
       patch.gender !== undefined

@@ -3138,23 +3138,23 @@ export class RouterModelProvider implements BaseModelProvider {
     };
 
     // Vision / Image Pipeline:
-    // 1. Groq Vision (qwen/qwen3.8-27b) -> 2. Gemini Flash -> 3. OpenRouter Vision (:free) -> Local fallback
+    // 1. Google Gemini (@google/genai multimodal vision) -> 2. Groq Vision -> 3. OpenRouter Vision -> Local luminance-depth extrusion fallback
     if (isVisionTurn || mode === "gemini") {
       const visionTools = tools?.filter((t) => t.name !== "analyze_visual_media");
-
-      if (isVisionTurn && this.groqVision.isConfigured()) {
-        try {
-          return await this.groqVision.generate(messages, systemPrompt, visionTools);
-        } catch (err) {
-          recordTierFailure("Groq Vision", err);
-        }
-      }
 
       if (this.gemini.isConfigured()) {
         try {
           return await this.gemini.generate(messages, systemPrompt, isVisionTurn ? visionTools : tools);
         } catch (err) {
           recordTierFailure("Gemini", err);
+        }
+      }
+
+      if (isVisionTurn && this.groqVision.isConfigured()) {
+        try {
+          return await this.groqVision.generate(messages, systemPrompt, visionTools);
+        } catch (err) {
+          recordTierFailure("Groq Vision", err);
         }
       }
 
@@ -3183,22 +3183,22 @@ export class RouterModelProvider implements BaseModelProvider {
           vOfflineReason = "Rate limit / quota exhausted across active vision cloud models (HTTP 429).";
           vNextStep =
             "- Wait a few minutes for the rate-limit cooldown to expire, add a backup API key, or retry shortly.\n" +
-            "- Local deterministic tools and saved workspace/cached data remain operational.";
-          vProviderModeLabel = "Rate Limited Fallback (OFFLINE MODE ACTIVE - Vision Rate Limit 429)";
+            "- Local canvas luminance-depth extrusion and deterministic tools remain operational.";
+          vProviderModeLabel = "Rate Limited Fallback (Local Luminance-Depth Extrusion - Vision Rate Limit 429)";
           mockRes.rate_limited = true;
           mockRes.retry_after_seconds = cascadeState.minRetryAfterSec || 45;
         } else if (isInvalidKeyErr) {
-          vOfflineReason = `Missing or invalid vision API key (${cascadeState.lastProviderError || "GROQ_API_KEY / GEMINI_API_KEY not configured"}).`;
+          vOfflineReason = `Missing or invalid vision API key (${cascadeState.lastProviderError || "GEMINI_API_KEY not configured"}).`;
           vNextStep =
-            "- Set or update GROQ_API_KEY (and optional OPENROUTER_API_KEY / GEMINI_API_KEY) in your environment configuration (.env / Render dashboard) and restart or redeploy.\n" +
-            "- Rely on local workspace files and offline deterministic tools until keys are active.";
-          vProviderModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)";
+            "- Set GEMINI_API_KEY in your environment configuration (.env / Render dashboard) to enable Google Gemini multimodal vision.\n" +
+            "- Local canvas luminance-depth extrusion remains operational offline.";
+          vProviderModeLabel = "Local Luminance-Depth Fallback (No Cloud Vision Key)";
         } else {
-          vOfflineReason = `Network or connection failure during vision analysis (${cascadeState.lastProviderError || "unreachable endpoint"}).`;
+          vOfflineReason = `Cloud vision endpoint unavailable (${cascadeState.lastProviderError || "unreachable endpoint"}).`;
           vNextStep =
-            "- Switch between Wi-Fi and mobile data or check device network connectivity, then wait a moment and retry.\n" +
-            "- Rely on local workspace/cached data until connection returns.";
-          vProviderModeLabel = "Offline Fallback (OFFLINE MODE ACTIVE - Vision Network Failure)";
+            "- Falling back cleanly to local canvas luminance-depth extrusion for 3D relief projection.\n" +
+            "- Verify GEMINI_API_KEY and network connectivity to restore cloud multimodal inspection.";
+          vProviderModeLabel = "Local Luminance-Depth Fallback (Cloud Vision Unavailable)";
         }
         mockRes.content = `OFFLINE MODE ACTIVE\n\n**Reason**: ${vOfflineReason}\n\n**Next Steps**:\n${vNextStep}\n\n*(Note: Synthetic AI generation is disabled in offline fallback mode to prevent fabricated answers.)*`;
         mockRes.provider_mode = vProviderModeLabel;

@@ -133,6 +133,8 @@ export interface CompileHologramInput {
   connectedDevicesCount?: number;
   hubConnected?: boolean;
   wearableConnected?: boolean;
+  userHomeCity?: string;
+  liveGps?: { lat: number; lon: number; label?: string } | null;
 }
 
 export const OTUOKE_BAYELSA_ANCHOR: EarthTargetPayload = {
@@ -147,6 +149,14 @@ export const OTUOKE_BAYELSA_ANCHOR: EarthTargetPayload = {
       lon: 6.3208,
     },
   ],
+};
+
+export const GLOBAL_ORBIT_ANCHOR: EarthTargetPayload = {
+  locationName: "Global Orbit (Set home city or enable GPS)",
+  lat: 0,
+  lon: 0,
+  zoomAltitude: 3.1,
+  markers: [],
 };
 
 interface KnownLocationEntry {
@@ -168,8 +178,8 @@ const KNOWN_EARTH_LOCATIONS: KnownLocationEntry[] = [
   {
     aliases: ["yenagoa", "bayelsa"],
     locationName: "Yenagoa, Bayelsa, Nigeria",
-    lat: 4.9247,
-    lon: 6.2642,
+    lat: 4.9267,
+    lon: 6.2676,
     zoomAltitude: 1.45,
   },
   {
@@ -202,7 +212,7 @@ const KNOWN_EARTH_LOCATIONS: KnownLocationEntry[] = [
   },
   {
     aliases: ["nigeria"],
-    locationName: "Nigeria (Otuoke / Abuja Axis)",
+    locationName: "Nigeria",
     lat: 9.082,
     lon: 8.6753,
     zoomAltitude: 2.35,
@@ -286,10 +296,10 @@ const KNOWN_EARTH_LOCATIONS: KnownLocationEntry[] = [
   },
   {
     aliases: ["earth", "globe", "global", "orbit", "satellite", "world"],
-    locationName: "Otuoke, Bayelsa — Global Orbit",
-    lat: 4.7897,
-    lon: 6.3208,
-    zoomAltitude: 2.95,
+    locationName: "Global Orbit",
+    lat: 0,
+    lon: 0,
+    zoomAltitude: 3.1,
   },
 ];
 
@@ -327,7 +337,7 @@ export const HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE =
   "V.I.S.I.O.N. v7 OS Lock: NEVER use generic AI filler ('As an AI', 'Certainly!', 'Sure thing!', 'Switching to...'). Become the routed MCU specialist immediately. " +
   "Calibrate vocabulary via Audience Tier (plainspoken / builder / deep_tech) and honor 'keep it simple' or 'raw logs' / 'full code' overrides immediately. " +
   "Maintain unified SQLite WAL memory continuity across all 24 Faces. K.E.V.I.N. Protocol: read/diagnostic/research immediate; hardware/write/smart-home/MyApps actuation requires explicit confirmation. " +
-  "Spatial HUD modes: EARTH_GLOBE (default Otuoke Bayelsa 4.7897, 6.3208), IMAGE_TO_3D_MESH, PROCEDURAL_3D_CAD, TELEMETRY_TOPOLOGY, AI_CORE.";
+  "Spatial HUD modes: EARTH_GLOBE (resolve strictly from explicit location, live GPS, or active user home_city — never hardcode Otuoke), IMAGE_TO_3D_MESH, PROCEDURAL_3D_CAD, TELEMETRY_TOPOLOGY, AI_CORE.";
 
 function clampNumber(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
@@ -365,7 +375,11 @@ export function resolveActiveEngine(
   return AGENT_TO_ENGINE[agentId] || "Core";
 }
 
-export function parseEarthTarget(userMessage: string, combinedText: string): EarthTargetPayload {
+export function parseEarthTarget(
+  userMessage: string,
+  combinedText: string,
+  options?: { userHomeCity?: string; liveGps?: { lat: number; lon: number; label?: string } | null }
+): EarthTargetPayload {
   const explicitCoords =
     /\blat(?:itude)?\s*[:=]?\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]+lon(?:gitude)?\s*[:=]?\s*(-?\d{1,3}(?:\.\d+)?)\b/i.exec(
       userMessage
@@ -424,9 +438,35 @@ export function parseEarthTarget(userMessage: string, combinedText: string): Ear
     };
   }
 
+  if (options?.liveGps && Number.isFinite(options.liveGps.lat) && Number.isFinite(options.liveGps.lon)) {
+    const label = options.liveGps.label || "Live GPS Position";
+    return {
+      locationName: label,
+      lat: clampNumber(options.liveGps.lat, -90, 90),
+      lon: clampNumber(options.liveGps.lon, -180, 180),
+      zoomAltitude: 1.45,
+      markers: [{ label, lat: options.liveGps.lat, lon: options.liveGps.lon }],
+    };
+  }
+
+  const homeCityLower = String(options?.userHomeCity || "").trim().toLowerCase();
+  if (homeCityLower) {
+    for (const loc of KNOWN_EARTH_LOCATIONS) {
+      if (loc.aliases.some((alias) => homeCityLower.includes(alias))) {
+        return {
+          locationName: loc.locationName,
+          lat: loc.lat,
+          lon: loc.lon,
+          zoomAltitude: loc.zoomAltitude,
+          markers: [{ label: loc.locationName, lat: loc.lat, lon: loc.lon }],
+        };
+      }
+    }
+  }
+
   return {
-    ...OTUOKE_BAYELSA_ANCHOR,
-    markers: [...OTUOKE_BAYELSA_ANCHOR.markers],
+    ...GLOBAL_ORBIT_ANCHOR,
+    markers: [...GLOBAL_ORBIT_ANCHOR.markers],
   };
 }
 
@@ -751,7 +791,10 @@ export function compileHologramContract(input: CompileHologramInput): Holographi
   let telemetryGraph: TelemetryGraphPayload | null = null;
 
   if (hologramMode === "EARTH_GLOBE") {
-    earthTarget = parseEarthTarget(input.userMessage, input.spokenResponse);
+    earthTarget = parseEarthTarget(input.userMessage, input.spokenResponse, {
+      userHomeCity: input.userHomeCity,
+      liveGps: input.liveGps,
+    });
   } else if (hologramMode === "IMAGE_TO_3D_MESH") {
     image2DExtrusion = {
       extrusionDepth: /\b(?:deep|relief|terrain|mountain|building)\b/i.test(input.userMessage) ? 1.55 : 1.15,

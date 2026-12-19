@@ -311,7 +311,7 @@ test("Holographic Compiler: 5 hologramModes, Otuoke Bayelsa default anchor, PEPP
   assert.doesNotMatch(sanitized, /\bCertainly!|\bAs an AI|\bSwitching to ULTRON/i);
   assert.match(sanitized, /Structural load check complete/i);
 
-  // 2. EARTH_GLOBE with local implied default anchor (Otuoke, Bayelsa, Nigeria 4.7897, 6.3208)
+  // 2. EARTH_GLOBE resolves neutral Global Orbit when no city/GPS/home_city is set (no hardcoded Otuoke)
   const earthLocal = compileHologramContract({
     userMessage: "Check local weather forecast",
     spokenResponse: "Telemetry scan active.",
@@ -319,12 +319,22 @@ test("Holographic Compiler: 5 hologramModes, Otuoke Bayelsa default anchor, PEPP
   });
   assert.equal(earthLocal.hologramMode, "EARTH_GLOBE");
   assert.ok(earthLocal.hologramPayload.earthTarget);
-  assert.equal(earthLocal.hologramPayload.earthTarget!.lat, OTUOKE_BAYELSA_ANCHOR.lat);
-  assert.equal(earthLocal.hologramPayload.earthTarget!.lon, OTUOKE_BAYELSA_ANCHOR.lon);
+  assert.equal(earthLocal.hologramPayload.earthTarget!.lat, 0);
+  assert.equal(earthLocal.hologramPayload.earthTarget!.lon, 0);
   assert.ok(
     earthLocal.hologramPayload.earthTarget!.zoomAltitude >= 1.15 &&
       earthLocal.hologramPayload.earthTarget!.zoomAltitude <= 3.5
   );
+
+  // And resolves strictly from active user's home_city (e.g. Yenagoa 4.9267, 6.2676)
+  const earthHomeCity = compileHologramContract({
+    userMessage: "Check local weather forecast",
+    spokenResponse: "Telemetry scan active.",
+    agentId: "edith",
+    userHomeCity: "Yenagoa, Nigeria",
+  });
+  assert.equal(earthHomeCity.hologramPayload.earthTarget!.lat, 4.9267);
+  assert.equal(earthHomeCity.hologramPayload.earthTarget!.lon, 6.2676);
 
   // 3. IMAGE_TO_3D_MESH & autonomous B.A.R.F. routing
   assert.equal(resolveMindscapeRoute("2D-to-3D reconstruction of this photo", true).primary, "barf");

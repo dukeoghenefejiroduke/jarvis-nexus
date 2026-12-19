@@ -589,8 +589,8 @@ export class HardwareSyncBridge {
       (userDeviceMatch && this.boundDevices.get(userDeviceMatch.device_id)) ||
       this.getBoundDeviceTelemetry(userDeviceMatch?.device_id || q);
     const wsMatch =
-      (userDeviceMatch && this.wsHub.findTargetDevice(userDeviceMatch.device_id)) ||
-      this.wsHub.findTargetDevice(q);
+      (userDeviceMatch && this.wsHub?.findTargetDevice(userDeviceMatch.device_id)) ||
+      this.wsHub?.findTargetDevice(q);
 
     const hwStates = this.coreMemory.listHardwareStates();
     const hwMatch =
@@ -868,7 +868,7 @@ export class HardwareSyncBridge {
       agentId: input.agentId,
       hubConnected: Boolean(this.latestHubTelemetry.connected),
       wearableConnected: Boolean(this.latestWearableSync.connected),
-      connectedDevicesCount: hardwareCount + this.wsHub.getConnectedDevices().length,
+      connectedDevicesCount: hardwareCount + (this.wsHub?.getConnectedDevices().length || 0),
     });
 
     contract.hologramMode = "TELEMETRY_TOPOLOGY";
@@ -892,7 +892,7 @@ export class HardwareSyncBridge {
     }
 
     // Push unsolicited HologramState WebSocket packet + SSE mirror
-    this.wsHub.broadcastSyncEvent("hologram_state", {
+    this.wsHub?.broadcastSyncEvent("hologram_state", {
       type: "HologramState",
       alert_id: alert.alert_id,
       trigger: alert.trigger,

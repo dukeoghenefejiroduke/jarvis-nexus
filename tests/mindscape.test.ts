@@ -3509,8 +3509,8 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
   );
   assert.equal(cascadeVisRes.content, "OpenRouter Vision free-tier inspection OK.");
   assert.deepEqual(visionOrder, [
-    "groq:qwen/qwen3.8-27b",
     "gemini:gemini-2.5-flash",
+    "groq:qwen/qwen3.8-27b",
     "openrouter:nvidia/nemotron-3.5-super-vl:free",
   ]);
 
