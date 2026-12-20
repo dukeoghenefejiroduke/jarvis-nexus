@@ -560,7 +560,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   ],
   jocasta: [
     "get_user_profile",
-    "update_user_profile",
+    "update_jocasta_preferences",
     "save_memory",
     "get_memory",
     "search_memory",
@@ -617,7 +617,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "list_memories",
     "update_memory",
     "get_user_profile",
-    "update_user_profile",
+    "update_jocasta_preferences",
     "list_tasks",
     "list_files",
     "read_file",

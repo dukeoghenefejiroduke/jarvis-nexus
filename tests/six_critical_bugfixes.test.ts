@@ -309,3 +309,41 @@ test("Bug 5 & Bug 6: Safety priority before Monte Carlo, hard safetyClosureLock 
     fs.rmSync(env.dir, { recursive: true, force: true });
   }
 });
+
+test("update_user_profile is uniquely registered and separated from update_jocasta_preferences", async () => {
+  const env = setupEnv();
+  try {
+    const defs = env.toolRegistry.getDefinitions();
+    const profileDefs = defs.filter((d) => d.name === "update_user_profile");
+    const jocastaDefs = defs.filter((d) => d.name === "update_jocasta_preferences");
+
+    assert.equal(profileDefs.length, 1);
+    assert.equal(jocastaDefs.length, 1);
+    assert.ok("display_name" in ((profileDefs[0].parameters.properties as Record<string, unknown>) || {}));
+    assert.ok("response_depth" in ((jocastaDefs[0].parameters.properties as Record<string, unknown>) || {}));
+
+    const prefRes = (await env.toolRegistry.execute("update_jocasta_preferences", {
+      response_depth: "concise",
+      preferred_tone: "calm",
+    })) as { status: string; profile: { response_depth: string; preferred_tone: string } };
+    assert.equal(prefRes.status, "success");
+    assert.equal(prefRes.profile.response_depth, "concise");
+    assert.equal(prefRes.profile.preferred_tone, "calm");
+
+    const idRes = (await env.toolRegistry.execute("update_user_profile", {
+      display_name: "Duke",
+      gender: "male",
+      dob: "1998-05-14",
+      home_city: "Yenagoa, Nigeria",
+      health_notes: "none",
+    })) as { status: string; profile: { display_name: string; home_city: string; health_notes: string } };
+    assert.equal(idRes.status, "success");
+    assert.equal(idRes.profile.display_name, "Duke");
+    assert.equal(idRes.profile.home_city, "Yenagoa, Nigeria");
+    assert.equal(idRes.profile.health_notes, "none");
+  } finally {
+    env.coreMemory.close();
+    fs.rmSync(env.dir, { recursive: true, force: true });
+  }
+});
+

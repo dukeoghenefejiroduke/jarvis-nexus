@@ -227,6 +227,7 @@ export class ToolRegistry {
         "sandbox_execute",
         "self_heal_script",
         "generate_3d_script",
+        "update_jocasta_preferences",
         "update_user_profile",
         "defrag_optimize_store",
       ]);
@@ -1288,7 +1289,7 @@ export class ToolRegistry {
     );
 
     this.register(
-      "update_user_profile",
+      "update_jocasta_preferences",
       "Calibrate J.O.C.A.S.T.A. response depth, pacing, cognitive load, and preferred tone.",
       {
         type: "object",
