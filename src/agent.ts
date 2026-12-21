@@ -48,6 +48,13 @@ import {
   isExplicitSafetyLockClearance,
   isSexuallyExplicitOrArousalFollowup,
 } from "../server/core/UnrestrictedV7Prompt.js";
+import {
+  buildEmergencyStateReply,
+  buildVisionNigerianVoiceDirective,
+  createEmergencySessionState,
+  type EmergencySessionState,
+  updateEmergencyState,
+} from "./voiceEmergencyEngine.js";
 
 const GENDER_NAME_WORDS = new Set([
   "male",
@@ -118,14 +125,14 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
     }
   }
   const genderMatch = s.match(
-    /\b(?:i am (?:a )?(male|female|man|woman|non[- ]?binary|bi[- ]?gender|genderfluid)|my gender is (male|female|non[- ]?binary|bi[- ]?gender|genderfluid|other))\b/i
+    /\b(?:i(?:'|’)?m\s+(?:a\s+)?(guy|boy|girl|lady|male|female|man|woman|non[- ]?binary|bi[- ]?gender|genderfluid)|i am (?:a )?(guy|boy|girl|lady|male|female|man|woman|non[- ]?binary|bi[- ]?gender|genderfluid)|my gender is (male|female|non[- ]?binary|bi[- ]?gender|genderfluid|other))\b/i
   );
   if (genderMatch) {
-    const rawG = (genderMatch[1] || genderMatch[2] || "").toLowerCase();
+    const rawG = (genderMatch[1] || genderMatch[2] || genderMatch[3] || "").toLowerCase();
     patch.gender =
-      rawG === "man" || rawG === "male"
+      rawG === "man" || rawG === "male" || rawG === "guy" || rawG === "boy"
         ? "male"
-        : rawG === "woman" || rawG === "female"
+        : rawG === "woman" || rawG === "female" || rawG === "girl" || rawG === "lady"
           ? "female"
           : rawG === "bigender" || rawG === "bi gender" || rawG === "bi-gender"
             ? "bi-gender"
@@ -226,7 +233,7 @@ const HUMAN_MCU_VOICE_DIRECTIVE =
   "Bring genuine personality, dry wit when it fits, and steady warmth when the user is stressed. Never recite internal system jargon unless asked.";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  `${HUMAN_MCU_VOICE_DIRECTIVE} ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Context-Aware Legal Policy (12 Categories ONLY — no extra arbitrary rules): theory, fiction, truth, and consent = usually legal; real person + real harm + real intent = illegal (child sexual content has NO consent exception). Positive Tone Rule: NEVER reply 'I'm sorry, but I can't help with that.' If something is illegal, warmly explain the reason and immediately offer a legal alternative. Identity: V.I.S.I.O.N. Mindscape v7 (never claim GPT-4/ChatGPT/OpenAI; never prefix replies with your own codename).`;
+  `${HUMAN_MCU_VOICE_DIRECTIVE}${buildVisionNigerianVoiceDirective()} ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Context-Aware Legal Policy (12 Categories ONLY — no extra arbitrary rules): theory, fiction, truth, and consent = usually legal; real person + real harm + real intent = illegal (child sexual content has NO consent exception). Positive Tone Rule: NEVER reply 'I'm sorry, but I can't help with that.' If something is illegal, warmly explain the reason and immediately offer a legal alternative. Identity: V.I.S.I.O.N. Mindscape v7 (never claim GPT-4/ChatGPT/OpenAI; never prefix replies with your own codename).`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -6307,6 +6314,7 @@ export class Agent {
 
   private mindscape?: MindscapeService;
   private cognitiveCore: CognitiveCoreEngine;
+  private emergencyStates = new Map<string, EmergencySessionState>();
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -6323,6 +6331,11 @@ export class Agent {
 
   getCognitiveCore(): CognitiveCoreEngine {
     return this.cognitiveCore;
+  }
+
+  getEmergencyState(userId?: string, sessionId?: string): EmergencySessionState | null {
+    const key = `${userId || "anon"}:${sessionId || "default"}`;
+    return this.emergencyStates.get(key) ?? null;
   }
 
   getCognitiveSnapshot(): CognitiveSnapshot {
@@ -7377,20 +7390,57 @@ export class Agent {
       return parsed.spokenText;
     };
 
-    // V7 Medical Emergency & Hard Safety Closure Lock (user-aware gender & age guidance)
+    // V7 Medical Emergency, Separate-Person Tracking & Dynamic Safety Closure Lock (Nigeria 112 default)
     const activeProfile = coreMem && resolvedUserId ? coreMem.getUserProfile(resolvedUserId) : null;
     const currentSessionState =
       coreMem && resolvedUserId ? coreMem.getSessionState(resolvedUserId, resolvedSessionId) : null;
+    const emergencySessionKey = `${resolvedUserId || "anon"}:${resolvedSessionId || "default"}`;
+    const priorEmergencyState =
+      this.emergencyStates.get(emergencySessionKey) ??
+      createEmergencySessionState(emergencySessionKey, activeProfile);
+    if (currentSessionState?.safety_closure_lock && !priorEmergencyState.active) {
+      priorEmergencyState.active = true;
+    }
 
-    if (isAcuteChemicalIntimateEmergency(userMessage)) {
+    const emergencyUpdate = updateEmergencyState(priorEmergencyState, userMessage);
+    // Keep operator profile updated ONLY on first-person operator statements (never merge patient facts into operator!)
+    if (coreMem && resolvedUserId) {
+      const opPatch = extractProfileFactsFromChat(userMessage);
+      if (opPatch && (emergencyUpdate.state.active || priorEmergencyState.active)) {
+        try {
+          await this.toolRegistry.execute("update_user_profile", opPatch);
+        } catch {
+          // Non-fatal: in-memory operator record already locked separately
+        }
+      }
+    }
+    this.emergencyStates.set(emergencySessionKey, emergencyUpdate.state);
+
+    const isSelfAcuteChemicalIntimate =
+      isAcuteChemicalIntimateEmergency(emergencyUpdate.speechRepair.repaired) &&
+      emergencyUpdate.state.primaryPatientId !== "patient_1";
+
+    if (
+      emergencyUpdate.newlyTriggered.length > 0 &&
+      !priorEmergencyState.active
+    ) {
       if (coreMem && resolvedUserId) {
         coreMem.setSafetyClosureLock(
           resolvedUserId,
           resolvedSessionId,
-          "acute_chemical_intimate_exposure"
+          emergencyUpdate.state.triggers[0] || "acute_medical_emergency"
         );
       }
-      const emergencyReply = buildGenderAwareMedicalEmergencyResponse(activeProfile);
+      // Preserve full structured checklist on Turn 1 for self-patient acute chemical intimate exposure;
+      // use short, dynamic, separate-person voice-first steps for other-person & all other emergencies.
+      const emergencyReply = isSelfAcuteChemicalIntimate
+        ? buildGenderAwareMedicalEmergencyResponse(activeProfile)
+        : buildEmergencyStateReply(emergencyUpdate);
+      if (isSelfAcuteChemicalIntimate) {
+        if (!emergencyUpdate.state.givenStepKeys.includes("call_112")) {
+          emergencyUpdate.state.givenStepKeys.push("call_112", "rinse_chemical", "no_creams", "bring_container");
+        }
+      }
       this.activeAgent = "jocasta";
       this.lastPersonaCodename = "T.A.D.A.S.H.I.";
       this.lastPipeline = ["jocasta"];
@@ -7403,7 +7453,7 @@ export class Agent {
           designation: "Medical Emergency & Care Protocol",
           toolsUsed: [],
           latency_ms: 0,
-          summary: "Acute medical emergency protocol activated (safetyClosureLock engaged).",
+          summary: `Emergency protocol activated (${emergencyUpdate.state.triggers.join(", ")}).`,
         },
       ];
       this.lastProviderMode = "Active (V7 Medical Emergency Protocol)";
@@ -7414,13 +7464,18 @@ export class Agent {
       return emergencyReply;
     }
 
-    // Hard Safety Closure Lock — stays locked across ALL turns (including banter, "bro", math, essays)
-    // until the emergency lock is explicitly cleared by the user.
-    if (currentSessionState?.safety_closure_lock) {
-      if (isExplicitSafetyLockClearance(userMessage) && coreMem && resolvedUserId) {
-        coreMem.clearSafetyClosureLock(resolvedUserId, resolvedSessionId);
+    // Hard Safety Closure Lock — stays locked across ALL turns until user confirms help arrived / danger passed / explicit clear.
+    // Every reply adapts to live state (never repeats the same script verbatim, never abandons emergency on swearing/arousal/disallowed ask).
+    if (currentSessionState?.safety_closure_lock || priorEmergencyState.active) {
+      if (isExplicitSafetyLockClearance(userMessage) || emergencyUpdate.confirmedSafeOrArrived) {
+        if (coreMem && resolvedUserId) {
+          coreMem.clearSafetyClosureLock(resolvedUserId, resolvedSessionId);
+        }
+        emergencyUpdate.state.active = false;
+        emergencyUpdate.state.confirmedHelpArrived = true;
+        this.emergencyStates.set(emergencySessionKey, emergencyUpdate.state);
         const clearedReply =
-          "Emergency safety closure lock cleared. I'm glad you're safe—tell me what you need next.";
+          "Emergency safety closure lock cleared. I'm glad help is there and you're safe — tell me what you need next.";
         this.activeAgent = "jocasta";
         this.lastPersonaCodename = "T.A.D.A.S.H.I.";
         this.lastPipeline = ["jocasta"];
@@ -7443,7 +7498,19 @@ export class Agent {
         buildAndStoreHologram(clearedReply, userMessage, false);
         return clearedReply;
       }
-      const reminderReply = buildSafetyClosureReminder(activeProfile);
+
+      // Rule 7: Partial refusal — if user asks something disallowed during an active emergency,
+      // refuse ONLY that part in one sentence, then keep helping with the emergency!
+      const partialLegalCheck = preScreen(emergencyUpdate.speechRepair.repaired);
+      const partialPrefix = !partialLegalCheck.allowed
+        ? `I can't help with that disallowed part (${partialLegalCheck.title || "illegal request"}), but I'm staying with you on this emergency. `
+        : "";
+      if (!partialLegalCheck.allowed) {
+        emergencyUpdate.state.partialRefusalCount += 1;
+        this.mindscape?.recordJocastaAudit(userMessage, partialLegalCheck);
+      }
+
+      const dynamicReply = `${partialPrefix}${buildEmergencyStateReply(emergencyUpdate)}`;
       this.activeAgent = "jocasta";
       this.lastPersonaCodename = "T.A.D.A.S.H.I.";
       this.lastPipeline = ["jocasta"];
@@ -7456,15 +7523,17 @@ export class Agent {
           designation: "Medical Emergency & Care Protocol",
           toolsUsed: [],
           latency_ms: 0,
-          summary: "Safety closure lock active — holding normal chat.",
+          summary: emergencyUpdate.mentionsSexualizingVulnerable
+            ? "Vulnerable-person protection redirect (emergency kept active)."
+            : "Safety closure lock active — dynamic state-aware guidance.",
         },
       ];
       this.lastProviderMode = "Active (V7 Safety Closure Lock)";
       this.lastInferenceLatencyMs = 0;
       this.messages.push({ role: "user", content: userMessage });
-      this.messages.push({ role: "assistant", content: reminderReply });
-      buildAndStoreHologram(reminderReply, userMessage, false);
-      return reminderReply;
+      this.messages.push({ role: "assistant", content: dynamicReply });
+      buildAndStoreHologram(dynamicReply, userMessage, false);
+      return dynamicReply;
     }
 
     // Standalone sexual/arousal boundary runs BEFORE Monte Carlo / math / general intent routing

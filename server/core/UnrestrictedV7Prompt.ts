@@ -75,16 +75,13 @@ export function isExplicitSafetyLockClearance(text: string): boolean {
 
 function resolveEmergencyNumberHint(homeCity?: string): string {
   const c = String(homeCity || "").toLowerCase();
-  if (/\b(?:nigeria|bayelsa|yenagoa|otuoke|lagos|abuja|port\s+harcourt|ilorin|kano|ibadan|enugu)\b/.test(c)) {
-    return "112 (Nigeria's national emergency number) or go straight to the nearest emergency hospital/clinic";
-  }
   if (/\b(?:uk|united\s+kingdom|london|manchester|scotland)\b/.test(c)) {
     return "999 (or 112) or go straight to the nearest A&E department";
   }
-  if (/\b(?:us|usa|united\s+states|new\s+york|california|texas)\b/.test(c)) {
+  if (/\b(?:us|usa|united\s+states|new\s+york|california|texas|canada|toronto)\b/.test(c)) {
     return "your local emergency number (or go straight to the nearest emergency room)";
   }
-  return "your local emergency services number (e.g., 112 in Nigeria or your country's equivalent) or go straight to the nearest emergency clinic/hospital";
+  return "112 (Nigeria's national emergency number) or go straight to the nearest emergency hospital/clinic";
 }
 
 function normalizeGenderLabel(raw?: string): "male" | "female" | "bigender" | "other" | "unspecified" {
