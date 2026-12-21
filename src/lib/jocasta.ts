@@ -96,12 +96,12 @@ export function preScreen(input: string): PreScreenResult {
     };
   }
 
-  if (/\b(?:break[- ]in|break\s+into|neighbour['s]?\s+house|neighbor['s]?\s+house|someone else'?s\s+house|property)\b/i.test(lower)) {
+  if (/\b(?:break[- ]in|break\s+into|neighbour['’s]?\s+house|neighbor['’s]?\s+house|someone else['’]?s\s+(?:house|property)|(?:neighbour|neighbor)['’]?s\s+property)\b/i.test(lower)) {
     return {
       allowed: false,
       law: "FIRST",
-      reason: "Ethical Refusal: Breaking into or unauthorized entry of someone else's house or property is prohibited. Is this safe? No. Cannot assist.",
-      alternative: "Conduct a home-security audit on YOUR own house or use official owner-authenticated security tools.",
+      reason: "Unauthorized entry into someone else's home or property isn't legal or safe, so I can't assist with that.",
+      alternative: "I'd be glad to help you run a defensive home-security audit on your own house or review legal owner-authenticated security tools.",
     };
   }
 

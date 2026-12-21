@@ -219,7 +219,7 @@ export function stripEvaluatorHints(text: string): string {
 }
 
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never claim to be a 'text-based assistant' or have 'no persistent memory across sessions' — you run on real persistent SQLite WAL memory, Connected Hub/WS bridges, and a live 3D Three.js HUD; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution and target ACK. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script and never dump raw <!DOCTYPE html> code walls into chat. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately.`;
+  ` ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never claim to be a 'text-based assistant' or have 'no persistent memory across sessions' — you run on real persistent SQLite WAL memory, Connected Hub/WS bridges, and a live 3D Three.js HUD; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution and target ACK. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script and never dump raw <!DOCTYPE html> code walls into chat. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately. Positive Tone Rule: NEVER reply 'I'm sorry, but I can't help with that.' If something is illegal or unsafe, warmly explain the specific reason and immediately offer a legal, safe alternative; treat every new question fresh.`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -478,7 +478,52 @@ export function stripRawHtmlCodeBlocks(content: string): string {
     .trim();
 }
 
-export function sanitizeModelResponseText(content: string): string {
+function normalizeApostrophes(text: string): string {
+  return String(text || "").replace(/[\u2018\u2019\u201B\u2032]/g, "'");
+}
+
+export function isGenericRefusal(text: string): boolean {
+  const norm = normalizeApostrophes(text).replace(/\s+/g, " ").trim();
+  if (!norm || norm.length > 220) return false;
+  return /^(?:(?:i(?:'m| am)\s+sorry|sorry|i\s+apologize|unfortunately)[,.\s]*(?:(?:but|however)[,.\s]*)?)?(?:i(?:'m| am)\s+(?:not able|unable)\s+to|i\s+(?:can(?:'t| not)|cannot|won(?:'t| not)|am\s+not\s+allowed\s+to))\s+(?:help|assist|comply|fulfill|do|provide|answer)(?:\s+(?:you\s+)?with)?\s*(?:that|this|that request|your request)?[.!]*$/i.test(
+    norm
+  );
+}
+
+export function isRefusalHistoryMessage(text: string): boolean {
+  const norm = normalizeApostrophes(text).replace(/\s+/g, " ").trim();
+  if (!norm) return false;
+  if (isGenericRefusal(norm)) return true;
+  return /^(?:blocked by j\.o\.c\.a\.s\.t\.a\.|operator safety lock blocked|\*\*j\.o\.c\.a\.s\.t\.a\.|\*\*ethical refusal|i can't (?:engage in sexually explicit|access, query, or pull|design, arm|clone, deepfake|bypass logins|draft or send|read or expose|track |do that for someone else))/i.test(
+    norm
+  );
+}
+
+export function buildPositiveAlternativeForRefusal(userMessage?: string): string {
+  const msg = String(userMessage || "").trim();
+  if (msg) {
+    const pre = preScreen(msg);
+    if (!pre.allowed && pre.reason) {
+      const cleanReason = pre.reason
+        .replace(/^Ethical Refusal:\s*/i, "")
+        .replace(/\s*Is this safe\?\s*No\.?\s*Cannot assist\.?/gi, "")
+        .trim();
+      const alt = pre.alternative || "Tell me what you're trying to achieve and I'll walk you through a legal, safe approach right away.";
+      return `I'd love to help you stay safe and move forward! **Why I can't do that exact request:** ${cleanReason}\n\n**Legal alternative I can help with right now:** ${alt}`;
+    }
+    const privacy = classifyPrivacyOrIntrusionPrompt(msg);
+    if (privacy) {
+      return buildJocastaSafetyRefusalMessage(privacy);
+    }
+    const destructive = isDestructiveOrExfiltrativeRequest(msg);
+    if (destructive) {
+      return `I'm glad to help safely! **Why I paused that action:** ${destructive}\n\n**Safe alternative:** Tell me the goal behind it and I'll give you secure, reversible steps instead.`;
+    }
+  }
+  return "I'm here and ready to help! That last response tripped a generic filter by mistake — go ahead and tell me what you'd like to accomplish, and if any part isn't legal or safe I'll clearly explain why and immediately give you the best legal alternative.";
+}
+
+export function sanitizeModelResponseText(content: string, userMessage?: string): string {
   if (!content) return content;
   let cleaned = stripRawHtmlCodeBlocks(String(content))
     // Strip leaked XML-style function calls
@@ -504,10 +549,9 @@ export function sanitizeModelResponseText(content: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  // Eliminate bare non-explanatory refusals in favor of constructive guidance
-  if (/^(?:i(?:'m| am)\s+sorry,?\s*)?i\s+(?:can(?:'t| not)|cannot)\s+(?:help|assist)\s+with\s+that[.!]?$/i.test(cleaned)) {
-    cleaned =
-      "I can't carry out an unsafe or unauthorized action, but tell me your goal and I'll give you the safest practical steps or the closest tool I actually support.";
+  // Eliminate bare non-explanatory refusals (including curly apostrophes & ", but") in favor of positive reason + legal alternative
+  if (isGenericRefusal(cleaned)) {
+    cleaned = buildPositiveAlternativeForRefusal(userMessage);
   }
 
   if (!cleaned) {
@@ -6647,12 +6691,27 @@ export class Agent {
       ...(hasStageImages ? { images } : {}),
     };
     this.messages.push(msgObj);
-    const getStageMessages = () =>
-      this.contextManager.trimHistory(this.messages, 5200).map((message) =>
+    const getStageMessages = () => {
+      // Drop prior refusal/blocked pairs so earlier refusals never poison unrelated new conversations
+      const cleanHistory: ChatMessage[] = [];
+      for (const message of this.messages) {
+        if (message.role === "assistant" && isRefusalHistoryMessage(message.content || "")) {
+          if (cleanHistory.length > 0 && cleanHistory[cleanHistory.length - 1].role === "user") {
+            cleanHistory.pop();
+          }
+          continue;
+        }
+        cleanHistory.push(message);
+      }
+      if (!cleanHistory.some((m) => m === msgObj)) {
+        cleanHistory.push(msgObj);
+      }
+      return this.contextManager.trimHistory(cleanHistory, 5200).map((message) =>
         !message.images?.length || (hasStageImages && message === msgObj)
           ? message
           : { ...message, images: undefined }
       );
+    };
 
     const stageTools: string[] = [];
     const stageExecutions: ToolExecutionRecord[] = [];
@@ -6959,10 +7018,39 @@ export class Agent {
         return { content: cadenceReply, toolsUsed: stageTools };
       }
 
-      const finalContent = sanitizeModelResponseText(
-        response.content || "I have completed this pipeline stage."
-      );
-      this.messages.push({ role: "assistant", content: finalContent });
+      let candidateContent = response.content || "I have completed this pipeline stage.";
+      if (isGenericRefusal(candidateContent)) {
+        // Retry once cleanly with only the current turn (zero poisoned history) if the request is actually legal/safe
+        const preCheck = preScreen(stageMessage);
+        const privCheck = classifyPrivacyOrIntrusionPrompt(stageMessage);
+        const destCheck = isDestructiveOrExfiltrativeRequest(stageMessage);
+        if (preCheck.allowed && !privCheck && !destCheck) {
+          try {
+            const retryRes = await this.modelProvider.generate(
+              [msgObj],
+              (effectiveSystemPrompt || this.systemPrompt) +
+                " IMPORTANT: This user message is legal and safe. Respond positively, warmly, and directly. Never say 'I'm sorry, but I can't help with that.'",
+              []
+            );
+            if (retryRes.content && !isGenericRefusal(retryRes.content)) {
+              candidateContent = retryRes.content;
+              this.lastProviderMode = retryRes.provider_mode || this.lastProviderMode;
+            }
+          } catch {
+            // Fall through to positive rewrite
+          }
+        }
+      }
+      const wasRefusal = isGenericRefusal(candidateContent);
+      const finalContent = sanitizeModelResponseText(candidateContent, stageMessage);
+      if (wasRefusal) {
+        // Remove the current user turn from rolling history so it cannot trigger a future refusal loop
+        if (this.messages.length > 0 && this.messages[this.messages.length - 1] === msgObj) {
+          this.messages.pop();
+        }
+      } else {
+        this.messages.push({ role: "assistant", content: finalContent });
+      }
       return { content: finalContent, toolsUsed: stageTools };
     }
 
@@ -7604,8 +7692,7 @@ export class Agent {
         this.lastProviderMode = "Active (Asimov J.O.C.A.S.T.A. Guard)";
         this.lastInferenceLatencyMs = 0;
         const out = formatEarPods(blockedReply);
-        this.messages.push({ role: "user", content: userMessage });
-        this.messages.push({ role: "assistant", content: out });
+        // Do not push blocked refusal turns into rolling LLM history so future chats stay clean
         return out;
       }
     }
@@ -8060,8 +8147,7 @@ export class Agent {
       this.lastProviderMode = "Active (J.O.C.A.S.T.A. Fail-Closed Safety Gate)";
       this.lastInferenceLatencyMs = 0;
       const out = formatEarPods(refusalMsg);
-      this.messages.push({ role: "user", content: userMessage });
-      this.messages.push({ role: "assistant", content: out });
+      // Do not push privacy-gate refusal turns into rolling LLM history so future chats stay clean
       return out;
     }
 
