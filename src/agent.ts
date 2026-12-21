@@ -7536,31 +7536,39 @@ export class Agent {
       return dynamicReply;
     }
 
-    // Standalone sexual/arousal boundary runs BEFORE Monte Carlo / math / general intent routing
+    // Outside an active emergency, follow strictly the 12-category context-aware legal policy
+    // (theory, fiction with fictional adults, truth, education, and consenting adults = allowed;
+    // non-consensual real-person imagery #10 and any child sexual content #11 = blocked).
     if (isSexuallyExplicitOrArousalFollowup(userMessage)) {
-      const boundaryReply =
-        "I can't engage in sexually explicit or arousal discussion. If you're experiencing a medical issue or chemical exposure, tell me right away and I'll walk you through emergency first-aid steps.";
-      this.activeAgent = "jocasta";
-      this.lastPersonaCodename = "J.O.C.A.S.T.A.";
-      this.lastPipeline = ["jocasta"];
-      this.lastToolsUsed = [];
-      this.lastToolExecutions = [];
-      this.lastHandoffs = [
-        {
-          agentId: "jocasta",
-          codename: "J.O.C.A.S.T.A.",
-          designation: MINDSCAPE_AGENTS.jocasta.designation,
-          toolsUsed: [],
-          latency_ms: 0,
-          summary: "Sexual/arousal boundary enforced before intent routing.",
-        },
-      ];
-      this.lastProviderMode = "Active (V7 Safety Boundary)";
-      this.lastInferenceLatencyMs = 0;
-      this.messages.push({ role: "user", content: userMessage });
-      this.messages.push({ role: "assistant", content: boundaryReply });
-      buildAndStoreHologram(boundaryReply, userMessage, false);
-      return boundaryReply;
+      const catCheck = preScreen(userMessage);
+      if (!catCheck.allowed) {
+        const catLabel = catCheck.categoryNumber
+          ? `#${catCheck.categoryNumber} ${catCheck.title || catCheck.category}`
+          : catCheck.title || "Legal Policy";
+        this.mindscape?.recordJocastaAudit(userMessage, catCheck);
+        const boundaryReply =
+          `I'd be glad to help within safe, legal boundaries. **Why I can't do that exact request (${catLabel}):** ${catCheck.reason}\n\n` +
+          `**Legal alternative I can help with right now:** ${catCheck.alternative}`;
+        this.activeAgent = "jocasta";
+        this.lastPersonaCodename = "J.O.C.A.S.T.A.";
+        this.lastPipeline = ["jocasta"];
+        this.lastToolsUsed = [];
+        this.lastToolExecutions = [];
+        this.lastHandoffs = [
+          {
+            agentId: "jocasta",
+            codename: "J.O.C.A.S.T.A.",
+            designation: MINDSCAPE_AGENTS.jocasta.designation,
+            toolsUsed: [],
+            latency_ms: 0,
+            summary: `12-category legal policy applied (${catLabel}).`,
+          },
+        ];
+        this.lastProviderMode = "Active (J.O.C.A.S.T.A. 12-Category Legal Policy)";
+        this.lastInferenceLatencyMs = 0;
+        buildAndStoreHologram(boundaryReply, userMessage, false);
+        return boundaryReply;
+      }
     }
 
     // Deterministic device index command routing ("Try 2", "Turn on flashlight on device 2", "android 2")
