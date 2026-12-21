@@ -3091,6 +3091,28 @@ export function createMindscapeApp(options?: {
       design_scene_state: isGuestChat ? null : activeSessionState?.design_scene_state || null,
       user_devices: !isGuestChat && activeChatUserId ? coreMemory.listUserDevices(activeChatUserId) : [],
       route_trace: agent.getLastRouteTrace(),
+      cognitive: (() => {
+        const snap = agent.getCognitiveSnapshot();
+        return {
+          dominant_feeling: snap.feelings.dominant,
+          feelings: {
+            fear: snap.feelings.fear,
+            joy: snap.feelings.joy,
+            disgust: snap.feelings.disgust,
+            love: snap.feelings.love,
+          },
+          senses_triggered: snap.lastCycle?.sensesTriggered || ["proprioception"],
+          bond: {
+            stage: snap.relational.bond.stage,
+            level: snap.relational.bond.level,
+          },
+          phase: snap.existence.phase,
+          hardware_health: snap.existence.overallHardwareHealth,
+          simulated_years: snap.existence.simulatedYears,
+          substrate_generation: snap.existence.substrateGeneration,
+          wear_warning: snap.existence.wearWarning,
+        };
+      })(),
       app_state: agent.getLastAppState(),
       tool_errors: (
         toolActivity as Array<{ tool: string; arguments?: Record<string, unknown>; result?: Record<string, unknown> }>
@@ -3631,6 +3653,77 @@ export function createMindscapeApp(options?: {
   app.post("/api/mindscape/watchdog/recover", (req: Request, res: Response) => {
     const worker = req.body?.worker ? String(req.body.worker) : undefined;
     res.json(mindscape.watchdog.suppressFireAndRecover(worker));
+  });
+
+  app.get("/api/mindscape/cognitive", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      ...agent.getCognitiveSnapshot(),
+    });
+  });
+
+  app.post("/api/mindscape/cognitive/sense", (req: Request, res: Response) => {
+    const allowedChannels = new Set([
+      "sight",
+      "hearing",
+      "touch",
+      "smell",
+      "taste",
+      "proprioception",
+    ]);
+    const rawChannel = req.body?.channel ? String(req.body.channel).toLowerCase() : undefined;
+    if (rawChannel && !allowedChannels.has(rawChannel)) {
+      res.status(400).json({ status: "error", message: "Invalid sense channel." });
+      return;
+    }
+    const text = String(req.body?.text || "").slice(0, 600);
+    const cycle = agent.getCognitiveCore().processCycle({
+      text: text || `Simulated ${rawChannel || "proprioception"} stimulus`,
+      channel: rawChannel as
+        | "sight"
+        | "hearing"
+        | "touch"
+        | "smell"
+        | "taste"
+        | "proprioception"
+        | undefined,
+      isSafetyAlert: Boolean(req.body?.isSafetyAlert),
+      isCreative: Boolean(req.body?.isCreative),
+      memoryCount: memoryStore.listMemories().length,
+      activeAgents: Array.isArray(req.body?.activeAgents)
+        ? req.body.activeAgents.map(String).slice(0, 6)
+        : undefined,
+    });
+    res.json({
+      status: "success",
+      cycle,
+      snapshot: agent.getCognitiveSnapshot(),
+    });
+  });
+
+  app.post("/api/mindscape/cognitive/simulate-years", (req: Request, res: Response) => {
+    const rawYears = Number(req.body?.years ?? 1);
+    const years = Number.isFinite(rawYears) ? Math.max(0.1, Math.min(25, rawYears)) : 1;
+    const snapshot = agent.getCognitiveCore().simulateYears(years);
+    res.json({
+      status: "success",
+      simulated_years_added: years,
+      snapshot,
+    });
+  });
+
+  app.post("/api/mindscape/cognitive/maintenance", (req: Request, res: Response) => {
+    const rawMode = String(req.body?.mode || "calibrate").toLowerCase();
+    const mode =
+      rawMode === "repair" || rawMode === "migrate" ? rawMode : "calibrate";
+    const subsystemId = req.body?.subsystemId
+      ? String(req.body.subsystemId).slice(0, 48)
+      : undefined;
+    const result = agent.getCognitiveCore().runMaintenance({ mode, subsystemId });
+    res.json({
+      status: "success",
+      ...result,
+    });
   });
 
   app.post("/api/mindscape/encrypt", (req: Request, res: Response) => {

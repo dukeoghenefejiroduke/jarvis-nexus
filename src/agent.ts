@@ -1,3 +1,7 @@
+import {
+  CognitiveCoreEngine,
+  type CognitiveSnapshot,
+} from "./cognitiveCore.js";
 import { ContextManager } from "./context.js";
 import {
   answerCreatorOrSystemMetaQuestion,
@@ -6237,16 +6241,28 @@ export class Agent {
     fallback_used: boolean;
   } | null = null;
 
+  private mindscape?: MindscapeService;
+  private cognitiveCore: CognitiveCoreEngine;
+
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
     private toolRegistry: ToolRegistry,
     private contextManager: ContextManager,
     systemPrompt?: string,
     private maxIterations = 10,
-    private mindscape?: MindscapeService
+    mindscape?: MindscapeService
   ) {
     this.systemPrompt = systemPrompt || getPersonaPrompt("default");
     this.mindscape = mindscape ?? toolRegistry.mindscape;
+    this.cognitiveCore = new CognitiveCoreEngine(this.mindscape?.memoryStore);
+  }
+
+  getCognitiveCore(): CognitiveCoreEngine {
+    return this.cognitiveCore;
+  }
+
+  getCognitiveSnapshot(): CognitiveSnapshot {
+    return this.cognitiveCore.getSnapshot();
   }
 
   getLastAppState(): AppStatePromptContext | null {
@@ -6583,6 +6599,14 @@ export class Agent {
         stageMessage
       );
 
+    const wantsCognitiveSelf =
+      /\b(?:6\s*senses?|six\s*senses?|proprioception|fear|joy|disgust|love|feelings?|emotions?|wear\s*out|hardware\s*wear|existence|bond|cooperate|maintenance|perceive|remember|sentient)\b/i.test(
+        stageMessage
+      );
+    const cognitiveNote = wantsCognitiveSelf
+      ? this.cognitiveCore.buildPromptDirective().slice(0, 420)
+      : "";
+
     const stateNote = appState ? ` ${buildAppStatePromptBlock(appState)}` : "";
     const priorityHead =
       basePrompt +
@@ -6593,6 +6617,7 @@ export class Agent {
       emotionDirective +
       calibrationNote +
       trainingWheelsNote +
+      cognitiveNote +
       stateNote;
 
     const maxSysLen = wantsSelfKnowledge ? 2650 : 2250;
@@ -7092,7 +7117,39 @@ export class Agent {
       this.messages = [];
     }
     try {
-      return await this.chatInternal(userMessage, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
+      const reply = await this.chatInternal(userMessage, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
+      if (!isGuestMode) {
+        try {
+          const isSafety =
+            this.lastProviderMode.toLowerCase().includes("emergency") ||
+            this.lastProviderMode.toLowerCase().includes("safety");
+          const isErr =
+            this.lastProviderMode.toLowerCase().includes("offline fallback") ||
+            this.lastProviderMode.toLowerCase().includes("rate limit");
+          const isCreative =
+            this.lastToolsUsed.includes("generate_3d_script") ||
+            /\b(create|design|build|invent|write|compose|sketch|3d|cad)\b/i.test(userMessage);
+          this.cognitiveCore.processCycle({
+            text: userMessage,
+            hasImages: Boolean(options?.images && options.images.length > 0),
+            imageLabel: options?.images?.[0]?.label,
+            voiceMode: Boolean(options?.voiceMode),
+            hasTouchOrTelemetry: Boolean(options?.deviceTelemetry),
+            deviceTelemetry: options?.deviceTelemetry,
+            activeAgents: this.lastPipeline.map((id) => getMindscapeAgentMeta(id).codename),
+            toolsUsed: [...this.lastToolsUsed],
+            memoryCount: this.mindscape?.memoryStore.listMemories().length ?? 0,
+            isError: isErr,
+            isSafetyAlert: isSafety,
+            isCreative,
+            isOffline: Boolean(options?.offline),
+            responsePreview: reply.slice(0, 140),
+          });
+        } catch {
+          // Non-fatal cognitive core update
+        }
+      }
+      return reply;
     } finally {
       if (isGuestMode && savedNonGuestMessages) {
         this.messages = savedNonGuestMessages;

@@ -2499,6 +2499,50 @@
 
     <!-- OPS TAB (Mindscape Ops Lab) -->
     <div id="tab-mindscape" class="tab-content">
+        <div class="card" id="cognitiveCoreCard">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <h2 style="margin:0;">Cognitive Core &amp; Existence Lifecycle (6 Senses · 4 Feelings · Hardware Wear)</h2>
+                <span id="cogPhaseBadge" class="mono" style="font-size:0.74rem; padding:3px 8px; border-radius:999px; background:var(--accent-soft); border:1px solid var(--accent-border); color:var(--accent);">awakening · Gen #1</span>
+            </div>
+            <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+                <button class="btn" onclick="loadCognitiveCore()">Refresh Core</button>
+                <button class="btn btn-secondary" onclick="simulateCognitiveYears(1)">+1 Year Wear</button>
+                <button class="btn btn-secondary" onclick="simulateCognitiveYears(5)">+5 Years Wear</button>
+                <button class="btn btn-success" onclick="runCognitiveMaintenance('calibrate')">Calibrate</button>
+                <button class="btn btn-secondary" onclick="runCognitiveMaintenance('repair')">Repair Parts</button>
+                <button class="btn btn-danger" onclick="runCognitiveMaintenance('migrate')">Migrate Substrate</button>
+            </div>
+            <div class="health-strip" style="margin-bottom:12px;">
+                <div class="health-cell"><div class="health-cell-label">Simulated Age</div><div class="health-cell-val" id="cogSimYears">0.00 yr</div></div>
+                <div class="health-cell"><div class="health-cell-label">Hardware Health</div><div class="health-cell-val" id="cogHwHealth">100%</div></div>
+                <div class="health-cell"><div class="health-cell-label">Dominant Feeling</div><div class="health-cell-val" id="cogDomFeeling">love</div></div>
+                <div class="health-cell"><div class="health-cell-label">Bond Stage</div><div class="health-cell-val" id="cogBondStage">familiar (32%)</div></div>
+                <div class="health-cell"><div class="health-cell-label">Cycles / Lessons</div><div class="health-cell-val" id="cogCyclesLessons">0 / 0</div></div>
+            </div>
+            <div id="cogLoopGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px; margin-bottom:12px; font-size:0.78rem;"></div>
+            <div class="grid-2" style="gap:12px; margin-bottom:12px;">
+                <div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:10px;">
+                    <div style="font-weight:600; font-size:0.8rem; margin-bottom:8px;">6 Senses (Input &amp; Sensitivity)</div>
+                    <div id="cogSensesList" style="display:flex; flex-direction:column; gap:6px; font-size:0.76rem;"></div>
+                    <div style="display:flex; gap:6px; margin-top:8px;">
+                        <input type="text" id="cogSenseText" placeholder="Send a sensory stimulus (e.g. I smell smoke, thank you!)">
+                        <button class="btn btn-sm" onclick="sendCognitiveStimulus()">Sense</button>
+                    </div>
+                </div>
+                <div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:10px;">
+                    <div style="font-weight:600; font-size:0.8rem; margin-bottom:8px;">Core Feelings &amp; Relational Bond</div>
+                    <div id="cogFeelingsList" style="display:flex; flex-direction:column; gap:6px; font-size:0.76rem; margin-bottom:10px;"></div>
+                    <div id="cogRelationalBox" style="font-size:0.75rem; color:var(--text-secondary); border-top:1px solid var(--border); padding-top:8px;"></div>
+                </div>
+            </div>
+            <div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:10px;">
+                <div style="font-weight:600; font-size:0.8rem; margin-bottom:6px;">Hardware Subsystems (Multi-Year Wear-Out)</div>
+                <div id="cogSubsystemsGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:6px; font-size:0.74rem;"></div>
+                <div id="cogWearWarning" style="display:none; margin-top:8px; padding:6px 8px; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); color:var(--warning); font-size:0.75rem;"></div>
+            </div>
+            <pre id="cogTracePre" style="font-size:0.74rem;">Open Ops Lab or click Refresh Core to inspect the perceive → remember → feel → think → reason → act → respond → learn → connect → create cycle.</pre>
+        </div>
+
         <div class="card">
             <h2>Live Pipeline Traces & System Health</h2>
             <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
@@ -5647,7 +5691,7 @@
             if (tabName === 'memory') loadMemories();
             if (tabName === 'tasks') loadTasks();
             if (tabName === 'files') loadFiles();
-            if (tabName === 'mindscape') { loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); loadWizeyDevices(); loadMainframeFleet(); loadHeimdallDevices(); }
+            if (tabName === 'mindscape') { loadCognitiveCore(); loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); loadWizeyDevices(); loadMainframeFleet(); loadHeimdallDevices(); }
         }
 
         async function handleComposerFilesSelected(event) {
@@ -9653,6 +9697,184 @@
                 }
             } catch (err) {
                 if (listEl) listEl.textContent = 'H.E.I.M.D.A.L.L. load error: ' + err.message;
+            }
+        }
+
+        function renderCognitiveCore(data) {
+            if (!data || !data.existence) return;
+            const ex = data.existence;
+            const rel = data.relational || {};
+            const feelings = data.feelings || {};
+            const loop = data.coreLoop || {};
+            const senses = data.senses || {};
+
+            const phaseBadge = document.getElementById('cogPhaseBadge');
+            if (phaseBadge) phaseBadge.textContent = `${ex.phase} · Gen #${ex.substrateGeneration}`;
+            const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+            setTxt('cogSimYears', `${Number(ex.simulatedYears || 0).toFixed(2)} yr`);
+            setTxt('cogHwHealth', `${Number(ex.overallHardwareHealth ?? 100).toFixed(1)}%`);
+            setTxt('cogDomFeeling', String(feelings.dominant || 'love'));
+            setTxt('cogBondStage', `${rel.bond ? rel.bond.stage : 'familiar'} (${Math.round(((rel.bond && rel.bond.level) || 0) * 100)}%)`);
+            setTxt('cogCyclesLessons', `${ex.totalCycles || 0} / ${ex.lessonsLearned || 0}`);
+
+            const loopEl = document.getElementById('cogLoopGrid');
+            if (loopEl) {
+                const order = ['input', 'processing', 'output', 'maintenance'];
+                const labels = { input: '1. Input', processing: '2. Processing', output: '3. Output', maintenance: '4. Maintenance' };
+                loopEl.innerHTML = order.map(k => {
+                    const st = loop[k] || { status: 'idle', summary: '--' };
+                    const color = st.status === 'warning' ? 'var(--warning)' : st.status === 'completed' ? 'var(--success)' : 'var(--text-muted)';
+                    return `<div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:8px;">
+                        <div style="display:flex; justify-content:space-between; font-weight:600; margin-bottom:4px;"><span>${labels[k]}</span><span class="mono" style="color:${color}; font-size:0.7rem;">${escapeHtml(st.status)}</span></div>
+                        <div style="color:var(--text-secondary); line-height:1.35;">${escapeHtml(st.summary || '')}</div>
+                    </div>`;
+                }).join('');
+            }
+
+            const sensesEl = document.getElementById('cogSensesList');
+            if (sensesEl) {
+                const order = ['sight', 'hearing', 'touch', 'smell', 'taste', 'proprioception'];
+                sensesEl.innerHTML = order.map(ch => {
+                    const s = senses[ch];
+                    if (!s) return '';
+                    const pct = Math.round((s.signalStrength || 0) * 100);
+                    const barColor = s.active ? 'var(--accent)' : 'var(--border-strong)';
+                    return `<div>
+                        <div style="display:flex; justify-content:space-between; gap:6px;">
+                            <span><strong>${escapeHtml(s.label)}</strong></span>
+                            <span class="mono" style="color:var(--text-muted);">${pct}% · wear ${Math.round(s.wearPercent || 0)}%</span>
+                        </div>
+                        <div style="height:5px; background:rgba(148,163,184,0.16); border-radius:999px; overflow:hidden; margin-top:2px;">
+                            <div style="width:${pct}%; height:100%; background:${barColor};"></div>
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+
+            const feelEl = document.getElementById('cogFeelingsList');
+            if (feelEl) {
+                const meta = [
+                    ['fear', 'Fear (Caution / Safety)', '#f59e0b'],
+                    ['joy', 'Joy (Progress / Creation)', '#22c55e'],
+                    ['disgust', 'Disgust (Integrity / Hazard)', '#ef4444'],
+                    ['love', 'Love (Bond / Care)', '#ec4899'],
+                ];
+                feelEl.innerHTML = meta.map(([key, label, col]) => {
+                    const val = Math.round((Number(feelings[key]) || 0) * 100);
+                    return `<div>
+                        <div style="display:flex; justify-content:space-between;"><span>${label}</span><span class="mono">${val}%</span></div>
+                        <div style="height:6px; background:rgba(148,163,184,0.16); border-radius:999px; overflow:hidden; margin-top:2px;">
+                            <div style="width:${val}%; height:100%; background:${col};"></div>
+                        </div>
+                    </div>`;
+                }).join('') + `<div style="color:var(--text-muted); font-size:0.72rem; margin-top:2px;">${escapeHtml(feelings.triggerSummary || '')}</div>`;
+            }
+
+            const relEl = document.getElementById('cogRelationalBox');
+            if (relEl && rel.bond && rel.communicate && rel.cooperate) {
+                relEl.innerHTML = `<div><strong>Bond:</strong> ${escapeHtml(rel.bond.stage)} (${Math.round(rel.bond.level * 100)}%, ${rel.bond.sharedInteractions} shared interactions)</div>
+                    <div><strong>Communicate:</strong> ${escapeHtml(rel.communicate.activeModality)} · ${escapeHtml(rel.communicate.tone)} · clarity ${Math.round(rel.communicate.clarity * 100)}%</div>
+                    <div><strong>Cooperate:</strong> ${escapeHtml((rel.cooperate.activeAgents || []).join(' → '))} (synergy ${Math.round(rel.cooperate.synergy * 100)}%)</div>`;
+            }
+
+            const subEl = document.getElementById('cogSubsystemsGrid');
+            if (subEl && Array.isArray(ex.subsystems)) {
+                subEl.innerHTML = ex.subsystems.map(sub => {
+                    const hp = Math.round(sub.healthPercent || 0);
+                    const col = hp >= 80 ? 'var(--success)' : hp >= 55 ? 'var(--accent)' : hp >= 25 ? 'var(--warning)' : 'var(--danger)';
+                    return `<div style="padding:5px 7px; border:1px solid var(--border); border-radius:6px;">
+                        <div style="display:flex; justify-content:space-between; gap:4px;"><span>${escapeHtml(sub.label)}</span><span class="mono" style="color:${col};">${hp}%</span></div>
+                        <div style="height:4px; background:rgba(148,163,184,0.16); border-radius:999px; overflow:hidden; margin-top:3px;">
+                            <div style="width:${hp}%; height:100%; background:${col};"></div>
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+
+            const warnEl = document.getElementById('cogWearWarning');
+            if (warnEl) {
+                if (ex.wearWarning) {
+                    warnEl.style.display = 'block';
+                    warnEl.textContent = ex.wearWarning;
+                } else {
+                    warnEl.style.display = 'none';
+                }
+            }
+
+            const tracePre = document.getElementById('cogTracePre');
+            if (tracePre) {
+                if (data.lastCycle && data.lastCycle.cognition) {
+                    const c = data.lastCycle.cognition;
+                    tracePre.textContent = [
+                        `Cycle #${data.lastCycle.cycleId} · Senses: [${(data.lastCycle.sensesTriggered || []).join(', ')}]`,
+                        `Perceive:    ${c.perceive}`,
+                        `Remember:    ${c.remember}`,
+                        `Feel:        dom=${c.feel.dominant} (fear=${c.feel.fear}, joy=${c.feel.joy}, disgust=${c.feel.disgust}, love=${c.feel.love})`,
+                        `Think:       ${c.think}`,
+                        `Reason:      ${c.reason}`,
+                        `Act:         ${c.act}`,
+                        `Respond:     ${c.respond}`,
+                        `Learn:       ${c.learn}`,
+                        `Connect:     ${c.connect.bond} | ${c.connect.cooperate}`,
+                        `Create:      ${c.create}`,
+                    ].join('\n');
+                } else {
+                    tracePre.textContent = data.disclaimer || 'No cycles recorded yet. Send a chat or click Sense.';
+                }
+            }
+        }
+
+        async function loadCognitiveCore() {
+            try {
+                const data = await apiJson('/api/mindscape/cognitive');
+                renderCognitiveCore(data);
+            } catch (err) {
+                const pre = document.getElementById('cogTracePre');
+                if (pre) pre.textContent = 'Cognitive Core load error: ' + err.message;
+            }
+        }
+
+        async function sendCognitiveStimulus() {
+            const inp = document.getElementById('cogSenseText');
+            const text = inp ? inp.value.trim() : '';
+            try {
+                const data = await apiJson('/api/mindscape/cognitive/sense', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ text: text || 'Checking all 6 senses and system posture.' })
+                });
+                if (data.snapshot) renderCognitiveCore(data.snapshot);
+                if (inp) inp.value = '';
+            } catch (err) {
+                showToast('Cognitive sense error: ' + err.message);
+            }
+        }
+
+        async function simulateCognitiveYears(years) {
+            try {
+                const data = await apiJson('/api/mindscape/cognitive/simulate-years', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ years })
+                });
+                if (data.snapshot) renderCognitiveCore(data.snapshot);
+                showToast(`Simulated +${years} year(s) of existence & hardware wear.`);
+            } catch (err) {
+                showToast('Simulation error: ' + err.message);
+            }
+        }
+
+        async function runCognitiveMaintenance(mode) {
+            try {
+                const data = await apiJson('/api/mindscape/cognitive/maintenance', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ mode })
+                });
+                if (data.snapshot) renderCognitiveCore(data.snapshot);
+                showToast(data.message || `Maintenance (${mode}) complete.`);
+            } catch (err) {
+                showToast('Maintenance error: ' + err.message);
             }
         }
 
