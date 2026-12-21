@@ -18,10 +18,12 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
@@ -37,7 +39,12 @@ class HudOverlayActivity : AppCompatActivity() {
     private lateinit var deviceBridgeController: DeviceBridgeController
     private var standbyActive = false
 
-    private val hudBaseUri: Uri by lazy { Uri.parse(BuildConfig.HUD_BASE_URL) }
+    private val hudBaseUri: Uri
+        get() = if (::deviceBridgeController.isInitialized) {
+            deviceBridgeController.getHudBaseUri()
+        } else {
+            DeviceBridgeController.resolveConfiguredBaseUri(this)
+        }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -56,21 +63,51 @@ class HudOverlayActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupContentLayout()
-        deviceBridgeController = DeviceBridgeController(this, hudBaseUri)
+        deviceBridgeController = DeviceBridgeController(
+            this,
+            DeviceBridgeController.resolveConfiguredBaseUri(this)
+        )
         configureWebView()
         setupBackNavigation()
         requestRuntimePermissionsIfNeeded()
         deviceBridgeController.startWebSocketBridge()
 
         val initialUrl = buildHudUrlFromIntent(intent)
-        webView.loadUrl(initialUrl)
+        webView.loadUrl(initialUrl, buildSignatureHeaders())
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val targetUrl = buildHudUrlFromIntent(intent)
-        webView.loadUrl(targetUrl)
+        webView.loadUrl(targetUrl, buildSignatureHeaders())
+    }
+
+    private fun buildSignatureHeaders(): Map<String, String> {
+        return mapOf("x-device-signature" to deviceBridgeController.getDeviceSignature())
+    }
+
+    private fun showServerUrlDialog() {
+        val input = EditText(this).apply {
+            setText(hudBaseUri.toString())
+            hint = "https://your-app.onrender.com"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("V.I.S.I.O.N. Server URL")
+            .setMessage("Override the Render server base URL for WebView and background command polling.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val raw = input.text?.toString()?.trim().orEmpty()
+                val parsed = Uri.parse(raw)
+                val scheme = parsed.scheme?.lowercase().orEmpty()
+                if ((scheme == "https" || scheme == "http") && !parsed.host.isNullOrBlank()) {
+                    deviceBridgeController.updateHudBaseUri(parsed)
+                    webView.loadUrl(buildHudUrlFromIntent(intent), buildSignatureHeaders())
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onResume() {
@@ -159,8 +196,26 @@ class HudOverlayActivity : AppCompatActivity() {
             setOnClickListener { webView.reload() }
         }
 
+        val serverBtn = Button(this).apply {
+            text = "Server"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setBackgroundColor(Color.parseColor("#0B172B"))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener { showServerUrlDialog() }
+        }
+
         controlStrip.addView(statusLabel)
         controlStrip.addView(standbyToggleBtn)
+        controlStrip.addView(serverBtn)
         controlStrip.addView(reloadBtn)
 
         webView = WebView(this).apply {

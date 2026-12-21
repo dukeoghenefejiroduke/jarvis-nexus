@@ -4,7 +4,7 @@ plugins {
 }
 
 val hudBaseUrl: String = (project.findProperty("VISION_HUD_URL") as String?)
-    ?: "https://ais-pre-lnvekkvybdbrztj6qnavrh-661265825211.europe-west3.run.app"
+    ?: "https://onrender.com"
 
 android {
     namespace = "com.vision.mindscape.assistant"

@@ -229,13 +229,13 @@ export class HardwareSyncBridge {
     return Array.from(this.pendingConfirmations.values()).filter((p) => p.status === "pending");
   }
 
-  getSnapshot() {
+  getSnapshot(userId = "") {
     return {
       hub: this.latestHubTelemetry,
       wearable: this.latestWearableSync,
       bound_devices: this.listBoundDevices(),
-      hardware_states: this.coreMemory.listHardwareStates(),
-      myapps_permissions: this.coreMemory.listMyAppPermissions(),
+      hardware_states: this.coreMemory.listHardwareStates(userId),
+      myapps_permissions: this.coreMemory.listMyAppPermissions(userId),
       pending_confirmations: this.getPendingConfirmations(),
       recent_alerts: this.getAlertHistory(10),
     };
@@ -592,7 +592,7 @@ export class HardwareSyncBridge {
       (userDeviceMatch && this.wsHub?.findTargetDevice(userDeviceMatch.device_id)) ||
       this.wsHub?.findTargetDevice(q);
 
-    const hwStates = this.coreMemory.listHardwareStates();
+    const hwStates = this.coreMemory.listHardwareStates(input.userId || "");
     const hwMatch =
       hwStates.find((h) => h.device_id === userDeviceMatch?.device_id) ||
       hwStates.find((h) =>
@@ -1104,7 +1104,7 @@ export class HardwareSyncBridge {
       };
     }
 
-    const perm = this.coreMemory.getMyAppPermission(cleanId);
+    const perm = this.coreMemory.getMyAppPermission(cleanId, "");
     const accessLevel: MyAppAccessLevel = perm?.access_level || "ASK_FIRST";
     const isWrite =
       input.is_write_or_actuation !== undefined
@@ -1472,14 +1472,15 @@ export class HardwareSyncBridge {
 
     app.get("/api/core/memory", (req: Request, res: Response) => {
       const sessionId = String(req.query.session_id || "default").trim();
+      const userId = String(req.headers["x-vision-user-id"] || req.query.user_id || "").trim();
       res.json({
         status: "success",
-        summary: this.coreMemory.getSummary(),
-        recent_turns: this.coreMemory.getSharedConversationHistory(sessionId, 16),
-        latest_coordinate: this.coreMemory.getLatestSpatialCoordinate(sessionId),
-        recent_cad: this.coreMemory.listCadAssemblies(10),
-        hardware_states: this.coreMemory.listHardwareStates(),
-        myapps_permissions: this.coreMemory.listMyAppPermissions(),
+        summary: this.coreMemory.getSummary(userId),
+        recent_turns: this.coreMemory.getSharedConversationHistory(sessionId, 16, userId),
+        latest_coordinate: this.coreMemory.getLatestSpatialCoordinate(sessionId, userId),
+        recent_cad: this.coreMemory.listCadAssemblies(10, userId),
+        hardware_states: this.coreMemory.listHardwareStates(userId),
+        myapps_permissions: this.coreMemory.listMyAppPermissions(userId),
       });
     });
   }

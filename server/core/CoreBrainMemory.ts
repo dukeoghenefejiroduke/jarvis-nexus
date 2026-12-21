@@ -26,8 +26,74 @@ export interface PermanentUserRecord {
   username: string;
   is_locked_permanent: boolean;
   has_pin: boolean;
+  has_recovery_code: boolean;
+  owner_device_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+const RECOVERY_WORDLIST: readonly string[] = [
+  "anchor", "amber", "anvil", "apple", "arbor", "arrow", "aspen", "atlas",
+  "badge", "barge", "basil", "beacon", "berry", "birch", "blade", "bloom",
+  "board", "boulder", "branch", "breeze", "bridge", "bright", "brook", "brush",
+  "cabin", "cairn", "camel", "canal", "canyon", "carbon", "cargo", "cedar",
+  "chalk", "charm", "chase", "chest", "chime", "cider", "circle", "claim",
+  "cliff", "clock", "cloud", "clover", "coach", "coast", "cobalt", "comet",
+  "compass", "copper", "coral", "corner", "cotton", "course", "crane", "creek",
+  "crest", "crisp", "crown", "crystal", "current", "cycle", "dagger", "daisy",
+  "dawn", "delta", "desert", "detail", "diamond", "diesel", "dock", "dome",
+  "drift", "eagle", "earth", "echo", "ember", "emerald", "engine", "epoch",
+  "fable", "falcon", "ferry", "fiber", "field", "figure", "flint", "flora",
+  "focus", "forest", "forge", "fossil", "frame", "frost", "garden", "garnet",
+  "gate", "glacier", "glade", "globe", "grain", "granite", "grape", "gravel",
+  "grove", "guard", "guide", "harbor", "harvest", "haven", "hawk", "hazel",
+  "heart", "heather", "helix", "helmet", "heron", "hill", "hollow", "horizon",
+  "hunter", "index", "indigo", "inlet", "iron", "island", "ivory", "jacket",
+  "jasper", "jewel", "journal", "jungle", "karma", "keel", "kettle", "kernel",
+  "kite", "knight", "knot", "lagoon", "lamp", "lantern", "larch", "laser",
+  "laurel", "ledge", "lemon", "lever", "light", "linden", "linen", "lion",
+  "locket", "lodge", "lotus", "lumen", "lunar", "magnet", "maple", "marble",
+  "margin", "market", "marsh", "matrix", "meadow", "medal", "melon", "mercury",
+  "mesa", "metal", "meter", "mirror", "mist", "model", "monarch", "moon",
+  "moss", "motion", "mount", "nectar", "needle", "nexus", "nimbus", "noble",
+  "north", "notch", "nova", "nutmeg", "oasis", "ocean", "ochre", "olive",
+  "omega", "onyx", "opal", "orbit", "orchid", "origin", "otter", "ounce",
+  "owl", "ozone", "paddle", "palm", "panel", "paper", "path", "pearl",
+  "pebble", "pedal", "pepper", "petal", "phase", "phoenix", "pilot", "pine",
+  "pivot", "planet", "plaza", "plume", "pocket", "point", "polar", "pond",
+  "poplar", "portal", "prism", "pulse", "quartz", "quest", "quill", "radar",
+  "radius", "raven", "reef", "relic", "ridge", "river", "robin", "rocket",
+  "rose", "ruby", "rune", "saddle", "safari", "sage", "sail", "salmon",
+  "sand", "sapphire", "scale", "scout", "scroll", "sector", "seed", "shadow",
+  "shell", "shield", "shore", "signal", "silver", "slate", "slope", "smoke",
+  "solar", "sonic", "spark", "spire", "spring", "spruce", "star", "steel",
+  "stone", "storm", "stream", "summit", "sunset", "surge", "swift", "symbol",
+  "table", "talent", "tango", "temple", "terra", "thistle", "thorn", "throne",
+  "thunder", "ticket", "tide", "tiger", "timber", "titan", "token", "topaz",
+  "torch", "tower", "trail", "transit", "trench", "tropic", "tulip", "tunnel",
+  "turbo", "turtle", "umber", "union", "unity", "urban", "valley", "valve",
+  "vault", "vector", "velvet", "vertex", "vessel", "victor", "violet", "vista",
+  "voyage", "walnut", "warden", "water", "wave", "willow", "window", "winter",
+  "wonder", "world", "zenith", "zephyr",
+];
+
+const MAX_FAILED_PIN_ATTEMPTS = 5;
+const PIN_LOCKOUT_MS = 5 * 60 * 1000;
+
+export function normalizeRecoveryCode(raw: string): string {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/[^a-z\s]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function generateRecoveryCode12(): string {
+  const words: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    words.push(RECOVERY_WORDLIST[crypto.randomInt(0, RECOVERY_WORDLIST.length)]);
+  }
+  return words.join(" ");
 }
 
 export interface UserProfileRecord {
@@ -52,6 +118,8 @@ export interface UserDeviceRecord {
   ip_ua_hash: string;
   capabilities: Record<string, unknown>;
   online: boolean;
+  unlinked: boolean;
+  is_owner_device: boolean;
   last_seen_at: string;
   created_at: string;
 }
@@ -156,6 +224,126 @@ export interface GeminiInteractionsClientLike {
 
 export type CoreRouteMode = "online_gemini" | "local_ollama" | "offline_deterministic";
 
+export interface CoreUserRawRow {
+  user_id: string;
+  username: string;
+  pin_hash: string | null;
+  recovery_code_hash?: string | null;
+  failed_pin_attempts?: number;
+  pin_locked_until_ms?: number;
+  is_locked_permanent: number;
+  owner_device_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CoreDeviceLinkCodeRawRow {
+  code: string;
+  user_id: string;
+  expires_at_ms: number;
+  used: number;
+  created_at: string;
+}
+
+export interface CoreUserProfileRawRow {
+  user_id: string;
+  display_name: string;
+  gender: string;
+  dob: string | null;
+  home_city: string;
+  health_notes: string;
+  preferences_json: string;
+  updated_at: string;
+}
+
+export interface CoreUserDeviceRawRow {
+  device_id: string;
+  user_id: string;
+  device_number: number;
+  display_label: string;
+  platform: string;
+  hardware_signature: string;
+  ip_ua_hash: string;
+  recovery_token_hash: string;
+  capabilities_json: string;
+  online: number;
+  unlinked?: number;
+  is_owner_device?: number;
+  last_seen_at: string;
+  created_at: string;
+}
+
+export interface CoreSessionStateRawRow {
+  user_id: string;
+  session_id: string;
+  sticky_specialist: string | null;
+  pending_action_json: string | null;
+  design_scene_state_json: string | null;
+  safety_closure_lock: number;
+  safety_closure_reason: string | null;
+  updated_at: string;
+}
+
+export interface CoreConversationTurnRawRow {
+  id: number;
+  user_id?: string;
+  session_id: string;
+  agent_id: string;
+  selected_ai: string;
+  active_engine: string;
+  role: "user" | "assistant";
+  content: string;
+  hologram_mode: string;
+  contract_json: string | null;
+  created_at: string;
+}
+
+export interface CoreMyAppPermissionRawRow {
+  user_id?: string;
+  app_id: string;
+  app_name: string;
+  access_level: MyAppAccessLevel;
+  scopes_json: string;
+  updated_at: string;
+}
+
+export interface CoreBrainCloudSnapshot {
+  users: CoreUserRawRow[];
+  user_profiles: CoreUserProfileRawRow[];
+  user_devices: CoreUserDeviceRawRow[];
+  conversation_turns: CoreConversationTurnRawRow[];
+  myapps_permissions: CoreMyAppPermissionRawRow[];
+  session_states?: CoreSessionStateRawRow[];
+  device_link_codes?: CoreDeviceLinkCodeRawRow[];
+}
+
+export interface CoreBrainMirrorAdapter {
+  hydrateCoreBrainSnapshot(): Promise<CoreBrainCloudSnapshot | null>;
+  mirrorUser(row: CoreUserRawRow): Promise<void>;
+  mirrorUserProfile(row: CoreUserProfileRawRow): Promise<void>;
+  mirrorUserDevice(row: CoreUserDeviceRawRow): Promise<void>;
+  mirrorSessionState(row: CoreSessionStateRawRow): Promise<void>;
+  mirrorConversationTurn?(row: CoreConversationTurnRawRow): Promise<void>;
+  mirrorMyAppPermission?(row: CoreMyAppPermissionRawRow): Promise<void>;
+  deleteMyAppPermission?(appId: string, userId?: string): Promise<void>;
+  mirrorLinkCode?(row: CoreDeviceLinkCodeRawRow): Promise<void>;
+  consumeLinkCode?(code: string): Promise<CoreDeviceLinkCodeRawRow | null>;
+  deleteExpiredLinkCodes?(nowMs: number): Promise<void>;
+}
+
+export interface CoreBrainHydrationResult {
+  hydrated: boolean;
+  reason?: string;
+  counts: {
+    users: number;
+    user_profiles: number;
+    user_devices: number;
+    conversation_turns: number;
+    myapps_permissions: number;
+    session_states: number;
+  };
+}
+
 export interface CoreBrainRouteResult {
   routeUsed: CoreRouteMode;
   online: boolean;
@@ -242,6 +430,8 @@ export const V7_JSON_CONTRACT_SCHEMA = {
 export class CoreBrainMemory {
   private readonly db: Database.Database;
   readonly dbPath: string;
+  private cloudMirror: CoreBrainMirrorAdapter | null = null;
+  private isHydratingFromCloud = false;
 
   constructor(options?: { dbPath?: string; stateDir?: string }) {
     if (options?.dbPath) {
@@ -260,10 +450,18 @@ export class CoreBrainMemory {
     this.initSchema();
   }
 
+  private ensureColumn(table: string, column: string, definition: string): boolean {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (cols.some((c) => c.name === column)) return false;
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    return true;
+  }
+
   private initSchema(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS conversation_turns (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL DEFAULT '',
         session_id TEXT NOT NULL,
         agent_id TEXT NOT NULL,
         selected_ai TEXT NOT NULL,
@@ -279,6 +477,7 @@ export class CoreBrainMemory {
 
       CREATE TABLE IF NOT EXISTS spatial_coordinates (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL DEFAULT '',
         session_id TEXT NOT NULL,
         agent_id TEXT NOT NULL,
         location_name TEXT NOT NULL,
@@ -291,6 +490,7 @@ export class CoreBrainMemory {
 
       CREATE TABLE IF NOT EXISTS cad_assemblies (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL DEFAULT '',
         session_id TEXT NOT NULL,
         agent_id TEXT NOT NULL,
         name TEXT NOT NULL,
@@ -300,28 +500,36 @@ export class CoreBrainMemory {
       );
 
       CREATE TABLE IF NOT EXISTS hardware_states (
-        device_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT '',
+        device_id TEXT NOT NULL,
         source TEXT NOT NULL,
         label TEXT NOT NULL,
         protocol TEXT NOT NULL,
         status TEXT NOT NULL,
         metrics_json TEXT NOT NULL,
-        last_seen_at TEXT NOT NULL
+        last_seen_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, device_id)
       );
 
       CREATE TABLE IF NOT EXISTS myapps_permissions (
-        app_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT '',
+        app_id TEXT NOT NULL,
         app_name TEXT NOT NULL,
         access_level TEXT NOT NULL CHECK(access_level IN ('READ_ONLY', 'ASK_FIRST', 'TRUSTED', 'BLOCKED')),
         scopes_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, app_id)
       );
 
       CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
         pin_hash TEXT,
+        recovery_code_hash TEXT,
+        failed_pin_attempts INTEGER NOT NULL DEFAULT 0,
+        pin_locked_until_ms INTEGER NOT NULL DEFAULT 0,
         is_locked_permanent INTEGER NOT NULL DEFAULT 1,
+        owner_device_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -331,6 +539,13 @@ export class CoreBrainMemory {
       WHEN OLD.is_locked_permanent = 1
       BEGIN
         SELECT RAISE(ABORT, 'PERMANENT_ACCOUNT_DELETE_BLOCKED');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_prevent_username_change
+      BEFORE UPDATE OF username ON users
+      WHEN NEW.username != OLD.username
+      BEGIN
+        SELECT RAISE(ABORT, 'USERNAME_IMMUTABLE');
       END;
 
       CREATE TABLE IF NOT EXISTS user_profiles (
@@ -356,6 +571,8 @@ export class CoreBrainMemory {
         recovery_token_hash TEXT NOT NULL DEFAULT '',
         capabilities_json TEXT NOT NULL DEFAULT '{}',
         online INTEGER NOT NULL DEFAULT 1,
+        unlinked INTEGER NOT NULL DEFAULT 0,
+        is_owner_device INTEGER NOT NULL DEFAULT 0,
         last_seen_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
         FOREIGN KEY (user_id) REFERENCES users(user_id)
@@ -387,6 +604,367 @@ export class CoreBrainMemory {
         PRIMARY KEY (user_id, session_id)
       );
     `);
+
+    // Safe forward migrations for pre-existing SQLite WAL files
+    this.ensureColumn("users", "owner_device_id", "TEXT");
+    this.ensureColumn("users", "recovery_code_hash", "TEXT");
+    this.ensureColumn("users", "failed_pin_attempts", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("users", "pin_locked_until_ms", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("user_devices", "unlinked", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("user_devices", "is_owner_device", "INTEGER NOT NULL DEFAULT 1");
+    this.ensureColumn("conversation_turns", "user_id", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("spatial_coordinates", "user_id", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("cad_assemblies", "user_id", "TEXT NOT NULL DEFAULT ''");
+    // All active linked devices are full Owners under the updated fleet policy
+    this.db.prepare("UPDATE user_devices SET is_owner_device = 1 WHERE unlinked = 0 AND is_owner_device = 0").run();
+
+    // Upgrade legacy single-PK hardware_states / myapps_permissions to composite (user_id, id) PK
+    const hwCols = this.db.prepare("PRAGMA table_info(hardware_states)").all() as Array<{ name: string }>;
+    if (!hwCols.some((c) => c.name === "user_id")) {
+      const migrateHw = this.db.transaction(() => {
+        this.db.exec(`
+          CREATE TABLE hardware_states_v2 (
+            user_id TEXT NOT NULL DEFAULT '',
+            device_id TEXT NOT NULL,
+            source TEXT NOT NULL,
+            label TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            status TEXT NOT NULL,
+            metrics_json TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, device_id)
+          );
+          INSERT INTO hardware_states_v2 (user_id, device_id, source, label, protocol, status, metrics_json, last_seen_at)
+          SELECT '', device_id, source, label, protocol, status, metrics_json, last_seen_at FROM hardware_states;
+          DROP TABLE hardware_states;
+          ALTER TABLE hardware_states_v2 RENAME TO hardware_states;
+        `);
+      });
+      migrateHw();
+    }
+
+    const permCols = this.db.prepare("PRAGMA table_info(myapps_permissions)").all() as Array<{ name: string }>;
+    if (!permCols.some((c) => c.name === "user_id")) {
+      const migratePerm = this.db.transaction(() => {
+        this.db.exec(`
+          CREATE TABLE myapps_permissions_v2 (
+            user_id TEXT NOT NULL DEFAULT '',
+            app_id TEXT NOT NULL,
+            app_name TEXT NOT NULL,
+            access_level TEXT NOT NULL CHECK(access_level IN ('READ_ONLY', 'ASK_FIRST', 'TRUSTED', 'BLOCKED')),
+            scopes_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, app_id)
+          );
+          INSERT INTO myapps_permissions_v2 (user_id, app_id, app_name, access_level, scopes_json, updated_at)
+          SELECT '', app_id, app_name, access_level, scopes_json, updated_at FROM myapps_permissions;
+          DROP TABLE myapps_permissions;
+          ALTER TABLE myapps_permissions_v2 RENAME TO myapps_permissions;
+        `);
+      });
+      migratePerm();
+    }
+
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_turns_user_session ON conversation_turns (user_id, session_id, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_spatial_user_session ON spatial_coordinates (user_id, session_id, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_cad_user ON cad_assemblies (user_id, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_hw_user ON hardware_states (user_id, last_seen_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_myapps_user ON myapps_permissions (user_id, updated_at DESC);
+    `);
+  }
+
+  attachCloudMirror(mirror: CoreBrainMirrorAdapter | null): void {
+    this.cloudMirror = mirror;
+  }
+
+  private fireMirror(task: Promise<void> | undefined): void {
+    if (this.isHydratingFromCloud || !task) return;
+    task.catch(() => {
+      // Cloud mirror failures must never interrupt local SQLite WAL operations
+    });
+  }
+
+  private mirrorUserById(userId: string): void {
+    if (this.isHydratingFromCloud || !this.cloudMirror) return;
+    const row = this.db
+      .prepare(
+        "SELECT user_id, username, pin_hash, recovery_code_hash, failed_pin_attempts, pin_locked_until_ms, is_locked_permanent, owner_device_id, created_at, updated_at FROM users WHERE user_id = ?"
+      )
+      .get(userId) as CoreUserRawRow | undefined;
+    if (row) this.fireMirror(this.cloudMirror.mirrorUser(row));
+  }
+
+  private mirrorLinkCodeByValue(code: string): void {
+    if (this.isHydratingFromCloud || !this.cloudMirror?.mirrorLinkCode) return;
+    const row = this.db
+      .prepare("SELECT code, user_id, expires_at_ms, used, created_at FROM device_link_codes WHERE code = ?")
+      .get(code) as CoreDeviceLinkCodeRawRow | undefined;
+    if (row) this.fireMirror(this.cloudMirror.mirrorLinkCode(row));
+  }
+
+  private mirrorUserProfileById(userId: string): void {
+    if (this.isHydratingFromCloud || !this.cloudMirror) return;
+    const row = this.db
+      .prepare(
+        "SELECT user_id, display_name, gender, dob, home_city, health_notes, preferences_json, updated_at FROM user_profiles WHERE user_id = ?"
+      )
+      .get(userId) as CoreUserProfileRawRow | undefined;
+    if (row) this.fireMirror(this.cloudMirror.mirrorUserProfile(row));
+  }
+
+  private mirrorUserDeviceById(deviceId: string): void {
+    if (this.isHydratingFromCloud || !this.cloudMirror) return;
+    const row = this.db
+      .prepare(
+        "SELECT device_id, user_id, device_number, display_label, platform, hardware_signature, ip_ua_hash, recovery_token_hash, capabilities_json, online, unlinked, is_owner_device, last_seen_at, created_at FROM user_devices WHERE device_id = ?"
+      )
+      .get(deviceId) as CoreUserDeviceRawRow | undefined;
+    if (row) this.fireMirror(this.cloudMirror.mirrorUserDevice(row));
+  }
+
+  async hydrateFromCloudMirror(
+    mirrorOverride?: CoreBrainMirrorAdapter,
+    options?: { force?: boolean }
+  ): Promise<CoreBrainHydrationResult> {
+    const emptyCounts = {
+      users: 0,
+      user_profiles: 0,
+      user_devices: 0,
+      conversation_turns: 0,
+      myapps_permissions: 0,
+      session_states: 0,
+    };
+    const mirror = mirrorOverride || this.cloudMirror;
+    if (!mirror) {
+      return { hydrated: false, reason: "no_mirror_attached", counts: emptyCounts };
+    }
+    const existingUsers = (
+      this.db.prepare("SELECT COUNT(*) AS cnt FROM users").get() as { cnt: number }
+    ).cnt;
+    if (existingUsers > 0 && !options?.force) {
+      return { hydrated: false, reason: "sqlite_not_empty", counts: emptyCounts };
+    }
+
+    const snapshot = await mirror.hydrateCoreBrainSnapshot();
+    if (!snapshot) {
+      return { hydrated: false, reason: "cloud_snapshot_unavailable", counts: emptyCounts };
+    }
+
+    const counts = { ...emptyCounts };
+    this.isHydratingFromCloud = true;
+    try {
+      const tx = this.db.transaction(() => {
+        const insertUser = this.db.prepare(`
+          INSERT INTO users (user_id, username, pin_hash, recovery_code_hash, failed_pin_attempts, pin_locked_until_ms, is_locked_permanent, owner_device_id, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            pin_hash = COALESCE(excluded.pin_hash, users.pin_hash),
+            recovery_code_hash = COALESCE(excluded.recovery_code_hash, users.recovery_code_hash),
+            failed_pin_attempts = excluded.failed_pin_attempts,
+            pin_locked_until_ms = excluded.pin_locked_until_ms,
+            is_locked_permanent = excluded.is_locked_permanent,
+            owner_device_id = COALESCE(excluded.owner_device_id, users.owner_device_id),
+            updated_at = excluded.updated_at
+        `);
+        for (const u of snapshot.users || []) {
+          if (!u?.user_id || !u?.username) continue;
+          insertUser.run(
+            String(u.user_id),
+            String(u.username),
+            u.pin_hash ?? null,
+            u.recovery_code_hash ?? null,
+            Number(u.failed_pin_attempts || 0),
+            Number(u.pin_locked_until_ms || 0),
+            u.is_locked_permanent ? 1 : 0,
+            u.owner_device_id ?? null,
+            u.created_at || new Date().toISOString(),
+            u.updated_at || new Date().toISOString()
+          );
+          counts.users += 1;
+        }
+
+        const insertProfile = this.db.prepare(`
+          INSERT INTO user_profiles (user_id, display_name, gender, dob, home_city, health_notes, preferences_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            display_name = excluded.display_name,
+            gender = excluded.gender,
+            dob = excluded.dob,
+            home_city = excluded.home_city,
+            health_notes = excluded.health_notes,
+            preferences_json = excluded.preferences_json,
+            updated_at = excluded.updated_at
+        `);
+        for (const p of snapshot.user_profiles || []) {
+          if (!p?.user_id || !this.getUserById(p.user_id)) continue;
+          insertProfile.run(
+            String(p.user_id),
+            String(p.display_name || ""),
+            String(p.gender || ""),
+            p.dob ?? null,
+            String(p.home_city || ""),
+            String(p.health_notes || ""),
+            typeof p.preferences_json === "string" ? p.preferences_json : "{}",
+            p.updated_at || new Date().toISOString()
+          );
+          counts.user_profiles += 1;
+        }
+
+        const insertDevice = this.db.prepare(`
+          INSERT INTO user_devices
+            (device_id, user_id, device_number, display_label, platform, hardware_signature, ip_ua_hash, recovery_token_hash, capabilities_json, online, unlinked, is_owner_device, last_seen_at, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(device_id) DO UPDATE SET
+            user_id = excluded.user_id,
+            device_number = excluded.device_number,
+            display_label = excluded.display_label,
+            platform = excluded.platform,
+            hardware_signature = excluded.hardware_signature,
+            ip_ua_hash = excluded.ip_ua_hash,
+            recovery_token_hash = excluded.recovery_token_hash,
+            capabilities_json = excluded.capabilities_json,
+            online = excluded.online,
+            unlinked = excluded.unlinked,
+            is_owner_device = excluded.is_owner_device,
+            last_seen_at = excluded.last_seen_at
+        `);
+        for (const d of snapshot.user_devices || []) {
+          if (!d?.device_id || !d?.user_id || !this.getUserById(d.user_id)) continue;
+          insertDevice.run(
+            String(d.device_id),
+            String(d.user_id),
+            Number(d.device_number || 1),
+            String(d.display_label || `Device #${d.device_number || 1}`),
+            String(d.platform || "web"),
+            String(d.hardware_signature || ""),
+            String(d.ip_ua_hash || ""),
+            String(d.recovery_token_hash || ""),
+            typeof d.capabilities_json === "string" ? d.capabilities_json : "{}",
+            0, // On cold start, live connections re-establish cleanly
+            d.unlinked ? 1 : 0,
+            d.unlinked ? 0 : 1, // All active linked devices are Owners
+            d.last_seen_at || new Date().toISOString(),
+            d.created_at || new Date().toISOString()
+          );
+          counts.user_devices += 1;
+        }
+
+        const insertTurn = this.db.prepare(`
+          INSERT INTO conversation_turns
+            (id, user_id, session_id, agent_id, selected_ai, active_engine, role, content, hologram_mode, contract_json, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO NOTHING
+        `);
+        for (const t of snapshot.conversation_turns || []) {
+          if (!t?.session_id || (t.role !== "user" && t.role !== "assistant")) continue;
+          insertTurn.run(
+            Number.isFinite(Number(t.id)) ? Number(t.id) : null,
+            String(t.user_id || ""),
+            String(t.session_id),
+            String(t.agent_id || "vision"),
+            String(t.selected_ai || "V.I.S.I.O.N."),
+            String(t.active_engine || "Core"),
+            t.role,
+            String(t.content || ""),
+            String(t.hologram_mode || "AI_CORE"),
+            t.contract_json ?? null,
+            t.created_at || new Date().toISOString()
+          );
+          counts.conversation_turns += 1;
+        }
+
+        const insertPerm = this.db.prepare(`
+          INSERT INTO myapps_permissions (user_id, app_id, app_name, access_level, scopes_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id, app_id) DO UPDATE SET
+            app_name = excluded.app_name,
+            access_level = excluded.access_level,
+            scopes_json = excluded.scopes_json,
+            updated_at = excluded.updated_at
+        `);
+        for (const perm of snapshot.myapps_permissions || []) {
+          if (!perm?.app_id) continue;
+          const level =
+            perm.access_level === "READ_ONLY" ||
+            perm.access_level === "ASK_FIRST" ||
+            perm.access_level === "TRUSTED" ||
+            perm.access_level === "BLOCKED"
+              ? perm.access_level
+              : "ASK_FIRST";
+          insertPerm.run(
+            String(perm.user_id || ""),
+            String(perm.app_id),
+            String(perm.app_name || perm.app_id),
+            level,
+            typeof perm.scopes_json === "string" ? perm.scopes_json : "[]",
+            perm.updated_at || new Date().toISOString()
+          );
+          counts.myapps_permissions += 1;
+        }
+
+        const insertSession = this.db.prepare(`
+          INSERT INTO session_state
+            (user_id, session_id, sticky_specialist, pending_action_json, design_scene_state_json, safety_closure_lock, safety_closure_reason, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id, session_id) DO UPDATE SET
+            sticky_specialist = excluded.sticky_specialist,
+            pending_action_json = excluded.pending_action_json,
+            design_scene_state_json = excluded.design_scene_state_json,
+            safety_closure_lock = excluded.safety_closure_lock,
+            safety_closure_reason = excluded.safety_closure_reason,
+            updated_at = excluded.updated_at
+        `);
+        for (const s of snapshot.session_states || []) {
+          if (!s?.user_id || !s?.session_id) continue;
+          insertSession.run(
+            String(s.user_id),
+            String(s.session_id),
+            s.sticky_specialist ?? null,
+            s.pending_action_json ?? null,
+            s.design_scene_state_json ?? null,
+            s.safety_closure_lock ? 1 : 0,
+            s.safety_closure_reason ?? null,
+            s.updated_at || new Date().toISOString()
+          );
+          counts.session_states += 1;
+        }
+
+        const insertLinkCode = this.db.prepare(`
+          INSERT INTO device_link_codes (code, user_id, expires_at_ms, used, created_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(code) DO UPDATE SET
+            user_id = excluded.user_id,
+            expires_at_ms = excluded.expires_at_ms,
+            used = excluded.used
+        `);
+        for (const lc of snapshot.device_link_codes || []) {
+          if (!lc?.code || !lc?.user_id || !this.getUserById(lc.user_id)) continue;
+          if (lc.used === 1 || Number(lc.expires_at_ms) < Date.now()) continue;
+          insertLinkCode.run(
+            String(lc.code),
+            String(lc.user_id),
+            Number(lc.expires_at_ms),
+            lc.used ? 1 : 0,
+            lc.created_at || new Date().toISOString()
+          );
+        }
+      });
+      tx();
+    } finally {
+      this.isHydratingFromCloud = false;
+    }
+
+    return {
+      hydrated:
+        counts.users > 0 ||
+        counts.user_profiles > 0 ||
+        counts.user_devices > 0 ||
+        counts.conversation_turns > 0 ||
+        counts.myapps_permissions > 0 ||
+        counts.session_states > 0,
+      counts,
+    };
   }
 
   private hashPin(pin: string): string {
@@ -455,7 +1033,9 @@ export class CoreBrainMemory {
     user_id: string;
     username: string;
     pin_hash: string | null;
+    recovery_code_hash?: string | null;
     is_locked_permanent: number;
+    owner_device_id?: string | null;
     created_at: string;
     updated_at: string;
   }): PermanentUserRecord {
@@ -464,6 +1044,8 @@ export class CoreBrainMemory {
       username: row.username,
       is_locked_permanent: row.is_locked_permanent === 1,
       has_pin: Boolean(row.pin_hash),
+      has_recovery_code: Boolean(row.recovery_code_hash),
+      owner_device_id: row.owner_device_id ?? null,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -472,14 +1054,16 @@ export class CoreBrainMemory {
   getUserById(userId: string): PermanentUserRecord | null {
     const row = this.db
       .prepare(
-        "SELECT user_id, username, pin_hash, is_locked_permanent, created_at, updated_at FROM users WHERE user_id = ?"
+        "SELECT user_id, username, pin_hash, recovery_code_hash, is_locked_permanent, owner_device_id, created_at, updated_at FROM users WHERE user_id = ?"
       )
       .get(String(userId || "").trim()) as
       | {
           user_id: string;
           username: string;
           pin_hash: string | null;
+          recovery_code_hash: string | null;
           is_locked_permanent: number;
+          owner_device_id: string | null;
           created_at: string;
           updated_at: string;
         }
@@ -492,14 +1076,16 @@ export class CoreBrainMemory {
     if (!clean) return null;
     const row = this.db
       .prepare(
-        "SELECT user_id, username, pin_hash, is_locked_permanent, created_at, updated_at FROM users WHERE LOWER(username) = LOWER(?)"
+        "SELECT user_id, username, pin_hash, recovery_code_hash, is_locked_permanent, owner_device_id, created_at, updated_at FROM users WHERE LOWER(username) = LOWER(?)"
       )
       .get(clean) as
       | {
           user_id: string;
           username: string;
           pin_hash: string | null;
+          recovery_code_hash: string | null;
           is_locked_permanent: number;
+          owner_device_id: string | null;
           created_at: string;
           updated_at: string;
         }
@@ -510,14 +1096,16 @@ export class CoreBrainMemory {
   getPrimaryUser(): PermanentUserRecord | null {
     const row = this.db
       .prepare(
-        "SELECT user_id, username, pin_hash, is_locked_permanent, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 1"
+        "SELECT user_id, username, pin_hash, recovery_code_hash, is_locked_permanent, owner_device_id, created_at, updated_at FROM users ORDER BY created_at ASC LIMIT 1"
       )
       .get() as
       | {
           user_id: string;
           username: string;
           pin_hash: string | null;
+          recovery_code_hash: string | null;
           is_locked_permanent: number;
+          owner_device_id: string | null;
           created_at: string;
           updated_at: string;
         }
@@ -528,13 +1116,15 @@ export class CoreBrainMemory {
   listUsers(): PermanentUserRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT user_id, username, pin_hash, is_locked_permanent, created_at, updated_at FROM users ORDER BY created_at ASC"
+        "SELECT user_id, username, pin_hash, recovery_code_hash, is_locked_permanent, owner_device_id, created_at, updated_at FROM users ORDER BY created_at ASC"
       )
       .all() as Array<{
       user_id: string;
       username: string;
       pin_hash: string | null;
+      recovery_code_hash: string | null;
       is_locked_permanent: number;
+      owner_device_id: string | null;
       created_at: string;
       updated_at: string;
     }>;
@@ -542,8 +1132,15 @@ export class CoreBrainMemory {
   }
 
   /**
-   * Enforces strictly ONE permanent account per installation/owner.
-   * Rejects creation of duplicate split accounts ("Peter"/"John" when "Duke" exists).
+   * Direct SQLite username update attempt exposed strictly for tests proving USERNAME_IMMUTABLE trigger.
+   */
+  attemptRawUpdateUsername(userId: string, newUsername: string): void {
+    this.db.prepare("UPDATE users SET username = ? WHERE user_id = ?").run(newUsername, userId);
+  }
+
+  /**
+   * Legacy single-account helper retained for backward-compatible unit tests.
+   * Rejects duplicate usernames while allowing explicit multi-user fleet registration via registerFleetOwner().
    */
   createOrGetPermanentUser(input: {
     username: string;
@@ -591,8 +1188,8 @@ export class CoreBrainMemory {
 
     this.db
       .prepare(`
-        INSERT INTO users (user_id, username, pin_hash, is_locked_permanent, created_at, updated_at)
-        VALUES (?, ?, ?, 1, ?, ?)
+        INSERT INTO users (user_id, username, pin_hash, is_locked_permanent, owner_device_id, created_at, updated_at)
+        VALUES (?, ?, ?, 1, NULL, ?, ?)
       `)
       .run(userId, cleanUsername, pinHash, now, now);
 
@@ -604,6 +1201,9 @@ export class CoreBrainMemory {
       `)
       .run(userId, (input.display_name || cleanUsername).slice(0, 64), now);
 
+    this.mirrorUserById(userId);
+    this.mirrorUserProfileById(userId);
+
     const created = this.getUserById(userId)!;
     return {
       status: "created",
@@ -612,39 +1212,352 @@ export class CoreBrainMemory {
     };
   }
 
+  /**
+   * Multi-User, One Account Per Person, One Fleet = One Name:
+   * - If THIS device is already actively linked (unlinked = 0) -> returns 'device_already_linked' (409 DEVICE_ALREADY_LINKED)
+   * - If username already exists (UNIQUE COLLATE NOCASE) -> returns 'username_taken' (409 USERNAME_TAKEN)
+   * - Otherwise creates a new permanent user fleet with a 12-word Recovery Code (hashed with scrypt, returned once).
+   * - All linked devices in the fleet are full Owners.
+   */
+  registerFleetOwner(input: {
+    username: string;
+    pin?: string;
+    display_name?: string;
+    deviceId?: string;
+    platform?: string;
+    hardwareSignature?: string;
+    ipUaHash?: string;
+    recoveryToken?: string;
+    capabilities?: Record<string, unknown>;
+  }):
+    | {
+        status: "created";
+        user: PermanentUserRecord;
+        device: UserDeviceRecord;
+        recoveryToken: string;
+        recoveryCode: string;
+        message: string;
+      }
+    | {
+        status: "device_already_linked";
+        code: "DEVICE_ALREADY_LINKED";
+        user: PermanentUserRecord;
+        device: UserDeviceRecord;
+        message: string;
+      }
+    | {
+        status: "username_taken";
+        code: "USERNAME_TAKEN";
+        user: PermanentUserRecord;
+        message: string;
+      } {
+    const cleanUsername = String(input.username || "").trim().slice(0, 48);
+    if (!cleanUsername) {
+      throw new Error("A valid username is required.");
+    }
+
+    const activeLink = this.findActiveDeviceByStrongSignals({
+      recoveryToken: input.recoveryToken,
+      hardwareSignature: input.hardwareSignature,
+      deviceId: input.deviceId,
+    });
+    if (activeLink) {
+      return {
+        status: "device_already_linked",
+        code: "DEVICE_ALREADY_LINKED",
+        user: activeLink.user,
+        device: activeLink.device,
+        message: `This device is already permanently linked to '${activeLink.user.username}'. Unlink this device with PIN confirmation before creating or switching to another account.`,
+      };
+    }
+
+    const existingUser = this.getUserByUsername(cleanUsername);
+    if (existingUser) {
+      return {
+        status: "username_taken",
+        code: "USERNAME_TAKEN",
+        user: existingUser,
+        message: `Username '${existingUser.username}' is already taken. Use Link To My Existing Account with a 6-digit Link Code from any linked device.`,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const userId = `usr_${crypto.randomBytes(8).toString("hex")}`;
+    const pinHash =
+      input.pin && String(input.pin).trim().length >= 4
+        ? this.hashPin(String(input.pin).trim())
+        : null;
+    const recoveryCode = generateRecoveryCode12();
+    const recoveryCodeHash = this.hashPin(normalizeRecoveryCode(recoveryCode));
+
+    this.db
+      .prepare(`
+        INSERT INTO users (user_id, username, pin_hash, recovery_code_hash, failed_pin_attempts, pin_locked_until_ms, is_locked_permanent, owner_device_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, 0, 1, NULL, ?, ?)
+      `)
+      .run(userId, cleanUsername, pinHash, recoveryCodeHash, now, now);
+
+    this.db
+      .prepare(`
+        INSERT INTO user_profiles (user_id, display_name, gender, dob, home_city, health_notes, preferences_json, updated_at)
+        VALUES (?, ?, '', NULL, '', '', '{}', ?)
+      `)
+      .run(userId, (input.display_name || cleanUsername).slice(0, 64), now);
+
+    const linked = this.linkOrRecoverDevice({
+      userId,
+      deviceId: input.deviceId,
+      platform: input.platform || "web",
+      hardwareSignature: input.hardwareSignature,
+      ipUaHash: input.ipUaHash,
+      recoveryToken: input.recoveryToken,
+      capabilities: input.capabilities,
+      online: true,
+      markAsOwner: true,
+    });
+
+    this.db
+      .prepare("UPDATE users SET owner_device_id = ?, updated_at = ? WHERE user_id = ?")
+      .run(linked.device.device_id, now, userId);
+
+    this.mirrorUserById(userId);
+    this.mirrorUserProfileById(userId);
+    this.mirrorUserDeviceById(linked.device.device_id);
+
+    const created = this.getUserById(userId)!;
+    return {
+      status: "created",
+      user: created,
+      device: { ...linked.device, is_owner_device: true },
+      recoveryToken: linked.recoveryToken,
+      recoveryCode,
+      message: `Fleet '${created.username}' created. Save your 12-word Recovery Code somewhere safe — it resets your PIN if forgotten.`,
+    };
+  }
+
   setUserPin(userId: string, pin: string): boolean {
     const cleanPin = String(pin || "").trim();
     if (cleanPin.length < 4 || cleanPin.length > 24) {
       throw new Error("PIN must be between 4 and 24 characters.");
     }
+    const cleanId = String(userId || "").trim();
     const now = new Date().toISOString();
     const info = this.db
-      .prepare("UPDATE users SET pin_hash = ?, updated_at = ? WHERE user_id = ?")
-      .run(this.hashPin(cleanPin), now, String(userId || "").trim());
+      .prepare("UPDATE users SET pin_hash = ?, failed_pin_attempts = 0, pin_locked_until_ms = 0, updated_at = ? WHERE user_id = ?")
+      .run(this.hashPin(cleanPin), now, cleanId);
+    if (info.changes > 0) this.mirrorUserById(cleanId);
     return info.changes > 0;
   }
 
-  verifyUserPin(userIdOrUsername: string, pin: string): PermanentUserRecord | null {
+  private recordFailedAuthAttempt(userId: string, currentAttempts: number): { locked: boolean; retryAfterSeconds: number } {
+    const next = currentAttempts + 1;
+    const nowMs = Date.now();
+    if (next >= MAX_FAILED_PIN_ATTEMPTS) {
+      const lockUntil = nowMs + PIN_LOCKOUT_MS;
+      this.db
+        .prepare("UPDATE users SET failed_pin_attempts = ?, pin_locked_until_ms = ?, updated_at = ? WHERE user_id = ?")
+        .run(next, lockUntil, new Date(nowMs).toISOString(), userId);
+      this.mirrorUserById(userId);
+      return { locked: true, retryAfterSeconds: Math.ceil(PIN_LOCKOUT_MS / 1000) };
+    }
+    this.db
+      .prepare("UPDATE users SET failed_pin_attempts = ?, updated_at = ? WHERE user_id = ?")
+      .run(next, new Date(nowMs).toISOString(), userId);
+    this.mirrorUserById(userId);
+    return { locked: false, retryAfterSeconds: 0 };
+  }
+
+  private clearFailedAuthAttempts(userId: string): void {
+    this.db
+      .prepare("UPDATE users SET failed_pin_attempts = 0, pin_locked_until_ms = 0 WHERE user_id = ?")
+      .run(userId);
+    this.mirrorUserById(userId);
+  }
+
+  verifyUserPinDetailed(userIdOrUsername: string, pin: string): {
+    ok: boolean;
+    locked: boolean;
+    retry_after_seconds: number;
+    user: PermanentUserRecord | null;
+  } {
     const clean = String(userIdOrUsername || "").trim();
-    if (!clean || !pin) return null;
+    if (!clean) return { ok: false, locked: false, retry_after_seconds: 0, user: null };
     const row = this.db
       .prepare(
-        "SELECT user_id, username, pin_hash, is_locked_permanent, created_at, updated_at FROM users WHERE user_id = ? OR LOWER(username) = LOWER(?)"
+        "SELECT user_id, username, pin_hash, recovery_code_hash, failed_pin_attempts, pin_locked_until_ms, is_locked_permanent, owner_device_id, created_at, updated_at FROM users WHERE user_id = ? OR LOWER(username) = LOWER(?)"
       )
       .get(clean, clean) as
       | {
           user_id: string;
           username: string;
           pin_hash: string | null;
+          recovery_code_hash: string | null;
+          failed_pin_attempts: number;
+          pin_locked_until_ms: number;
           is_locked_permanent: number;
+          owner_device_id: string | null;
           created_at: string;
           updated_at: string;
         }
       | undefined;
-    if (!row) return null;
-    if (!row.pin_hash) return null;
-    if (!this.verifyPinHash(pin, row.pin_hash)) return null;
-    return this.mapUserRow(row);
+    if (!row) return { ok: false, locked: false, retry_after_seconds: 0, user: null };
+    const nowMs = Date.now();
+    if (Number(row.pin_locked_until_ms || 0) > nowMs) {
+      return {
+        ok: false,
+        locked: true,
+        retry_after_seconds: Math.max(1, Math.ceil((Number(row.pin_locked_until_ms) - nowMs) / 1000)),
+        user: this.mapUserRow(row),
+      };
+    }
+    if (!row.pin_hash || !pin || !this.verifyPinHash(pin, row.pin_hash)) {
+      const fail = this.recordFailedAuthAttempt(row.user_id, Number(row.failed_pin_attempts || 0));
+      return {
+        ok: false,
+        locked: fail.locked,
+        retry_after_seconds: fail.retryAfterSeconds,
+        user: this.mapUserRow(row),
+      };
+    }
+    if (Number(row.failed_pin_attempts || 0) > 0 || Number(row.pin_locked_until_ms || 0) > 0) {
+      this.clearFailedAuthAttempts(row.user_id);
+    }
+    return { ok: true, locked: false, retry_after_seconds: 0, user: this.mapUserRow(row) };
+  }
+
+  verifyUserPin(userIdOrUsername: string, pin: string): PermanentUserRecord | null {
+    const res = this.verifyUserPinDetailed(userIdOrUsername, pin);
+    return res.ok ? res.user : null;
+  }
+
+  /**
+   * Resets a user's PIN using their 12-word Recovery Code.
+   * Auto-rotates the recovery code after every successful reset so a leaked code cannot be reused.
+   */
+  resetPinWithRecoveryCode(input: {
+    username: string;
+    recoveryCode: string;
+    newPin: string;
+  }): {
+    ok: boolean;
+    code?: "USER_NOT_FOUND" | "NO_RECOVERY_CODE" | "INVALID_RECOVERY_CODE" | "INVALID_NEW_PIN" | "PIN_LOCKED_OUT";
+    retry_after_seconds?: number;
+    user?: PermanentUserRecord;
+    newRecoveryCode?: string;
+    message: string;
+  } {
+    const cleanUsername = String(input.username || "").trim();
+    const cleanNewPin = String(input.newPin || "").trim();
+    const normalizedInput = normalizeRecoveryCode(input.recoveryCode);
+    if (cleanNewPin.length < 4 || cleanNewPin.length > 24) {
+      return {
+        ok: false,
+        code: "INVALID_NEW_PIN",
+        message: "New PIN must be between 4 and 24 characters.",
+      };
+    }
+    const row = this.db
+      .prepare(
+        "SELECT user_id, username, pin_hash, recovery_code_hash, failed_pin_attempts, pin_locked_until_ms, is_locked_permanent, owner_device_id, created_at, updated_at FROM users WHERE LOWER(username) = LOWER(?)"
+      )
+      .get(cleanUsername) as
+      | {
+          user_id: string;
+          username: string;
+          pin_hash: string | null;
+          recovery_code_hash: string | null;
+          failed_pin_attempts: number;
+          pin_locked_until_ms: number;
+          is_locked_permanent: number;
+          owner_device_id: string | null;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) {
+      return { ok: false, code: "USER_NOT_FOUND", message: "No fleet found for that username." };
+    }
+    const nowMs = Date.now();
+    if (Number(row.pin_locked_until_ms || 0) > nowMs) {
+      const retry = Math.max(1, Math.ceil((Number(row.pin_locked_until_ms) - nowMs) / 1000));
+      return {
+        ok: false,
+        code: "PIN_LOCKED_OUT",
+        retry_after_seconds: retry,
+        message: `Too many failed attempts. Try again in ${retry}s.`,
+      };
+    }
+    if (!row.recovery_code_hash) {
+      return {
+        ok: false,
+        code: "NO_RECOVERY_CODE",
+        message: "No 12-word Recovery Code is configured for this account yet.",
+      };
+    }
+    if (!normalizedInput || !this.verifyPinHash(normalizedInput, row.recovery_code_hash)) {
+      const fail = this.recordFailedAuthAttempt(row.user_id, Number(row.failed_pin_attempts || 0));
+      return {
+        ok: false,
+        code: fail.locked ? "PIN_LOCKED_OUT" : "INVALID_RECOVERY_CODE",
+        ...(fail.locked ? { retry_after_seconds: fail.retryAfterSeconds } : {}),
+        message: fail.locked
+          ? `Too many failed attempts. Try again in ${fail.retryAfterSeconds}s.`
+          : "Invalid 12-word Recovery Code.",
+      };
+    }
+    const nextRecoveryCode = generateRecoveryCode12();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE users SET pin_hash = ?, recovery_code_hash = ?, failed_pin_attempts = 0, pin_locked_until_ms = 0, updated_at = ? WHERE user_id = ?"
+      )
+      .run(this.hashPin(cleanNewPin), this.hashPin(normalizeRecoveryCode(nextRecoveryCode)), now, row.user_id);
+    this.mirrorUserById(row.user_id);
+    const updatedUser = this.getUserById(row.user_id)!;
+    return {
+      ok: true,
+      user: updatedUser,
+      newRecoveryCode: nextRecoveryCode,
+      message: `PIN reset for '${updatedUser.username}'. Save your NEW 12-word Recovery Code — the old code is now invalidated.`,
+    };
+  }
+
+  /**
+   * Generates a fresh 12-word Recovery Code for an authenticated user (PIN-confirmed when has_pin).
+   */
+  regenerateRecoveryCode(userId: string, currentPin?: string): {
+    ok: boolean;
+    code?: "USER_NOT_FOUND" | "INVALID_PIN" | "PIN_LOCKED_OUT";
+    retry_after_seconds?: number;
+    recoveryCode?: string;
+    message: string;
+  } {
+    const user = this.getUserById(userId);
+    if (!user) return { ok: false, code: "USER_NOT_FOUND", message: "Account not found." };
+    if (user.has_pin) {
+      const check = this.verifyUserPinDetailed(user.user_id, String(currentPin || ""));
+      if (!check.ok) {
+        return {
+          ok: false,
+          code: check.locked ? "PIN_LOCKED_OUT" : "INVALID_PIN",
+          ...(check.locked ? { retry_after_seconds: check.retry_after_seconds } : {}),
+          message: check.locked
+            ? `Too many failed attempts. Try again in ${check.retry_after_seconds}s.`
+            : "Valid current PIN is required to regenerate your 12-word Recovery Code.",
+        };
+      }
+    }
+    const nextRecoveryCode = generateRecoveryCode12();
+    const now = new Date().toISOString();
+    this.db
+      .prepare("UPDATE users SET recovery_code_hash = ?, updated_at = ? WHERE user_id = ?")
+      .run(this.hashPin(normalizeRecoveryCode(nextRecoveryCode)), now, user.user_id);
+    this.mirrorUserById(user.user_id);
+    return {
+      ok: true,
+      recoveryCode: nextRecoveryCode,
+      message: "New 12-word Recovery Code generated. Save it safely — your previous code no longer works.",
+    };
   }
 
   deleteUser(userId: string): { deleted: boolean; blocked: boolean; message: string } {
@@ -682,15 +1595,23 @@ export class CoreBrainMemory {
     this.db.prepare("DELETE FROM users WHERE user_id = ?").run(userId);
   }
 
-  generateDeviceLinkCode(userId: string, ttlMs = 10 * 60 * 1000): {
+  generateDeviceLinkCode(
+    userId: string,
+    ttlMs = 10 * 60 * 1000
+  ): {
     code: string;
     user_id: string;
     expires_at: string;
+    expires_at_ms: number;
   } {
     const user = this.getUserById(userId);
     if (!user) throw new Error("User not found for link code generation.");
+    // All linked devices are full Owners — no OWNER_DEVICE_ONLY restriction.
     const nowMs = Date.now();
     this.db.prepare("DELETE FROM device_link_codes WHERE expires_at_ms < ? OR used = 1").run(nowMs);
+    if (this.cloudMirror?.deleteExpiredLinkCodes) {
+      this.fireMirror(this.cloudMirror.deleteExpiredLinkCodes(nowMs));
+    }
     let code = "";
     for (let i = 0; i < 8; i++) {
       const candidate = String(crypto.randomInt(100000, 1000000));
@@ -702,31 +1623,61 @@ export class CoreBrainMemory {
     }
     if (!code) code = String(crypto.randomInt(100000, 999999));
     const expiresAtMs = nowMs + Math.max(60_000, ttlMs);
+    const createdAt = new Date(nowMs).toISOString();
     this.db
       .prepare(
         "INSERT OR REPLACE INTO device_link_codes (code, user_id, expires_at_ms, used, created_at) VALUES (?, ?, ?, 0, ?)"
       )
-      .run(code, user.user_id, expiresAtMs, new Date().toISOString());
+      .run(code, user.user_id, expiresAtMs, createdAt);
+    this.mirrorLinkCodeByValue(code);
     return {
       code,
       user_id: user.user_id,
       expires_at: new Date(expiresAtMs).toISOString(),
+      expires_at_ms: expiresAtMs,
     };
   }
 
   redeemDeviceLinkCode(code: string): PermanentUserRecord | null {
     const clean = String(code || "").replace(/\D+/g, "").slice(0, 6);
     if (clean.length !== 6) return null;
-    const row = this.db
-      .prepare("SELECT code, user_id, expires_at_ms, used FROM device_link_codes WHERE code = ?")
-      .get(clean) as
-      | { code: string; user_id: string; expires_at_ms: number; used: number }
-      | undefined;
-    if (!row || row.used === 1 || row.expires_at_ms < Date.now()) {
-      return null;
+    const nowMs = Date.now();
+    const txn = this.db.transaction(() => {
+      const info = this.db
+        .prepare("UPDATE device_link_codes SET used = 1 WHERE code = ? AND used = 0 AND expires_at_ms >= ?")
+        .run(clean, nowMs);
+      if (info.changes !== 1) return null;
+      const row = this.db
+        .prepare("SELECT user_id FROM device_link_codes WHERE code = ?")
+        .get(clean) as { user_id: string } | undefined;
+      return row?.user_id || null;
+    });
+    const matchedUserId = txn();
+    if (!matchedUserId) return null;
+    this.mirrorLinkCodeByValue(clean);
+    if (this.cloudMirror?.consumeLinkCode) {
+      this.fireMirror(this.cloudMirror.consumeLinkCode(clean).then(() => undefined));
     }
-    this.db.prepare("UPDATE device_link_codes SET used = 1 WHERE code = ?").run(clean);
-    return this.getUserById(row.user_id);
+    return this.getUserById(matchedUserId);
+  }
+
+  /**
+   * Restart-safe atomic link-code redemption: checks SQLite atomically first,
+   * and falls back to MongoDB's atomic findOneAndUpdate when local SQLite doesn't have the code yet.
+   */
+  async redeemDeviceLinkCodeAsync(code: string): Promise<PermanentUserRecord | null> {
+    const local = this.redeemDeviceLinkCode(code);
+    if (local) return local;
+    const clean = String(code || "").replace(/\D+/g, "").slice(0, 6);
+    if (clean.length !== 6 || !this.cloudMirror?.consumeLinkCode) return null;
+    const consumed = await this.cloudMirror.consumeLinkCode(clean);
+    if (!consumed || !consumed.user_id) return null;
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO device_link_codes (code, user_id, expires_at_ms, used, created_at) VALUES (?, ?, ?, 1, ?)"
+      )
+      .run(clean, consumed.user_id, Number(consumed.expires_at_ms), consumed.created_at || new Date().toISOString());
+    return this.getUserById(consumed.user_id);
   }
 
   private mapUserDeviceRow(row: {
@@ -739,6 +1690,8 @@ export class CoreBrainMemory {
     ip_ua_hash: string;
     capabilities_json: string;
     online: number;
+    unlinked?: number;
+    is_owner_device?: number;
     last_seen_at: string;
     created_at: string;
   }): UserDeviceRecord {
@@ -758,21 +1711,26 @@ export class CoreBrainMemory {
       ip_ua_hash: row.ip_ua_hash,
       capabilities: caps,
       online: row.online === 1,
+      unlinked: row.unlinked === 1,
+      is_owner_device: row.is_owner_device === 1,
       last_seen_at: row.last_seen_at,
       created_at: row.created_at,
     };
   }
 
-  listUserDevices(userId: string): UserDeviceRecord[] {
-    const rows = this.db
-      .prepare(`
-        SELECT device_id, user_id, device_number, display_label, platform,
-               hardware_signature, ip_ua_hash, capabilities_json, online, last_seen_at, created_at
-        FROM user_devices
-        WHERE user_id = ?
-        ORDER BY device_number ASC
-      `)
-      .all(String(userId || "").trim()) as Array<{
+  listUserDevices(userId: string, includeUnlinked = false): UserDeviceRecord[] {
+    const sql = includeUnlinked
+      ? `SELECT device_id, user_id, device_number, display_label, platform,
+                hardware_signature, ip_ua_hash, capabilities_json, online, unlinked, is_owner_device, last_seen_at, created_at
+         FROM user_devices
+         WHERE user_id = ?
+         ORDER BY device_number ASC`
+      : `SELECT device_id, user_id, device_number, display_label, platform,
+                hardware_signature, ip_ua_hash, capabilities_json, online, unlinked, is_owner_device, last_seen_at, created_at
+         FROM user_devices
+         WHERE user_id = ? AND unlinked = 0
+         ORDER BY device_number ASC`;
+    const rows = this.db.prepare(sql).all(String(userId || "").trim()) as Array<{
       device_id: string;
       user_id: string;
       device_number: number;
@@ -782,6 +1740,8 @@ export class CoreBrainMemory {
       ip_ua_hash: string;
       capabilities_json: string;
       online: number;
+      unlinked: number;
+      is_owner_device: number;
       last_seen_at: string;
       created_at: string;
     }>;
@@ -789,7 +1749,69 @@ export class CoreBrainMemory {
   }
 
   /**
+   * Strong-signal lookup for enforcing 1 device = 1 active user (ignores IP/UA collisions across separate people on same Wi-Fi).
+   */
+  findActiveDeviceByStrongSignals(input: {
+    recoveryToken?: string;
+    hardwareSignature?: string;
+    deviceId?: string;
+  }): { user: PermanentUserRecord; device: UserDeviceRecord; matchedBy: string } | null {
+    const tokHash = input.recoveryToken ? this.hashToken(input.recoveryToken) : "";
+    const sig = String(input.hardwareSignature || "").trim();
+    const devId = String(input.deviceId || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]+/g, "_")
+      .slice(0, 64);
+
+    const tryQuery = (sql: string, param: string, matchedBy: string) => {
+      if (!param) return null;
+      const row = this.db.prepare(sql).get(param) as
+        | {
+            device_id: string;
+            user_id: string;
+            device_number: number;
+            display_label: string;
+            platform: string;
+            hardware_signature: string;
+            ip_ua_hash: string;
+            capabilities_json: string;
+            online: number;
+            unlinked: number;
+            is_owner_device: number;
+            last_seen_at: string;
+            created_at: string;
+          }
+        | undefined;
+      if (!row) return null;
+      const user = this.getUserById(row.user_id);
+      if (!user) return null;
+      return { user, device: this.mapUserDeviceRow(row), matchedBy };
+    };
+
+    return (
+      tryQuery(
+        `SELECT * FROM user_devices WHERE unlinked = 0 AND recovery_token_hash = ? AND recovery_token_hash != '' ORDER BY last_seen_at DESC LIMIT 1`,
+        tokHash,
+        "recovery_token"
+      ) ||
+      tryQuery(
+        `SELECT * FROM user_devices WHERE unlinked = 0 AND hardware_signature = ? AND hardware_signature != '' ORDER BY last_seen_at DESC LIMIT 1`,
+        sig,
+        "hardware_signature"
+      ) ||
+      tryQuery(
+        `SELECT * FROM user_devices WHERE unlinked = 0 AND device_id = ? AND device_id != '' LIMIT 1`,
+        devId,
+        "device_id"
+      ) ||
+      null
+    );
+  }
+
+  /**
    * Attempts automatic account & device recovery using recovery token cookie, hardware_signature, or IP/UA hash.
+   * Ignores unlinked devices so unlinked hardware can switch cleanly.
    */
   recoverAccountBySignals(input: {
     recoveryToken?: string;
@@ -813,6 +1835,8 @@ export class CoreBrainMemory {
             ip_ua_hash: string;
             capabilities_json: string;
             online: number;
+            unlinked: number;
+            is_owner_device: number;
             last_seen_at: string;
             created_at: string;
           }
@@ -823,32 +1847,114 @@ export class CoreBrainMemory {
       this.db
         .prepare("UPDATE user_devices SET online = 1, last_seen_at = ? WHERE device_id = ?")
         .run(new Date().toISOString(), row.device_id);
+      this.mirrorUserDeviceById(row.device_id);
       return { user, device: { ...this.mapUserDeviceRow(row), online: true }, matchedBy };
     };
 
     return (
       tryQuery(
-        `SELECT * FROM user_devices WHERE recovery_token_hash = ? AND recovery_token_hash != '' ORDER BY last_seen_at DESC LIMIT 1`,
+        `SELECT * FROM user_devices WHERE unlinked = 0 AND recovery_token_hash = ? AND recovery_token_hash != '' ORDER BY last_seen_at DESC LIMIT 1`,
         tokHash,
         "recovery_token"
       ) ||
       tryQuery(
-        `SELECT * FROM user_devices WHERE hardware_signature = ? AND hardware_signature != '' ORDER BY last_seen_at DESC LIMIT 1`,
+        `SELECT * FROM user_devices WHERE unlinked = 0 AND hardware_signature = ? AND hardware_signature != '' ORDER BY last_seen_at DESC LIMIT 1`,
         sig,
         "hardware_signature"
       ) ||
-      tryQuery(
-        `SELECT * FROM user_devices WHERE ip_ua_hash = ? AND ip_ua_hash != '' ORDER BY last_seen_at DESC LIMIT 1`,
-        ipua,
-        "ip_ua_hash"
-      ) ||
+      (!sig
+        ? tryQuery(
+            `SELECT * FROM user_devices WHERE unlinked = 0 AND ip_ua_hash = ? AND ip_ua_hash != '' ORDER BY last_seen_at DESC LIMIT 1`,
+            ipua,
+            "ip_ua_hash"
+          )
+        : null) ||
       null
     );
   }
 
   /**
-   * Registers or deduplicates a device under the single permanent account with clean labels:
+   * Unlinks a single device from its current account (PIN confirmed when the user has a PIN).
+   * Preserves the user account and all memories/data completely untouched.
+   */
+  unlinkDevice(input: {
+    userId: string;
+    deviceId: string;
+    pin?: string;
+  }): {
+    unlinked: boolean;
+    code?: string;
+    device?: UserDeviceRecord;
+    message: string;
+  } {
+    const user = this.getUserById(input.userId);
+    if (!user) {
+      return { unlinked: false, code: "USER_NOT_FOUND", message: "Account not found." };
+    }
+    if (user.has_pin) {
+      const check = this.verifyUserPinDetailed(user.user_id, String(input.pin || ""));
+      if (!check.ok) {
+        return {
+          unlinked: false,
+          code: check.locked ? "PIN_LOCKED_OUT" : "INVALID_PIN",
+          message: check.locked
+            ? `Too many failed PIN attempts. Try again in ${check.retry_after_seconds}s.`
+            : "Valid PIN confirmation is required to unlink this device.",
+        };
+      }
+    }
+    const cleanDev = String(input.deviceId || "").trim();
+    const row = this.db
+      .prepare("SELECT * FROM user_devices WHERE device_id = ? AND user_id = ? AND unlinked = 0")
+      .get(cleanDev, user.user_id) as
+      | {
+          device_id: string;
+          user_id: string;
+          device_number: number;
+          display_label: string;
+          platform: string;
+          hardware_signature: string;
+          ip_ua_hash: string;
+          capabilities_json: string;
+          online: number;
+          unlinked: number;
+          is_owner_device: number;
+          last_seen_at: string;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) {
+      return {
+        unlinked: false,
+        code: "DEVICE_NOT_FOUND",
+        message: "Active linked device not found under this account.",
+      };
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE user_devices SET unlinked = 1, online = 0, recovery_token_hash = '', last_seen_at = ? WHERE device_id = ? AND user_id = ?"
+      )
+      .run(now, row.device_id, user.user_id);
+
+    this.mirrorUserDeviceById(row.device_id);
+    return {
+      unlinked: true,
+      device: {
+        ...this.mapUserDeviceRow(row),
+        unlinked: true,
+        online: false,
+        last_seen_at: now,
+      },
+      message: `${row.display_label} unlinked from '${user.username}'. Account data remains permanently intact.`,
+    };
+  }
+
+  /**
+   * Registers or deduplicates a device under the target account with clean labels:
    * 'Device #1 (Android)', 'Device #2 (Android)', 'Device #3 (Windows PC)', etc.
+   * Enforces 1 device = 1 active user at a time (rejects linking hardware already linked to a different user).
    */
   linkOrRecoverDevice(input: {
     userId: string;
@@ -859,6 +1965,7 @@ export class CoreBrainMemory {
     recoveryToken?: string;
     capabilities?: Record<string, unknown>;
     online?: boolean;
+    markAsOwner?: boolean;
   }): { device: UserDeviceRecord; recoveryToken: string; deduplicated: boolean } {
     const user = this.getUserById(input.userId);
     if (!user) throw new Error("Cannot link device: user not found.");
@@ -875,6 +1982,20 @@ export class CoreBrainMemory {
       .slice(0, 64);
     const existingTokHash = input.recoveryToken ? this.hashToken(input.recoveryToken) : "";
 
+    // Enforce 1 device = 1 user at a time
+    const conflict = this.findActiveDeviceByStrongSignals({
+      recoveryToken: input.recoveryToken,
+      hardwareSignature: sig,
+      deviceId: requestedId,
+    });
+    if (conflict && conflict.user.user_id !== user.user_id) {
+      const err = new Error(
+        `This device is already linked to '${conflict.user.username}'. Unlink this device with PIN confirmation before linking it to '${user.username}'.`
+      ) as Error & { code?: string };
+      err.code = "DEVICE_ALREADY_LINKED";
+      throw err;
+    }
+
     let existingRow:
       | {
           device_id: string;
@@ -887,6 +2008,8 @@ export class CoreBrainMemory {
           recovery_token_hash: string;
           capabilities_json: string;
           online: number;
+          unlinked: number;
+          is_owner_device: number;
           last_seen_at: string;
           created_at: string;
         }
@@ -933,6 +2056,7 @@ export class CoreBrainMemory {
       const updatedLabel = `Device #${existingRow.device_number} (${this.normalizePlatformDisplay(
         rawPlatform || existingRow.platform
       )})`;
+      const ownerFlag = 1;
       this.db
         .prepare(`
           UPDATE user_devices
@@ -942,6 +2066,8 @@ export class CoreBrainMemory {
               recovery_token_hash = ?,
               capabilities_json = ?,
               online = ?,
+              unlinked = 0,
+              is_owner_device = ?,
               last_seen_at = ?
           WHERE device_id = ?
         `)
@@ -953,12 +2079,14 @@ export class CoreBrainMemory {
           newTokHash,
           JSON.stringify(mergedCaps),
           input.online === false ? 0 : 1,
+          ownerFlag,
           now,
           existingRow.device_id
         );
       const refreshed = this.db
         .prepare("SELECT * FROM user_devices WHERE device_id = ?")
         .get(existingRow.device_id) as NonNullable<typeof existingRow>;
+      this.mirrorUserDeviceById(existingRow.device_id);
       return {
         device: this.mapUserDeviceRow(refreshed),
         recoveryToken,
@@ -973,12 +2101,13 @@ export class CoreBrainMemory {
     const deviceId = requestedId || `dev_${user.user_id.slice(4, 10)}_${nextNum}_${crypto.randomBytes(3).toString("hex")}`;
     const displayLabel = `Device #${nextNum} (${displayPlatform})`;
     const capsJson = JSON.stringify(input.capabilities || {});
+    const isOwner = 1;
 
     this.db
       .prepare(`
         INSERT INTO user_devices
-          (device_id, user_id, device_number, display_label, platform, hardware_signature, ip_ua_hash, recovery_token_hash, capabilities_json, online, last_seen_at, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (device_id, user_id, device_number, display_label, platform, hardware_signature, ip_ua_hash, recovery_token_hash, capabilities_json, online, unlinked, is_owner_device, last_seen_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
       `)
       .run(
         deviceId,
@@ -991,6 +2120,7 @@ export class CoreBrainMemory {
         newTokHash,
         capsJson,
         input.online === false ? 0 : 1,
+        isOwner,
         now,
         now
       );
@@ -998,6 +2128,7 @@ export class CoreBrainMemory {
     const inserted = this.db
       .prepare("SELECT * FROM user_devices WHERE device_id = ?")
       .get(deviceId) as NonNullable<typeof existingRow>;
+    this.mirrorUserDeviceById(deviceId);
     return {
       device: this.mapUserDeviceRow(inserted),
       recoveryToken,
@@ -1108,6 +2239,7 @@ export class CoreBrainMemory {
       `)
       .run(cleanId, displayName, gender, dob, homeCity, healthNotes, JSON.stringify(preferences), now);
 
+    this.mirrorUserProfileById(cleanId);
     return this.getUserProfile(cleanId)!;
   }
 
@@ -1205,6 +2337,17 @@ export class CoreBrainMemory {
         state.safety_closure_reason,
         now
       );
+    const rawSessionRow: CoreSessionStateRawRow = {
+      user_id: state.user_id,
+      session_id: state.session_id,
+      sticky_specialist: state.sticky_specialist,
+      pending_action_json: state.pending_action ? JSON.stringify(state.pending_action) : null,
+      design_scene_state_json: state.design_scene_state ? JSON.stringify(state.design_scene_state) : null,
+      safety_closure_lock: state.safety_closure_lock ? 1 : 0,
+      safety_closure_reason: state.safety_closure_reason,
+      updated_at: now,
+    };
+    this.fireMirror(this.cloudMirror?.mirrorSessionState(rawSessionRow));
     return { ...state, updated_at: now };
   }
 
@@ -1269,6 +2412,7 @@ export class CoreBrainMemory {
   }
 
   recordConversationTurn(input: {
+    userId?: string;
     sessionId?: string;
     agentId: string;
     selectedAI: string;
@@ -1278,12 +2422,15 @@ export class CoreBrainMemory {
     hologramMode: string;
     contract?: HolographicOutputContract | null;
   }): number {
+    const uid = String(input.userId || "").trim().slice(0, 80);
     const stmt = this.db.prepare(`
       INSERT INTO conversation_turns
-        (session_id, agent_id, selected_ai, active_engine, role, content, hologram_mode, contract_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (user_id, session_id, agent_id, selected_ai, active_engine, role, content, hologram_mode, contract_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const createdAt = new Date().toISOString();
     const res = stmt.run(
+      uid,
       (input.sessionId || "default").slice(0, 80),
       (input.agentId || "vision").slice(0, 64),
       (input.selectedAI || "V.I.S.I.O.N.").slice(0, 64),
@@ -1292,26 +2439,48 @@ export class CoreBrainMemory {
       String(input.content || "").slice(0, 16000),
       (input.hologramMode || "AI_CORE").slice(0, 48),
       input.contract ? JSON.stringify(input.contract) : null,
-      new Date().toISOString()
+      createdAt
     );
-    return Number(res.lastInsertRowid);
+    const id = Number(res.lastInsertRowid);
+    this.fireMirror(
+      this.cloudMirror?.mirrorConversationTurn?.({
+        id,
+        user_id: uid,
+        session_id: (input.sessionId || "default").slice(0, 80),
+        agent_id: (input.agentId || "vision").slice(0, 64),
+        selected_ai: (input.selectedAI || "V.I.S.I.O.N.").slice(0, 64),
+        active_engine: (input.activeEngine || "Core").slice(0, 48),
+        role: input.role,
+        content: String(input.content || "").slice(0, 16000),
+        hologram_mode: (input.hologramMode || "AI_CORE").slice(0, 48),
+        contract_json: input.contract ? JSON.stringify(input.contract) : null,
+        created_at: createdAt,
+      })
+    );
+    return id;
   }
 
-  getSharedConversationHistory(sessionId = "default", limit = 24): CoreConversationTurnRecord[] {
+  getSharedConversationHistory(
+    sessionId = "default",
+    limit = 24,
+    userId = ""
+  ): CoreConversationTurnRecord[] {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    const uid = String(userId || "").trim().slice(0, 80);
     const rows = this.db
       .prepare(`
         SELECT id, session_id, agent_id, selected_ai, active_engine, role, content, hologram_mode, contract_json, created_at
         FROM conversation_turns
-        WHERE session_id = ?
+        WHERE user_id = ? AND session_id = ?
         ORDER BY id DESC
         LIMIT ?
       `)
-      .all(sessionId.slice(0, 80), safeLimit) as CoreConversationTurnRecord[];
+      .all(uid, sessionId.slice(0, 80), safeLimit) as CoreConversationTurnRecord[];
     return rows.reverse();
   }
 
   saveSpatialCoordinate(input: {
+    userId?: string;
     sessionId?: string;
     agentId: string;
     locationName: string;
@@ -1320,13 +2489,15 @@ export class CoreBrainMemory {
     zoomAltitude: number;
     markers: EarthMarker[];
   }): number {
+    const uid = String(input.userId || "").trim().slice(0, 80);
     const res = this.db
       .prepare(`
         INSERT INTO spatial_coordinates
-          (session_id, agent_id, location_name, lat, lon, zoom_altitude, markers_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (user_id, session_id, agent_id, location_name, lat, lon, zoom_altitude, markers_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
+        uid,
         (input.sessionId || "default").slice(0, 80),
         (input.agentId || "edith").slice(0, 64),
         String(input.locationName || "Unspecified Location").slice(0, 140),
@@ -1339,16 +2510,20 @@ export class CoreBrainMemory {
     return Number(res.lastInsertRowid);
   }
 
-  getLatestSpatialCoordinate(sessionId = "default"): CoreSpatialCoordinateRecord | null {
+  getLatestSpatialCoordinate(
+    sessionId = "default",
+    userId = ""
+  ): CoreSpatialCoordinateRecord | null {
+    const uid = String(userId || "").trim().slice(0, 80);
     const row = this.db
       .prepare(`
         SELECT id, session_id, agent_id, location_name, lat, lon, zoom_altitude, markers_json, created_at
         FROM spatial_coordinates
-        WHERE session_id = ?
+        WHERE user_id = ? AND session_id = ?
         ORDER BY id DESC
         LIMIT 1
       `)
-      .get(sessionId.slice(0, 80)) as
+      .get(uid, sessionId.slice(0, 80)) as
       | (Omit<CoreSpatialCoordinateRecord, "markers"> & { markers_json: string })
       | undefined;
     if (!row) return null;
@@ -1372,19 +2547,22 @@ export class CoreBrainMemory {
   }
 
   saveCadAssembly(input: {
+    userId?: string;
     sessionId?: string;
     agentId: string;
     name: string;
     primitives: ProceduralPrimitiveSpec[];
     summary?: string;
   }): number {
+    const uid = String(input.userId || "").trim().slice(0, 80);
     const res = this.db
       .prepare(`
         INSERT INTO cad_assemblies
-          (session_id, agent_id, name, primitives_json, summary, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+          (user_id, session_id, agent_id, name, primitives_json, summary, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
+        uid,
         (input.sessionId || "default").slice(0, 80),
         (input.agentId || "griot").slice(0, 64),
         String(input.name || "CAD Assembly").slice(0, 140),
@@ -1395,16 +2573,18 @@ export class CoreBrainMemory {
     return Number(res.lastInsertRowid);
   }
 
-  listCadAssemblies(limit = 20): CoreCadAssemblyRecord[] {
+  listCadAssemblies(limit = 20, userId = ""): CoreCadAssemblyRecord[] {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const uid = String(userId || "").trim().slice(0, 80);
     const rows = this.db
       .prepare(`
         SELECT id, session_id, agent_id, name, primitives_json, summary, created_at
         FROM cad_assemblies
+        WHERE user_id = ?
         ORDER BY id DESC
         LIMIT ?
       `)
-      .all(safeLimit) as Array<Omit<CoreCadAssemblyRecord, "primitives"> & { primitives_json: string }>;
+      .all(uid, safeLimit) as Array<Omit<CoreCadAssemblyRecord, "primitives"> & { primitives_json: string }>;
     return rows.map((row) => {
       let primitives: ProceduralPrimitiveSpec[] = [];
       try {
@@ -1425,6 +2605,7 @@ export class CoreBrainMemory {
   }
 
   upsertHardwareState(input: {
+    userId?: string;
     deviceId: string;
     source: string;
     label?: string;
@@ -1433,6 +2614,7 @@ export class CoreBrainMemory {
     metrics?: Record<string, unknown>;
   }): CoreHardwareStateRecord {
     const nowIso = new Date().toISOString();
+    const uid = String(input.userId || "").trim().slice(0, 80);
     const cleanId = input.deviceId.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").slice(0, 64);
     const label = (input.label || cleanId).slice(0, 100);
     const protocol = (input.protocol || "wifi").slice(0, 32);
@@ -1440,9 +2622,9 @@ export class CoreBrainMemory {
     const metricsJson = JSON.stringify(input.metrics || {});
     this.db
       .prepare(`
-        INSERT INTO hardware_states (device_id, source, label, protocol, status, metrics_json, last_seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(device_id) DO UPDATE SET
+        INSERT INTO hardware_states (user_id, device_id, source, label, protocol, status, metrics_json, last_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, device_id) DO UPDATE SET
           source = excluded.source,
           label = excluded.label,
           protocol = excluded.protocol,
@@ -1450,7 +2632,7 @@ export class CoreBrainMemory {
           metrics_json = excluded.metrics_json,
           last_seen_at = excluded.last_seen_at
       `)
-      .run(cleanId, input.source.slice(0, 32), label, protocol, status, metricsJson, nowIso);
+      .run(uid, cleanId, input.source.slice(0, 32), label, protocol, status, metricsJson, nowIso);
     return {
       device_id: cleanId,
       source: input.source,
@@ -1462,14 +2644,16 @@ export class CoreBrainMemory {
     };
   }
 
-  listHardwareStates(): CoreHardwareStateRecord[] {
+  listHardwareStates(userId = ""): CoreHardwareStateRecord[] {
+    const uid = String(userId || "").trim().slice(0, 80);
     const rows = this.db
       .prepare(`
         SELECT device_id, source, label, protocol, status, metrics_json, last_seen_at
         FROM hardware_states
+        WHERE user_id = ?
         ORDER BY last_seen_at DESC
       `)
-      .all() as Array<Omit<CoreHardwareStateRecord, "metrics"> & { metrics_json: string }>;
+      .all(uid) as Array<Omit<CoreHardwareStateRecord, "metrics"> & { metrics_json: string }>;
     return rows.map((row) => {
       let metrics: Record<string, unknown> = {};
       try {
@@ -1490,25 +2674,37 @@ export class CoreBrainMemory {
   }
 
   upsertMyAppPermission(input: {
+    userId?: string;
     appId: string;
     appName: string;
     accessLevel: MyAppAccessLevel;
     scopes?: string[];
   }): CoreMyAppPermissionRecord {
+    const uid = String(input.userId || "").trim().slice(0, 80);
     const cleanId = input.appId.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").slice(0, 64);
     const nowIso = new Date().toISOString();
     const scopes = Array.isArray(input.scopes) ? input.scopes.slice(0, 20).map((s) => String(s).slice(0, 48)) : [];
     this.db
       .prepare(`
-        INSERT INTO myapps_permissions (app_id, app_name, access_level, scopes_json, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(app_id) DO UPDATE SET
+        INSERT INTO myapps_permissions (user_id, app_id, app_name, access_level, scopes_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, app_id) DO UPDATE SET
           app_name = excluded.app_name,
           access_level = excluded.access_level,
           scopes_json = excluded.scopes_json,
           updated_at = excluded.updated_at
       `)
-      .run(cleanId, input.appName.slice(0, 80), input.accessLevel, JSON.stringify(scopes), nowIso);
+      .run(uid, cleanId, input.appName.slice(0, 80), input.accessLevel, JSON.stringify(scopes), nowIso);
+    this.fireMirror(
+      this.cloudMirror?.mirrorMyAppPermission?.({
+        user_id: uid,
+        app_id: cleanId,
+        app_name: input.appName.slice(0, 80),
+        access_level: input.accessLevel,
+        scopes_json: JSON.stringify(scopes),
+        updated_at: nowIso,
+      })
+    );
     return {
       app_id: cleanId,
       app_name: input.appName.slice(0, 80),
@@ -1518,15 +2714,16 @@ export class CoreBrainMemory {
     };
   }
 
-  getMyAppPermission(appId: string): CoreMyAppPermissionRecord | null {
+  getMyAppPermission(appId: string, userId = ""): CoreMyAppPermissionRecord | null {
+    const uid = String(userId || "").trim().slice(0, 80);
     const cleanId = appId.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").slice(0, 64);
     const row = this.db
       .prepare(`
         SELECT app_id, app_name, access_level, scopes_json, updated_at
         FROM myapps_permissions
-        WHERE app_id = ?
+        WHERE user_id = ? AND app_id = ?
       `)
-      .get(cleanId) as (Omit<CoreMyAppPermissionRecord, "scopes"> & { scopes_json: string }) | undefined;
+      .get(uid, cleanId) as (Omit<CoreMyAppPermissionRecord, "scopes"> & { scopes_json: string }) | undefined;
     if (!row) return null;
     let scopes: string[] = [];
     try {
@@ -1543,14 +2740,16 @@ export class CoreBrainMemory {
     };
   }
 
-  listMyAppPermissions(): CoreMyAppPermissionRecord[] {
+  listMyAppPermissions(userId = ""): CoreMyAppPermissionRecord[] {
+    const uid = String(userId || "").trim().slice(0, 80);
     const rows = this.db
       .prepare(`
         SELECT app_id, app_name, access_level, scopes_json, updated_at
         FROM myapps_permissions
+        WHERE user_id = ?
         ORDER BY updated_at DESC
       `)
-      .all() as Array<Omit<CoreMyAppPermissionRecord, "scopes"> & { scopes_json: string }>;
+      .all(uid) as Array<Omit<CoreMyAppPermissionRecord, "scopes"> & { scopes_json: string }>;
     return rows.map((row) => {
       let scopes: string[] = [];
       try {
@@ -1568,24 +2767,51 @@ export class CoreBrainMemory {
     });
   }
 
-  deleteMyAppPermission(appId: string): boolean {
+  deleteMyAppPermission(appId: string, userId = ""): boolean {
+    const uid = String(userId || "").trim().slice(0, 80);
     const cleanId = appId.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").slice(0, 64);
-    const info = this.db.prepare("DELETE FROM myapps_permissions WHERE app_id = ?").run(cleanId);
+    const info = this.db
+      .prepare("DELETE FROM myapps_permissions WHERE user_id = ? AND app_id = ?")
+      .run(uid, cleanId);
+    if (info.changes > 0) {
+      this.fireMirror(this.cloudMirror?.deleteMyAppPermission?.(cleanId, uid));
+    }
     return info.changes > 0;
   }
 
-  getSummary(): {
+  getSummary(userId = ""): {
     turns: number;
     spatialCoordinates: number;
     cadAssemblies: number;
     hardwareDevices: number;
     myAppPermissions: number;
   } {
-    const c1 = (this.db.prepare("SELECT COUNT(*) as cnt FROM conversation_turns").get() as { cnt: number }).cnt;
-    const c2 = (this.db.prepare("SELECT COUNT(*) as cnt FROM spatial_coordinates").get() as { cnt: number }).cnt;
-    const c3 = (this.db.prepare("SELECT COUNT(*) as cnt FROM cad_assemblies").get() as { cnt: number }).cnt;
-    const c4 = (this.db.prepare("SELECT COUNT(*) as cnt FROM hardware_states").get() as { cnt: number }).cnt;
-    const c5 = (this.db.prepare("SELECT COUNT(*) as cnt FROM myapps_permissions").get() as { cnt: number }).cnt;
+    const uid = String(userId || "").trim().slice(0, 80);
+    const c1 = (
+      this.db
+        .prepare("SELECT COUNT(*) as cnt FROM conversation_turns WHERE user_id = ?")
+        .get(uid) as { cnt: number }
+    ).cnt;
+    const c2 = (
+      this.db
+        .prepare("SELECT COUNT(*) as cnt FROM spatial_coordinates WHERE user_id = ?")
+        .get(uid) as { cnt: number }
+    ).cnt;
+    const c3 = (
+      this.db
+        .prepare("SELECT COUNT(*) as cnt FROM cad_assemblies WHERE user_id = ?")
+        .get(uid) as { cnt: number }
+    ).cnt;
+    const c4 = (
+      this.db
+        .prepare("SELECT COUNT(*) as cnt FROM hardware_states WHERE user_id = ?")
+        .get(uid) as { cnt: number }
+    ).cnt;
+    const c5 = (
+      this.db
+        .prepare("SELECT COUNT(*) as cnt FROM myapps_permissions WHERE user_id = ?")
+        .get(uid) as { cnt: number }
+    ).cnt;
     return {
       turns: c1,
       spatialCoordinates: c2,
@@ -1599,9 +2825,11 @@ export class CoreBrainMemory {
     sessionId: string,
     agentId: string,
     userMessage: string,
-    contract: HolographicOutputContract
+    contract: HolographicOutputContract,
+    userId = ""
   ): number {
     this.recordConversationTurn({
+      userId,
       sessionId,
       agentId,
       selectedAI: contract.selectedAI,
@@ -1612,6 +2840,7 @@ export class CoreBrainMemory {
       contract: null,
     });
     const turnId = this.recordConversationTurn({
+      userId,
       sessionId,
       agentId,
       selectedAI: contract.selectedAI,
@@ -1625,6 +2854,7 @@ export class CoreBrainMemory {
     if (contract.hologramMode === "EARTH_GLOBE" && contract.hologramPayload.earthTarget) {
       const et = contract.hologramPayload.earthTarget;
       this.saveSpatialCoordinate({
+        userId,
         sessionId,
         agentId,
         locationName: et.locationName,
@@ -1641,6 +2871,7 @@ export class CoreBrainMemory {
       contract.hologramPayload.proceduralPrimitives.length > 0
     ) {
       this.saveCadAssembly({
+        userId,
         sessionId,
         agentId,
         name: userMessage.slice(0, 80) || "Procedural 3D Assembly",
@@ -1671,13 +2902,13 @@ export class CoreBrainMemory {
     ollamaTimeoutMs?: number;
   }): Promise<CoreBrainRouteResult> {
     const sessionId = input.sessionId || "default";
+    const resolvedUserId = String(input.userId || "").trim();
     const meta = getMindscapeAgentMeta(input.agentId);
     const activeTier = resolveAudienceTier(input.agentId, input.userMessage);
-    const sharedTurns = this.getSharedConversationHistory(sessionId, 8);
-    const latestCoord = this.getLatestSpatialCoordinate(sessionId);
-    const recentCad = this.listCadAssemblies(2);
-    const hardware = this.listHardwareStates();
-    const resolvedUserId = input.userId || this.getPrimaryUser()?.user_id || "";
+    const sharedTurns = this.getSharedConversationHistory(sessionId, 8, resolvedUserId);
+    const latestCoord = this.getLatestSpatialCoordinate(sessionId, resolvedUserId);
+    const recentCad = this.listCadAssemblies(2, resolvedUserId);
+    const hardware = this.listHardwareStates(resolvedUserId);
     const activeProfile = resolvedUserId ? this.getUserProfile(resolvedUserId) : null;
     const sessionState = resolvedUserId ? this.getSessionState(resolvedUserId, sessionId) : null;
 
@@ -1751,7 +2982,8 @@ export class CoreBrainMemory {
             sessionId,
             input.agentId,
             input.userMessage,
-            unwrapped.contract
+            unwrapped.contract,
+            resolvedUserId
           );
           return {
             routeUsed: "online_gemini",
@@ -1811,7 +3043,8 @@ export class CoreBrainMemory {
             sessionId,
             input.agentId,
             input.userMessage,
-            unwrapped.contract
+            unwrapped.contract,
+            resolvedUserId
           );
           return {
             routeUsed: "local_ollama",
@@ -1845,7 +3078,13 @@ export class CoreBrainMemory {
       projectionStyle: input.projectionStyle,
       connectedDevicesCount: hardware.filter((h) => h.status === "online").length,
     });
-    const turnId = this.persistHologramContract(sessionId, input.agentId, input.userMessage, contract);
+    const turnId = this.persistHologramContract(
+      sessionId,
+      input.agentId,
+      input.userMessage,
+      contract,
+      resolvedUserId
+    );
     return {
       routeUsed: "offline_deterministic",
       online: false,

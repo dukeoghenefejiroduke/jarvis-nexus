@@ -1,6 +1,8 @@
 package com.vision.mindscape.assistant
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -12,38 +14,63 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.webkit.JavascriptInterface
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.HttpURLConnection
 import java.net.Socket
+import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 
 /**
  * Honest permission-gated Android hardware bridge for W.I.Z.E.Y.
- * Exposes both a WebView JavascriptInterface (`AndroidDeviceBridge`) and a
- * background RFC 6455 WebSocket client to `/ws/bridge`.
+ * Exposes a WebView JavascriptInterface (`AndroidDeviceBridge`), a background
+ * RFC 6455 WebSocket client to `/ws/bridge`, and a resilient HTTP command polling
+ * loop (`/api/devices/:deviceId/commands`) so PC-to-Android commands work even
+ * when the screen dims or mobile WebSockets pause.
  */
 class DeviceBridgeController(
     private val context: Context,
-    private val hudBaseUri: Uri,
+    initialHudBaseUri: Uri = resolveConfiguredBaseUri(context),
     private val bridgeToken: String? = null
 ) {
+    @Volatile
+    private var hudBaseUri: Uri = initialHudBaseUri
     private val running = AtomicBoolean(false)
+    private val pollingRunning = AtomicBoolean(false)
     private val random = SecureRandom()
     @Volatile
     private var torchEnabled = false
 
-    fun startWebSocketBridge(deviceId: String = "android_device_torch") {
-        if (!running.compareAndSet(false, true)) return
+    fun getDeviceSignature(): String = getOrCreateDeviceSignature(context)
+
+    fun getDeviceId(): String = getOrCreateDeviceId(context)
+
+    fun getHudBaseUri(): Uri = hudBaseUri
+
+    fun updateHudBaseUri(newUri: Uri) {
+        val scheme = newUri.scheme?.lowercase().orEmpty()
+        if (scheme != "https" && scheme != "http") return
+        if (newUri.host.isNullOrBlank()) return
+        hudBaseUri = newUri
+        saveConfiguredBaseUrl(context, newUri.toString())
+    }
+
+    fun startWebSocketBridge(deviceId: String = getDeviceId()) {
+        if (!running.compareAndSet(false, true)) {
+            startCommandPolling(deviceId)
+            return
+        }
         thread(isDaemon = true, name = "VisionWsBridge") {
             while (running.get()) {
                 try {
@@ -59,18 +86,51 @@ class DeviceBridgeController(
                 }
             }
         }
+        startCommandPolling(deviceId)
+    }
+
+    fun startCommandPolling(deviceId: String = getDeviceId()) {
+        if (!pollingRunning.compareAndSet(false, true)) return
+        thread(isDaemon = true, name = "VisionHttpPoll") {
+            var tick = 0
+            while (pollingRunning.get()) {
+                try {
+                    if (tick % 3 == 0) {
+                        postDeviceTelemetry(deviceId)
+                    }
+                    pollAndExecuteCommands(deviceId)
+                } catch (_: Exception) {
+                    // Ignore transient network errors and retry cleanly
+                }
+                tick += 1
+                if (!pollingRunning.get()) break
+                try {
+                    Thread.sleep(4000L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
     }
 
     fun stopWebSocketBridge() {
         running.set(false)
+        pollingRunning.set(false)
     }
+
+    @JavascriptInterface
+    fun getDeviceSignatureValue(): String = getDeviceSignature()
+
+    @JavascriptInterface
+    fun getServerBaseUrl(): String = hudBaseUri.toString()
 
     @JavascriptInterface
     fun getDeviceTelemetryJson(): String {
         val battery = readBatteryTelemetry()
         val audio = readAudioTelemetry()
         val root = JSONObject().apply {
-            put("device_id", "android_device_torch")
+            put("device_id", getDeviceId())
+            put("device_signature", getDeviceSignature())
             put("device_type", "phone")
             put("platform", "android_${Build.VERSION.SDK_INT}")
             put("torch_on", torchEnabled)
@@ -90,7 +150,7 @@ class DeviceBridgeController(
         return result.toString()
     }
 
-    fun executeAction(action: String, confirmed: Boolean): JSONObject {
+    fun executeAction(action: String, confirmed: Boolean, message: String? = null): JSONObject {
         if (!confirmed) {
             return JSONObject().apply {
                 put("ok", false)
@@ -102,9 +162,10 @@ class DeviceBridgeController(
         }
 
         return when (action) {
-            "turn_on", "torch_on", "flashlight_on" -> setTorchState(true)
-            "turn_off", "torch_off", "flashlight_off" -> setTorchState(false)
-            "status", "battery", "audio_status" -> {
+            "turn_on", "torch_on", "flashlight_on", "android_torch_on" -> setTorchState(true)
+            "turn_off", "torch_off", "flashlight_off", "android_torch_off" -> setTorchState(false)
+            "notify", "notification", "android_notify" -> showRemoteNotification(message ?: "Remote V.I.S.I.O.N. alert")
+            "status", "battery", "audio_status", "android_telemetry" -> {
                 val battery = readBatteryTelemetry()
                 val audio = readAudioTelemetry()
                 JSONObject().apply {
@@ -130,12 +191,50 @@ class DeviceBridgeController(
         }
     }
 
+    private fun showRemoteNotification(text: String): JSONObject {
+        return try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return JSONObject().apply {
+                    put("ok", false)
+                    put("status", "error")
+                    put("message", "NotificationManager unavailable.")
+                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    REMOTE_NOTIF_CHANNEL_ID,
+                    "V.I.S.I.O.N. Remote Alerts",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                )
+                manager.createNotificationChannel(channel)
+            }
+            val notif = NotificationCompat.Builder(context, REMOTE_NOTIF_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_hud_core)
+                .setContentTitle("V.I.S.I.O.N. Command")
+                .setContentText(text.take(240))
+                .setAutoCancel(true)
+                .build()
+            manager.notify((System.currentTimeMillis() and 0x7fff).toInt(), notif)
+            JSONObject().apply {
+                put("ok", true)
+                put("status", "success")
+                put("action", "notify")
+                put("message", "Notification displayed on Android companion.")
+            }
+        } catch (ex: Exception) {
+            JSONObject().apply {
+                put("ok", false)
+                put("status", "error")
+                put("message", "Failed to show notification: ${ex.message ?: "unknown error"}")
+            }
+        }
+    }
+
     private fun setTorchState(enable: Boolean): JSONObject {
         if (!hasPermission(Manifest.permission.CAMERA)) {
             return JSONObject().apply {
                 put("ok", false)
                 put("status", "error")
-                put("action", if (enable) "turn_on" else "turn_off")
+                put("action", if (enable) "android_torch_on" else "android_torch_off")
                 put("message", "Hardware bridge not connected / permission not granted (Android CAMERA permission missing for torch).")
             }
         }
@@ -157,7 +256,7 @@ class DeviceBridgeController(
             JSONObject().apply {
                 put("ok", true)
                 put("status", "success")
-                put("action", if (enable) "turn_on" else "turn_off")
+                put("action", if (enable) "android_torch_on" else "android_torch_off")
                 put("message", "Android hardware flashlight turned ${if (enable) "ON" else "OFF"}.")
                 put("data", JSONObject().put("torch_on", enable))
             }
@@ -192,6 +291,94 @@ class DeviceBridgeController(
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun postDeviceTelemetry(deviceId: String) {
+        val base = hudBaseUri.toString().trimEnd('/')
+        val url = URL("$base/api/devices/${Uri.encode(deviceId)}/telemetry")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 6000
+            readTimeout = 6000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-device-signature", getDeviceSignature())
+            if (!bridgeToken.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer $bridgeToken")
+            }
+        }
+        val battery = readBatteryTelemetry()
+        val body = JSONObject().apply {
+            put("platform", "android")
+            put("label", "Android Companion (${Build.MODEL})")
+            put("battery_pct", battery.first)
+            put("charging", battery.second)
+            put("torch_on", torchEnabled)
+            put("capability_flags", JSONObject().put("torch_supported", true))
+        }.toString()
+        conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+        conn.responseCode
+        conn.disconnect()
+    }
+
+    private fun pollAndExecuteCommands(deviceId: String) {
+        val base = hudBaseUri.toString().trimEnd('/')
+        val url = URL("$base/api/devices/${Uri.encode(deviceId)}/commands")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6000
+            readTimeout = 6000
+            setRequestProperty("x-device-signature", getDeviceSignature())
+            if (!bridgeToken.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer $bridgeToken")
+            }
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            conn.disconnect()
+            return
+        }
+        val bodyText = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+        val parsed = JSONObject(bodyText)
+        val commands = parsed.optJSONArray("commands") ?: return
+        for (i in 0 until commands.length()) {
+            val item = commands.optJSONObject(i) ?: continue
+            val reqId = item.optString("request_id", item.optString("id", ""))
+            val cmd = item.optString("action", item.optString("command", "")).trim().lowercase()
+            val message = item.optString("message", item.optString("text", ""))
+            val res = executeAction(cmd, confirmed = true, message = message.ifBlank { null })
+            sendCommandAck(deviceId, reqId, cmd, res)
+        }
+    }
+
+    private fun sendCommandAck(deviceId: String, requestId: String, action: String, res: JSONObject) {
+        val base = hudBaseUri.toString().trimEnd('/')
+        val url = URL("$base/api/devices/${Uri.encode(deviceId)}/commands/ack")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 6000
+            readTimeout = 6000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-device-signature", getDeviceSignature())
+            if (!bridgeToken.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer $bridgeToken")
+            }
+        }
+        val payload = JSONObject().apply {
+            put("request_id", requestId)
+            put("command_id", requestId)
+            put("device_id", deviceId)
+            put("action", action)
+            put("ok", res.optBoolean("ok", false))
+            put("status", res.optString("status", "error"))
+            put("message", res.optString("message", ""))
+            if (res.has("data")) put("data", res.getJSONObject("data"))
+        }.toString()
+        conn.outputStream.use { it.write(payload.toByteArray(StandardCharsets.UTF_8)) }
+        conn.responseCode
+        conn.disconnect()
+    }
+
     private fun connectAndLoop(deviceId: String) {
         val host = hudBaseUri.host ?: return
         val secure = hudBaseUri.scheme.equals("https", ignoreCase = true)
@@ -209,13 +396,16 @@ class DeviceBridgeController(
             val keyBytes = ByteArray(16)
             random.nextBytes(keyBytes)
             val wsKey = Base64.getEncoder().encodeToString(keyBytes)
+            val sig = getDeviceSignature()
             val headers = buildString {
-                append("GET /ws/bridge HTTP/1.1\r\n")
+                append("GET /ws/bridge?deviceId=").append(Uri.encode(deviceId))
+                append("&platform=android HTTP/1.1\r\n")
                 append("Host: ").append(host).append(":").append(port).append("\r\n")
                 append("Upgrade: websocket\r\n")
                 append("Connection: Upgrade\r\n")
                 append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
                 append("Sec-WebSocket-Version: 13\r\n")
+                append("x-device-signature: ").append(sig).append("\r\n")
                 if (!bridgeToken.isNullOrBlank()) {
                     append("Authorization: Bearer ").append(bridgeToken).append("\r\n")
                 }
@@ -230,9 +420,10 @@ class DeviceBridgeController(
             val registerPayload = JSONObject().apply {
                 put("type", "register")
                 put("device_id", deviceId)
+                put("device_signature", sig)
                 put("label", "Android Companion (${Build.MODEL})")
                 put("device_type", "android_phone")
-                put("capabilities", JSONArray(listOf("turn_on", "turn_off", "torch", "battery", "audio_status")))
+                put("capabilities", JSONArray(listOf("turn_on", "turn_off", "android_torch_on", "android_torch_off", "torch", "battery", "audio_status", "notify")))
                 put("permission_tier", "confirm_required")
                 put("permission_granted", hasPermission(Manifest.permission.CAMERA))
                 put("bridge_type", "android_websocket")
@@ -252,7 +443,8 @@ class DeviceBridgeController(
                         if (msg.optString("type") == "command") {
                             val reqId = msg.optString("request_id")
                             val action = msg.optString("action")
-                            val res = executeAction(action, confirmed = true)
+                            val note = msg.optString("message", "")
+                            val res = executeAction(action, confirmed = true, message = note.ifBlank { null })
                             val ack = JSONObject().apply {
                                 put("type", "ack")
                                 put("request_id", reqId)
@@ -369,6 +561,52 @@ class DeviceBridgeController(
         synchronized(out) {
             out.write(baos.toByteArray())
             out.flush()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "vision_assistant_prefs"
+        private const val KEY_SERVER_BASE_URL = "server_base_url"
+        private const val KEY_DEVICE_SIGNATURE = "device_signature_v1"
+        private const val KEY_DEVICE_ID = "device_id_v1"
+        private const val REMOTE_NOTIF_CHANNEL_ID = "vision_remote_commands"
+
+        fun resolveConfiguredBaseUri(context: Context): Uri {
+            val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_SERVER_BASE_URL, null)
+                ?.trim()
+                .orEmpty()
+            val raw = if (saved.startsWith("https://") || saved.startsWith("http://")) {
+                saved
+            } else {
+                BuildConfig.HUD_BASE_URL
+            }
+            return Uri.parse(raw)
+        }
+
+        fun saveConfiguredBaseUrl(context: Context, url: String) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_SERVER_BASE_URL, url.trim().trimEnd('/'))
+                .apply()
+        }
+
+        fun getOrCreateDeviceSignature(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_DEVICE_SIGNATURE, null)?.trim()
+            if (!existing.isNullOrBlank()) return existing
+            val generated = "android_sig_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+            prefs.edit().putString(KEY_DEVICE_SIGNATURE, generated).apply()
+            return generated
+        }
+
+        fun getOrCreateDeviceId(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_DEVICE_ID, null)?.trim()
+            if (!existing.isNullOrBlank()) return existing
+            val generated = "android_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+            return generated
         }
     }
 }

@@ -5002,9 +5002,24 @@ test("52. V4.2 Upgrades: Creator Identity, Single-Owner Persistence & Permission
       const token = String(autoLoginHttp.token || "");
       assert.ok(token.length > 20);
 
+      const firstFleet = await fetch(`${baseUrl}/api/account/register`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-device-signature": "sig_owner_v42",
+        },
+        body: JSON.stringify({ username: "duke_owner_v42", pin: "1234", platform: "android" }),
+      });
+      assert.equal(firstFleet.status, 200);
+      const ownerCookie = (firstFleet.headers.get("set-cookie") || "").split(";")[0];
+
       const dupHttp = await fetch(`${baseUrl}/api/account/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: ownerCookie,
+          "x-device-signature": "sig_owner_v42",
+        },
         body: JSON.stringify({ username: "another_account" }),
       });
       assert.equal(dupHttp.status, 409);

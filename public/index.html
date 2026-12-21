@@ -5857,7 +5857,8 @@
                 image_label: outgoingImageData ? outgoingLabel : undefined,
                 active_image_id: !outgoingImageData && activeRetainedImageId ? activeRetainedImageId : undefined,
                 attached_files: outgoingFiles.length > 0 ? outgoingFiles : undefined,
-                device_telemetry: window.__liveDeviceTelemetry || undefined
+                device_telemetry: window.__liveDeviceTelemetry || undefined,
+                guest_mode: Boolean(window.__visionGuestMode)
             };
             if (attachedImageData) {
                 attachedImageData = '';
@@ -5888,9 +5889,12 @@
                 }
 
                 try {
+                    const sigHeader = (typeof window.getVisionDeviceSignature === 'function')
+                        ? await window.getVisionDeviceSignature()
+                        : '';
                     const res = await fetch('/api/chat', {
                         method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
+                        headers: {'Content-Type': 'application/json', ...(sigHeader ? {'x-device-signature': sigHeader} : {})},
                         body: JSON.stringify(payload),
                         signal: timeoutController.signal
                     });
@@ -9145,7 +9149,15 @@
         }
 
         async function apiJson(url, options) {
-            const res = await fetch(url, options);
+            const endWatch = typeof window.visionBeginColdStartWatch === 'function'
+                ? window.visionBeginColdStartWatch()
+                : () => {};
+            let res;
+            try {
+                res = await fetch(url, options);
+            } finally {
+                endWatch();
+            }
             let data = null;
             try {
                 data = await res.json();
@@ -12993,7 +13005,7 @@
                 <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this); loadHubSnapshot();">Connected Hub &amp; Devices</button>
                 <div class="side-menu-divider"></div>
                 <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Link Devices</button>
-                <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Link Devices</button>
+                <button type="button" id="openSetupSummaryBtn" class="side-menu-link" onclick="openSetupSummaryModal()">Setup &amp; Readiness Status</button>
                 <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Global Permissions &amp; Opt-In</button>
                 <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Owner Profile</button>
                 <button type="button" id="revokeAllPermsBtn" class="side-menu-link" style="color:#fca5a5;" onclick="revokeAllPermissions()">Revoke All Permissions</button>
@@ -13040,21 +13052,41 @@
         </div>
     </div>
 
-    <!-- Sign In to Existing Account / Link This Device Modal -->
-    <div id="accountLinkModal" role="dialog" aria-modal="true" aria-label="Sign In or Link This Device" style="position:fixed; inset:0; background:rgba(2,6,23,0.9); z-index:3500; display:none; align-items:center; justify-content:center; padding:16px;">
-        <div class="card" style="max-width:440px; width:100%; margin:0; border-color:var(--accent-border);">
-            <h2 id="accountLinkModalTitle" style="margin:0 0 6px 0;">Sign In to Existing Account / Link This Device</h2>
-            <p id="accountLinkModalHint" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:12px;">Enter your existing username and PIN, or a 6-digit Link Code from your primary device, so all devices stay on one permanent account.</p>
-            <form onsubmit="return false" style="display:flex; flex-direction:column; gap:8px;">
-                <input type="text" id="linkUsernameInput" placeholder="Username (e.g. Duke)" autocomplete="username">
-                <input type="password" id="linkPinInput" placeholder="PIN (optional if using Link Code)" autocomplete="current-password">
-                <input type="text" id="linkCodeInput" placeholder="OR 6-digit Link Code" inputmode="numeric" maxlength="6">
+    <!-- Guest Mode Banner (ephemeral chat-only, hidden on linked devices) -->
+    <div id="guestModeBanner" role="status" aria-live="polite" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:3200; display:none; align-items:center; gap:10px; padding:7px 14px; border-radius:8px; background:rgba(15,23,42,0.95); border:1px solid rgba(56,189,248,0.5); color:#e0f2fe; font-size:0.76rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:95vw; flex-wrap:wrap;">
+        <span>Guest Mode — All 24 Faces (chat-only). Chats clear when closed.</span>
+        <button type="button" class="btn btn-sm" onclick="exitGuestAndOpenAccountModal()">Unlock Full V.I.S.I.O.N.</button>
+    </div>
+
+    <!-- Link To My Existing Account / Welcome Back / Create New Fleet / Guest / Reset PIN Modal -->
+    <div id="accountLinkModal" role="dialog" aria-modal="true" aria-label="Account Access" style="position:fixed; inset:0; background:rgba(2,6,23,0.9); z-index:3500; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:450px; width:100%; margin:0; border-color:var(--accent-border);">
+            <h2 id="accountLinkModalTitle" style="margin:0 0 6px 0;">Sign In / Link Account</h2>
+            <p id="accountLinkModalHint" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:12px;">Continue as Guest (chat-only across all 24 Faces), link to your existing account with a 6-digit Link Code, or create your own fleet.</p>
+            <form id="accountAuthForm" onsubmit="return false" style="display:flex; flex-direction:column; gap:8px;">
+                <input type="text" id="linkCodeInput" placeholder="6-digit Link Code from any linked device" inputmode="numeric" maxlength="6">
+                <input type="text" id="linkUsernameInput" placeholder="Username (immutable once created)" autocomplete="username">
+                <input type="password" id="linkPinInput" placeholder="PIN (4+ characters)" autocomplete="current-password">
+                <textarea id="resetRecoveryCodeInput" rows="2" placeholder="Enter your 12-word Recovery Code (space separated)" style="display:none; font-size:0.78rem;"></textarea>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                    <button type="button" class="btn btn-sm" onclick="submitLinkExistingDevice()">Sign In / Link Device</button>
-                    <button type="button" id="createPermanentAccountBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="submitCreatePermanentAccount()">Create Permanent Account</button>
+                    <button type="button" id="submitLinkPrimaryBtn" class="btn btn-sm" onclick="submitLinkExistingDevice()">Link To My Existing Account</button>
+                    <button type="button" id="submitUnlockFleetBtn" class="btn btn-sm" style="display:none;" onclick="submitUnlockFleet()">Unlock My Fleet</button>
+                    <button type="button" id="createPermanentAccountBtn" class="btn btn-sm" style="display:none;" onclick="submitCreatePermanentAccount()">Create My Fleet</button>
+                    <button type="button" id="submitResetPinBtn" class="btn btn-sm" style="display:none;" onclick="submitResetPinWithCode()">Reset PIN</button>
+                    <button type="button" id="continueAsGuestBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="enterGuestModeUI()">Continue as Guest</button>
+                    <button type="button" id="toggleNewFleetModeBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="toggleCreateFleetMode()">New Person? Create Your Own Fleet</button>
+                    <button type="button" id="forgotPinModeBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="openResetPinMode()">Forgot PIN?</button>
                 </div>
                 <div id="accountLinkFeedback" style="font-size:0.76rem; color:var(--text-secondary); min-height:1.1em;"></div>
             </form>
+            <div id="recoveryCodeRevealPanel" style="display:none; flex-direction:column; gap:10px;">
+                <p id="recoveryCodeRevealHint" style="font-size:0.78rem; color:var(--text-secondary); margin:0;">Save this 12-word Recovery Code somewhere safe. It is shown only once and lets you reset your PIN if you forget it.</p>
+                <div id="recoveryCodeWordsBox" class="mono" style="padding:10px; border-radius:8px; background:rgba(2,6,23,0.85); border:1px solid var(--accent-border); font-size:0.86rem; line-height:1.5; word-break:break-word; color:#67e8f9; user-select:all;"></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="copyRevealedRecoveryCode()">Copy 12 Words</button>
+                    <button type="button" class="btn btn-sm" onclick="acknowledgeRecoveryCodeAndEnter()">I Saved It — Open V.I.S.I.O.N.</button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -13065,8 +13097,10 @@
                 <h2 style="margin:0;">My Profile</h2>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="closeMyProfileDrawer()">Close</button>
             </div>
-            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">Stored permanently on your single locked account and shared across all linked devices.</p>
+            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">Your username is permanently locked to your fleet across all linked devices. Every linked device is an Owner.</p>
             <div style="display:flex; flex-direction:column; gap:8px;">
+                <label style="font-size:0.72rem; color:var(--text-secondary);">Permanent Username (immutable)</label>
+                <input type="text" id="profileImmutableUsername" readonly disabled style="opacity:0.78; cursor:not-allowed;" placeholder="—">
                 <input type="text" id="profileDisplayName" placeholder="Display Name">
                 <select id="profileGender" style="padding:8px; border-radius:8px; background:var(--surface); color:var(--text-primary); border:1px solid var(--border);">
                     <option value="">Gender (unspecified)</option>
@@ -13089,10 +13123,57 @@
             <div style="border-top:1px solid var(--border); margin-top:14px; padding-top:12px;">
                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
                     <h3 style="margin:0; font-size:0.88rem;">Link Another Device</h3>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="generateDeviceLinkCodeUI()">Generate 6-Digit Code</button>
+                    <button type="button" id="generateOwnerCodeBtn" class="btn btn-secondary btn-sm" onclick="generateDeviceLinkCodeUI()">Generate 6-Digit Code</button>
                 </div>
+                <div style="font-size:0.72rem; color:var(--text-secondary); margin-bottom:6px;">Any linked device can generate a single-use code (10 min expiry).</div>
                 <div id="generatedLinkCodeDisplay" class="mono" style="font-size:1.1rem; letter-spacing:0.18em; color:var(--accent); margin-bottom:8px;"></div>
                 <div id="linkedDevicesList" style="font-size:0.76rem; color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;"></div>
+            </div>
+            <div style="border-top:1px solid var(--border); margin-top:14px; padding-top:12px;">
+                <h3 style="margin:0 0 6px 0; font-size:0.88rem;">12-Word Recovery Code</h3>
+                <p style="font-size:0.72rem; color:var(--text-secondary); margin:0 0 8px 0;">Generate a fresh 12-word code to reset your PIN if forgotten. Your old code stops working immediately.</p>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="password" id="regenRecoveryPinInput" placeholder="Confirm current PIN" style="flex:1;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="regenerateRecoveryCodeUI()">New 12-Word Code</button>
+                </div>
+                <div id="profileRecoveryCodeOut" class="mono" style="font-size:0.76rem; color:#67e8f9; margin-top:6px; word-break:break-word; user-select:all;"></div>
+            </div>
+            <div style="border-top:1px solid var(--border); margin-top:14px; padding-top:12px;">
+                <h3 style="margin:0 0 6px 0; font-size:0.88rem;">Unlink This Device</h3>
+                <p style="font-size:0.72rem; color:var(--text-secondary); margin:0 0 8px 0;">To switch users on this device, unlink it first with PIN confirmation. Your account and data stay permanently safe.</p>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="password" id="unlinkPinInput" placeholder="Confirm PIN" style="flex:1;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="submitUnlinkCurrentDevice()">Unlink Device</button>
+                </div>
+                <div id="unlinkDeviceFeedback" style="font-size:0.74rem; color:var(--text-secondary); margin-top:6px;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Non-intrusive Cold-Start Banner (>2.5s initial wake on Render) -->
+    <div id="coldStartBanner" role="status" aria-live="polite" style="position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:4500; display:none; align-items:center; gap:8px; padding:8px 14px; border-radius:999px; background:rgba(15,23,42,0.94); border:1px solid rgba(56,189,248,0.55); color:#e0f2fe; font-size:0.78rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); pointer-events:none;">
+        <span style="width:8px; height:8px; border-radius:50%; background:#38bdf8; display:inline-block;"></span>
+        <span id="coldStartBannerText">Waking Core Brain on Render...</span>
+    </div>
+
+    <!-- Compact Setup & Readiness Modal (/api/setup/summary) -->
+    <div id="setupSummaryModal" role="dialog" aria-modal="true" aria-label="Setup and Readiness Summary" onclick="if(event.target===this) closeSetupSummaryModal()" style="position:fixed; inset:0; background:rgba(2,6,23,0.84); z-index:3400; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:560px; width:100%; margin:0; max-height:90vh; overflow-y:auto; border-color:var(--accent-border);">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                <h2 style="margin:0;">Setup &amp; Readiness</h2>
+                <div style="display:flex; gap:6px;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="refreshSetupSummary()">Refresh</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeSetupSummaryModal()">Close</button>
+                </div>
+            </div>
+            <div id="setupSummaryStatusGrid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; margin-bottom:12px; font-size:0.76rem;"></div>
+            <div style="border-top:1px solid var(--border); padding-top:10px; margin-bottom:12px;">
+                <h3 style="margin:0 0 6px 0; font-size:0.84rem;">Bound Devices</h3>
+                <div id="setupSummaryDevices" style="font-size:0.75rem; color:var(--text-secondary); display:flex; flex-direction:column; gap:4px;"></div>
+            </div>
+            <div style="border-top:1px solid var(--border); padding-top:10px;">
+                <h3 style="margin:0 0 6px 0; font-size:0.84rem;">One-Copy Setup Snippets</h3>
+                <div id="setupSummarySnippets" style="display:flex; flex-direction:column; gap:8px;"></div>
             </div>
         </div>
     </div>
@@ -13162,7 +13243,170 @@
                 if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--;
                 badge.textContent = age >= 0 && age <= 130 ? `Age: ${age}` : 'Age: --';
             };
+            let createFleetMode = false;
+            let lastRevealedRecoveryCode = '';
+            window.__visionGuestMode = false;
+            function clearChatMessagesForModeSwitch() {
+                const box = document.getElementById('messages');
+                if (box) box.textContent = '';
+            }
+            window.enterGuestModeUI = function () {
+                window.__visionGuestMode = true;
+                clearChatMessagesForModeSwitch();
+                const modal = document.getElementById('accountLinkModal');
+                if (modal) modal.style.display = 'none';
+                const banner = document.getElementById('guestModeBanner');
+                if (banner) banner.style.display = 'flex';
+                const lbl = document.getElementById('ownerAccountStatusLabel');
+                if (lbl) lbl.textContent = 'Guest Mode (chat-only)';
+            };
+            window.exitGuestAndOpenAccountModal = async function () {
+                window.__visionGuestMode = false;
+                clearChatMessagesForModeSwitch();
+                const banner = document.getElementById('guestModeBanner');
+                if (banner) banner.style.display = 'none';
+                await bootstrapPermanentSession();
+            };
+            window.addEventListener('beforeunload', () => {
+                if (window.__visionGuestMode) {
+                    clearChatMessagesForModeSwitch();
+                }
+            });
+            function showRecoveryCodeReveal(code, hintText) {
+                lastRevealedRecoveryCode = String(code || '');
+                const form = document.getElementById('accountAuthForm');
+                const panel = document.getElementById('recoveryCodeRevealPanel');
+                const box = document.getElementById('recoveryCodeWordsBox');
+                const hint = document.getElementById('recoveryCodeRevealHint');
+                const title = document.getElementById('accountLinkModalTitle');
+                const modal = document.getElementById('accountLinkModal');
+                if (title) title.textContent = 'Save Your 12-Word Recovery Code';
+                if (hint && hintText) hint.textContent = hintText;
+                if (box) box.textContent = lastRevealedRecoveryCode;
+                if (form) form.style.display = 'none';
+                if (panel) panel.style.display = 'flex';
+                if (modal) modal.style.display = 'flex';
+            }
+            window.copyRevealedRecoveryCode = function () {
+                if (!lastRevealedRecoveryCode) return;
+                navigator.clipboard?.writeText(lastRevealedRecoveryCode).then(() => {
+                    if (typeof showToast === 'function') showToast('12-word Recovery Code copied.');
+                }).catch(() => {});
+            };
+            window.acknowledgeRecoveryCodeAndEnter = function () {
+                lastRevealedRecoveryCode = '';
+                const box = document.getElementById('recoveryCodeWordsBox');
+                if (box) box.textContent = '';
+                const modal = document.getElementById('accountLinkModal');
+                if (modal) modal.style.display = 'none';
+            };
+            function applyAccountModalMode(mode, info) {
+                const modal = document.getElementById('accountLinkModal');
+                const form = document.getElementById('accountAuthForm');
+                const panel = document.getElementById('recoveryCodeRevealPanel');
+                if (form) form.style.display = 'flex';
+                if (panel) panel.style.display = 'none';
+                const title = document.getElementById('accountLinkModalTitle');
+                const hint = document.getElementById('accountLinkModalHint');
+                const codeInp = document.getElementById('linkCodeInput');
+                const userInp = document.getElementById('linkUsernameInput');
+                const pinInp = document.getElementById('linkPinInput');
+                const recInp = document.getElementById('resetRecoveryCodeInput');
+                const linkBtn = document.getElementById('submitLinkPrimaryBtn');
+                const unlockBtn = document.getElementById('submitUnlockFleetBtn');
+                const createBtn = document.getElementById('createPermanentAccountBtn');
+                const resetBtn = document.getElementById('submitResetPinBtn');
+                const guestBtn = document.getElementById('continueAsGuestBtn');
+                const toggleBtn = document.getElementById('toggleNewFleetModeBtn');
+                const forgotBtn = document.getElementById('forgotPinModeBtn');
+                const fb = document.getElementById('accountLinkFeedback');
+                if (fb) fb.textContent = '';
+                const allowGuest = info?.allow_guest !== false;
+
+                if (mode === 'welcome_back') {
+                    createFleetMode = false;
+                    if (title) title.textContent = 'Welcome back, ' + (info?.matched_username || 'Owner') + '.';
+                    if (hint) hint.textContent = info?.message || 'Enter your PIN to restore your fleet and data.';
+                    if (codeInp) codeInp.style.display = 'none';
+                    if (recInp) recInp.style.display = 'none';
+                    if (userInp) {
+                        userInp.style.display = 'none';
+                        userInp.value = info?.matched_username || '';
+                    }
+                    if (pinInp) { pinInp.style.display = ''; pinInp.value = ''; pinInp.placeholder = 'Enter PIN'; }
+                    if (linkBtn) linkBtn.style.display = 'none';
+                    if (unlockBtn) unlockBtn.style.display = '';
+                    if (createBtn) createBtn.style.display = 'none';
+                    if (resetBtn) resetBtn.style.display = 'none';
+                    if (guestBtn) guestBtn.style.display = 'none';
+                    if (toggleBtn) toggleBtn.style.display = 'none';
+                    if (forgotBtn) forgotBtn.style.display = info?.has_recovery_code === false ? 'none' : '';
+                } else if (mode === 'reset_pin') {
+                    createFleetMode = false;
+                    if (title) title.textContent = 'Reset Forgotten PIN';
+                    if (hint) hint.textContent = 'Enter your username, 12-word Recovery Code, and a new PIN. Your old code will be replaced automatically.';
+                    if (codeInp) codeInp.style.display = 'none';
+                    if (userInp) userInp.style.display = '';
+                    if (recInp) { recInp.style.display = ''; recInp.value = ''; }
+                    if (pinInp) { pinInp.style.display = ''; pinInp.value = ''; pinInp.placeholder = 'New PIN (4+ characters)'; }
+                    if (linkBtn) linkBtn.style.display = 'none';
+                    if (unlockBtn) unlockBtn.style.display = 'none';
+                    if (createBtn) createBtn.style.display = 'none';
+                    if (resetBtn) resetBtn.style.display = '';
+                    if (guestBtn) guestBtn.style.display = 'none';
+                    if (toggleBtn) { toggleBtn.style.display = ''; toggleBtn.textContent = 'Back to Sign In'; }
+                    if (forgotBtn) forgotBtn.style.display = 'none';
+                } else if (mode === 'create_fleet') {
+                    createFleetMode = true;
+                    if (title) title.textContent = 'Create Your Own Fleet';
+                    if (hint) hint.textContent = info?.message || 'Your username is permanent and locked. You will receive a 12-word Recovery Code.';
+                    if (codeInp) codeInp.style.display = 'none';
+                    if (recInp) recInp.style.display = 'none';
+                    if (userInp) userInp.style.display = '';
+                    if (pinInp) { pinInp.style.display = ''; pinInp.placeholder = 'PIN (4+ characters)'; }
+                    if (linkBtn) linkBtn.style.display = 'none';
+                    if (unlockBtn) unlockBtn.style.display = 'none';
+                    if (createBtn) createBtn.style.display = '';
+                    if (resetBtn) resetBtn.style.display = 'none';
+                    if (guestBtn) guestBtn.style.display = allowGuest ? '' : 'none';
+                    if (toggleBtn) {
+                        toggleBtn.style.display = info?.hideBackToLink ? 'none' : '';
+                        toggleBtn.textContent = 'Back to Link Existing Account';
+                    }
+                    if (forgotBtn) forgotBtn.style.display = 'none';
+                } else {
+                    createFleetMode = false;
+                    if (title) title.textContent = 'Sign In / Link Account';
+                    if (hint) hint.textContent = info?.message || 'Continue as Guest (chat-only across all 24 Faces) or enter a 6-digit Link Code from any linked device.';
+                    if (codeInp) codeInp.style.display = '';
+                    if (recInp) recInp.style.display = 'none';
+                    if (userInp) userInp.style.display = '';
+                    if (pinInp) { pinInp.style.display = ''; pinInp.placeholder = 'PIN (4+ characters)'; }
+                    if (linkBtn) linkBtn.style.display = '';
+                    if (unlockBtn) unlockBtn.style.display = 'none';
+                    if (createBtn) createBtn.style.display = 'none';
+                    if (resetBtn) resetBtn.style.display = 'none';
+                    if (guestBtn) guestBtn.style.display = allowGuest ? '' : 'none';
+                    if (toggleBtn) {
+                        toggleBtn.style.display = info?.allow_create_new_user === false ? 'none' : '';
+                        toggleBtn.textContent = 'New Person? Create Your Own Fleet';
+                    }
+                    if (forgotBtn) forgotBtn.style.display = '';
+                }
+                if (modal) modal.style.display = 'flex';
+            }
+            window.toggleCreateFleetMode = function () {
+                applyAccountModalMode(createFleetMode ? 'needs_link' : 'create_fleet', { allow_create_new_user: true, allow_guest: true });
+            };
+            window.openResetPinMode = function () {
+                applyAccountModalMode('reset_pin', { allow_guest: false });
+            };
             window.openMyProfileDrawer = async function () {
+                if (window.__visionGuestMode) {
+                    if (typeof showToast === 'function') showToast('Create an account to unlock My Profile & Devices.');
+                    await window.exitGuestAndOpenAccountModal();
+                    return;
+                }
                 const modal = document.getElementById('myProfileModal');
                 if (!modal) return;
                 modal.style.display = 'flex';
@@ -13171,18 +13415,37 @@
                 if (!res.ok) return;
                 const data = await res.json();
                 const p = data.profile || {};
+                const u = data.user || {};
+                const unameEl = document.getElementById('profileImmutableUsername');
+                if (unameEl) unameEl.value = u.username || '';
                 document.getElementById('profileDisplayName').value = p.display_name || '';
                 document.getElementById('profileGender').value = p.gender || '';
                 document.getElementById('profileDob').value = p.dob || '';
                 document.getElementById('profileHomeCity').value = p.home_city || '';
                 document.getElementById('profileHealthNotes').value = p.health_notes || '';
                 window.updateProfileAgeBadge();
+                // All linked devices are full Owners
+                const genBtn = document.getElementById('generateOwnerCodeBtn');
+                if (genBtn) genBtn.style.display = '';
+                const recOut = document.getElementById('profileRecoveryCodeOut');
+                if (recOut) recOut.textContent = '';
+                const unlinkFb = document.getElementById('unlinkDeviceFeedback');
+                if (unlinkFb) unlinkFb.textContent = '';
                 const devList = document.getElementById('linkedDevicesList');
                 if (devList) {
+                    devList.textContent = '';
                     const devs = Array.isArray(data.devices) ? data.devices : [];
-                    devList.innerHTML = devs.length
-                        ? devs.map(d => `<div>• ${escapeHtml(d.display_label)} (${d.online ? 'online' : 'offline'})</div>`).join('')
-                        : '<div>No devices linked yet.</div>';
+                    if (!devs.length) {
+                        const empty = document.createElement('div');
+                        empty.textContent = 'No devices linked yet.';
+                        devList.appendChild(empty);
+                    } else {
+                        for (const d of devs) {
+                            const row = document.createElement('div');
+                            row.textContent = `• ${d.display_label || d.device_id} [Owner] (${d.online ? 'online' : 'offline'})`;
+                            devList.appendChild(row);
+                        }
+                    }
                 }
             };
             window.closeMyProfileDrawer = function () {
@@ -13222,7 +13485,25 @@
                 });
                 const data = await res.json();
                 const out = document.getElementById('generatedLinkCodeDisplay');
-                if (out) out.textContent = data.code ? `CODE: ${data.code}` : (data.message || 'Sign in first.');
+                if (out) out.textContent = data.code ? `CODE: ${data.code} (10m)` : (data.message || 'Sign in on a linked device first.');
+            };
+            window.regenerateRecoveryCodeUI = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const pin = (document.getElementById('regenRecoveryPinInput')?.value || '').trim();
+                const out = document.getElementById('profileRecoveryCodeOut');
+                const res = await fetch('/api/account/recovery-code/regenerate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({ pin })
+                });
+                const data = await res.json();
+                if (res.ok && data.recovery_code) {
+                    if (document.getElementById('regenRecoveryPinInput')) document.getElementById('regenRecoveryPinInput').value = '';
+                    if (out) out.textContent = data.recovery_code;
+                    if (typeof showToast === 'function') showToast('New 12-word Recovery Code generated — save it safely.');
+                } else if (out) {
+                    out.textContent = data.message || 'Could not regenerate recovery code.';
+                }
             };
             window.submitLinkExistingDevice = async function () {
                 const sig = await window.getVisionDeviceSignature();
@@ -13239,18 +13520,22 @@
                 });
                 const data = await res.json();
                 if (res.ok && data.status === 'success') {
+                    window.__visionGuestMode = false;
+                    clearChatMessagesForModeSwitch();
+                    const banner = document.getElementById('guestModeBanner');
+                    if (banner) banner.style.display = 'none';
                     document.getElementById('accountLinkModal').style.display = 'none';
                     const lbl = document.getElementById('ownerAccountStatusLabel');
-                    if (lbl) lbl.textContent = `Permanent Account: ${data.user.username} (${data.device.display_label})`;
+                    if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
                     if (typeof showToast === 'function') showToast(data.message);
                 } else if (fb) {
                     fb.textContent = data.message || 'Unable to link device.';
                 }
             };
-            window.submitCreatePermanentAccount = async function () {
+            window.submitUnlockFleet = async function () {
                 const sig = await window.getVisionDeviceSignature();
                 const fb = document.getElementById('accountLinkFeedback');
-                const res = await fetch('/api/account/create', {
+                const res = await fetch('/api/account/unlock', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
                     body: JSON.stringify({
@@ -13261,36 +13546,250 @@
                 });
                 const data = await res.json();
                 if (res.ok && data.status === 'success') {
+                    window.__visionGuestMode = false;
+                    const banner = document.getElementById('guestModeBanner');
+                    if (banner) banner.style.display = 'none';
                     document.getElementById('accountLinkModal').style.display = 'none';
                     const lbl = document.getElementById('ownerAccountStatusLabel');
-                    if (lbl) lbl.textContent = `Permanent Account: ${data.user.username} (${data.device.display_label})`;
+                    if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
                     if (typeof showToast === 'function') showToast(data.message);
                 } else if (fb) {
-                    fb.textContent = data.message || 'Account already exists — link instead.';
+                    fb.textContent = data.message || 'Invalid PIN.';
                 }
             };
+            window.submitResetPinWithCode = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const fb = document.getElementById('accountLinkFeedback');
+                const res = await fetch('/api/account/reset-pin', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({
+                        username: document.getElementById('linkUsernameInput').value.trim(),
+                        recovery_code: document.getElementById('resetRecoveryCodeInput').value.trim(),
+                        new_pin: document.getElementById('linkPinInput').value.trim(),
+                        platform: detectPlatformLabel()
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.status === 'success') {
+                    window.__visionGuestMode = false;
+                    const banner = document.getElementById('guestModeBanner');
+                    if (banner) banner.style.display = 'none';
+                    const lbl = document.getElementById('ownerAccountStatusLabel');
+                    if (lbl && data.user) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                    showRecoveryCodeReveal(data.new_recovery_code, data.message);
+                } else if (fb) {
+                    fb.textContent = data.message || 'Could not reset PIN.';
+                }
+            };
+            window.submitCreatePermanentAccount = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const fb = document.getElementById('accountLinkFeedback');
+                const res = await fetch('/api/account/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({
+                        username: document.getElementById('linkUsernameInput').value.trim(),
+                        pin: document.getElementById('linkPinInput').value.trim(),
+                        platform: detectPlatformLabel()
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.status === 'success') {
+                    window.__visionGuestMode = false;
+                    clearChatMessagesForModeSwitch();
+                    const banner = document.getElementById('guestModeBanner');
+                    if (banner) banner.style.display = 'none';
+                    const lbl = document.getElementById('ownerAccountStatusLabel');
+                    if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
+                    if (data.recovery_code) {
+                        showRecoveryCodeReveal(data.recovery_code, data.message);
+                    } else {
+                        document.getElementById('accountLinkModal').style.display = 'none';
+                        if (typeof showToast === 'function') showToast(data.message);
+                    }
+                } else if (fb) {
+                    fb.textContent = data.message || 'Unable to create fleet.';
+                }
+            };
+            window.submitUnlinkCurrentDevice = async function () {
+                const sig = await window.getVisionDeviceSignature();
+                const pin = (document.getElementById('unlinkPinInput')?.value || '').trim();
+                const fb = document.getElementById('unlinkDeviceFeedback');
+                const res = await fetch('/api/account/unlink', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    body: JSON.stringify({ pin })
+                });
+                const data = await res.json();
+                if (res.ok && data.unlinked) {
+                    if (typeof showToast === 'function') showToast(data.message || 'Device unlinked.');
+                    window.closeMyProfileDrawer();
+                    if (document.getElementById('unlinkPinInput')) document.getElementById('unlinkPinInput').value = '';
+                    applyAccountModalMode('needs_link', {
+                        allow_create_new_user: true,
+                        allow_guest: true,
+                        message: 'Device unlinked. Continue as Guest, link to an existing fleet, or create a new fleet.'
+                    });
+                } else if (fb) {
+                    fb.textContent = data.message || 'Valid PIN confirmation required to unlink.';
+                }
+            };
+            let activeBootRequests = 0;
+            let coldStartTimer = null;
+            let initialServerReady = false;
+            window.visionBeginColdStartWatch = function () {
+                activeBootRequests += 1;
+                if (!initialServerReady && !coldStartTimer) {
+                    coldStartTimer = setTimeout(() => {
+                        const banner = document.getElementById('coldStartBanner');
+                        if (banner && activeBootRequests > 0 && !initialServerReady) {
+                            banner.style.display = 'flex';
+                        }
+                    }, 2500);
+                }
+                let ended = false;
+                return function endWatch() {
+                    if (ended) return;
+                    ended = true;
+                    activeBootRequests = Math.max(0, activeBootRequests - 1);
+                    if (activeBootRequests === 0) {
+                        if (coldStartTimer) {
+                            clearTimeout(coldStartTimer);
+                            coldStartTimer = null;
+                        }
+                        const banner = document.getElementById('coldStartBanner');
+                        if (banner) banner.style.display = 'none';
+                    }
+                };
+            };
+            window.visionMarkServerReady = function () {
+                initialServerReady = true;
+                if (coldStartTimer) {
+                    clearTimeout(coldStartTimer);
+                    coldStartTimer = null;
+                }
+                const banner = document.getElementById('coldStartBanner');
+                if (banner) banner.style.display = 'none';
+            };
+
+            function makeStatusCard(label, value, ok) {
+                const box = document.createElement('div');
+                box.style.cssText = 'padding:8px; border-radius:8px; background:rgba(15,23,42,0.7); border:1px solid var(--border);';
+                const title = document.createElement('div');
+                title.style.cssText = 'color:var(--text-secondary); font-size:0.7rem; margin-bottom:2px;';
+                title.textContent = label;
+                const val = document.createElement('div');
+                val.style.cssText = 'font-weight:600; color:' + (ok ? '#67e8f9' : '#fbbf24') + ';';
+                val.textContent = value;
+                box.appendChild(title);
+                box.appendChild(val);
+                return box;
+            }
+
+            window.openSetupSummaryModal = async function () {
+                const modal = document.getElementById('setupSummaryModal');
+                if (!modal) return;
+                modal.style.display = 'flex';
+                await window.refreshSetupSummary();
+            };
+            window.closeSetupSummaryModal = function () {
+                const modal = document.getElementById('setupSummaryModal');
+                if (modal) modal.style.display = 'none';
+            };
+            window.refreshSetupSummary = async function () {
+                const grid = document.getElementById('setupSummaryStatusGrid');
+                const devEl = document.getElementById('setupSummaryDevices');
+                const snipEl = document.getElementById('setupSummarySnippets');
+                if (!grid || !devEl || !snipEl) return;
+                grid.textContent = 'Loading readiness summary...';
+                devEl.textContent = '';
+                snipEl.textContent = '';
+                try {
+                    const data = await apiJson('/api/setup/summary');
+                    grid.textContent = '';
+                    const p = data.providers || {};
+                    const m = data.mongodb || {};
+                    const w = data.watchdog || {};
+                    const ws = data.ws_bridge || {};
+                    grid.appendChild(makeStatusCard('Gemini Key', p.gemini?.configured ? 'Configured' : 'Missing', Boolean(p.gemini?.configured)));
+                    grid.appendChild(makeStatusCard('Groq Key', p.groq?.configured ? 'Configured' : 'Missing', Boolean(p.groq?.configured)));
+                    grid.appendChild(makeStatusCard('Ollama Local', p.ollama?.reachable ? 'Reachable' : 'Offline', Boolean(p.ollama?.reachable)));
+                    grid.appendChild(makeStatusCard('MongoDB Mirror', m.connected ? 'Synced' : (m.configured ? 'Configured (Pending)' : 'Local Only'), Boolean(m.connected)));
+                    grid.appendChild(makeStatusCard('WS /ws/bridge', `${ws.connected_count || 0} Live`, Number(ws.connected_count || 0) > 0));
+                    grid.appendChild(makeStatusCard('Keep-Alive', w.keep_alive_configured ? (w.last_keep_alive_ok === false ? 'Ping Failed' : 'Enabled (10m)') : 'Disabled', Boolean(w.keep_alive_configured && w.last_keep_alive_ok !== false)));
+
+                    const devices = Array.isArray(data.devices) ? data.devices : [];
+                    if (!devices.length) {
+                        devEl.textContent = 'No devices bound yet.';
+                    } else {
+                        for (const d of devices) {
+                            const row = document.createElement('div');
+                            row.textContent = `${d.display_label || d.device_id} — ${d.online ? 'Online' : 'Offline'} (${d.platform || 'web'})`;
+                            devEl.appendChild(row);
+                        }
+                    }
+
+                    const snippetEntries = [
+                        ['Health Check (curl)', data.snippets?.curl_health || ''],
+                        ['Poll Device Commands (curl)', data.snippets?.curl_command_poll || ''],
+                        ['Send Battery Telemetry (curl)', data.snippets?.curl_telemetry || ''],
+                        ['Tasker Action', data.snippets?.tasker_action || ''],
+                        ['Android Companion Build', data.snippets?.android_gradle_build || ''],
+                    ];
+                    for (const [label, text] of snippetEntries) {
+                        if (!text) continue;
+                        const wrap = document.createElement('div');
+                        wrap.style.cssText = 'display:flex; flex-direction:column; gap:4px;';
+                        const hdr = document.createElement('div');
+                        hdr.style.cssText = 'display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:var(--text-secondary);';
+                        const span = document.createElement('span');
+                        span.textContent = label;
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'btn btn-secondary btn-sm';
+                        btn.textContent = 'Copy';
+                        btn.onclick = () => {
+                            navigator.clipboard?.writeText(text).then(() => {
+                                if (typeof showToast === 'function') showToast(`Copied ${label}.`);
+                            }).catch(() => {});
+                        };
+                        hdr.appendChild(span);
+                        hdr.appendChild(btn);
+                        const code = document.createElement('pre');
+                        code.className = 'mono';
+                        code.style.cssText = 'margin:0; padding:6px 8px; border-radius:6px; background:rgba(2,6,23,0.75); border:1px solid var(--border); font-size:0.68rem; white-space:pre-wrap; word-break:break-all; color:#cbd5e1;';
+                        code.textContent = text;
+                        wrap.appendChild(hdr);
+                        wrap.appendChild(code);
+                        snipEl.appendChild(wrap);
+                    }
+                } catch (err) {
+                    grid.textContent = 'Failed to load setup summary: ' + (err && err.message ? err.message : String(err));
+                }
+            };
+
             async function bootstrapPermanentSession() {
+                const endWatch = window.visionBeginColdStartWatch();
                 try {
                     const sig = await window.getVisionDeviceSignature();
                     const res = await fetch('/api/account/session', { headers: { 'x-device-signature': sig } });
                     if (!res.ok) return;
+                    window.visionMarkServerReady();
                     const data = await res.json();
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (data.status === 'authenticated' && data.user) {
-                        if (lbl) lbl.textContent = `Permanent Account: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                        if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                    } else if (data.status === 'welcome_back' && data.needs_pin) {
+                        applyAccountModalMode('welcome_back', data);
                     } else if (data.needs_link) {
-                        const modal = document.getElementById('accountLinkModal');
-                        const hint = document.getElementById('accountLinkModalHint');
-                        if (hint) hint.textContent = data.message || 'Sign in to your existing account or enter a 6-digit Link Code.';
-                        if (document.getElementById('linkUsernameInput') && data.primary_username) {
-                            document.getElementById('linkUsernameInput').value = data.primary_username;
-                        }
-                        if (document.getElementById('createPermanentAccountBtn')) {
-                            document.getElementById('createPermanentAccountBtn').style.display = 'none';
-                        }
-                        if (modal) modal.style.display = 'flex';
+                        applyAccountModalMode('needs_link', data);
+                    } else if (data.needs_setup) {
+                        applyAccountModalMode('create_fleet', { ...data, hideBackToLink: true });
                     }
-                } catch {}
+                } catch {} finally {
+                    endWatch();
+                }
             }
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', bootstrapPermanentSession);

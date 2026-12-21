@@ -6878,21 +6878,68 @@ export class Agent {
       deviceTelemetry?: Record<string, unknown>;
       selfOrigin?: string;
       useRemoteGuard?: boolean;
+      guestMode?: boolean;
     }
   ): Promise<string> {
     this.lastPersonaCodename = null;
     this.lastHologramContract = null;
-    const coreMem = this.toolRegistry.getCoreMemory();
-    const resolvedUserId =
-      options?.userId || coreMem?.getPrimaryUser()?.user_id || "";
+    const isGuestMode = Boolean(options?.guestMode);
+    const coreMem = isGuestMode ? null : this.toolRegistry.getCoreMemory();
+    const resolvedUserId = isGuestMode ? "" : String(options?.userId || "").trim();
     const resolvedSessionId = options?.sessionId || "default";
-    this.toolRegistry.setActiveSessionContext(resolvedUserId, resolvedSessionId);
+    this.toolRegistry.setActiveSessionContext(resolvedUserId, resolvedSessionId, isGuestMode);
+    const savedNonGuestMessages = isGuestMode ? [...this.messages] : null;
+    if (isGuestMode) {
+      this.messages = [];
+    }
+    try {
+      return await this.chatInternal(userMessage, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
+    } finally {
+      if (isGuestMode && savedNonGuestMessages) {
+        this.messages = savedNonGuestMessages;
+        this.toolRegistry.setActiveSessionContext("", "default", false);
+      }
+    }
+  }
+
+  private async chatInternal(
+    userMessage: string,
+    options:
+      | {
+          agent?: string;
+          face?: string;
+          persona?: string;
+          userId?: string;
+          sessionId?: string;
+          images?: ImageAttachment[];
+          activeImageId?: string;
+          protocol?: string;
+          voiceMode?: boolean;
+          earpodsMode?: boolean;
+          hasConnectedDevice?: boolean;
+          connectedDevicesCount?: number;
+          hubConnected?: boolean;
+          wearableConnected?: boolean;
+          projectionStyle?: string;
+          whiteVisionMode?: boolean;
+          lowPowerMode?: boolean;
+          deviceTelemetry?: Record<string, unknown>;
+          selfOrigin?: string;
+          useRemoteGuard?: boolean;
+          guestMode?: boolean;
+        }
+      | undefined,
+    coreMem: ReturnType<ToolRegistry["getCoreMemory"]>,
+    resolvedUserId: string,
+    resolvedSessionId: string,
+    isGuestMode: boolean
+  ): Promise<string> {
 
     const explicitFaceRequested = Boolean(options?.face);
     if (options?.face) {
       this.setActiveFace(options.face);
     }
-    if (options?.deviceTelemetry) {
+    if (!isGuestMode && options?.deviceTelemetry) {
       this.mindscape?.updateDeviceTelemetry(options.deviceTelemetry);
     }
     if (options?.protocol) {

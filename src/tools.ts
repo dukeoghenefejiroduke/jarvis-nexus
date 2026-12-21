@@ -185,16 +185,34 @@ export class ToolRegistry {
 
   private activeContextUserId = "";
   private activeContextSessionId = "default";
+  private activeGuestMode = false;
 
-  setActiveSessionContext(userId: string, sessionId = "default"): void {
-    this.activeContextUserId = String(userId || "").trim();
+  private static readonly GUEST_ALLOWED_TOOLS = new Set([
+    "web_search_quick",
+    "web_fetch_extract",
+    "calculate_expr",
+    "calculator",
+    "aida_translate_or_ocr_summary",
+    "get_current_time",
+    "get_time_context",
+    "solve_payoff_matrix",
+    "simulate_what_if",
+    "simulate_kinematics",
+    "worldmind_analyze_tradeoffs",
+    "karen_tutor",
+  ]);
+
+  setActiveSessionContext(userId: string, sessionId = "default", guestMode = false): void {
+    this.activeGuestMode = Boolean(guestMode);
+    this.activeContextUserId = this.activeGuestMode ? "" : String(userId || "").trim();
     this.activeContextSessionId = String(sessionId || "default").trim() || "default";
   }
 
-  getActiveSessionContext(): { userId: string; sessionId: string } {
+  getActiveSessionContext(): { userId: string; sessionId: string; guestMode: boolean } {
     return {
       userId: this.activeContextUserId,
       sessionId: this.activeContextSessionId,
+      guestMode: this.activeGuestMode,
     };
   }
 
@@ -213,6 +231,14 @@ export class ToolRegistry {
   }
 
   async execute(name: string, args: Record<string, unknown>): Promise<unknown> {
+    if (this.activeGuestMode && !ToolRegistry.GUEST_ALLOWED_TOOLS.has(name)) {
+      return {
+        status: "blocked",
+        code: "GUEST_MODE_RESTRICTED",
+        error: `Guest Mode is chat-only (ask, search, translate, calculate across all 24 Faces). Tap "Unlock Full V.I.S.I.O.N." to create your account and unlock '${name}'.`,
+      };
+    }
+
     if (isPublicDemo()) {
       const restricted = new Set([
         "create_task",
@@ -1748,8 +1774,9 @@ export class ToolRegistry {
         let designSceneState: Record<string, unknown> | null = null;
         try {
           if (this.coreMemory) {
-            const uid = this.activeContextUserId || this.coreMemory.getPrimaryUser()?.user_id || "primary";
-            const sid = this.activeContextSessionId || "default";
+            const uid = this.activeContextUserId || "";
+            if (uid) {
+              const sid = this.activeContextSessionId || "default";
             const existingScene = this.coreMemory.getSessionState(uid, sid).design_scene_state;
             const dDims = ((finalGenerated.design_dimensions as Record<string, unknown> | undefined) || {
               width: args.width ?? 1,
@@ -1786,7 +1813,8 @@ export class ToolRegistry {
               framework: String(finalGenerated.framework || "threejs"),
               filename: String(finalGenerated.filename || ""),
             });
-            designSceneState = savedScene as unknown as Record<string, unknown>;
+              designSceneState = savedScene as unknown as Record<string, unknown>;
+            }
           }
         } catch {
           // ignore non-critical scene state persistence error
@@ -1979,8 +2007,8 @@ export class ToolRegistry {
         }
         const baseFleet = this.mindscape.getMainframeFleetStatus();
         const wsConnected = this.wsHub?.getConnectedDevices() || [];
-        const hwStates = this.coreMemory?.listHardwareStates() || [];
-        const bridgeSnap = this.hardwareBridge?.getSnapshot() || null;
+        const hwStates = this.coreMemory?.listHardwareStates(this.activeContextUserId || "") || [];
+        const bridgeSnap = this.hardwareBridge?.getSnapshot(this.activeContextUserId || "") || null;
         const boundDevices = this.mongoPersistence?.listDevices() || [];
         const smartHomeRes = this.mindscape.listSmartHomeDevices();
         const smartDevices = Array.isArray(smartHomeRes.devices)
@@ -2150,7 +2178,6 @@ export class ToolRegistry {
         const activeCtxUid =
           (args.user_id ? String(args.user_id) : "") ||
           this.activeContextUserId ||
-          this.coreMemory?.getPrimaryUser()?.user_id ||
           "";
         const activeCtxSid =
           (args.session_id ? String(args.session_id) : "") ||
@@ -2396,7 +2423,7 @@ export class ToolRegistry {
         }
 
         const wsConnected = this.wsHub?.getConnectedDevices() || [];
-        const hwStates = this.coreMemory?.listHardwareStates() || [];
+        const hwStates = this.coreMemory?.listHardwareStates(activeCtxUid) || [];
         const smartListRes = this.mindscape.listSmartHomeDevices();
         const smartDevices = Array.isArray(smartListRes.devices)
           ? (smartListRes.devices as Array<{
@@ -3056,7 +3083,6 @@ export class ToolRegistry {
         const uid =
           (args.user_id ? String(args.user_id) : "") ||
           this.activeContextUserId ||
-          this.coreMemory.getPrimaryUser()?.user_id ||
           "";
         if (!uid) {
           return {

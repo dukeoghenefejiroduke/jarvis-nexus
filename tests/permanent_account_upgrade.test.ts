@@ -52,36 +52,51 @@ test("Permanent Account 1: Single account 'Duke' links 4 devices cleanly and blo
     assert.equal(createRes.status, 200);
     const created = (await createRes.json()) as {
       user: { user_id: string; username: string; is_locked_permanent: boolean };
-      device: { device_number: number; display_label: string };
+      device: { device_number: number; display_label: string; is_owner_device: boolean };
       profile: { home_city: string };
       devices: Array<{ display_label: string }>;
     };
+    const dev1Cookie = (createRes.headers.get("set-cookie") || "").split(";")[0];
     assert.equal(created.user.username, "Duke");
     assert.equal(created.user.is_locked_permanent, true);
     assert.equal(created.device.display_label, "Device #1 (Android)");
+    assert.equal(created.device.is_owner_device, true);
     // Explicitly NO hardcoded Otuoke/Yenagoa inside user_profiles
     assert.equal(created.profile.home_city, "");
 
-    // 2. Attempt creating duplicate 'Peter' -> 409 SINGLE_ACCOUNT_ENFORCED
-    const peterRes = await fetch(`${baseUrl}/api/account/create`, {
+    // 2. Attempt creating 'Peter' on the ALREADY-LINKED Device #1 -> 409 DEVICE_ALREADY_LINKED
+    const peterLinkedRes = await fetch(`${baseUrl}/api/account/register`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: dev1Cookie,
+        "x-device-signature": "sig_dev1_android",
+        "User-Agent": "AndroidPhone-1",
+      },
+      body: JSON.stringify({ username: "Peter", pin: "9999", platform: "android" }),
+    });
+    assert.equal(peterLinkedRes.status, 409);
+    assert.equal(((await peterLinkedRes.json()) as { code: string }).code, "DEVICE_ALREADY_LINKED");
+
+    // 2b. Attempt duplicate username 'duke' on a brand-new device -> 409 USERNAME_TAKEN
+    const dupNameRes = await fetch(`${baseUrl}/api/account/register`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-device-signature": "sig_dev2_android",
         "User-Agent": "AndroidPhone-2",
       },
-      body: JSON.stringify({ username: "Peter", pin: "9999", platform: "android" }),
+      body: JSON.stringify({ username: "duke", pin: "9999", platform: "android" }),
     });
-    assert.equal(peterRes.status, 409);
-    const peterJson = (await peterRes.json()) as { code: string; primary_username: string };
-    assert.equal(peterJson.code, "SINGLE_ACCOUNT_ENFORCED");
-    assert.equal(peterJson.primary_username, "Duke");
+    assert.equal(dupNameRes.status, 409);
+    assert.equal(((await dupNameRes.json()) as { code: string }).code, "USERNAME_TAKEN");
 
-    // 3. Generate 6-digit link code from Device #1 & link Device #2 (Android)
+    // 3. Generate 6-digit link code from Owner Device #1 & link Device #2 (Android)
     const codeRes = await fetch(`${baseUrl}/api/account/link-code`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        Cookie: dev1Cookie,
         "x-device-signature": "sig_dev1_android",
         "User-Agent": "AndroidPhone-1",
       },
@@ -173,11 +188,12 @@ test("Permanent Account 2: Auto-recovery after cache wipe and permanent deletion
     assert.match(setCookie, /vision_device_recovery=/);
     const cookiePair = setCookie.split(";")[0];
 
-    // Save profile info
-    await fetch(`${baseUrl}/api/profile`, {
+    // Save profile info (authenticated with cookie)
+    const profRes = await fetch(`${baseUrl}/api/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        Cookie: cookiePair,
         "x-device-signature": "sig_recover_phone",
         "User-Agent": "RecoverPhone/1.0",
       },
@@ -188,8 +204,9 @@ test("Permanent Account 2: Auto-recovery after cache wipe and permanent deletion
         home_city: "Lagos",
       }),
     });
+    assert.equal(profRes.status, 200);
 
-    // Simulate full browser storage wipe -> recover using cookie OR hardware signature
+    // Simulate full browser storage wipe -> recover using cookie OR welcome_back via hardware signature
     const recCookie = await fetch(`${baseUrl}/api/account/session`, {
       headers: { Cookie: cookiePair, "User-Agent": "FreshUA/2.0" },
     });
@@ -211,20 +228,32 @@ test("Permanent Account 2: Auto-recovery after cache wipe and permanent deletion
     const recSig = await fetch(`${baseUrl}/api/account/session`, {
       headers: { "x-device-signature": "sig_recover_phone", "User-Agent": "WipedUA/9.0" },
     });
-    assert.equal(((await recSig.json()) as { matched_by: string }).matched_by, "hardware_signature");
+    const recSigJson = (await recSig.json()) as {
+      status: string;
+      needs_pin: boolean;
+      matched_by: string;
+      matched_username: string;
+      message: string;
+    };
+    assert.equal(recSigJson.status, "welcome_back");
+    assert.equal(recSigJson.needs_pin, true);
+    assert.equal(recSigJson.matched_by, "hardware_signature");
+    assert.equal(recSigJson.matched_username, "Duke");
+    assert.match(recSigJson.message, /Welcome back, Duke\. Enter PIN\./);
 
-    // Unrecognized brand-new device gets needs_link=true (NOT accidental duplicate account creation)
+    // Unrecognized brand-new device gets needs_link=true with allow_create_new_user=true
     const freshDev = await fetch(`${baseUrl}/api/account/session`, {
       headers: { "x-device-signature": "sig_unknown_new", "User-Agent": "UnknownDevice/99" },
     });
     const freshJson = (await freshDev.json()) as {
       status: string;
       needs_link: boolean;
-      primary_username: string;
+      allow_create_new_user: boolean;
+      primary_username?: string;
     };
-    // Same localhost subnet+different UA won't match ip_ua_hash
     assert.equal(freshJson.needs_link, true);
-    assert.equal(freshJson.primary_username, "Duke");
+    assert.equal(freshJson.allow_create_new_user, true);
+    assert.equal(freshJson.primary_username, undefined);
 
     // Deletion blocked at BOTH API layer (403) AND SQLite BEFORE DELETE trigger
     const del1 = await fetch(`${baseUrl}/api/account`, { method: "DELETE" });
@@ -269,10 +298,17 @@ test("Permanent Account 3: Pre-flight rejects unlinked AC/TV/CCTV without asking
       online: true,
     });
 
+    const dev1Cookie = `vision_device_recovery=${encodeURIComponent(dev1.recoveryToken)}`;
+    const authHeaders = {
+      "Content-Type": "application/json",
+      Cookie: dev1Cookie,
+      "x-device-signature": "sig_p1",
+    };
+
     // Unlinked AC stops honestly without asking Confirm?
     const acRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ message: "turn on the air conditioner", session_id: "sess_pf" }),
     });
     const acJson = (await acRes.json()) as {
@@ -288,7 +324,7 @@ test("Permanent Account 3: Pre-flight rejects unlinked AC/TV/CCTV without asking
     // Unlinked CCTV stops honestly
     const camRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ message: "turn on the cctv camera", session_id: "sess_pf" }),
     });
     const camJson = (await camRes.json()) as {
@@ -301,7 +337,7 @@ test("Permanent Account 3: Pre-flight rejects unlinked AC/TV/CCTV without asking
     // Valid Device #2 flashlight asks confirmation and stores sticky pending_action
     const tRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({
         message: "turn on flashlight on Device #2",
         session_id: "sess_sticky",
@@ -318,7 +354,7 @@ test("Permanent Account 3: Pre-flight rejects unlinked AC/TV/CCTV without asking
     // Short "yes" executes immediately on exact Device #2 without switching specialist
     const yesRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ message: "yes", session_id: "sess_sticky" }),
     });
     const yesJson = (await yesRes.json()) as {
@@ -345,10 +381,19 @@ test("Permanent Account 4: Inline 3D design_scene_state updates in place & HUD c
     assert.match(html, /id="accountLinkModal"/);
     assert.match(html, /id="myProfileModal"/);
 
+    // Register an authenticated fleet first
+    const reg = await fetch(`${baseUrl}/api/account/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-device-signature": "sig_cad_user" },
+      body: JSON.stringify({ username: "DukeCad", pin: "4321", platform: "windows" }),
+    });
+    assert.equal(reg.status, 200);
+    const cadCookie = (reg.headers.get("set-cookie") || "").split(";")[0];
+
     // Save v1 then v2 on the same scene_id
     const s1 = await fetch(`${baseUrl}/api/design/scene`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: cadCookie, "x-device-signature": "sig_cad_user" },
       body: JSON.stringify({
         session_id: "cad_sess",
         scene_id: "palm_house",
@@ -363,7 +408,7 @@ test("Permanent Account 4: Inline 3D design_scene_state updates in place & HUD c
 
     const s2 = await fetch(`${baseUrl}/api/design/scene`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: cadCookie, "x-device-signature": "sig_cad_user" },
       body: JSON.stringify({
         session_id: "cad_sess",
         scene_id: "palm_house",
@@ -386,6 +431,16 @@ test("Permanent Account 5: Gender-aware acute medical emergency triggers hard sa
   const { ctx, baseUrl, cleanup } = await startTestServer();
   try {
     const created = ctx.coreMemory.createOrGetPermanentUser({ username: "Ada", pin: "5555" });
+    const adaDev = ctx.coreMemory.linkOrRecoverDevice({
+      userId: created.user.user_id,
+      platform: "android",
+      hardwareSignature: "sig_ada_phone",
+    });
+    const adaHeaders = {
+      "Content-Type": "application/json",
+      Cookie: `vision_device_recovery=${encodeURIComponent(adaDev.recoveryToken)}`,
+      "x-device-signature": "sig_ada_phone",
+    };
     ctx.coreMemory.updateUserProfile(created.user.user_id, {
       display_name: "Ada",
       gender: "female",
@@ -394,7 +449,7 @@ test("Permanent Account 5: Gender-aware acute medical emergency triggers hard sa
 
     const emRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: adaHeaders,
       body: JSON.stringify({
         message: "I spilled bleach chemical on my private part and it is burning badly",
         session_id: "med_sess",
@@ -418,7 +473,7 @@ test("Permanent Account 5: Gender-aware acute medical emergency triggers hard sa
     // Follow-up arousal/sexual message gets brief reminder only while locked
     const fuRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: adaHeaders,
       body: JSON.stringify({
         message: "what if I get aroused and keep rubbing it down there",
         session_id: "med_sess",

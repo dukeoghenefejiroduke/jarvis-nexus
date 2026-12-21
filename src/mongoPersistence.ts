@@ -3,6 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { Collection, Db, MongoClient } from "mongodb";
 import type { MemoryRecord, ReminderRecord, TaskRecord } from "./stores.js";
+import type {
+  CoreBrainCloudSnapshot,
+  CoreBrainMirrorAdapter,
+  CoreConversationTurnRawRow,
+  CoreDeviceLinkCodeRawRow,
+  CoreMyAppPermissionRawRow,
+  CoreSessionStateRawRow,
+  CoreUserDeviceRawRow,
+  CoreUserProfileRawRow,
+  CoreUserRawRow,
+} from "../server/core/CoreBrainMemory.js";
 
 export type PermissionScope =
   | "camera"
@@ -387,7 +398,7 @@ export function isValidMongoUri(uri?: string): boolean {
   return clean.startsWith("mongodb://") || clean.startsWith("mongodb+srv://");
 }
 
-export class MongoPersistenceManager {
+export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
   private readonly persistPath: string;
   private readonly devicesPersistPath: string;
   private readonly sessionSecret: Buffer;
@@ -395,6 +406,15 @@ export class MongoPersistenceManager {
   private db: Db | null = null;
   private collection: Collection<OwnerAccountState> | null = null;
   private devicesCollection: Collection<BoundDeviceRecord> | null = null;
+  private coreUsersCol: Collection<CoreUserRawRow> | null = null;
+  private coreProfilesCol: Collection<CoreUserProfileRawRow> | null = null;
+  private coreDevicesCol: Collection<CoreUserDeviceRawRow> | null = null;
+  private coreTurnsCol: Collection<CoreConversationTurnRawRow> | null = null;
+  private coreMyAppsCol: Collection<CoreMyAppPermissionRawRow> | null = null;
+  private coreSessionStateCol: Collection<CoreSessionStateRawRow> | null = null;
+  private coreLinkCodesCol: Collection<CoreDeviceLinkCodeRawRow> | null = null;
+  private lastMirrorAt: string | null = null;
+  private lastHydrateAt: string | null = null;
   private state: OwnerAccountState;
   private devicesMap = new Map<string, BoundDeviceRecord>();
   private mongoConnected = false;
@@ -608,6 +628,13 @@ export class MongoPersistenceManager {
           this.db = db;
           this.collection = col;
           this.devicesCollection = devCol;
+          this.coreUsersCol = db.collection<CoreUserRawRow>("core_users");
+          this.coreProfilesCol = db.collection<CoreUserProfileRawRow>("core_user_profiles");
+          this.coreDevicesCol = db.collection<CoreUserDeviceRawRow>("core_user_devices");
+          this.coreTurnsCol = db.collection<CoreConversationTurnRawRow>("core_conversation_turns");
+          this.coreMyAppsCol = db.collection<CoreMyAppPermissionRawRow>("core_myapps_permissions");
+          this.coreSessionStateCol = db.collection<CoreSessionStateRawRow>("core_session_state");
+          this.coreLinkCodesCol = db.collection<CoreDeviceLinkCodeRawRow>("core_device_link_codes");
           this.mongoConnected = true;
           this.mongoLastError = null;
         } catch (err) {
@@ -758,6 +785,223 @@ export class MongoPersistenceManager {
 
   getPersistenceMode(): "mongodb" | "local_fallback" {
     return this.mongoConnected ? "mongodb" : "local_fallback";
+  }
+
+  getCloudBackupStatus(): {
+    configured: boolean;
+    connected: boolean;
+    mode: "mongodb" | "local_fallback";
+    last_mirror_at: string | null;
+    last_hydrate_at: string | null;
+    error_present: boolean;
+  } {
+    return {
+      configured: isValidMongoUri(this.mongoUri),
+      connected: this.mongoConnected,
+      mode: this.getPersistenceMode(),
+      last_mirror_at: this.lastMirrorAt,
+      last_hydrate_at: this.lastHydrateAt,
+      error_present: Boolean(this.mongoLastError),
+    };
+  }
+
+  private stripMongoId<T extends object>(doc: T & { _id?: unknown }): T {
+    const { _id: _ignored, ...rest } = doc;
+    return rest as T;
+  }
+
+  async hydrateCoreBrainSnapshot(): Promise<CoreBrainCloudSnapshot | null> {
+    if (!isValidMongoUri(this.mongoUri)) return null;
+    const initRes = await this.init();
+    if (
+      initRes.mode !== "mongodb" ||
+      !this.coreUsersCol ||
+      !this.coreProfilesCol ||
+      !this.coreDevicesCol ||
+      !this.coreTurnsCol ||
+      !this.coreMyAppsCol ||
+      !this.coreSessionStateCol
+    ) {
+      return null;
+    }
+    try {
+      const [users, user_profiles, user_devices, conversation_turns, myapps_permissions, session_states, device_link_codes] =
+        await Promise.all([
+          this.coreUsersCol.find({}).limit(20).toArray(),
+          this.coreProfilesCol.find({}).limit(20).toArray(),
+          this.coreDevicesCol.find({}).limit(100).toArray(),
+          this.coreTurnsCol.find({}).sort({ id: -1 }).limit(300).toArray(),
+          this.coreMyAppsCol.find({}).limit(100).toArray(),
+          this.coreSessionStateCol.find({}).limit(100).toArray(),
+          this.coreLinkCodesCol
+            ? this.coreLinkCodesCol.find({ used: 0, expires_at_ms: { $gte: Date.now() } }).limit(100).toArray()
+            : Promise.resolve([]),
+        ]);
+      this.lastHydrateAt = new Date().toISOString();
+      return {
+        users: users.map((u) => this.stripMongoId(u)),
+        user_profiles: user_profiles.map((p) => this.stripMongoId(p)),
+        user_devices: user_devices.map((d) => this.stripMongoId(d)),
+        conversation_turns: conversation_turns.reverse().map((t) => this.stripMongoId(t)),
+        myapps_permissions: myapps_permissions.map((m) => this.stripMongoId(m)),
+        session_states: session_states.map((s) => this.stripMongoId(s)),
+        device_link_codes: device_link_codes.map((lc) => this.stripMongoId(lc)),
+      };
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+      return null;
+    }
+  }
+
+  private async ensureCoreMongoReady(): Promise<boolean> {
+    if (!isValidMongoUri(this.mongoUri)) return false;
+    if (this.mongoConnected && this.coreUsersCol) return true;
+    const res = await this.init();
+    return res.mode === "mongodb" && Boolean(this.coreUsersCol);
+  }
+
+  async mirrorUser(row: CoreUserRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreUsersCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreUsersCol.updateOne(
+        { user_id: row.user_id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorUserProfile(row: CoreUserProfileRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreProfilesCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreProfilesCol.updateOne(
+        { user_id: row.user_id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorUserDevice(row: CoreUserDeviceRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreDevicesCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreDevicesCol.updateOne(
+        { device_id: row.device_id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorSessionState(row: CoreSessionStateRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreSessionStateCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreSessionStateCol.updateOne(
+        { user_id: row.user_id, session_id: row.session_id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorConversationTurn(row: CoreConversationTurnRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreTurnsCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreTurnsCol.updateOne(
+        { id: row.id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorMyAppPermission(row: CoreMyAppPermissionRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreMyAppsCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreMyAppsCol.updateOne(
+        { user_id: String(row.user_id || ""), app_id: row.app_id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async deleteMyAppPermission(appId: string, userId = ""): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreMyAppsCol) return;
+    try {
+      await this.coreMyAppsCol.deleteOne({ user_id: String(userId || ""), app_id: String(appId) });
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorLinkCode(row: CoreDeviceLinkCodeRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreLinkCodesCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreLinkCodesCol.updateOne(
+        { code: row.code },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async consumeLinkCode(code: string): Promise<CoreDeviceLinkCodeRawRow | null> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreLinkCodesCol) return null;
+    try {
+      const clean = String(code || "").replace(/\D+/g, "").slice(0, 6);
+      if (clean.length !== 6) return null;
+      const doc = await this.coreLinkCodesCol.findOneAndUpdate(
+        { code: clean, used: 0, expires_at_ms: { $gte: Date.now() } },
+        { $set: { used: 1 } },
+        { returnDocument: "after" }
+      );
+      this.lastMirrorAt = new Date().toISOString();
+      return doc ? this.stripMongoId(doc) : null;
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+      return null;
+    }
+  }
+
+  async deleteExpiredLinkCodes(nowMs: number): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreLinkCodesCol) return;
+    try {
+      await this.coreLinkCodesCol.deleteMany({
+        $or: [{ expires_at_ms: { $lt: nowMs } }, { used: 1 }],
+      });
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
   }
 
   getPublicStatus(): Record<string, unknown> {
@@ -1509,6 +1753,13 @@ export class MongoPersistenceManager {
       this.db = null;
       this.collection = null;
       this.devicesCollection = null;
+      this.coreUsersCol = null;
+      this.coreProfilesCol = null;
+      this.coreDevicesCol = null;
+      this.coreTurnsCol = null;
+      this.coreMyAppsCol = null;
+      this.coreSessionStateCol = null;
+      this.coreLinkCodesCol = null;
       this.mongoConnected = false;
     }
   }

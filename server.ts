@@ -205,6 +205,7 @@ export interface ServerContext {
   coreMemory: CoreBrainMemory;
   hardwareBridge: HardwareSyncBridge;
   systemWatchdog: SystemWatchdog;
+  hydrateCloudState: () => ReturnType<CoreBrainMemory["hydrateFromCloudMirror"]>;
   attachWebSocketBridge: (server: HttpServer) => () => void;
 }
 
@@ -218,6 +219,7 @@ export function createMindscapeApp(options?: {
   enableCron?: boolean;
 }): ServerContext {
   const rateLimiter = new RateLimiter(40, 60);
+  const guestRateLimiter = new RateLimiter(20, 60);
 
   function getClientIp(req: Request): string {
     let ip = req.socket.remoteAddress || "unknown";
@@ -371,6 +373,7 @@ export function createMindscapeApp(options?: {
   );
   const telemetryManager = new TelemetryManager();
   const coreMemory = new CoreBrainMemory({ stateDir: resolvedStateDir });
+  coreMemory.attachCloudMirror(mongoPersistence);
   hardwareBridge = new HardwareSyncBridge({
     coreMemory,
     wsHub,
@@ -1215,6 +1218,21 @@ export function createMindscapeApp(options?: {
     res.setHeader("Set-Cookie", attrs.join("; "));
   };
 
+  const clearRecoveryCookie = (req: Request, res: Response): void => {
+    const isHttps =
+      req.secure ||
+      String(req.headers["x-forwarded-proto"] || "").toLowerCase().includes("https");
+    const attrs = [
+      `${RECOVERY_COOKIE_NAME}=`,
+      "Path=/",
+      "Max-Age=0",
+      "HttpOnly",
+      `SameSite=${isHttps ? "None" : "Lax"}`,
+      ...(isHttps ? ["Secure", "Partitioned"] : []),
+    ];
+    res.setHeader("Set-Cookie", attrs.join("; "));
+  };
+
   const computeIpUaHash = (req: Request): string => {
     const ipRaw = String(req.headers["x-forwarded-for"] || req.ip || req.socket.remoteAddress || "")
       .split(",")[0]
@@ -1247,17 +1265,21 @@ export function createMindscapeApp(options?: {
     const hardwareSignature = String(
       req.headers["x-device-signature"] || req.body?.hardware_signature || ""
     ).trim();
+    const deviceId = String(
+      req.headers["x-device-id"] || req.body?.device_id || ""
+    ).trim();
     const ipUaHash = computeIpUaHash(req);
-    const recovered = coreMemory.recoverAccountBySignals({
+    const strong = coreMemory.findActiveDeviceByStrongSignals({
       recoveryToken,
       hardwareSignature,
-      ipUaHash,
+      deviceId,
     });
-    if (recovered) {
+    if (strong) {
       return {
-        ...recovered,
+        ...strong,
         recoveryToken,
         hardwareSignature,
+        deviceId,
         ipUaHash,
       };
     }
@@ -1267,25 +1289,63 @@ export function createMindscapeApp(options?: {
       matchedBy: null,
       recoveryToken,
       hardwareSignature,
+      deviceId,
       ipUaHash,
     };
+  };
+
+  const isFullyAuthenticatedSession = (resolved: ReturnType<typeof resolveActiveUserForRequest>): boolean => {
+    if (!resolved.user) return false;
+    if (resolved.matchedBy === "recovery_token") return true;
+    return !resolved.user.has_pin;
   };
 
   app.get("/api/account/session", (req: Request, res: Response) => {
     const primary = coreMemory.getPrimaryUser();
     const resolved = resolveActiveUserForRequest(req);
-    if (resolved.user) {
+    if (resolved.user && isFullyAuthenticatedSession(resolved)) {
       const profile = coreMemory.getUserProfile(resolved.user.user_id);
       const devices = coreMemory.listUserDevices(resolved.user.user_id);
       res.json({
         status: "authenticated",
         needs_link: false,
         needs_setup: false,
+        needs_pin: false,
+        device_is_linked: true,
+        allow_guest: false,
+        all_devices_are_owners: true,
         matched_by: resolved.matchedBy,
+        is_owner_device: true,
         user: resolved.user,
         device: resolved.device,
         profile,
         devices,
+      });
+      return;
+    }
+    if (resolved.user && !isFullyAuthenticatedSession(resolved)) {
+      res.json({
+        status: "welcome_back",
+        needs_pin: true,
+        needs_link: false,
+        needs_setup: false,
+        device_is_linked: true,
+        allow_guest: false,
+        all_devices_are_owners: true,
+        matched_by: resolved.matchedBy,
+        matched_username: resolved.user.username,
+        user_id: resolved.user.user_id,
+        device: resolved.device
+          ? {
+              device_id: resolved.device.device_id,
+              display_label: resolved.device.display_label,
+              platform: resolved.device.platform,
+              is_owner_device: true,
+            }
+          : null,
+        has_pin: resolved.user.has_pin,
+        has_recovery_code: resolved.user.has_recovery_code,
+        message: `Welcome back, ${resolved.user.username}. Enter PIN.`,
       });
       return;
     }
@@ -1294,9 +1354,13 @@ export function createMindscapeApp(options?: {
         status: "needs_link",
         needs_link: true,
         needs_setup: false,
-        primary_username: primary.username,
-        has_pin: primary.has_pin,
-        message: `Permanent account '${primary.username}' already exists. Sign in with username + PIN or enter a 6-digit Link Code to attach this device.`,
+        needs_pin: false,
+        device_is_linked: false,
+        allow_guest: true,
+        allow_create_new_user: true,
+        all_devices_are_owners: true,
+        message:
+          "Continue as Guest (chat-only across all 24 Faces), link to your existing account with a 6-digit Link Code, or create your own separate fleet.",
       });
       return;
     }
@@ -1304,70 +1368,311 @@ export function createMindscapeApp(options?: {
       status: "needs_setup",
       needs_link: false,
       needs_setup: true,
-      message: "Create your single permanent V.I.S.I.O.N. account to link all your devices.",
+      needs_pin: false,
+      device_is_linked: false,
+      allow_guest: true,
+      allow_create_new_user: true,
+      all_devices_are_owners: true,
+      message: "Continue as Guest or create your permanent V.I.S.I.O.N. fleet account.",
     });
   });
 
-  app.post("/api/account/create", (req: Request, res: Response) => {
+  const handleRegisterFleet = (req: Request, res: Response): void => {
     if (!isValidMutationOrigin(req)) {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
     }
     try {
       assertSafeMongoValue(req.body || {});
+      const cookies = parseCookies(req);
+      const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || "";
       const username = String(req.body?.username || "").trim();
       const pin = req.body?.pin ? String(req.body.pin).trim() : undefined;
       const platform = String(req.body?.platform || "web").trim();
       const hardwareSignature = String(
         req.headers["x-device-signature"] || req.body?.hardware_signature || ""
       ).trim();
+      const deviceId = req.body?.device_id
+        ? String(req.body.device_id)
+        : req.headers["x-device-id"]
+          ? String(req.headers["x-device-id"])
+          : undefined;
       const ipUaHash = computeIpUaHash(req);
       if (!username) {
         res.status(400).json({ status: "error", error: "username is required." });
         return;
       }
-      const created = coreMemory.createOrGetPermanentUser({
+
+      const registered = coreMemory.registerFleetOwner({
         username,
         pin,
         display_name: req.body?.display_name ? String(req.body.display_name) : username,
-      });
-      if (created.status === "blocked_duplicate") {
-        res.status(409).json({
-          status: "error",
-          code: "SINGLE_ACCOUNT_ENFORCED",
-          needs_link: true,
-          primary_username: created.user.username,
-          message: created.message,
-        });
-        return;
-      }
-      const linked = coreMemory.linkOrRecoverDevice({
-        userId: created.user.user_id,
-        deviceId: req.body?.device_id ? String(req.body.device_id) : undefined,
+        deviceId,
         platform,
         hardwareSignature,
         ipUaHash,
+        recoveryToken,
         capabilities:
           req.body?.capabilities && typeof req.body.capabilities === "object"
             ? (req.body.capabilities as Record<string, unknown>)
             : undefined,
       });
+
+      if (registered.status === "device_already_linked") {
+        res.status(409).json({
+          status: "error",
+          code: "DEVICE_ALREADY_LINKED",
+          linked_username: registered.user.username,
+          message: registered.message,
+        });
+        return;
+      }
+      if (registered.status === "username_taken") {
+        res.status(409).json({
+          status: "error",
+          code: "USERNAME_TAKEN",
+          needs_link: true,
+          message: registered.message,
+        });
+        return;
+      }
+
       hardwareBridge.registerBoundDevice({
-        deviceId: linked.device.device_id,
-        platform: linked.device.platform,
-        label: linked.device.display_label,
-        deviceNumber: linked.device.device_number,
+        deviceId: registered.device.device_id,
+        platform: registered.device.platform,
+        label: registered.device.display_label,
+        deviceNumber: registered.device.device_number,
+        online: true,
+      });
+      setRecoveryCookie(req, res, registered.recoveryToken);
+      res.json({
+        status: "success",
+        account_status: "created",
+        is_owner_device: true,
+        allow_guest: false,
+        device_is_linked: true,
+        recovery_code: registered.recoveryCode,
+        user: registered.user,
+        device: registered.device,
+        devices: coreMemory.listUserDevices(registered.user.user_id),
+        profile: coreMemory.getUserProfile(registered.user.user_id),
+        message: registered.message,
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  };
+
+  app.post("/api/account/register", handleRegisterFleet);
+  app.post("/api/account/create", handleRegisterFleet);
+
+  app.post("/api/account/unlock", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const pin = String(req.body?.pin || "").trim();
+      const username = String(req.body?.username || "").trim();
+      const resolved = resolveActiveUserForRequest(req);
+      let targetUser = resolved.user;
+      if (!targetUser && username) {
+        targetUser = coreMemory.getUserByUsername(username);
+      }
+      if (!targetUser) {
+        res.status(404).json({
+          status: "error",
+          code: "USER_NOT_FOUND",
+          message: "No linked fleet found for this device.",
+        });
+        return;
+      }
+      if (targetUser.has_pin) {
+        const check = coreMemory.verifyUserPinDetailed(targetUser.user_id, pin);
+        if (!check.ok) {
+          res.status(check.locked ? 429 : 401).json({
+            status: "error",
+            code: check.locked ? "PIN_LOCKED_OUT" : "INVALID_PIN",
+            ...(check.locked ? { retry_after_seconds: check.retry_after_seconds } : {}),
+            message: check.locked
+              ? `Too many failed PIN attempts. Try again in ${check.retry_after_seconds}s.`
+              : `Invalid PIN for '${targetUser.username}'.`,
+          });
+          return;
+        }
+      }
+      const linked = coreMemory.linkOrRecoverDevice({
+        userId: targetUser.user_id,
+        deviceId: resolved.device?.device_id || (req.body?.device_id ? String(req.body.device_id) : undefined),
+        platform: String(req.body?.platform || resolved.device?.platform || "web"),
+        hardwareSignature: resolved.hardwareSignature,
+        ipUaHash: resolved.ipUaHash,
+        recoveryToken: resolved.recoveryToken,
         online: true,
       });
       setRecoveryCookie(req, res, linked.recoveryToken);
       res.json({
         status: "success",
-        account_status: created.status,
-        user: created.user,
+        is_owner_device: true,
+        device_is_linked: true,
+        allow_guest: false,
+        user: targetUser,
         device: linked.device,
-        devices: coreMemory.listUserDevices(created.user.user_id),
-        profile: coreMemory.getUserProfile(created.user.user_id),
-        message: created.message,
+        devices: coreMemory.listUserDevices(targetUser.user_id),
+        profile: coreMemory.getUserProfile(targetUser.user_id),
+        message: `Welcome back, ${targetUser.username}. Your fleet and data are restored.`,
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      res.status(code === "DEVICE_ALREADY_LINKED" ? 409 : 400).json({
+        status: "error",
+        ...(code ? { code } : {}),
+        message: safeExceptionMessage(err),
+      });
+    }
+  });
+
+  app.post("/api/account/reset-pin", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      const username = String(req.body?.username || resolved.user?.username || "").trim();
+      const recoveryCode = String(req.body?.recovery_code || "").trim();
+      const newPin = String(req.body?.new_pin || req.body?.pin || "").trim();
+      if (!username || !recoveryCode || !newPin) {
+        res.status(400).json({
+          status: "error",
+          message: "Username, 12-word recovery code, and new PIN are required.",
+        });
+        return;
+      }
+      const out = coreMemory.resetPinWithRecoveryCode({
+        username,
+        recoveryCode,
+        newPin,
+      });
+      if (!out.ok || !out.user) {
+        const status =
+          out.code === "PIN_LOCKED_OUT"
+            ? 429
+            : out.code === "USER_NOT_FOUND"
+              ? 404
+              : out.code === "INVALID_NEW_PIN"
+                ? 400
+                : 401;
+        res.status(status).json({
+          status: "error",
+          code: out.code || "RESET_FAILED",
+          ...(out.retry_after_seconds ? { retry_after_seconds: out.retry_after_seconds } : {}),
+          message: out.message,
+        });
+        return;
+      }
+
+      // If this device is unlinked or already belongs to this user, restore its authenticated session cookie.
+      let restoredDevice = null;
+      if (!resolved.device || resolved.user?.user_id === out.user.user_id) {
+        const linked = coreMemory.linkOrRecoverDevice({
+          userId: out.user.user_id,
+          deviceId: resolved.device?.device_id || (req.body?.device_id ? String(req.body.device_id) : undefined),
+          platform: String(req.body?.platform || resolved.device?.platform || "web"),
+          hardwareSignature: resolved.hardwareSignature,
+          ipUaHash: resolved.ipUaHash,
+          recoveryToken: resolved.recoveryToken,
+          online: true,
+        });
+        restoredDevice = linked.device;
+        setRecoveryCookie(req, res, linked.recoveryToken);
+      }
+
+      res.json({
+        status: "success",
+        user: out.user,
+        device: restoredDevice,
+        new_recovery_code: out.newRecoveryCode,
+        message: out.message,
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/account/recovery-code/regenerate", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    const resolved = resolveActiveUserForRequest(req);
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.status(401).json({
+        status: "error",
+        code: "AUTH_REQUIRED",
+        message: "Sign in on a linked device to regenerate your 12-word Recovery Code.",
+      });
+      return;
+    }
+    const currentPin = String(req.body?.pin || "").trim();
+    const out = coreMemory.regenerateRecoveryCode(resolved.user.user_id, currentPin);
+    if (!out.ok) {
+      res.status(out.code === "PIN_LOCKED_OUT" ? 429 : 401).json({
+        status: "error",
+        code: out.code || "INVALID_PIN",
+        ...(out.retry_after_seconds ? { retry_after_seconds: out.retry_after_seconds } : {}),
+        message: out.message,
+      });
+      return;
+    }
+    res.json({
+      status: "success",
+      recovery_code: out.recoveryCode,
+      message: out.message,
+    });
+  });
+
+  app.post("/api/account/unlink", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      if (!resolved.user || !resolved.device) {
+        res.status(404).json({
+          status: "error",
+          code: "DEVICE_NOT_LINKED",
+          message: "This device is not currently linked to any account.",
+        });
+        return;
+      }
+      const targetDeviceId = String(req.body?.device_id || resolved.device.device_id).trim();
+      const pin = String(req.body?.pin || "").trim();
+      const out = coreMemory.unlinkDevice({
+        userId: resolved.user.user_id,
+        deviceId: targetDeviceId,
+        pin,
+      });
+      if (!out.unlinked) {
+        res.status(out.code === "PIN_LOCKED_OUT" ? 429 : out.code === "INVALID_PIN" ? 401 : 404).json({
+          status: "error",
+          code: out.code || "UNLINK_FAILED",
+          message: out.message,
+        });
+        return;
+      }
+      if (targetDeviceId === resolved.device.device_id) {
+        clearRecoveryCookie(req, res);
+      }
+      res.json({
+        status: "success",
+        unlinked: true,
+        device: out.device,
+        message: out.message,
       });
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
@@ -1380,37 +1685,57 @@ export function createMindscapeApp(options?: {
       return;
     }
     const resolved = resolveActiveUserForRequest(req);
-    const targetUser = resolved.user || coreMemory.getPrimaryUser();
+    let targetUser = isFullyAuthenticatedSession(resolved) ? resolved.user : null;
     if (!targetUser) {
-      res.status(404).json({ status: "error", message: "No permanent account exists yet." });
-      return;
-    }
-    // Require either an authenticated device/cookie recovery OR valid PIN when PIN is configured
-    if (!resolved.user && targetUser.has_pin) {
-      const verified = coreMemory.verifyUserPin(targetUser.user_id, String(req.body?.pin || ""));
-      if (!verified) {
-        res.status(401).json({
-          status: "error",
-          message: "Authenticate on a linked device or provide your PIN to generate a link code.",
-        });
-        return;
+      const username = String(req.body?.username || "").trim();
+      const pin = String(req.body?.pin || "").trim();
+      if (username && pin) {
+        const check = coreMemory.verifyUserPinDetailed(username, pin);
+        if (check.locked) {
+          res.status(429).json({
+            status: "error",
+            code: "PIN_LOCKED_OUT",
+            retry_after_seconds: check.retry_after_seconds,
+            message: `Too many failed PIN attempts. Try again in ${check.retry_after_seconds}s.`,
+          });
+          return;
+        }
+        targetUser = check.ok ? check.user : null;
       }
     }
-    const generated = coreMemory.generateDeviceLinkCode(targetUser.user_id);
-    res.json({
-      status: "success",
-      ...generated,
-      username: targetUser.username,
-    });
+    if (!targetUser) {
+      res.status(401).json({
+        status: "error",
+        code: "AUTH_REQUIRED",
+        message: "Sign in on any linked device (or supply your username + PIN) to generate a Link Code.",
+      });
+      return;
+    }
+    try {
+      // All linked devices are Owners — no OWNER_DEVICE_ONLY restriction.
+      const generated = coreMemory.generateDeviceLinkCode(targetUser.user_id, 10 * 60 * 1000);
+      res.json({
+        status: "success",
+        ...generated,
+        username: targetUser.username,
+      });
+    } catch (err) {
+      res.status(400).json({
+        status: "error",
+        message: safeExceptionMessage(err),
+      });
+    }
   });
 
-  app.post("/api/account/link-device", (req: Request, res: Response) => {
+  app.post("/api/account/link-device", async (req: Request, res: Response) => {
     if (!isValidMutationOrigin(req)) {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
     }
     try {
       assertSafeMongoValue(req.body || {});
+      const cookies = parseCookies(req);
+      const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || "";
       const linkCode = String(req.body?.link_code || req.body?.code || "").trim();
       const username = String(req.body?.username || "").trim();
       const pin = String(req.body?.pin || "").trim();
@@ -1418,17 +1743,53 @@ export function createMindscapeApp(options?: {
       const hardwareSignature = String(
         req.headers["x-device-signature"] || req.body?.hardware_signature || ""
       ).trim();
+      const reqDeviceId = req.body?.device_id
+        ? String(req.body.device_id)
+        : req.headers["x-device-id"]
+          ? String(req.headers["x-device-id"])
+          : undefined;
       const ipUaHash = computeIpUaHash(req);
+
+      // Enforce 1 device = 1 user BEFORE attempting sign-in or redeeming link code
+      const existingActiveLink = coreMemory.findActiveDeviceByStrongSignals({
+        recoveryToken,
+        hardwareSignature,
+        deviceId: reqDeviceId,
+      });
+      if (existingActiveLink) {
+        const attemptingDifferentUser =
+          (username && username.toLowerCase() !== existingActiveLink.user.username.toLowerCase()) ||
+          Boolean(linkCode);
+        if (attemptingDifferentUser) {
+          res.status(409).json({
+            status: "error",
+            code: "DEVICE_ALREADY_LINKED",
+            linked_username: existingActiveLink.user.username,
+            message: `This device is already permanently linked to '${existingActiveLink.user.username}'. Unlink this device with PIN confirmation before signing in or linking another account.`,
+          });
+          return;
+        }
+      }
 
       let matchedUser = null;
       if (linkCode) {
-        matchedUser = coreMemory.redeemDeviceLinkCode(linkCode);
+        matchedUser = await coreMemory.redeemDeviceLinkCodeAsync(linkCode);
         if (!matchedUser) {
           res.status(401).json({ status: "error", message: "Invalid or expired 6-digit link code." });
           return;
         }
       } else if (username && pin) {
-        matchedUser = coreMemory.verifyUserPin(username, pin);
+        const check = coreMemory.verifyUserPinDetailed(username, pin);
+        if (check.locked) {
+          res.status(429).json({
+            status: "error",
+            code: "PIN_LOCKED_OUT",
+            retry_after_seconds: check.retry_after_seconds,
+            message: `Too many failed PIN attempts. Try again in ${check.retry_after_seconds}s.`,
+          });
+          return;
+        }
+        matchedUser = check.ok ? check.user : null;
         if (!matchedUser) {
           res.status(401).json({ status: "error", message: "Invalid username or PIN." });
           return;
@@ -1447,17 +1808,28 @@ export function createMindscapeApp(options?: {
       } else {
         res.status(400).json({
           status: "error",
-          message: "Provide a 6-digit link_code or username + pin.",
+          message: "Provide a 6-digit link_code from the Owner Device or username + pin.",
+        });
+        return;
+      }
+
+      if (existingActiveLink && existingActiveLink.user.user_id !== matchedUser.user_id) {
+        res.status(409).json({
+          status: "error",
+          code: "DEVICE_ALREADY_LINKED",
+          linked_username: existingActiveLink.user.username,
+          message: `This device is already linked to '${existingActiveLink.user.username}'. Unlink first with PIN confirmation.`,
         });
         return;
       }
 
       const linked = coreMemory.linkOrRecoverDevice({
         userId: matchedUser.user_id,
-        deviceId: req.body?.device_id ? String(req.body.device_id) : undefined,
+        deviceId: reqDeviceId,
         platform,
         hardwareSignature,
         ipUaHash,
+        recoveryToken,
         capabilities:
           req.body?.capabilities && typeof req.body.capabilities === "object"
             ? (req.body.capabilities as Record<string, unknown>)
@@ -1473,6 +1845,7 @@ export function createMindscapeApp(options?: {
       setRecoveryCookie(req, res, linked.recoveryToken);
       res.json({
         status: "success",
+        is_owner_device: Boolean(linked.device.is_owner_device),
         user: matchedUser,
         device: linked.device,
         deduplicated: linked.deduplicated,
@@ -1481,7 +1854,12 @@ export function createMindscapeApp(options?: {
         message: `Linked ${linked.device.display_label} to permanent account '${matchedUser.username}'.`,
       });
     } catch (err) {
-      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+      const code = (err as { code?: string })?.code;
+      res.status(code === "DEVICE_ALREADY_LINKED" ? 409 : 400).json({
+        status: "error",
+        ...(code ? { code } : {}),
+        message: safeExceptionMessage(err),
+      });
     }
   });
 
@@ -1504,16 +1882,16 @@ export function createMindscapeApp(options?: {
 
   app.get("/api/profile", (req: Request, res: Response) => {
     const resolved = resolveActiveUserForRequest(req);
-    const user = resolved.user || coreMemory.getPrimaryUser();
-    if (!user) {
-      res.json({ status: "success", profile: null, user: null });
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.json({ status: "success", profile: null, user: null, devices: [] });
       return;
     }
     res.json({
       status: "success",
-      user,
-      profile: coreMemory.getUserProfile(user.user_id),
-      devices: coreMemory.listUserDevices(user.user_id),
+      user: resolved.user,
+      device: resolved.device,
+      profile: coreMemory.getUserProfile(resolved.user.user_id),
+      devices: coreMemory.listUserDevices(resolved.user.user_id),
     });
   });
 
@@ -1524,12 +1902,11 @@ export function createMindscapeApp(options?: {
     }
     try {
       const resolved = resolveActiveUserForRequest(req);
-      const user = resolved.user || coreMemory.getPrimaryUser();
-      if (!user) {
-        res.status(404).json({ status: "error", message: "No permanent account active yet." });
+      if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+        res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
         return;
       }
-      const updated = coreMemory.updateUserProfile(user.user_id, {
+      const updated = coreMemory.updateUserProfile(resolved.user.user_id, {
         ...(req.body?.display_name !== undefined ? { display_name: String(req.body.display_name) } : {}),
         ...(req.body?.gender !== undefined ? { gender: String(req.body.gender) } : {}),
         ...(req.body?.dob !== undefined ? { dob: req.body.dob ? String(req.body.dob) : null } : {}),
@@ -1547,7 +1924,11 @@ export function createMindscapeApp(options?: {
 
   app.get("/api/design/scene", (req: Request, res: Response) => {
     const resolved = resolveActiveUserForRequest(req);
-    const uid = resolved.user?.user_id || coreMemory.getPrimaryUser()?.user_id || "primary";
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    const uid = resolved.user.user_id;
     const sessionId = String(req.query.session_id || "default").slice(0, 80);
     const state = coreMemory.getSessionState(uid, sessionId);
     res.json({
@@ -1560,7 +1941,11 @@ export function createMindscapeApp(options?: {
 
   app.post("/api/design/scene", (req: Request, res: Response) => {
     const resolved = resolveActiveUserForRequest(req);
-    const uid = resolved.user?.user_id || coreMemory.getPrimaryUser()?.user_id || "primary";
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    const uid = resolved.user.user_id;
     const sessionId = String(req.body?.session_id || "default").slice(0, 80);
     const raw = req.body?.scene && typeof req.body.scene === "object" ? req.body.scene : req.body;
     const saved = coreMemory.saveDesignSceneState(uid, sessionId, {
@@ -1646,24 +2031,6 @@ export function createMindscapeApp(options?: {
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
-  });
-
-  app.post("/api/account/register", (req: Request, res: Response) => {
-    const primary = coreMemory.getPrimaryUser();
-    if (primary) {
-      res.status(409).json({
-        status: "error",
-        code: "SINGLE_ACCOUNT_ENFORCED",
-        primary_username: primary.username,
-        message: `Single permanent account '${primary.username}' already exists. Sign in or link this device instead.`,
-      });
-      return;
-    }
-    res.status(409).json(
-      mongoPersistence.rejectDuplicateAccountCreation(
-        req.body?.username ? String(req.body.username) : undefined
-      )
-    );
   });
 
   app.post("/api/account/sync", async (req: Request, res: Response) => {
@@ -2275,11 +2642,31 @@ export function createMindscapeApp(options?: {
 
     const requestHostHeader = String(req.get("host") || req.hostname || "").trim();
     const resolvedChatAccount = resolveActiveUserForRequest(req);
+    const requestedGuest = Boolean(req.body?.guest_mode);
+    if (requestedGuest && resolvedChatAccount.device) {
+      res.status(403).json({
+        status: "error",
+        code: "GUEST_DISABLED_ON_LINKED_DEVICE",
+        message: `Guest Mode is disabled on this device because it is linked to '${resolvedChatAccount.user?.username || "an account"}'. Enter your PIN to unlock.`,
+      });
+      return;
+    }
+    const isGuestChat = requestedGuest && !resolvedChatAccount.device;
+    if (isGuestChat && !guestRateLimiter.isAllowed(getClientIp(req))) {
+      res.status(429).json({
+        status: "error",
+        code: "GUEST_RATE_LIMITED",
+        message: "Guest chat limit reached (20 messages/minute). Create a free permanent fleet to continue without limits.",
+      });
+      return;
+    }
     const activeChatUserId =
-      resolvedChatAccount.user?.user_id ||
-      coreMemory.getPrimaryUser()?.user_id ||
-      "";
-    const coreSessionId = String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
+      !isGuestChat && isFullyAuthenticatedSession(resolvedChatAccount)
+        ? resolvedChatAccount.user!.user_id
+        : "";
+    const coreSessionId = isGuestChat
+      ? `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      : String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
 
     const responseText = await agent.chat(
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
@@ -2289,19 +2676,20 @@ export function createMindscapeApp(options?: {
         persona,
         userId: activeChatUserId || undefined,
         sessionId: coreSessionId,
-        images,
-        activeImageId,
+        guestMode: isGuestChat,
+        images: isGuestChat ? [] : images,
+        activeImageId: isGuestChat ? undefined : activeImageId,
         protocol,
         voiceMode,
         earpodsMode,
-        hasConnectedDevice,
-        connectedDevicesCount,
-        hubConnected: Boolean(hubStatus?.connected),
-        wearableConnected: Boolean(wearableStatus?.connected),
+        hasConnectedDevice: isGuestChat ? false : hasConnectedDevice,
+        connectedDevicesCount: isGuestChat ? 0 : connectedDevicesCount,
+        hubConnected: isGuestChat ? false : Boolean(hubStatus?.connected),
+        wearableConnected: isGuestChat ? false : Boolean(wearableStatus?.connected),
         projectionStyle,
         whiteVisionMode,
         lowPowerMode,
-        deviceTelemetry,
+        deviceTelemetry: isGuestChat ? undefined : deviceTelemetry,
         selfOrigin: requestHostHeader || undefined,
         useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && combinedMsg.length > 350),
       }
@@ -2309,7 +2697,7 @@ export function createMindscapeApp(options?: {
     const activeAgent = agent.getActiveAgent();
     const activePersonaKey = agent.getLastPersonaCodename() || activeAgent;
     const agentMeta = getMindscapeAgentMeta(activePersonaKey);
-    if (!isPublicDemo()) {
+    if (!isGuestChat && !isPublicDemo()) {
       await mongoPersistence.appendSyncedChat({
         role: "user",
         content: combinedMsg || "[visual_frame]",
@@ -2402,25 +2790,28 @@ export function createMindscapeApp(options?: {
         wearableConnected: Boolean(wearableStatus?.connected),
       });
 
-    if (!isPublicDemo()) {
+    if (!isGuestChat && !isPublicDemo()) {
       try {
         coreMemory.persistHologramContract(
           coreSessionId,
           activeAgent,
           combinedMsg || msg || "[vision_frame]",
-          hologramContract
+          hologramContract,
+          activeChatUserId
         );
       } catch {
         // non-fatal if transient sqlite contention
       }
     }
 
-    const activeSessionState = activeChatUserId
-      ? coreMemory.getSessionState(activeChatUserId, coreSessionId)
-      : null;
+    const activeSessionState =
+      !isGuestChat && activeChatUserId
+        ? coreMemory.getSessionState(activeChatUserId, coreSessionId)
+        : null;
 
     res.json({
       response: responseText,
+      guest_mode: isGuestChat,
       tool_activity: toolActivity,
       voice_mode: voiceMode,
       earpods_mode: earpodsMode,
@@ -2432,7 +2823,7 @@ export function createMindscapeApp(options?: {
         ? { retry_after_seconds: rateLimitMeta.retry_after_seconds }
         : {}),
       auto_launch_actions: autoLaunchActions,
-      device_bridge_actions: agent.getLastDeviceActions(),
+      device_bridge_actions: isGuestChat ? [] : agent.getLastDeviceActions(),
       active_agent: activeAgent,
       persona_codename: agent.getLastPersonaCodename(),
       agent_codename: agentMeta.codename,
@@ -2479,16 +2870,18 @@ export function createMindscapeApp(options?: {
       payload: hologramContract.payload,
       hardwareOrAppAction: hologramContract.hardwareOrAppAction,
       spokenResponse: hologramContract.spokenResponse,
-      safety_closure_lock: Boolean(activeSessionState?.safety_closure_lock),
-      sticky_specialist: activeSessionState?.sticky_specialist || null,
-      pending_action: activeSessionState?.pending_action || null,
-      design_scene_state: activeSessionState?.design_scene_state || null,
-      user_devices: activeChatUserId ? coreMemory.listUserDevices(activeChatUserId) : [],
-      core_brain_summary: {
-        turns: coreMemory.getSharedConversationHistory(coreSessionId, 6).length,
-        spatialAnchor:
-          coreMemory.getLatestSpatialCoordinate(coreSessionId)?.location_name || null,
-      },
+      safety_closure_lock: isGuestChat ? false : Boolean(activeSessionState?.safety_closure_lock),
+      sticky_specialist: isGuestChat ? null : activeSessionState?.sticky_specialist || null,
+      pending_action: isGuestChat ? null : activeSessionState?.pending_action || null,
+      design_scene_state: isGuestChat ? null : activeSessionState?.design_scene_state || null,
+      user_devices: !isGuestChat && activeChatUserId ? coreMemory.listUserDevices(activeChatUserId) : [],
+      core_brain_summary: isGuestChat
+        ? { turns: 0, spatialAnchor: null }
+        : {
+            turns: coreMemory.getSharedConversationHistory(coreSessionId, 6, activeChatUserId).length,
+            spatialAnchor:
+              coreMemory.getLatestSpatialCoordinate(coreSessionId, activeChatUserId)?.location_name || null,
+          },
     });
   });
 
@@ -3154,6 +3547,101 @@ export function createMindscapeApp(options?: {
     }
   });
 
+  app.get("/api/setup/summary", async (req: Request, res: Response) => {
+    try {
+      const health = await systemWatchdog.checkSystemHealth();
+      const cloudStatus = mongoPersistence.getCloudBackupStatus();
+      const primaryUser = coreMemory.getPrimaryUser();
+      const boundDevices = primaryUser
+        ? coreMemory.listUserDevices(primaryUser.user_id).map((d) => ({
+            device_id: d.device_id,
+            device_number: d.device_number,
+            display_label: d.display_label,
+            platform: d.platform,
+            online: d.online,
+            last_seen_at: d.last_seen_at,
+          }))
+        : [];
+      const wsDevices = wsHub.getConnectedDevices();
+      const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "").trim();
+      const safeHost = rawHost.replace(/[^a-zA-Z0-9.:-]/g, "");
+      const protoHeader = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+      const proto = protoHeader.includes("https") || req.secure ? "https" : "http";
+      const envBase = (process.env.RENDER_EXTERNAL_URL || process.env.KEEP_ALIVE_URL || "").trim().replace(/\/+$/, "");
+      let baseOrigin = envBase || (safeHost ? `${proto}://${safeHost}` : "https://onrender.com");
+      try {
+        const parsed = new URL(baseOrigin);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+          baseOrigin = "https://onrender.com";
+        } else {
+          baseOrigin = parsed.origin;
+        }
+      } catch {
+        baseOrigin = "https://onrender.com";
+      }
+      const sampleDeviceId = boundDevices[0]?.device_id || "android_device_1";
+
+      res.json({
+        status: "success",
+        base_origin: baseOrigin,
+        providers: {
+          gemini: { configured: Boolean((process.env.GEMINI_API_KEY || "").trim()) },
+          groq: { configured: Boolean((process.env.GROQ_API_KEY || "").trim()) },
+          openrouter: { configured: Boolean((process.env.OPENROUTER_API_KEY || "").trim()) },
+          ollama: {
+            base_url: (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""),
+            model: process.env.OLLAMA_MODEL || "llama3.2",
+            reachable: health.ollamaReachable,
+          },
+        },
+        mongodb: {
+          configured: cloudStatus.configured,
+          connected: cloudStatus.connected,
+          mode: cloudStatus.mode,
+          last_mirror_at: cloudStatus.last_mirror_at,
+          last_hydrate_at: cloudStatus.last_hydrate_at,
+        },
+        watchdog: {
+          active: health.active,
+          backups_count: health.backupsCount,
+          last_backup_at: health.lastBackupAt,
+          memory_usage_mb: health.memoryUsageMb,
+          keep_alive_configured: health.keepAliveConfigured,
+          keep_alive_url: health.keepAliveUrl,
+          last_keep_alive_at: health.lastKeepAliveAt,
+          last_keep_alive_ok: health.lastKeepAliveOk,
+        },
+        ws_bridge: {
+          path: "/ws/bridge",
+          connected_count: wsDevices.length,
+          devices: wsDevices.map((d) => ({
+            device_id: d.device_id,
+            label: d.label,
+            device_type: d.type || d.platform || "device",
+          })),
+        },
+        account: primaryUser
+          ? {
+              username: primaryUser.username,
+              has_pin: primaryUser.has_pin,
+              is_locked_permanent: primaryUser.is_locked_permanent,
+              device_count: boundDevices.length,
+            }
+          : null,
+        devices: boundDevices,
+        snippets: {
+          curl_health: `curl -sS "${baseOrigin}/health"`,
+          curl_command_poll: `curl -sS -H "x-device-signature: <YOUR_DEVICE_SIG>" "${baseOrigin}/api/devices/${sampleDeviceId}/commands"`,
+          curl_telemetry: `curl -sS -X POST -H "Content-Type: application/json" -H "x-device-signature: <YOUR_DEVICE_SIG>" -d '{"platform":"android","battery_pct":85,"charging":false}' "${baseOrigin}/api/devices/${sampleDeviceId}/telemetry"`,
+          tasker_action: `HTTP Request GET ${baseOrigin}/api/devices/${sampleDeviceId}/commands | Header: x-device-signature:%DEVICE_SIG`,
+          android_gradle_build: `./gradlew assembleDebug -PVISION_HUD_URL="${baseOrigin}"`,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: safeExceptionMessage(err) });
+    }
+  });
+
   app.post("/api/log", (req: Request, res: Response) => {
     const level = String(req.body?.level || "info").slice(0, 20);
     const message = redactSecrets(String(req.body?.message || "")).slice(
@@ -3193,6 +3681,7 @@ export function createMindscapeApp(options?: {
     coreMemory,
     hardwareBridge,
     systemWatchdog,
+    hydrateCloudState: () => coreMemory.hydrateFromCloudMirror(mongoPersistence),
     attachWebSocketBridge: (server: HttpServer) =>
       attachWizeyWebSocketBridge(server, wsHub),
   };
@@ -3203,13 +3692,25 @@ const isEntrypoint =
   path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isEntrypoint && process.env.START_SERVER !== "false") {
-  const { app, wsHub, coreMemory, hardwareBridge, systemWatchdog } = createMindscapeApp({ enableCron: true });
+  const { app, wsHub, coreMemory, hardwareBridge, systemWatchdog, hydrateCloudState } = createMindscapeApp({ enableCron: true });
   const port = Number(process.env.PORT) || 3000;
   const httpServer = http.createServer(app);
   const detachWsBridge = attachWizeyWebSocketBridge(httpServer, wsHub);
-  httpServer.listen(port, "0.0.0.0", () => {
-    console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
-  });
+  void (async () => {
+    if ((process.env.MONGODB_URI || "").trim()) {
+      try {
+        await Promise.race([
+          hydrateCloudState(),
+          new Promise((resolve) => setTimeout(resolve, 5000)),
+        ]);
+      } catch (err) {
+        console.warn("[CLOUD HYDRATE] Proceeding with local SQLite:", err instanceof Error ? err.message : String(err));
+      }
+    }
+    httpServer.listen(port, "0.0.0.0", () => {
+      console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
+    });
+  })();
 
   httpServer.on("error", (err) => {
     console.error(`[SERVER ERROR] Failed to bind port ${port}:`, err);

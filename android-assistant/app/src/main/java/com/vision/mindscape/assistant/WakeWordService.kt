@@ -37,6 +37,7 @@ class WakeWordService : Service() {
     private var hudOwnsMic = false
     private var isListening = false
     private var isLaunchingHud = false
+    private var backgroundBridge: DeviceBridgeController? = null
 
     private val wakeRegex = Regex(
         pattern = """\b(?:hey\s+|ok\s+)?(vision|jarvis|friday|edith|karen|wizey|herbie|tony)\b[\s,.:;\-]*(.*)""",
@@ -52,6 +53,9 @@ class WakeWordService : Service() {
         createNotificationChannel()
         startForegroundSafely(buildNotification(getStatusSummary()))
         registerScreenReceiver()
+        backgroundBridge = DeviceBridgeController(this).also {
+            it.startCommandPolling()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -106,6 +110,8 @@ class WakeWordService : Service() {
             } catch (_: IllegalArgumentException) {
             }
         }
+        backgroundBridge?.stopWebSocketBridge()
+        backgroundBridge = null
         screenStateReceiver = null
         super.onDestroy()
     }

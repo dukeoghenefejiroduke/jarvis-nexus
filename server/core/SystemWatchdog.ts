@@ -13,25 +13,82 @@ export interface SystemWatchdogStatus {
   memoryUsageMb: number;
   ollamaReachable: boolean;
   mode: "online_gemini" | "local_ollama" | "offline_deterministic";
+  keepAliveConfigured: boolean;
+  keepAliveUrl: string | null;
+  lastKeepAliveAt: string | null;
+  lastKeepAliveOk: boolean | null;
+}
+
+export function normalizeKeepAliveHealthUrl(
+  rawUrl?: string | null,
+  options?: { allowLocal?: boolean }
+): string | null {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isPrivateOrLocal =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "169.254.169.254" ||
+    host.endsWith(".local") ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  if (isPrivateOrLocal && !options?.allowLocal) {
+    return null;
+  }
+  const basePath = parsed.pathname.replace(/\/+$/, "");
+  parsed.pathname = basePath.endsWith("/health") ? basePath : `${basePath}/health`;
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
 }
 
 export class SystemWatchdog {
   private readonly coreMemory: CoreBrainMemory;
   private readonly wsHub: WizeyWebSocketBridgeHub;
   private readonly backupDir: string;
+  private readonly keepAliveUrl: string | null;
+  private readonly fetchImpl: typeof fetch;
   private backupCronTask: ScheduledTask | null = null;
   private healthCronTask: ScheduledTask | null = null;
+  private keepAliveCronTask: ScheduledTask | null = null;
   private lastBackupAt: string | null = null;
+  private lastKeepAliveAt: string | null = null;
+  private lastKeepAliveOk: boolean | null = null;
 
   constructor(deps: {
     coreMemory: CoreBrainMemory;
     wsHub: WizeyWebSocketBridgeHub;
     backupDir?: string;
     enableCron?: boolean;
+    keepAliveUrl?: string;
+    allowLocalKeepAlive?: boolean;
+    fetchImpl?: typeof fetch;
   }) {
     this.coreMemory = deps.coreMemory;
     this.wsHub = deps.wsHub;
     this.backupDir = deps.backupDir || path.join(process.cwd(), "data", "backups");
+    this.fetchImpl = deps.fetchImpl || fetch;
+    const rawKeepAlive =
+      deps.keepAliveUrl ??
+      process.env.KEEP_ALIVE_URL ??
+      process.env.RENDER_EXTERNAL_URL ??
+      "";
+    this.keepAliveUrl = normalizeKeepAliveHealthUrl(rawKeepAlive, {
+      allowLocal: deps.allowLocalKeepAlive,
+    });
     fs.mkdirSync(this.backupDir, { recursive: true });
 
     if (deps.enableCron !== false) {
@@ -44,6 +101,55 @@ export class SystemWatchdog {
       this.healthCronTask = cron.schedule("*/10 * * * *", () => {
         void this.checkSystemHealth();
       });
+
+      // Optional Render keep-alive self-ping every 10 minutes when configured
+      if (this.keepAliveUrl) {
+        this.keepAliveCronTask = cron.schedule("*/10 * * * *", () => {
+          void this.pingKeepAlive();
+        });
+      }
+    }
+  }
+
+  getKeepAliveStatus(): {
+    configured: boolean;
+    url: string | null;
+    lastPingAt: string | null;
+    lastOk: boolean | null;
+  } {
+    return {
+      configured: Boolean(this.keepAliveUrl),
+      url: this.keepAliveUrl,
+      lastPingAt: this.lastKeepAliveAt,
+      lastOk: this.lastKeepAliveOk,
+    };
+  }
+
+  async pingKeepAlive(): Promise<{ ok: boolean; status?: number; url: string | null; error?: string }> {
+    if (!this.keepAliveUrl) {
+      return { ok: false, url: null, error: "Keep-alive URL is not configured." };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await this.fetchImpl(this.keepAliveUrl, {
+        method: "GET",
+        signal: controller.signal,
+        headers: { "User-Agent": "VisionMindscape-KeepAlive/1.0" },
+      });
+      this.lastKeepAliveAt = new Date().toISOString();
+      this.lastKeepAliveOk = res.ok;
+      return { ok: res.ok, status: res.status, url: this.keepAliveUrl };
+    } catch (err) {
+      this.lastKeepAliveAt = new Date().toISOString();
+      this.lastKeepAliveOk = false;
+      return {
+        ok: false,
+        url: this.keepAliveUrl,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -102,7 +208,7 @@ export class SystemWatchdog {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 900);
-      const res = await fetch(`${ollamaUrl}/api/tags`, {
+      const res = await this.fetchImpl(`${ollamaUrl}/api/tags`, {
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -124,6 +230,10 @@ export class SystemWatchdog {
       memoryUsageMb,
       ollamaReachable,
       mode: process.env.GEMINI_API_KEY ? "online_gemini" : ollamaReachable ? "local_ollama" : "offline_deterministic",
+      keepAliveConfigured: Boolean(this.keepAliveUrl),
+      keepAliveUrl: this.keepAliveUrl,
+      lastKeepAliveAt: this.lastKeepAliveAt,
+      lastKeepAliveOk: this.lastKeepAliveOk,
     };
 
     // Broadcast system health status to HUD
@@ -143,6 +253,10 @@ export class SystemWatchdog {
     if (this.healthCronTask) {
       this.healthCronTask.stop();
       this.healthCronTask = null;
+    }
+    if (this.keepAliveCronTask) {
+      this.keepAliveCronTask.stop();
+      this.keepAliveCronTask = null;
     }
   }
 }
