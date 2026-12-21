@@ -17,7 +17,7 @@ import {
   handleCulturalTrending,
 } from "./qloo.js";
 import { isPublicDemo } from "./security.js";
-import { AuditManager, MemoryStore, SkillRegistry, TaskStore } from "./stores.js";
+import { AuditManager, MemoryStore, SkillRegistry, TaskStore, TimerStore } from "./stores.js";
 import {
   diagnoseAndHealFile,
   generate3dScript,
@@ -143,6 +143,7 @@ export class ToolRegistry {
   private mongoPersistence: MongoPersistenceManager | null = null;
   private coreMemory: CoreBrainMemory | null = null;
   private hardwareBridge: HardwareSyncBridge | null = null;
+  private timerStore: TimerStore = new TimerStore();
 
   constructor(
     private memoryStore: MemoryStore,
@@ -150,8 +151,10 @@ export class ToolRegistry {
     private fileManager: FileManager,
     private skillRegistry: SkillRegistry,
     public readonly contextManager: ContextManager,
-    mindscape?: MindscapeService
+    mindscape?: MindscapeService,
+    timerStore?: TimerStore
   ) {
+    if (timerStore) this.timerStore = timerStore;
     this.mindscape =
       mindscape ??
       new MindscapeService(
@@ -168,11 +171,17 @@ export class ToolRegistry {
     mongoPersistence?: MongoPersistenceManager | null;
     coreMemory?: CoreBrainMemory | null;
     hardwareBridge?: HardwareSyncBridge | null;
+    timerStore?: TimerStore | null;
   }): void {
     if (deps.wsHub !== undefined) this.wsHub = deps.wsHub;
     if (deps.mongoPersistence !== undefined) this.mongoPersistence = deps.mongoPersistence;
     if (deps.coreMemory !== undefined) this.coreMemory = deps.coreMemory;
     if (deps.hardwareBridge !== undefined) this.hardwareBridge = deps.hardwareBridge;
+    if (deps.timerStore) this.timerStore = deps.timerStore;
+  }
+
+  getTimerStore(): TimerStore {
+    return this.timerStore;
   }
 
   getCoreMemory(): CoreBrainMemory | null {
@@ -195,6 +204,9 @@ export class ToolRegistry {
     "aida_translate_or_ocr_summary",
     "get_current_time",
     "get_time_context",
+    "set_timer",
+    "list_timers",
+    "cancel_timer",
     "solve_payoff_matrix",
     "simulate_what_if",
     "simulate_kinematics",
@@ -272,7 +284,11 @@ export class ToolRegistry {
       const msg = err instanceof Error ? err.message : String(err);
       this.mindscape.watchdog.recordFailure("tool_executor", msg);
       return {
-        error: `Error executing tool '${name}': ${msg}`,
+        status: "error",
+        error: `Could not run '${name}': ${msg}`,
+        why: msg,
+        next_step: "Check your inputs or connection and press Retry.",
+        retryable: true,
       };
     }
   }
@@ -476,6 +492,59 @@ export class ToolRegistry {
     );
 
     this.register(
+      "set_timer",
+      "Start a local countdown timer (works 100% offline).",
+      {
+        type: "object",
+        properties: {
+          seconds: { type: "number", description: "Duration in seconds." },
+          minutes: { type: "number", description: "Optional duration in minutes." },
+          label: { type: "string", description: "Timer label." },
+        },
+      },
+      (args) => {
+        const secs =
+          args.seconds !== undefined
+            ? Number(args.seconds)
+            : args.minutes !== undefined
+              ? Number(args.minutes) * 60
+              : 60;
+        const timer = this.timerStore.setTimer(secs, String(args.label || "Timer"));
+        return {
+          status: "success",
+          timer,
+          message: `Timer #${timer.id} ('${timer.label}') set for ${timer.duration_seconds}s.`,
+        };
+      }
+    );
+
+    this.register(
+      "list_timers",
+      "List all local countdown timers with remaining seconds.",
+      { type: "object", properties: {}, required: [] },
+      () => {
+        const timers = this.timerStore.listTimers();
+        return { status: "success", count: timers.length, timers };
+      }
+    );
+
+    this.register(
+      "cancel_timer",
+      "Cancel a running countdown timer by ID.",
+      {
+        type: "object",
+        properties: { id: { type: "integer" } },
+        required: ["id"],
+      },
+      (args) => {
+        const rec = this.timerStore.cancelTimer(Number(args.id));
+        return rec
+          ? { status: "success", timer: rec, message: `Timer #${rec.id} cancelled.` }
+          : { status: "error", message: `Timer #${args.id} not found.` };
+      }
+    );
+
+    this.register(
       "calculator",
       "Perform safe mathematical calculations.",
       {
@@ -508,25 +577,45 @@ export class ToolRegistry {
 
     this.register(
       "save_memory",
-      "Save information to persistent local memory (categories: identity, preference, project, fact, task, general).",
+      "Save information to persistent local memory (categories: identity, preference, project, fact, task, general). Sensitive data requires confirmation unless confirmed=true.",
       {
         type: "object",
         properties: {
           key: { type: "string" },
           value: { type: "string" },
           category: { type: "string" },
+          confirmed: { type: "boolean", description: "Explicit confirmation before saving sensitive health, identity, or credential info." },
         },
         required: ["key", "value"],
       },
       (args) => {
-        const key = String(args.key || "");
-        const value = String(args.value || "");
-        const category = String(args.category || "general");
+        const key = String(args.key || "").trim();
+        const value = String(args.value || "").trim();
+        const category = String(args.category || "general").trim() || "general";
+        if (!key || !value) {
+          return {
+            status: "error",
+            why: "Both key and value are required to save a memory.",
+            next_step: "Provide what you want me to remember and I will save it.",
+            message: "Memory key and value cannot be empty.",
+          };
+        }
+        const sensitiveRx = /\b(?:password|passcode|pin|secret|token|bvn|nin|ssn|credit_card|card_number|cvv|allergy|diagnosis|health_note|medical)\b/i;
+        const looksSensitive = sensitiveRx.test(key) || sensitiveRx.test(value) || category.toLowerCase() === "health";
+        if ((args.confirmed === false) || (looksSensitive && args.confirmed !== true)) {
+          return {
+            status: "confirmation_required",
+            requires_confirmation: true,
+            pending_save: { key, value, category },
+            message: `This looks sensitive (${key}). Confirm if you want me to save '${key}': '${value}'?`,
+          };
+        }
         const success = this.memoryStore.saveMemory(key, value, category);
         return success
           ? {
               status: "success",
-              message: `Successfully saved memory '${key}' under category '${category}'.`,
+              saved: { key, value, category },
+              message: `Saved memory '${key}' = '${value}' (category: '${category}').`,
             }
           : { status: "error", message: `Failed to save memory '${key}'.` };
       }
@@ -3064,7 +3153,7 @@ export class ToolRegistry {
 
     this.register(
       "update_user_profile",
-      "Update the authenticated user's permanent personal identity profile (display_name, gender, dob, home_city, health_notes, preferences). Never fabricate unstated fields.",
+      "Update the authenticated user's permanent personal identity profile (display_name, gender, dob, home_city, health_notes, preferences). Detects conflicts (e.g., stored gender vs incoming) and asks which to keep unless confirm_overwrite=true.",
       {
         type: "object",
         properties: {
@@ -3074,6 +3163,7 @@ export class ToolRegistry {
           home_city: { type: "string" },
           health_notes: { type: "string" },
           preferences: { type: "object" },
+          confirm_overwrite: { type: "boolean", description: "Set true only after user confirms replacing a conflicting existing profile value." },
         },
       },
       (args) => {
@@ -3090,6 +3180,27 @@ export class ToolRegistry {
             message: "No permanent user account is active yet. Sign in or create your account first.",
           };
         }
+        const existing = this.coreMemory.getUserProfile(uid);
+        if (args.gender !== undefined && existing?.gender?.trim()) {
+          const prevNorm = existing.gender.trim().toLowerCase().replace(/[^a-z-]/g, "");
+          const nextRaw = String(args.gender).trim();
+          const nextNorm = nextRaw.toLowerCase().replace(/[^a-z-]/g, "");
+          const semanticMatch =
+            prevNorm === nextNorm ||
+            (prevNorm === "bigender" && nextNorm === "bi-gender") ||
+            (prevNorm === "bi-gender" && nextNorm === "bigender");
+          if (nextNorm && !semanticMatch && args.confirm_overwrite !== true) {
+            return {
+              status: "conflict",
+              conflict: true,
+              field: "gender",
+              existing_value: existing.gender,
+              proposed_value: nextRaw,
+              profile: existing,
+              message: `Profile conflict: your saved gender is '${existing.gender}', while the new value is '${nextRaw}'. Which one should I keep?`,
+            };
+          }
+        }
         const updated = this.coreMemory.updateUserProfile(uid, {
           ...(args.display_name !== undefined ? { display_name: String(args.display_name) } : {}),
           ...(args.gender !== undefined ? { gender: String(args.gender) } : {}),
@@ -3103,7 +3214,8 @@ export class ToolRegistry {
         return {
           status: "success",
           profile: updated,
-          message: `Updated personal profile for ${updated.display_name || "user"}.`,
+          saved_fields: Object.keys(args || {}).filter((k) => args[k] !== undefined && k !== "confirm_overwrite"),
+          message: `Saved profile for ${updated.display_name || "user"} (name: ${updated.display_name || "—"}, gender: ${updated.gender || "—"}, city: ${updated.home_city || "—"}).`,
         };
       }
     );

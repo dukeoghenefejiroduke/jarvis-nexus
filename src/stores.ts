@@ -168,6 +168,11 @@ export class MemoryStore {
       compacted: before - this.memories.size,
     };
   }
+
+  clearAll(): void {
+    this.memories.clear();
+    this.saveToDisk();
+  }
 }
 
 export const VALID_STATUSES = new Set([
@@ -380,6 +385,11 @@ export class TaskStore {
       compacted: before - this.tasks.size,
     };
   }
+
+  clearAll(): void {
+    this.tasks.clear();
+    this.saveToDisk();
+  }
 }
 
 export interface ReminderRecord {
@@ -561,6 +571,141 @@ export class ReminderStore {
     }
     this.nextId = maxId + 1;
     if (persist) this.saveToDisk();
+  }
+
+  expireOldReminders(maxOverdueHours = 24): {
+    expired_count: number;
+    archived_ids: number[];
+    active_count: number;
+  } {
+    const cutoffMs = Date.now() - Math.max(0, maxOverdueHours) * 3600_000;
+    const now = new Date().toISOString().replace("T", " ").slice(0, 19);
+    const archivedIds: number[] = [];
+    for (const rec of this.reminders.values()) {
+      if (rec.status !== "pending" || !rec.due_at) continue;
+      const dueMs = Date.parse(rec.due_at);
+      if (!Number.isNaN(dueMs) && dueMs <= cutoffMs) {
+        rec.status = "completed";
+        rec.completed_at = now;
+        rec.updated_at = now;
+        if (!rec.title.includes("[EXPIRED]")) {
+          rec.title = `${rec.title} [EXPIRED]`;
+        }
+        archivedIds.push(rec.id);
+      }
+    }
+    if (archivedIds.length > 0) this.saveToDisk();
+    return {
+      expired_count: archivedIds.length,
+      archived_ids: archivedIds,
+      active_count: Array.from(this.reminders.values()).filter((r) => r.status === "pending").length,
+    };
+  }
+
+  clearAll(): void {
+    this.reminders.clear();
+    this.saveToDisk();
+  }
+}
+
+export interface TimerRecord {
+  id: number;
+  label: string;
+  duration_seconds: number;
+  ends_at: string;
+  ends_at_ms: number;
+  status: "running" | "finished" | "cancelled";
+  created_at: string;
+}
+
+export class TimerStore {
+  private timers = new Map<number, TimerRecord>();
+  private nextId = 1;
+
+  constructor(private persistPath?: string) {
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as TimerRecord[];
+      if (Array.isArray(raw)) {
+        let maxId = 0;
+        for (const t of raw) {
+          this.timers.set(t.id, { ...t });
+          if (t.id > maxId) maxId = t.id;
+        }
+        this.nextId = maxId + 1;
+      }
+    } catch {
+      // ignore corrupted timer file
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(this.persistPath, JSON.stringify(this.listTimers(), null, 2), "utf-8");
+    } catch {
+      // ignore disk write errors
+    }
+  }
+
+  private refreshStatuses(): void {
+    const nowMs = Date.now();
+    let changed = false;
+    for (const rec of this.timers.values()) {
+      if (rec.status === "running" && rec.ends_at_ms <= nowMs) {
+        rec.status = "finished";
+        changed = true;
+      }
+    }
+    if (changed) this.saveToDisk();
+  }
+
+  setTimer(durationSeconds: number, label = "Timer"): TimerRecord {
+    const secs = Math.max(1, Math.min(86400, Math.round(Number(durationSeconds) || 60)));
+    const nowMs = Date.now();
+    const endsAtMs = nowMs + secs * 1000;
+    const id = this.nextId++;
+    const rec: TimerRecord = {
+      id,
+      label: (label || "Timer").trim().slice(0, 80) || "Timer",
+      duration_seconds: secs,
+      ends_at: new Date(endsAtMs).toISOString(),
+      ends_at_ms: endsAtMs,
+      status: "running",
+      created_at: new Date(nowMs).toISOString(),
+    };
+    this.timers.set(id, rec);
+    this.saveToDisk();
+    return { ...rec };
+  }
+
+  listTimers(): Array<TimerRecord & { remaining_seconds: number }> {
+    this.refreshStatuses();
+    const nowMs = Date.now();
+    return Array.from(this.timers.values())
+      .map((t) => ({
+        ...t,
+        remaining_seconds: t.status === "running" ? Math.max(0, Math.ceil((t.ends_at_ms - nowMs) / 1000)) : 0,
+      }))
+      .sort((a, b) => a.id - b.id);
+  }
+
+  cancelTimer(id: number): TimerRecord | null {
+    const rec = this.timers.get(id);
+    if (!rec) return null;
+    rec.status = "cancelled";
+    this.saveToDisk();
+    return { ...rec };
+  }
+
+  clearAll(): void {
+    this.timers.clear();
+    this.saveToDisk();
   }
 }
 

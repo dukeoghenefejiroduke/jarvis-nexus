@@ -65,6 +65,7 @@ import {
   SkillRegistry,
   TaskStore,
   TelemetryManager,
+  TimerStore,
 } from "./src/stores.js";
 import { ToolRegistry } from "./src/tools.js";
 import {
@@ -74,6 +75,7 @@ import {
   webWorkflow,
 } from "./src/webAndSelfHeal.js";
 import { CoreBrainMemory } from "./server/core/CoreBrainMemory.js";
+import { type AppStatePromptContext } from "./server/core/UnrestrictedV7Prompt.js";
 import { SystemWatchdog } from "./server/core/SystemWatchdog.js";
 import { HardwareSyncBridge } from "./server/hardware/HardwareSyncBridge.js";
 import {
@@ -250,6 +252,27 @@ export function createMindscapeApp(options?: {
   const reminderStore = new ReminderStore(
     path.join(resolvedStateDir, "reminders.json")
   );
+  const timerStore = new TimerStore(path.join(resolvedStateDir, "timers.json"));
+  const redactedErrorLog: Array<{
+    id: number;
+    timestamp: string;
+    source: string;
+    message: string;
+    status_code?: number;
+  }> = [];
+  let nextErrorLogId = 1;
+  const pushRedactedError = (source: string, rawMsg: string, statusCode?: number) => {
+    redactedErrorLog.push({
+      id: nextErrorLogId++,
+      timestamp: new Date().toISOString(),
+      source: String(source || "server").slice(0, 48),
+      message: redactSecrets(String(rawMsg || "Unknown error")).slice(0, 320),
+      ...(statusCode !== undefined ? { status_code: statusCode } : {}),
+    });
+    if (redactedErrorLog.length > 100) {
+      redactedErrorLog.splice(0, redactedErrorLog.length - 100);
+    }
+  };
   const auditManager = new AuditManager(path.join(resolvedStateDir, "audit.json"));
   const skillRegistry = new SkillRegistry();
   registerBuiltinSkills(skillRegistry);
@@ -354,9 +377,10 @@ export function createMindscapeApp(options?: {
     fileManager,
     skillRegistry,
     contextManager,
-    mindscape
+    mindscape,
+    timerStore
   );
-  toolRegistry.attachDeviceInfrastructure({ wsHub, mongoPersistence });
+  toolRegistry.attachDeviceInfrastructure({ wsHub, mongoPersistence, timerStore });
   const agent = new Agent(
     options?.modelProvider ? getModelProvider(options.modelProvider) : getModelProvider(),
     toolRegistry,
@@ -1043,6 +1067,33 @@ export function createMindscapeApp(options?: {
     const ok = id ? reminderStore.deleteReminder(id) : false;
     if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
+  });
+
+  app.post("/api/reminders/cleanup-expired", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "State modification disabled in Public Demo mode." });
+      return;
+    }
+    const maxHours = req.body?.max_overdue_hours !== undefined ? Number(req.body.max_overdue_hours) : 24;
+    const result = reminderStore.expireOldReminders(maxHours);
+    if (result.expired_count > 0) await syncStoresToPersistence();
+    res.json({ status: "success", ...result });
+  });
+
+  app.get("/api/timers", (_req: Request, res: Response) => {
+    res.json({ status: "success", timers: timerStore.listTimers() });
+  });
+
+  app.post("/api/timers", (req: Request, res: Response) => {
+    const secs = Number(req.body?.seconds || 60);
+    const label = String(req.body?.label || "Timer");
+    const timer = timerStore.setTimer(secs, label);
+    res.json({ status: "success", timer });
+  });
+
+  app.delete("/api/timers/:id", (req: Request, res: Response) => {
+    const cancelled = timerStore.cancelTimer(Number(req.params.id));
+    res.json({ status: cancelled ? "success" : "not_found", timer: cancelled });
   });
 
   app.get("/api/mindscape/nudges", (_req: Request, res: Response) => {
@@ -1906,6 +1957,28 @@ export function createMindscapeApp(options?: {
         res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
         return;
       }
+      const existing = coreMemory.getUserProfile(resolved.user.user_id);
+      if (req.body?.gender !== undefined && existing?.gender?.trim()) {
+        const prevNorm = existing.gender.trim().toLowerCase().replace(/[^a-z-]/g, "");
+        const nextRaw = String(req.body.gender).trim();
+        const nextNorm = nextRaw.toLowerCase().replace(/[^a-z-]/g, "");
+        const sameMeaning =
+          prevNorm === nextNorm ||
+          (prevNorm === "bigender" && nextNorm === "bi-gender") ||
+          (prevNorm === "bi-gender" && nextNorm === "bigender");
+        if (nextNorm && !sameMeaning && req.body?.confirm_overwrite !== true) {
+          res.status(409).json({
+            status: "conflict",
+            conflict: true,
+            field: "gender",
+            existing_value: existing.gender,
+            proposed_value: nextRaw,
+            profile: existing,
+            message: `Saved profile lists gender as '${existing.gender}', while you entered '${nextRaw}'. Which one should I keep?`,
+          });
+          return;
+        }
+      }
       const updated = coreMemory.updateUserProfile(resolved.user.user_id, {
         ...(req.body?.display_name !== undefined ? { display_name: String(req.body.display_name) } : {}),
         ...(req.body?.gender !== undefined ? { gender: String(req.body.gender) } : {}),
@@ -1920,6 +1993,140 @@ export function createMindscapeApp(options?: {
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
+  });
+
+  app.get("/api/app-state", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const uid =
+      resolved.user && isFullyAuthenticatedSession(resolved)
+        ? resolved.user.user_id
+        : "owner_default";
+    const appState = coreMemory.getAppSettings(uid);
+    res.json({
+      status: "success",
+      user_id: uid === "owner_default" ? null : uid,
+      app_state: appState,
+      last_saved: appState.last_saved || appState.lastSavedAt || null,
+    });
+  });
+
+  app.put("/api/app-state", (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    try {
+      const resolved = resolveActiveUserForRequest(req);
+      const uid =
+        resolved.user && isFullyAuthenticatedSession(resolved)
+          ? resolved.user.user_id
+          : "owner_default";
+      const rawPatch =
+        req.body?.app_state && typeof req.body.app_state === "object"
+          ? (req.body.app_state as Partial<AppStatePromptContext>)
+          : ((req.body || {}) as Partial<AppStatePromptContext>);
+      assertSafeMongoValue(rawPatch);
+      const saved = coreMemory.saveAppSettings(uid, rawPatch);
+      if (uid !== "owner_default") {
+        coreMemory.recordAccountAudit({
+          userId: uid,
+          category: "settings_update",
+          summary: `App settings updated (${Object.keys(rawPatch).slice(0, 6).join(", ") || "state"})`,
+        });
+      }
+      broadcastSync("app_state_update", {
+        user_id: uid === "owner_default" ? null : uid,
+        app_state: saved.settings,
+        last_saved: saved.last_saved,
+      });
+      res.json({
+        status: "success",
+        app_state: saved.settings,
+        last_saved: saved.last_saved,
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/account/export", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device to export data." });
+      return;
+    }
+    const coreBundle = coreMemory.exportUserBundle(resolved.user.user_id);
+    if (!coreBundle) {
+      res.status(404).json({ status: "error", message: "User archive not found." });
+      return;
+    }
+    res.json({
+      status: "success",
+      ...coreBundle,
+      local_stores: {
+        memories: memoryStore.exportState(),
+        tasks: taskStore.exportState(),
+        reminders: reminderStore.exportState(),
+        timers: timerStore.listTimers(),
+      },
+    });
+  });
+
+  app.post("/api/account/wipe-data", async (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    const resolved = resolveActiveUserForRequest(req);
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        status: "confirmation_required",
+        message: "Explicit confirm=true is required to wipe all personal data.",
+      });
+      return;
+    }
+    if (resolved.user.has_pin) {
+      const check = coreMemory.verifyUserPinDetailed(resolved.user.user_id, String(req.body?.pin || ""));
+      if (!check.ok) {
+        res.status(401).json({
+          status: "error",
+          code: check.locked ? "PIN_LOCKED_OUT" : "INVALID_PIN",
+          message: check.locked
+            ? `Too many failed PIN attempts. Retry in ${check.retry_after_seconds}s.`
+            : "Valid PIN is required before wiping personal data.",
+        });
+        return;
+      }
+    }
+    const wipeRes = coreMemory.wipeUserPersonalData(resolved.user.user_id);
+    memoryStore.clearAll();
+    taskStore.clearAll();
+    reminderStore.clearAll();
+    timerStore.clearAll();
+    agent.clearHistory();
+    await syncStoresToPersistence();
+    res.json({
+      status: "success",
+      ...wipeRes,
+      message: "All personal profile data, memories, tasks, reminders, timers, and chat history cleared.",
+    });
+  });
+
+  app.get("/api/security/audit", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    const limit = Number(req.query.limit || 40);
+    res.json({
+      status: "success",
+      events: coreMemory.listAccountAudit(resolved.user.user_id, limit),
+    });
   });
 
   app.get("/api/design/scene", (req: Request, res: Response) => {
@@ -2668,6 +2875,12 @@ export function createMindscapeApp(options?: {
       ? `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
       : String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
 
+    const clientAppState =
+      req.body?.app_state && typeof req.body.app_state === "object"
+        ? (req.body.app_state as AppStatePromptContext)
+        : undefined;
+    const isOfflineClient = Boolean(req.body?.offline ?? clientAppState?.offline);
+
     const responseText = await agent.chat(
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
       {
@@ -2692,6 +2905,8 @@ export function createMindscapeApp(options?: {
         deviceTelemetry: isGuestChat ? undefined : deviceTelemetry,
         selfOrigin: requestHostHeader || undefined,
         useRemoteGuard: Boolean(isValidSecretKey(Config.GROQ_API_KEY) && combinedMsg.length > 350),
+        offline: isOfflineClient,
+        appState: clientAppState,
       }
     );
     const activeAgent = agent.getActiveAgent();
@@ -2875,6 +3090,16 @@ export function createMindscapeApp(options?: {
       pending_action: isGuestChat ? null : activeSessionState?.pending_action || null,
       design_scene_state: isGuestChat ? null : activeSessionState?.design_scene_state || null,
       user_devices: !isGuestChat && activeChatUserId ? coreMemory.listUserDevices(activeChatUserId) : [],
+      route_trace: agent.getLastRouteTrace(),
+      app_state: agent.getLastAppState(),
+      tool_errors: (
+        toolActivity as Array<{ tool: string; arguments?: Record<string, unknown>; result?: Record<string, unknown> }>
+      )
+        .filter((t) => {
+          const r = t.result;
+          return r && (r.status === "error" || Boolean(r.error));
+        })
+        .map((t) => t.result),
       core_brain_summary: isGuestChat
         ? { turns: 0, spatialAnchor: null }
         : {
@@ -3642,24 +3867,51 @@ export function createMindscapeApp(options?: {
     }
   });
 
+  app.get("/api/debug/error-log", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      count: redactedErrorLog.length,
+      entries: redactedErrorLog.slice(-60),
+    });
+  });
+
+  app.post("/api/debug/error-log", (req: Request, res: Response) => {
+    const source = String(req.body?.source || "hud");
+    const msg = String(req.body?.message || "");
+    const statusCode = req.body?.status_code !== undefined ? Number(req.body.status_code) : undefined;
+    if (msg.trim()) pushRedactedError(source, msg, statusCode);
+    res.json({ status: "success", count: redactedErrorLog.length });
+  });
+
+  app.delete("/api/debug/error-log", (_req: Request, res: Response) => {
+    redactedErrorLog.length = 0;
+    res.json({ status: "success", cleared: true });
+  });
+
   app.post("/api/log", (req: Request, res: Response) => {
     const level = String(req.body?.level || "info").slice(0, 20);
     const message = redactSecrets(String(req.body?.message || "")).slice(
       0,
       500
     );
+    if (/error|warn|fail/i.test(level) && message.trim()) {
+      pushRedactedError("browser", message);
+    }
     console.log(`[BROWSER ${level.toUpperCase()}] ${message}`);
     res.json({ logged: true });
   });
 
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     if ("type" in err && (err as { type?: string }).type === "entity.too.large") {
+      pushRedactedError("express", "Request payload too large", 413);
       res.status(413).json({
         error: "Request payload too large (maximum 8MB allowed).",
       });
       return;
     }
-    res.status(500).json({ error: safeExceptionMessage(err) });
+    const safeMsg = safeExceptionMessage(err);
+    pushRedactedError("express", safeMsg, 500);
+    res.status(500).json({ error: safeMsg });
   });
 
   return {

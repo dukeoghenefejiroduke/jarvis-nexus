@@ -13,6 +13,7 @@ import type {
   CoreUserDeviceRawRow,
   CoreUserProfileRawRow,
   CoreUserRawRow,
+  CoreUserSettingsRawRow,
 } from "../server/core/CoreBrainMemory.js";
 
 export type PermissionScope =
@@ -413,6 +414,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
   private coreMyAppsCol: Collection<CoreMyAppPermissionRawRow> | null = null;
   private coreSessionStateCol: Collection<CoreSessionStateRawRow> | null = null;
   private coreLinkCodesCol: Collection<CoreDeviceLinkCodeRawRow> | null = null;
+  private coreUserSettingsCol: Collection<CoreUserSettingsRawRow> | null = null;
   private lastMirrorAt: string | null = null;
   private lastHydrateAt: string | null = null;
   private state: OwnerAccountState;
@@ -635,6 +637,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
           this.coreMyAppsCol = db.collection<CoreMyAppPermissionRawRow>("core_myapps_permissions");
           this.coreSessionStateCol = db.collection<CoreSessionStateRawRow>("core_session_state");
           this.coreLinkCodesCol = db.collection<CoreDeviceLinkCodeRawRow>("core_device_link_codes");
+          this.coreUserSettingsCol = db.collection<CoreUserSettingsRawRow>("core_user_settings");
           this.mongoConnected = true;
           this.mongoLastError = null;
         } catch (err) {
@@ -825,7 +828,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       return null;
     }
     try {
-      const [users, user_profiles, user_devices, conversation_turns, myapps_permissions, session_states, device_link_codes] =
+      const [users, user_profiles, user_devices, conversation_turns, myapps_permissions, session_states, device_link_codes, user_settings] =
         await Promise.all([
           this.coreUsersCol.find({}).limit(20).toArray(),
           this.coreProfilesCol.find({}).limit(20).toArray(),
@@ -836,6 +839,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
           this.coreLinkCodesCol
             ? this.coreLinkCodesCol.find({ used: 0, expires_at_ms: { $gte: Date.now() } }).limit(100).toArray()
             : Promise.resolve([]),
+          this.coreUserSettingsCol ? this.coreUserSettingsCol.find({}).limit(50).toArray() : Promise.resolve([]),
         ]);
       this.lastHydrateAt = new Date().toISOString();
       return {
@@ -846,6 +850,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
         myapps_permissions: myapps_permissions.map((m) => this.stripMongoId(m)),
         session_states: session_states.map((s) => this.stripMongoId(s)),
         device_link_codes: device_link_codes.map((lc) => this.stripMongoId(lc)),
+        user_settings: user_settings.map((st) => this.stripMongoId(st)),
       };
     } catch (err) {
       this.mongoLastError = err instanceof Error ? err.message : String(err);
@@ -999,6 +1004,21 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       await this.coreLinkCodesCol.deleteMany({
         $or: [{ expires_at_ms: { $lt: nowMs } }, { used: 1 }],
       });
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async mirrorUserSettings(row: CoreUserSettingsRawRow): Promise<void> {
+    if (!(await this.ensureCoreMongoReady()) || !this.coreUserSettingsCol) return;
+    try {
+      assertSafeMongoValue(row);
+      await this.coreUserSettingsCol.updateOne(
+        { user_id: row.user_id },
+        { $set: row },
+        { upsert: true }
+      );
+      this.lastMirrorAt = new Date().toISOString();
     } catch (err) {
       this.mongoLastError = err instanceof Error ? err.message : String(err);
     }
@@ -1760,6 +1780,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       this.coreMyAppsCol = null;
       this.coreSessionStateCol = null;
       this.coreLinkCodesCol = null;
+      this.coreUserSettingsCol = null;
       this.mongoConnected = false;
     }
   }

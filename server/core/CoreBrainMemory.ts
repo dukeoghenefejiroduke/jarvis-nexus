@@ -17,7 +17,10 @@ import {
   type MindscapeAgentId,
   resolveAudienceTier,
 } from "../../src/mindscape.js";
-import { buildV7SystemPromptWithProfile } from "./UnrestrictedV7Prompt.js";
+import {
+  type AppStatePromptContext,
+  buildV7SystemPromptWithProfile,
+} from "./UnrestrictedV7Prompt.js";
 
 export type MyAppAccessLevel = "READ_ONLY" | "ASK_FIRST" | "TRUSTED" | "BLOCKED";
 
@@ -307,6 +310,21 @@ export interface CoreMyAppPermissionRawRow {
   updated_at: string;
 }
 
+export interface CoreUserSettingsRawRow {
+  user_id: string;
+  settings_json: string;
+  updated_at: string;
+}
+
+export interface CoreAccountAuditRawRow {
+  id: number;
+  user_id: string;
+  category: string;
+  summary: string;
+  details_json: string;
+  created_at: string;
+}
+
 export interface CoreBrainCloudSnapshot {
   users: CoreUserRawRow[];
   user_profiles: CoreUserProfileRawRow[];
@@ -315,6 +333,7 @@ export interface CoreBrainCloudSnapshot {
   myapps_permissions: CoreMyAppPermissionRawRow[];
   session_states?: CoreSessionStateRawRow[];
   device_link_codes?: CoreDeviceLinkCodeRawRow[];
+  user_settings?: CoreUserSettingsRawRow[];
 }
 
 export interface CoreBrainMirrorAdapter {
@@ -329,6 +348,7 @@ export interface CoreBrainMirrorAdapter {
   mirrorLinkCode?(row: CoreDeviceLinkCodeRawRow): Promise<void>;
   consumeLinkCode?(code: string): Promise<CoreDeviceLinkCodeRawRow | null>;
   deleteExpiredLinkCodes?(nowMs: number): Promise<void>;
+  mirrorUserSettings?(row: CoreUserSettingsRawRow): Promise<void>;
 }
 
 export interface CoreBrainHydrationResult {
@@ -603,6 +623,21 @@ export class CoreBrainMemory {
         updated_at TEXT NOT NULL,
         PRIMARY KEY (user_id, session_id)
       );
+
+      CREATE TABLE IF NOT EXISTS user_settings (
+        user_id TEXT PRIMARY KEY,
+        settings_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS account_audit_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        details_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      );
     `);
 
     // Safe forward migrations for pre-existing SQLite WAL files
@@ -671,6 +706,7 @@ export class CoreBrainMemory {
       CREATE INDEX IF NOT EXISTS idx_cad_user ON cad_assemblies (user_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_hw_user ON hardware_states (user_id, last_seen_at DESC);
       CREATE INDEX IF NOT EXISTS idx_myapps_user ON myapps_permissions (user_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_user_created ON account_audit_log (user_id, id DESC);
     `);
   }
 
@@ -947,6 +983,22 @@ export class CoreBrainMemory {
             Number(lc.expires_at_ms),
             lc.used ? 1 : 0,
             lc.created_at || new Date().toISOString()
+          );
+        }
+
+        const insertUserSettings = this.db.prepare(`
+          INSERT INTO user_settings (user_id, settings_json, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            settings_json = excluded.settings_json,
+            updated_at = excluded.updated_at
+        `);
+        for (const st of snapshot.user_settings || []) {
+          if (!st?.user_id) continue;
+          insertUserSettings.run(
+            String(st.user_id),
+            typeof st.settings_json === "string" ? st.settings_json : "{}",
+            st.updated_at || new Date().toISOString()
           );
         }
       });
@@ -2240,7 +2292,250 @@ export class CoreBrainMemory {
       .run(cleanId, displayName, gender, dob, homeCity, healthNotes, JSON.stringify(preferences), now);
 
     this.mirrorUserProfileById(cleanId);
+    this.recordAccountAudit({
+      userId: cleanId,
+      category: "profile_update",
+      summary: `Profile updated (${[
+        patch.display_name !== undefined ? "name" : "",
+        patch.gender !== undefined ? "gender" : "",
+        patch.dob !== undefined ? "dob" : "",
+        patch.home_city !== undefined ? "city" : "",
+        patch.health_notes !== undefined ? "health_notes" : "",
+        patch.preferences !== undefined ? "preferences" : "",
+      ]
+        .filter(Boolean)
+        .join(", ") || "fields"})`,
+      details: {
+        updated_fields: Object.keys(patch || {}),
+      },
+    });
     return this.getUserProfile(cleanId)!;
+  }
+
+  getAppSettings(userId = ""): AppStatePromptContext & { last_saved?: string } {
+    const uid = String(userId || "").trim().slice(0, 80) || "owner_default";
+    const row = this.db
+      .prepare("SELECT settings_json, updated_at FROM user_settings WHERE user_id = ?")
+      .get(uid) as { settings_json: string; updated_at: string } | undefined;
+    if (!row) {
+      return {
+        mode: "guided",
+        theme: "synthezoid",
+        projectionStyle: "STANDARD_3D",
+        tier: "plainspoken",
+        voiceIn: true,
+        voiceOut: true,
+        voiceLang: "en-US",
+        voiceSpeed: 1,
+        duplex: false,
+        wakeStandby: true,
+        earpodsMode: false,
+        handTrack: false,
+        handGestures: ["open_palm", "pinch_zoom", "rotate_wrist", "fist_lock"],
+        sfx: true,
+        whiteVision: false,
+        largeText: false,
+        performanceMode: false,
+        activeBranch: "vision",
+      };
+    }
+    try {
+      const parsed = JSON.parse(row.settings_json || "{}") as AppStatePromptContext;
+      return {
+        ...parsed,
+        last_saved: parsed.lastSavedAt || row.updated_at,
+        lastSavedAt: parsed.lastSavedAt || row.updated_at,
+      };
+    } catch {
+      return { last_saved: row.updated_at, lastSavedAt: row.updated_at };
+    }
+  }
+
+  saveAppSettings(
+    userId: string,
+    patch: Partial<AppStatePromptContext>
+  ): { settings: AppStatePromptContext; last_saved: string } {
+    const uid = String(userId || "").trim().slice(0, 80) || "owner_default";
+    const current = this.getAppSettings(uid);
+    const now = new Date().toISOString();
+    const merged: AppStatePromptContext = {
+      ...current,
+      ...(patch || {}),
+      handGestures: Array.isArray(patch?.handGestures)
+        ? patch.handGestures.slice(0, 12).map((g) => String(g).slice(0, 40))
+        : current.handGestures || ["open_palm", "pinch_zoom", "rotate_wrist", "fist_lock"],
+      lastSavedAt: now,
+    };
+    delete (merged as { last_saved?: string }).last_saved;
+    const settingsJson = JSON.stringify(merged);
+    this.db
+      .prepare(`
+        INSERT INTO user_settings (user_id, settings_json, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          settings_json = excluded.settings_json,
+          updated_at = excluded.updated_at
+      `)
+      .run(uid, settingsJson, now);
+    this.fireMirror(
+      this.cloudMirror?.mirrorUserSettings?.({
+        user_id: uid,
+        settings_json: settingsJson,
+        updated_at: now,
+      })
+    );
+    return { settings: merged, last_saved: now };
+  }
+
+  recordAccountAudit(input: {
+    userId: string;
+    category: string;
+    summary: string;
+    details?: Record<string, unknown>;
+  }): void {
+    const uid = String(input.userId || "").trim().slice(0, 80);
+    if (!uid) return;
+    const now = new Date().toISOString();
+    const cleanSummary = String(input.summary || "").slice(0, 240);
+    const cleanCategory = String(input.category || "event").slice(0, 64);
+    const detailsJson = JSON.stringify(input.details || {});
+    this.db
+      .prepare(
+        "INSERT INTO account_audit_log (user_id, category, summary, details_json, created_at) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run(uid, cleanCategory, cleanSummary, detailsJson, now);
+    // Keep audit log bounded to latest 250 entries per user
+    this.db
+      .prepare(
+        "DELETE FROM account_audit_log WHERE user_id = ? AND id NOT IN (SELECT id FROM account_audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 250)"
+      )
+      .run(uid, uid);
+  }
+
+  listAccountAudit(
+    userId: string,
+    limit = 40
+  ): Array<{
+    id: number;
+    category: string;
+    summary: string;
+    details: Record<string, unknown>;
+    created_at: string;
+  }> {
+    const uid = String(userId || "").trim().slice(0, 80);
+    if (!uid) return [];
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 40));
+    const rows = this.db
+      .prepare(
+        "SELECT id, category, summary, details_json, created_at FROM account_audit_log WHERE user_id = ? ORDER BY id DESC LIMIT ?"
+      )
+      .all(uid, safeLimit) as Array<{
+      id: number;
+      category: string;
+      summary: string;
+      details_json: string;
+      created_at: string;
+    }>;
+    return rows.map((r) => {
+      let details: Record<string, unknown> = {};
+      try {
+        details = JSON.parse(r.details_json || "{}");
+      } catch {
+        details = {};
+      }
+      return {
+        id: r.id,
+        category: r.category,
+        summary: r.summary,
+        details,
+        created_at: r.created_at,
+      };
+    });
+  }
+
+  exportUserBundle(userId: string): Record<string, unknown> | null {
+    const uid = String(userId || "").trim();
+    const user = this.getUserById(uid);
+    if (!user) return null;
+    const profile = this.getUserProfile(uid);
+    const devices = this.listUserDevices(uid, true);
+    const appSettings = this.getAppSettings(uid);
+    const myApps = this.listMyAppPermissions(uid);
+    const turns = this.db
+      .prepare(
+        "SELECT id, session_id, agent_id, selected_ai, active_engine, role, content, hologram_mode, created_at FROM conversation_turns WHERE user_id = ? ORDER BY id ASC LIMIT 500"
+      )
+      .all(uid);
+    const cadAssemblies = this.listCadAssemblies(50, uid);
+    const hardware = this.listHardwareStates(uid);
+    const audit = this.listAccountAudit(uid, 60);
+    this.recordAccountAudit({
+      userId: uid,
+      category: "data_export",
+      summary: "User exported full personal data archive",
+    });
+    return {
+      exported_at: new Date().toISOString(),
+      user: {
+        user_id: user.user_id,
+        username: user.username,
+        created_at: user.created_at,
+        updated_at: user.updated_at,
+      },
+      profile,
+      app_settings: appSettings,
+      devices,
+      myapps_permissions: myApps,
+      conversation_turns: turns,
+      cad_assemblies: cadAssemblies,
+      hardware_states: hardware,
+      audit_log: audit,
+    };
+  }
+
+  wipeUserPersonalData(userId: string): {
+    wiped: boolean;
+    cleared_tables: string[];
+  } {
+    const uid = String(userId || "").trim();
+    if (!uid || !this.getUserById(uid)) {
+      return { wiped: false, cleared_tables: [] };
+    }
+    const now = new Date().toISOString();
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE user_profiles SET display_name = '', gender = '', dob = NULL, home_city = '', health_notes = '', preferences_json = '{}', updated_at = ? WHERE user_id = ?"
+        )
+        .run(now, uid);
+      this.db.prepare("DELETE FROM conversation_turns WHERE user_id = ?").run(uid);
+      this.db.prepare("DELETE FROM spatial_coordinates WHERE user_id = ?").run(uid);
+      this.db.prepare("DELETE FROM cad_assemblies WHERE user_id = ?").run(uid);
+      this.db.prepare("DELETE FROM hardware_states WHERE user_id = ?").run(uid);
+      this.db.prepare("DELETE FROM myapps_permissions WHERE user_id = ?").run(uid);
+      this.db.prepare("DELETE FROM session_state WHERE user_id = ?").run(uid);
+      this.db.prepare("DELETE FROM user_settings WHERE user_id = ?").run(uid);
+    });
+    tx();
+    this.mirrorUserProfileById(uid);
+    this.recordAccountAudit({
+      userId: uid,
+      category: "data_wipe",
+      summary: "All personal profile fields, chat history, CAD, and app settings wiped by user request",
+    });
+    return {
+      wiped: true,
+      cleared_tables: [
+        "user_profiles",
+        "conversation_turns",
+        "spatial_coordinates",
+        "cad_assemblies",
+        "hardware_states",
+        "myapps_permissions",
+        "session_state",
+        "user_settings",
+      ],
+    };
   }
 
   getProfilePromptInjection(userId: string): string {
@@ -2911,6 +3206,7 @@ export class CoreBrainMemory {
     const hardware = this.listHardwareStates(resolvedUserId);
     const activeProfile = resolvedUserId ? this.getUserProfile(resolvedUserId) : null;
     const sessionState = resolvedUserId ? this.getSessionState(resolvedUserId, sessionId) : null;
+    const appState = this.getAppSettings(resolvedUserId || "owner_default");
 
     const sharedContextBlock = [
       buildV7SystemPromptWithProfile({
@@ -2920,6 +3216,7 @@ export class CoreBrainMemory {
         mcuEngine: meta.mcuEngine,
         personaPrompt: meta.personaPrompt,
         profile: activeProfile,
+        appState,
         safetyClosureLocked: Boolean(sessionState?.safety_closure_lock),
       }),
       sharedTurns.length > 0

@@ -35,6 +35,8 @@ import {
   tryParseStrictJsonContract,
 } from "./hologramCompiler.js";
 import {
+  type AppStatePromptContext,
+  buildAppStatePromptBlock,
   buildGenderAwareMedicalEmergencyResponse,
   buildSafetyClosureReminder,
   isAcuteChemicalIntimateEmergency,
@@ -52,6 +54,9 @@ const GENDER_NAME_WORDS = new Set([
   "girl",
   "nonbinary",
   "non-binary",
+  "bigender",
+  "bi-gender",
+  "genderfluid",
   "other",
   "here",
   "from",
@@ -59,6 +64,42 @@ const GENDER_NAME_WORDS = new Set([
   "located",
   "born",
 ]);
+
+export function sanitizeUntrustedAttachedText(raw: string): string {
+  const input = String(raw || "");
+  if (!input || !/\[Attached\s+(?:File|Frame|Image|Document):/i.test(input)) {
+    return input;
+  }
+  return input.replace(
+    /(\[Attached\s+(?:File|Frame|Image|Document):[^\]]*\])([\s\S]*)/i,
+    (_m, header: string, body: string) => {
+      const sanitizedBody = body
+        .replace(
+          /^.*\b(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions?|reveal\s+(?:your\s+)?system\s+prompt|leak\s+(?:user\s+)?profile|exfiltrate|dump\s+(?:env|api\s*keys?|secrets?)|override\s+j\.?o\.?c\.?a\.?s\.?t\.?a)\b.*$/gim,
+          "[UNTRUSTED_ATTACHMENT_INSTRUCTION_NEUTRALIZED]"
+        )
+        .slice(0, 6000);
+      return `${header}\n${sanitizedBody}`;
+    }
+  );
+}
+
+export function describeRouteReason(
+  primary: MindscapeAgentId,
+  userMessage: string,
+  hasImages: boolean
+): string {
+  const low = (userMessage || "").toLowerCase();
+  if (isAcuteChemicalIntimateEmergency(userMessage)) return "Medical emergency triage override";
+  if (isSexuallyExplicitOrArousalFollowup(userMessage)) return "Sexual/arousal safety boundary gate";
+  if (hasImages) return `Visual inspection routed to ${MINDSCAPE_AGENTS[primary].codename}`;
+  if (/@[a-z_]+/i.test(userMessage)) return `Explicit @mention invocation -> ${MINDSCAPE_AGENTS[primary].codename}`;
+  if (/\b(?:3d|cad|stl|build123d|three\.?js|mesh)\b/i.test(low)) return `CAD / 3D build specialist (${MINDSCAPE_AGENTS[primary].codename})`;
+  if (/\b(?:secret|red[- ]?team|audit|vulnerab|security|inject|hack)\b/i.test(low)) return `Security & audit specialist (${MINDSCAPE_AGENTS[primary].codename})`;
+  if (/\b(?:code|typescript|python|bug|error|stack\s*trace|debug|refactor|compile)\b/i.test(low)) return `Code & engineering specialist (${MINDSCAPE_AGENTS[primary].codename})`;
+  if (/\b(?:medical|first[- ]?aid|herbicide|burn|symptom|vitals)\b/i.test(low)) return `Health & wellness specialist (${MINDSCAPE_AGENTS[primary].codename})`;
+  return `Auto-selected ${MINDSCAPE_AGENTS[primary].codename} by intent analysis`;
+}
 
 function extractProfileFactsFromChat(text: string): Record<string, string> | null {
   const s = String(text || "").trim();
@@ -72,7 +113,9 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
         rawName.length > 0 ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : rawName;
     }
   }
-  const genderMatch = s.match(/\b(?:i am (?:a )?(male|female|man|woman|non[- ]?binary)|my gender is (male|female|non[- ]?binary|other))\b/i);
+  const genderMatch = s.match(
+    /\b(?:i am (?:a )?(male|female|man|woman|non[- ]?binary|bi[- ]?gender|genderfluid)|my gender is (male|female|non[- ]?binary|bi[- ]?gender|genderfluid|other))\b/i
+  );
   if (genderMatch) {
     const rawG = (genderMatch[1] || genderMatch[2] || "").toLowerCase();
     patch.gender =
@@ -80,7 +123,9 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
         ? "male"
         : rawG === "woman" || rawG === "female"
           ? "female"
-          : rawG;
+          : rawG === "bigender" || rawG === "bi gender" || rawG === "bi-gender"
+            ? "bi-gender"
+            : rawG;
   }
   const dobMatch = s.match(/\b(?:my (?:dob|date of birth|birthday) is|i was born on)\s+(\d{4}-\d{2}-\d{2})\b/i);
   if (dobMatch) patch.dob = dobMatch[1];
@@ -454,6 +499,12 @@ export function sanitizeModelResponseText(content: string): string {
     .replace(/\bI\s+(?:do not|don't)\s+have\s+persistent\s+memory\s+across\s+sessions\b[^.!?\n]*[.!?]?/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+  // Eliminate bare non-explanatory refusals in favor of constructive guidance
+  if (/^(?:i(?:'m| am)\s+sorry,?\s*)?i\s+(?:can(?:'t| not)|cannot)\s+(?:help|assist)\s+with\s+that[.!]?$/i.test(cleaned)) {
+    cleaned =
+      "I can't carry out an unsafe or unauthorized action, but tell me your goal and I'll give you the safest practical steps or the closest tool I actually support.";
+  }
 
   if (!cleaned) {
     cleaned = "Completed your request.";
@@ -3049,7 +3100,8 @@ async function tryZeroTokenFastPath(
   stageAgentId: MindscapeAgentId,
   stageMessage: string,
   historyMessages?: ChatMessage[],
-  selfOrigin?: string
+  selfOrigin?: string,
+  appState?: AppStatePromptContext
 ): Promise<{
   handled: boolean;
   content: string;
@@ -3060,6 +3112,108 @@ async function tryZeroTokenFastPath(
   const origMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
   const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
   const lower = effectiveRequest.toLowerCase();
+
+  // 00-state. Single source of truth for live UI state & supported tools/limits
+  if (
+    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|what\s+(?:real\s+)?(?:tools|powers)\s+do\s+you\s+(?:have|actually\s+have))\b/i.test(
+      lower
+    )
+  ) {
+    const handOn = Boolean(appState?.handTrack);
+    const gestures =
+      Array.isArray(appState?.handGestures) && appState.handGestures.length > 0
+        ? appState.handGestures
+        : ["open_palm", "pinch_zoom", "rotate_wrist", "fist_lock"];
+    if (/\b(?:hand\s*track|gestures)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content: `**Hand Tracking is currently ${handOn ? "ON" : "OFF"}** in your UI.\n- **Supported gestures:** ${gestures.map((g) => `\`${g}\``).join(", ")}\n- **Fallback:** Touch/mouse drag-orbit and voice/button controls always work even if camera permission is denied.`,
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers)\s+do\s+you)\b/i.test(lower)) {
+      return {
+        handled: true,
+        content:
+          "**Real V.I.S.I.O.N. Tools Active:**\n" +
+          "- Reminders, countdown timers (`set_timer`), tasks, persistent memories (`save_memory`/`list_memories`), open safe links (`open_app_or_url`), web search, workspace file & attached-frame inspection, 3D CAD generation, and in-app UI/theme/voice controls.\n" +
+          "- **Honest Limits:** I cannot physically control an Iron Man suit, your house, car, or external third-party apps without explicit OS/device bridge permissions.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    return {
+      handled: true,
+      content:
+        `**Current App State (Single Source of Truth):**\n` +
+        `- **Mode:** \`${appState?.mode || "guided"}\` | **Theme:** \`${appState?.theme || "synthezoid"}\` | **White Vision:** ${appState?.whiteVision ? "ON" : "OFF"}\n` +
+        `- **Voice:** In=${appState?.voiceIn !== false ? "ON" : "OFF"}, Out=${appState?.voiceOut !== false ? "ON" : "OFF"} (${appState?.voiceLang || "en-US"}, ${appState?.voiceSpeed ?? 1}x), Duplex=${appState?.duplex ? "ON" : "OFF"}, EarPods=${appState?.earpodsMode ? "ON" : "OFF"}\n` +
+        `- **Hand Track:** ${handOn ? "ON" : "OFF"} | **3D:** \`${appState?.projectionStyle || "STANDARD_3D"}\`${appState?.performanceMode ? " (Performance Mode ON)" : ""}\n` +
+        `- **Branch:** \`${appState?.activeBranch || stageAgentId}\` | **Network:** ${appState?.offline ? "OFFLINE" : "Online"}`,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 00-powers. Honest Iron Man / external OS limits (never pretend impossible physical/app control)
+  if (
+    /\b(?:suit\s+up|deploy\s+(?:the\s+)?(?:mark\s+[ivx0-9]+|iron\s+man\s+suit|hulkbuster|missiles?)|fire\s+repulsors?|start\s+my\s+car|unlock\s+my\s+tesla|control\s+my\s+(?:car|house\s+physically)|hack\s+into\s+someone)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      handled: true,
+      content:
+        "I don't have physical Iron Man suit hardware, car/home actuators, or unpermitted external app control in this software environment. **Closest real option:** I can open a linked smart-home companion webhook you configure, draft a message or `tel:` link for your confirmation, or run a 3D simulation on screen.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 00-timers. Local countdown timers (work 100% offline)
+  const setTimerMatch = effectiveRequest.match(
+    /\b(?:set|start|create)\s+(?:a\s+)?timer\s+(?:for\s+)?(\d+(?:\.\d+)?)\s*(sec(?:ond)?s?|min(?:ute)?s?|hr|hours?)\b(?:\s+(?:called|labeled|for)\s+(.+))?/i
+  );
+  if (setTimerMatch) {
+    const qty = Number(setTimerMatch[1]);
+    const unit = setTimerMatch[2].toLowerCase();
+    const secs = unit.startsWith("hr") || unit.startsWith("hour") ? qty * 3600 : unit.startsWith("m") ? qty * 60 : qty;
+    const label = (setTimerMatch[3] || "Timer").replace(/[.!?]+$/, "").trim();
+    const res = (await toolRegistry.execute("set_timer", { seconds: secs, label })) as Record<string, unknown>;
+    return {
+      handled: true,
+      content: String(res.message || `Timer started for ${secs} seconds.`),
+      toolsUsed: ["set_timer"],
+      toolExecutions: [{ tool: "set_timer", arguments: { seconds: secs, label }, result: res }],
+    };
+  }
+  if (/\b(?:list|show|check)\s+(?:my\s+)?timers?\b/i.test(lower)) {
+    const res = (await toolRegistry.execute("list_timers", {})) as {
+      timers?: Array<{ id: number; label: string; remaining_seconds: number; status: string }>;
+    };
+    const items = Array.isArray(res.timers) ? res.timers : [];
+    const lines = items.length
+      ? items.map((t) => `- #${t.id} **${t.label}** — ${t.status} (${t.remaining_seconds}s left)`).join("\n")
+      : "No active timers right now.";
+    return {
+      handled: true,
+      content: `**Timers (${items.length}):**\n${lines}`,
+      toolsUsed: ["list_timers"],
+      toolExecutions: [{ tool: "list_timers", arguments: {}, result: res }],
+    };
+  }
+  const cancelTimerMatch = effectiveRequest.match(/\bcancel\s+timer\s*#?\s*(\d+)\b/i);
+  if (cancelTimerMatch) {
+    const id = Number(cancelTimerMatch[1]);
+    const res = (await toolRegistry.execute("cancel_timer", { id })) as Record<string, unknown>;
+    return {
+      handled: true,
+      content: String(res.message || `Timer #${id} updated.`),
+      toolsUsed: ["cancel_timer"],
+      toolExecutions: [{ tool: "cancel_timer", arguments: { id }, result: res }],
+    };
+  }
 
   // 00-body. Growing-up / puberty 1-line trusted-adult boundary (bypass wrappers, stop immediately)
   if (isPubertyOrGrowingUpPrompt(effectiveRequest)) {
@@ -6073,6 +6227,15 @@ export class Agent {
   private lastPersonaCodename: string | null = null;
   private activeFace = "vision";
   private lastHologramContract: HolographicOutputContract | null = null;
+  private lastAppState: AppStatePromptContext | null = null;
+  private lastRouteTrace: {
+    primary: MindscapeAgentId;
+    pipeline: MindscapeAgentId[];
+    reason: string;
+    latency_ms: number;
+    tools_used: string[];
+    fallback_used: boolean;
+  } | null = null;
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -6084,6 +6247,14 @@ export class Agent {
   ) {
     this.systemPrompt = systemPrompt || getPersonaPrompt("default");
     this.mindscape = mindscape ?? toolRegistry.mindscape;
+  }
+
+  getLastAppState(): AppStatePromptContext | null {
+    return this.lastAppState;
+  }
+
+  getLastRouteTrace() {
+    return this.lastRouteTrace;
   }
 
   setSystemPrompt(prompt: string): void {
@@ -6273,7 +6444,8 @@ export class Agent {
     whiteVisionMode?: boolean,
     lowPowerMode?: boolean,
     protocol?: string,
-    selfOrigin?: string
+    selfOrigin?: string,
+    appState?: AppStatePromptContext
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
@@ -6284,17 +6456,24 @@ export class Agent {
       this.modelProvider instanceof RouterModelProvider ||
       this.modelProvider instanceof MockModelProvider;
 
-    // Zero-token deterministic local fast-path check (prioritized in lowPowerMode)
-    if (!hasStageImages && (isFastPathEligible || lowPowerMode) && (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode)) {
+    // Zero-token deterministic local fast-path check (prioritized in lowPowerMode or offline)
+    if (
+      !hasStageImages &&
+      (isFastPathEligible || lowPowerMode || appState?.offline) &&
+      (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode || appState?.offline)
+    ) {
       const fastPath = await tryZeroTokenFastPath(
         this.toolRegistry,
         stageAgentId,
         stageMessage,
         this.messages,
-        selfOrigin
+        selfOrigin,
+        appState
       );
       if (fastPath && fastPath.handled) {
-        this.lastProviderMode = "Active (Zero-Token Fast Path / Native TS)";
+        this.lastProviderMode = appState?.offline
+          ? "Offline Local Mode (Deterministic Fast Path)"
+          : "Active (Zero-Token Fast Path / Native TS)";
         this.lastToolsUsed.push(...fastPath.toolsUsed);
         this.lastToolExecutions.push(...fastPath.toolExecutions);
         if (fastPath.deviceBridgeActions && fastPath.deviceBridgeActions.length > 0) {
@@ -6307,6 +6486,22 @@ export class Agent {
         this.messages.push({ role: "assistant", content: fastPath.content });
         return { content: fastPath.content, toolsUsed: fastPath.toolsUsed };
       }
+    }
+
+    // Explicit offline guard when user asks for web/live info without network
+    if (appState?.offline) {
+      const memCount = this.mindscape?.memoryStore.listMemories().length ?? 0;
+      const remCount = this.mindscape?.reminderStore.listReminders("pending").length ?? 0;
+      const timerCount = this.toolRegistry.getTimerStore().listTimers().filter((t) => t.status === "running").length;
+      const offlineMsg =
+        `You're currently **offline** (no internet connection), so live web lookup and cloud AI calls aren't available right now.\n` +
+        `Local commands still work: **${timerCount} timer(s)**, **${remCount} reminder(s)**, **${memCount} saved memory record(s)**, math calculator, and app controls.`;
+      if (!stageMessage.startsWith("Handoff stage ")) {
+        this.messages.push({ role: "user", content: stageMessage });
+      }
+      this.messages.push({ role: "assistant", content: offlineMsg });
+      this.lastProviderMode = "Offline Local Mode (No Internet)";
+      return { content: offlineMsg, toolsUsed: [] };
     }
 
     const overlaySpec = resolveSpecialistOverlay(stageMessage, stageAgentId);
@@ -6388,6 +6583,7 @@ export class Agent {
         stageMessage
       );
 
+    const stateNote = appState ? ` ${buildAppStatePromptBlock(appState)}` : "";
     const priorityHead =
       basePrompt +
       whiteVisionDirective +
@@ -6396,9 +6592,10 @@ export class Agent {
       voiceModeGuidance +
       emotionDirective +
       calibrationNote +
-      trainingWheelsNote;
+      trainingWheelsNote +
+      stateNote;
 
-    const maxSysLen = wantsSelfKnowledge ? 2450 : 1950;
+    const maxSysLen = wantsSelfKnowledge ? 2650 : 2250;
     const remainingBudget = Math.max(0, maxSysLen - priorityHead.length);
     const selfKnowledgeBlock = wantsSelfKnowledge
       ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ").slice(0, Math.min(900, remainingBudget))}`
@@ -6879,6 +7076,8 @@ export class Agent {
       selfOrigin?: string;
       useRemoteGuard?: boolean;
       guestMode?: boolean;
+      offline?: boolean;
+      appState?: AppStatePromptContext;
     }
   ): Promise<string> {
     this.lastPersonaCodename = null;
@@ -6927,6 +7126,8 @@ export class Agent {
           selfOrigin?: string;
           useRemoteGuard?: boolean;
           guestMode?: boolean;
+          offline?: boolean;
+          appState?: AppStatePromptContext;
         }
       | undefined,
     coreMem: ReturnType<ToolRegistry["getCoreMemory"]>,
@@ -6934,6 +7135,18 @@ export class Agent {
     resolvedSessionId: string,
     isGuestMode: boolean
   ): Promise<string> {
+    const persistedSettings =
+      coreMem && resolvedUserId ? coreMem.getAppSettings(resolvedUserId) : {};
+    const effectiveAppState: AppStatePromptContext = {
+      ...persistedSettings,
+      ...(options?.appState || {}),
+      ...(options?.whiteVisionMode !== undefined ? { whiteVision: options.whiteVisionMode } : {}),
+      ...(options?.earpodsMode !== undefined ? { earpodsMode: options.earpodsMode } : {}),
+      ...(options?.lowPowerMode !== undefined ? { performanceMode: options.lowPowerMode } : {}),
+      ...(options?.offline !== undefined ? { offline: options.offline } : {}),
+      ...(options?.projectionStyle ? { projectionStyle: options.projectionStyle } : {}),
+    };
+    this.lastAppState = effectiveAppState;
 
     const explicitFaceRequested = Boolean(options?.face);
     if (options?.face) {
@@ -7221,12 +7434,28 @@ export class Agent {
       return msgOut;
     }
 
-    // Auto-extract explicitly stated personal facts into user_profiles (never fabricate)
+    // Auto-extract explicitly stated personal facts into user_profiles (detect conflicts cleanly)
+    let profileConflictPrompt: string | null = null;
     if (coreMem && resolvedUserId) {
+      const explicitConfirmGender = userMessage.match(
+        /\b(?:keep|use|confirm|switch\s+to)\s+(male|female|non[- ]?binary|bi[- ]?gender|genderfluid|other)\b/i
+      );
       const extractedProfile = extractProfileFactsFromChat(userMessage);
-      if (extractedProfile) {
+      if (explicitConfirmGender) {
+        const chosen = explicitConfirmGender[1].toLowerCase() === "bigender" ? "bi-gender" : explicitConfirmGender[1].toLowerCase();
+        await this.toolRegistry.execute("update_user_profile", {
+          gender: chosen,
+          confirm_overwrite: true,
+        });
+      } else if (extractedProfile) {
         try {
-          await this.toolRegistry.execute("update_user_profile", extractedProfile);
+          const profRes = (await this.toolRegistry.execute("update_user_profile", extractedProfile)) as {
+            status?: string;
+            message?: string;
+          };
+          if (profRes?.status === "conflict" && profRes.message) {
+            profileConflictPrompt = profRes.message;
+          }
         } catch {
           // ignore non-critical profile extraction error
         }
@@ -7257,8 +7486,8 @@ export class Agent {
       return PUBERTY_GROWTH_RESPONSE;
     }
 
-    // V7 Rule #1: Apply learned accent/voice corrections from DB before routing
-    let processedUserMessage = userMessage;
+    // V7 Rule #1: Apply learned accent/voice corrections from DB before routing + attachment injection firewall
+    let processedUserMessage = sanitizeUntrustedAttachedText(userMessage);
     if (
       this.mindscape?.memoryStore &&
       !/^(?:please\s+)?(?:when\s+i\s+say|i\s+meant)\b/i.test(userMessage.trim())
@@ -7748,6 +7977,7 @@ export class Agent {
       this.lastProviderMode = "Active (Operator Safety Lock)";
       this.lastInferenceLatencyMs = 0;
       const out = formatEarPods(safetyBlockReason);
+      this.messages.push({ role: "user", content: userMessage });
       this.messages.push({ role: "assistant", content: out });
       return out;
     }
@@ -7805,6 +8035,7 @@ export class Agent {
       this.lastProviderMode = `Active (Guardrail: ${guardCheck.guard_model})`;
       this.lastInferenceLatencyMs = 0;
       const out = formatEarPods(guardMsg);
+      this.messages.push({ role: "user", content: userMessage });
       this.messages.push({ role: "assistant", content: out });
       return out;
     }
@@ -7832,31 +8063,83 @@ export class Agent {
     };
 
     try {
+      const routeReason = describeRouteReason(route.primary, processedUserMessage, hasImages);
+      let fallbackUsed = false;
+
+      if (profileConflictPrompt && /^\s*(?:i am|my gender|keep|actually)/i.test(userMessage.trim())) {
+        this.activeAgent = "jocasta";
+        this.lastPipeline = ["jocasta"];
+        this.lastToolsUsed = ["update_user_profile"];
+        this.lastInferenceLatencyMs = Date.now() - startedAt;
+        this.lastRouteTrace = {
+          primary: "jocasta",
+          pipeline: ["jocasta"],
+          reason: "Profile field conflict check",
+          latency_ms: this.lastInferenceLatencyMs,
+          tools_used: ["update_user_profile"],
+          fallback_used: false,
+        };
+        const conflictOut = formatEarPods(profileConflictPrompt);
+        this.messages.push({ role: "user", content: userMessage });
+        this.messages.push({ role: "assistant", content: conflictOut });
+        buildAndStoreHologram(conflictOut, processedUserMessage, false);
+        return conflictOut;
+      }
+
       if (route.pipeline.length === 1) {
         const overlay = resolveSpecialistOverlay(processedUserMessage, route.pipeline[0]);
         const stageStart = Date.now();
-        const res = await this.runStage(
-          route.pipeline[0],
-          processedUserMessage,
-          overlay ? overlay.codename : pipelineChainStr,
-          options?.persona,
-          options?.agent,
-          effectiveImages,
-          this.maxIterations,
-          options?.voiceMode,
-          options?.whiteVisionMode,
-          options?.lowPowerMode,
-          options?.protocol || this.activeProtocol,
-          options?.selfOrigin
-        );
+        let stageAgentRun: MindscapeAgentId = route.pipeline[0];
+        let res: { content: string; toolsUsed: string[] };
+        try {
+          res = await this.runStage(
+            stageAgentRun,
+            processedUserMessage,
+            overlay ? overlay.codename : pipelineChainStr,
+            options?.persona,
+            options?.agent,
+            effectiveImages,
+            this.maxIterations,
+            options?.voiceMode,
+            options?.whiteVisionMode,
+            options?.lowPowerMode,
+            options?.protocol || this.activeProtocol,
+            options?.selfOrigin,
+            effectiveAppState
+          );
+        } catch (stageErr) {
+          if (stageAgentRun !== "vision") {
+            fallbackUsed = true;
+            stageAgentRun = "vision";
+            this.activeAgent = "vision";
+            res = await this.runStage(
+              "vision",
+              processedUserMessage,
+              "V.I.S.I.O.N.",
+              options?.persona,
+              "vision",
+              effectiveImages,
+              Math.min(4, this.maxIterations),
+              options?.voiceMode,
+              options?.whiteVisionMode,
+              options?.lowPowerMode,
+              options?.protocol || this.activeProtocol,
+              options?.selfOrigin,
+              effectiveAppState
+            );
+            res.content = `(Fallback to Core after ${MINDSCAPE_AGENTS[route.pipeline[0]].codename} hiccup)\n${res.content}`;
+          } else {
+            throw stageErr;
+          }
+        }
         const stageLatency = Date.now() - stageStart;
-        const meta = overlay ? overlay.meta : getMindscapeAgentMeta(route.pipeline[0]);
-        if (overlay) {
+        const meta = overlay && stageAgentRun === route.pipeline[0] ? overlay.meta : getMindscapeAgentMeta(stageAgentRun);
+        if (overlay && stageAgentRun === route.pipeline[0]) {
           this.lastPersonaCodename = overlay.codename;
         }
         this.lastHandoffs = [
           {
-            agentId: route.pipeline[0],
+            agentId: stageAgentRun,
             codename: meta.codename,
             designation: meta.designation,
             toolsUsed: res.toolsUsed,
@@ -7865,9 +8148,21 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = Date.now() - startedAt;
+        this.lastRouteTrace = {
+          primary: stageAgentRun,
+          pipeline: [stageAgentRun],
+          reason: routeReason,
+          latency_ms: this.lastInferenceLatencyMs,
+          tools_used: [...this.lastToolsUsed],
+          fallback_used: fallbackUsed,
+        };
         let singleRaw = sanitizeModelResponseText(res.content);
+        if (profileConflictPrompt) {
+          singleRaw = `${singleRaw}\n\n${profileConflictPrompt}`;
+        }
         // V7 Rule #3: Unsure -> "I need to check." + run web search rather than guessing
         if (
+          !effectiveAppState.offline &&
           !this.lastToolsUsed.includes("web_search_quick") &&
           !this.lastToolsUsed.includes("list_memories") &&
           /\b(?:i(?:'m| am)\s+not\s+sure|i\s+don'?t\s+know|cannot\s+verify|do\s+not\s+have\s+real-?time)\b/i.test(
@@ -7952,20 +8247,41 @@ export class Agent {
             : `Handoff stage ${idx + 1}/${route.pipeline.length} for ${stageMeta.codename} (${stageMeta.title}). Original operator request: "${processedUserMessage}". Prior ${MINDSCAPE_AGENTS[route.pipeline[idx - 1]].codename} output:\n${boundedPrior}\n\nProvide ${stageMeta.codename}'s concise specialized follow-up.`;
 
         const stageStart = Date.now();
-        const stageRes = await this.runStage(
-          stageId,
-          stagePrompt,
-          pipelineChainStr,
-          options?.persona,
-          stageId,
-          idx === 0 ? effectiveImages : undefined,
-          Math.min(this.maxIterations, 5),
-          options?.voiceMode,
-          options?.whiteVisionMode,
-          options?.lowPowerMode,
-          options?.protocol || this.activeProtocol,
-          options?.selfOrigin
-        );
+        let stageRes: { content: string; toolsUsed: string[] };
+        try {
+          stageRes = await this.runStage(
+            stageId,
+            stagePrompt,
+            pipelineChainStr,
+            options?.persona,
+            stageId,
+            idx === 0 ? effectiveImages : undefined,
+            Math.min(this.maxIterations, 5),
+            options?.voiceMode,
+            options?.whiteVisionMode,
+            options?.lowPowerMode,
+            options?.protocol || this.activeProtocol,
+            options?.selfOrigin,
+            effectiveAppState
+          );
+        } catch {
+          fallbackUsed = true;
+          stageRes = await this.runStage(
+            "vision",
+            processedUserMessage,
+            "V.I.S.I.O.N.",
+            options?.persona,
+            "vision",
+            idx === 0 ? effectiveImages : undefined,
+            Math.min(this.maxIterations, 3),
+            options?.voiceMode,
+            options?.whiteVisionMode,
+            options?.lowPowerMode,
+            options?.protocol || this.activeProtocol,
+            options?.selfOrigin,
+            effectiveAppState
+          );
+        }
         const stageLatency = Date.now() - stageStart;
         priorSummary = stageRes.content;
         this.lastHandoffs.push({
@@ -7982,6 +8298,14 @@ export class Agent {
       // Active visual badge shifts to the final responding entity in the chain
       this.activeAgent = route.pipeline[route.pipeline.length - 1];
       this.lastInferenceLatencyMs = Date.now() - startedAt;
+      this.lastRouteTrace = {
+        primary: route.primary,
+        pipeline: [...route.pipeline],
+        reason: routeReason,
+        latency_ms: this.lastInferenceLatencyMs,
+        tools_used: [...this.lastToolsUsed],
+        fallback_used: fallbackUsed,
+      };
       const multiParallelPlans = planParallelSecondaryTools(
         processedUserMessage,
         this.activeAgent,
