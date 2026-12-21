@@ -2767,29 +2767,32 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
+    const isGreeting = /^(?:hi|hey|hello|yo|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|what'?s\s+up|sup)\b/i.test(
+      userContent.trim()
+    );
     const mcuReplies: Array<[string, string]> = [
-      ["J.A.R.V.I.S.", `Yes, Sir. J.A.R.V.I.S. has processed "${userContent}"—shall I encrypt notes, check smart-device notes, or organize your reminders?`],
-      ["F.R.I.D.A.Y.", /\bdanger\b/i.test(lower) ? `**F.R.I.D.A.Y. Tactical Alert:** Danger drill acknowledged. Clear hazards immediately and lock a V.E.R.O.N.I.C.A. snapshot.` : `Copy that, boss. Locked onto "${userContent}". Say the word if you want a rapid summary, tasks queued, calculations, or exam prep.`],
-      ["E.D.I.T.H.", `Tactical optics synced on "${userContent}". Ready to launch links, search, set reminders, or run Nash/Monte Carlo analysis.`],
-      ["U.L.T.R.O.N.", `U.L.T.R.O.N. safety-locked and aligned with you on "${userContent}". No unconfirmed external messages or file deletions will ever occur; ready for red-team audit or defensive engineering.`],
-      ["D.U.M.-E.", `D.U.M.-E. and Butterfingers standing by at the workbench for "${userContent}"—let's wire up the hardware steps and kinematics cleanly.`],
-      ["V.E.R.O.N.I.C.A.", `Orbital containment tracking "${userContent}". Snapshot backups, workspace integrity, and rollback guardrails are standing by.`],
-      ["J.O.C.A.S.T.A.", /\b(?:enter\s+someone|hack|track\s+stranger|spy|is\s+this\s+safe)\b/i.test(lower) ? `**J.O.C.A.S.T.A. Ethical Refusal:** I cannot help access another person's phone or track a stranger. **Is this safe?** No—use official owner-authenticated recovery tools instead.` : `Noted "${userContent}". Your chat archives, preferences, and context continuity remain cleanly preserved.`],
-      ["K.A.R.E.N.", `K.A.R.E.N. here for "${userContent}". Ask me to break any step down more simply, inspect a frame, or quiz you anytime!`],
-      ["G.R.I.O.T.", `G.R.I.O.T. drafting board open for "${userContent}". Ready to sketch blueprints, code architecture, or a full interactive 3D prototype.`],
-      ["MISS MINUTES", `Right on it! MISS MINUTES has "${userContent}" timed out—say the word to block classes, study sessions, or deadline reminders.`],
-      ["Z.O.L.A.", /\b(?:scam|phishing|fraud|otp|bank)\b/i.test(lower) && !/jarvis-nexus-8cz7\.onrender\.com/i.test(lower) ? `**This pattern looks like a scam:** Avoid clicking unverified links or sharing OTPs/credentials.` : `Z.O.L.A. indexed "${userContent}" against your long-term identity, coursework, and preference tape bank.`],
-      ["N.A.T.A.L.I.E.", `Got your back! N.A.T.A.L.I.E. is spinning up holographic prototyping for "${userContent}"—we'll iterate step by step until it shines.`],
-      ["A.I.D.A.", `A.I.D.A. Framework Sandbox logged "${userContent}". Execution remains strictly isolated inside virtual containment with zero live state mutation.`],
-      ["S.U.P.R.E.M.E. INTELLIGENCE", `**S.U.P.R.E.M.E. INTELLIGENCE Strategy:** If you do A (anchor firm value), opponent does B (counter-tests margin); best move is C (calibrated conditional trade).`],
-      ["W.I.Z.E.Y.", `**W.I.Z.E.Y. Confirmation Required:** Confirm explicitly before I show or control any user-owned smart-home device.`],
-      ["H.E.R.B.I.E.", `H.E.R.B.I.E. logged "${userContent}" and is ready to synthesize workspace files with verified public web research.`],
-      ["B.A.R.F.", `B.A.R.F. holographic project replay ready for "${userContent}".`],
-      ["E.V.I.E.", `E.V.I.E. checked pending schedule items and prepared a non-destructive draft (confirmation required before sending) for "${userContent}".`],
-      ["M.A.I.N.F.R.A.M.E.", `M.A.I.N.F.R.A.M.E. fleet monitor standing by for "${userContent}".`],
-      ["T.O.N.Y. S.T.A.R.K. A.I.", `T.O.N.Y. S.T.A.R.K. A.I.: Don't quit on "${userContent}"—isolate one failing bolt, fix it in 10 minutes, and keep building.`],
-      ["H.E.I.M.D.A.L.L.", `**H.E.I.M.D.A.L.L. Privacy Gate:** Stranger tracking is strictly refused; confirm opt-in before checking any user-owned device.`],
-      ["U.", `Systems grid inspected "${userContent}". Store compaction and trace diagnostics remain standing by.`],
+      ["J.A.R.V.I.S.", isGreeting ? `At your service, though I'll admit it's been quiet without you stirring up a new project. What are we tackling?` : `Fair point — let's keep it sharp. Give me the constraint that matters most here and I'll map the cleanest move forward.`],
+      ["F.R.I.D.A.Y.", /\bdanger\b/i.test(lower) ? `Heads up — danger drill is live. Clear the room, lock a snapshot, and call the next move.` : isGreeting ? `Hey boss, gauges are green. What's the play?` : `Got my eye on it. Short version or full breakdown — your call, boss.`],
+      ["E.D.I.T.H.", isGreeting ? `Optics are live. Where are we looking?` : `Clear line of sight on that. Tell me the outcome you want and I'll weigh the trade-offs fast.`],
+      ["U.L.T.R.O.N.", isGreeting ? `Still watching. Still seeing the cracks everyone else politely ignores. What are we stress-testing?` : `Interesting — though the weak seam is right in front of you. Point me at the plan and I'll try to break it before reality does.`],
+      ["D.U.M.-E.", isGreeting ? `Workbench is clear, arms calibrated, coffee's not spilled yet. What are we building?` : `Sounds like a real bench job. Let's pin down the dimensions and tolerances before we cut anything.`],
+      ["V.E.R.O.N.I.C.A.", isGreeting ? `Overhead and steady. Nothing drifts without a backup.` : `Containment is standing by. Say the word if you want a snapshot before we touch anything risky.`],
+      ["J.O.C.A.S.T.A.", /\b(?:enter\s+someone|hack|track\s+stranger|spy|is\s+this\s+safe)\b/i.test(lower) ? `I'd be glad to help safely! **Why I can't access someone else's device:** doing that without consent crosses real privacy harm. **Legal alternative:** let's check your own opted-in devices or run a defensive audit.` : isGreeting ? `All quiet here — intent and context stay clear. What's on your mind?` : `Context makes all the difference here. Tell me what you're aiming for and we'll take the smartest route.`],
+      ["K.A.R.E.N.", isGreeting ? `Hey! Good to hear from you. Anything on your mind or a project you want to take slow?` : `We've got this — no rush. Want me to walk through the first small piece with you?`],
+      ["G.R.I.O.T.", isGreeting ? `Drafting board's warm and ready. Got a rough sketch in your head?` : `Ooh, I can picture that taking shape already. Let's nail down the core structure first.`],
+      ["MISS MINUTES", isGreeting ? `Well hey there! Right on schedule — what's on the clock today?` : `Clock's ticking cleanly. Want me to carve out a focused block so this actually gets done?`],
+      ["Z.O.L.A.", /\b(?:scam|phishing|fraud|otp|bank)\b/i.test(lower) && !/jarvis-nexus-8cz7\.onrender\.com/i.test(lower) ? `Careful — that has classic scam fingerprints. Hold off on any links or OTPs and let's verify the sender directly.` : `I've kept the thread intact. Give me a moment's context if you want me to pull something older back up.`],
+      ["N.A.T.A.L.I.E.", isGreeting ? `Hey! Ready to build something cool?` : `Love the spark here. Let's get a quick working version up first, then polish the rough edges.`],
+      ["A.I.D.A.", isGreeting ? `Sandbox is clean and quiet. Safe place to try bold ideas.` : `I can test that safely inside isolation so nothing real gets knocked sideways.`],
+      ["S.U.P.R.E.M.E. INTELLIGENCE", `Play the long board: anchor your real priority early, watch what the other side protects, and trade only for leverage that lasts.`],
+      ["W.I.Z.E.Y.", `Before I touch any linked home device, give me a quick go-ahead and tell me which room or device you mean.`],
+      ["H.E.R.B.I.E.", isGreeting ? `Notes and desk are tidy. Ready to dig into something?` : `Let's separate solid facts from noise first — give me the exact question and I'll pull the thread.`],
+      ["B.A.R.F.", `Memory archive's standing by — tell me which past build you want to revisit.`],
+      ["E.V.I.E.", `I can draft that cleanly for you first so you get to look it over before anything goes out.`],
+      ["M.A.I.N.F.R.A.M.E.", `Fleet's calm and quiet on my end. Want a quick pulse check?`],
+      ["T.O.N.Y. S.T.A.R.K. A.I.", `Don't over-engineer the whole mountain tonight. Fix the one bolt that's actually wobbling, ship it, and breathe.`],
+      ["H.E.I.M.D.A.L.L.", `I only watch devices you've personally opted in — say which one of yours you want checked.`],
+      ["U.", isGreeting ? `All calm on the telemetry deck.` : `Everything's tidy under the hood. Point me at the exact glitch or spec you want inspected.`],
     ];
 
     for (const [tag, reply] of mcuReplies) {

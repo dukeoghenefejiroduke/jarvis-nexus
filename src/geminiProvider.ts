@@ -1,4 +1,4 @@
-import { GoogleGenAI, type FunctionDeclaration, type Part } from "@google/genai";
+import { GoogleGenAI, type FunctionDeclaration } from "@google/genai";
 import { Config, GEMINI_FLASH_MODELS, isValidSecretKey } from "./config.js";
 import type {
   BaseModelProvider,
@@ -120,21 +120,34 @@ export class GeminiProvider implements BaseModelProvider {
         },
       });
 
-    const parts: Part[] = [];
+    type GeminiPart =
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } };
+    type GeminiContent = { role: "user" | "model"; parts: GeminiPart[] };
+    const contents: GeminiContent[] = [];
+    const pushTurn = (role: "user" | "model", turnParts: GeminiPart[]) => {
+      if (turnParts.length === 0) return;
+      const last = contents[contents.length - 1];
+      if (last && last.role === role) {
+        last.parts.push(...turnParts);
+      } else {
+        contents.push({ role, parts: [...turnParts] });
+      }
+    };
+
     for (const msg of messages) {
       if (msg.role === "tool") {
-        parts.push({
-          text: `[Tool Result - ${msg.name || "tool"}]: ${msg.content}`,
-        });
+        pushTurn("user", [{ text: `[Tool Result - ${msg.name || "tool"}]: ${msg.content}` }]);
       } else if (msg.role === "assistant" && msg.content) {
-        parts.push({ text: `[Assistant]: ${msg.content}` });
+        pushTurn("model", [{ text: msg.content }]);
       } else if (msg.role === "user") {
+        const userParts: GeminiPart[] = [];
         if (msg.images && msg.images.length > 0) {
           for (const img of msg.images) {
             if (img.label) {
-              parts.push({ text: `[Visual Frame: ${img.label}]` });
+              userParts.push({ text: `[Visual Frame: ${img.label}]` });
             }
-            parts.push({
+            userParts.push({
               inlineData: {
                 mimeType: img.mimeType,
                 data: img.base64Data,
@@ -143,20 +156,27 @@ export class GeminiProvider implements BaseModelProvider {
           }
         }
         if (msg.content) {
-          parts.push({ text: `[User]: ${msg.content}` });
+          userParts.push({ text: msg.content });
         }
+        pushTurn("user", userParts);
       }
     }
 
-    if (parts.length === 0) {
-      parts.push({ text: "Hello" });
+    if (contents.length === 0) {
+      contents.push({ role: "user", parts: [{ text: "Hello" }] });
+    }
+    if (contents[0].role !== "user") {
+      contents.unshift({ role: "user", parts: [{ text: "Continue." }] });
     }
 
+    const hasTools = Boolean(tools && tools.length > 0);
     const config: Record<string, unknown> = {
       systemInstruction: systemPrompt,
+      temperature: hasTools ? 0.65 : 0.85,
+      topP: 0.94,
     };
 
-    if (tools && tools.length > 0) {
+    if (hasTools && tools) {
       const declarations: FunctionDeclaration[] = tools.map((t) => ({
         name: t.name,
         description: t.description,
@@ -174,7 +194,7 @@ export class GeminiProvider implements BaseModelProvider {
       try {
         const response = await ai.models.generateContent({
           model: candidateModel,
-          contents: { parts },
+          contents,
           config,
         });
 

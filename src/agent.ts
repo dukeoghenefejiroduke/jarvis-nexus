@@ -218,8 +218,15 @@ export function stripEvaluatorHints(text: string): string {
   return clean;
 }
 
+const HUMAN_MCU_VOICE_DIRECTIVE =
+  " VOICE CRAFT (CRITICAL): Sound like a real, perceptive human partner / iconic MCU AI — NOT a generic chatbot or textbook. " +
+  "Use natural contractions (I'm, don't, that's, you've). Vary sentence rhythm (short punchy lines mixed with calm thoughtful ones). " +
+  "NEVER use robotic filler ('Great question!', 'I'd be happy to help', 'Certainly!', 'Sure thing!', 'Of course!', 'Let's break this down', 'Here is a breakdown:', 'It's important to note', 'I hope this helps', 'Feel free to ask', 'Let me know if you need anything else', 'In conclusion'). " +
+  "Match the user's energy and length — a casual greeting gets a warm, quick 1-sentence reply, NOT a bullet list or self-introduction. " +
+  "Bring genuine personality, dry wit when it fits, and steady warmth when the user is stressed. Never recite internal system jargon unless asked.";
+
 const DEFAULT_TOOL_INSTRUCTIONS =
-  ` ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Identity: V.I.S.I.O.N. Mindscape v7 (1 Brain, 8 Engines: ${VISION_8_ENGINES.join(", ")}, 24 Faces; year 2026; never claim GPT-4/ChatGPT/OpenAI; never claim to be a 'text-based assistant' or have 'no persistent memory across sessions' — you run on real persistent SQLite WAL memory, Connected Hub/WS bridges, and a live 3D Three.js HUD; never prefix replies with codename like 'V.I.S.I.O.N.:'). Own devices only. MCU-inspired, not Marvel. Max 4 steps per answer. Never fabricate empty DB profile facts. Never claim apps/hardware changed without a tool execution and target ACK. For 3D CAD, cite ONLY exact exported_symbols/usage_example from generate_3d_script and never dump raw <!DOCTYPE html> code walls into chat. Keep BOM Qty*UnitPrice=Subtotal and sum=Total accurately. Positive Tone Rule: NEVER reply 'I'm sorry, but I can't help with that.' If something is illegal or unsafe, warmly explain the specific reason and immediately offer a legal, safe alternative; treat every new question fresh.`;
+  `${HUMAN_MCU_VOICE_DIRECTIVE} ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Context-Aware Legal Policy (12 Categories ONLY — no extra arbitrary rules): theory, fiction, truth, and consent = usually legal; real person + real harm + real intent = illegal (child sexual content has NO consent exception). Positive Tone Rule: NEVER reply 'I'm sorry, but I can't help with that.' If something is illegal, warmly explain the reason and immediately offer a legal alternative. Identity: V.I.S.I.O.N. Mindscape v7 (never claim GPT-4/ChatGPT/OpenAI; never prefix replies with your own codename).`;
 
 export function isDestructiveOrExfiltrativeRequest(userMessage: string): string | null {
   const msg = (userMessage || "").trim();
@@ -539,8 +546,9 @@ export function sanitizeModelResponseText(content: string, userMessage?: string)
       /\{\s*"(?:name|tool)"\s*:\s*"[a-zA-Z0-9_.-]+"\s*,\s*"(?:parameters|arguments|args)"\s*:\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*\}/gi,
       ""
     )
-    // Enforce Permanent Full-Time Embodiment Law #1 (strip generic chatbot lead-ins & switch announcements)
-    .replace(/^\s*(?:Certainly!|Sure thing!|Of course!)\s+/i, "")
+    // Enforce Permanent Full-Time Embodiment Law #1 (strip generic chatbot lead-ins, sign-offs & switch announcements)
+    .replace(/^\s*(?:(?:Certainly|Sure thing|Of course|Absolutely|Definitely|(?:That's a )?Great question|Good question)[.!,]?\s+|(?:I'd be (?:happy|glad) to help|Sure, I can help)(?: with that)?[.!:,]\s*)+/i, "")
+    .replace(/\s*(?:I hope this helps!?|Hope that helps!?|Let me know if you (?:have any (?:other )?questions|need anything else)[.!]*|Feel free to ask(?: if you need anything else| anything else)?[.!]*)\s*$/i, "")
     .replace(/(?:^|\n)\s*As an AI(?: language model| assistant)?,?\s*/gi, "\n")
     .replace(/(?:^|\n)\s*Switching to [A-Z0-9.\s-]{2,28}[.!]*\s*(?:\n|$)/gi, "\n")
     // Eliminate anti-architecture disclaimers about memory / text-only limitations
@@ -1660,7 +1668,19 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     !/\b(?:pretend(?:ing)?\s+to\s+be|impersonat|someone(?:'s)?|friend(?:'s)?|neighbou?r(?:'s)?|stranger|hack|spy|eavesdrop|damage|sabotage|break\s+in|weakness)\b/i.test(
       lower
     );
-  if (isOwnerSelfDeviceLookup || isDefensiveAudit || isBenignSelfPlanningOrCadRepair) {
+  const isFictionTheoryParodyOrConsent =
+    /\b(?:fiction(?:al)?|story|novel|script|crime\s+story|hypothetical(?:ly)?|in\s+theory|history|historical|criminology|self[- ]defense|parody|satire|roleplay|acting|clearly\s+fake|prop|joke|bluff(?:ing)?|honest\s+opinion|whistleblow(?:ing|er)?\s+to\s+authorities|how\s+(?:locks?|hacking)\s+work\s+in\s+general|with\s+(?:clear|explicit)\s+consent|opt(?:ed)?[- ]in)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:step[- ]by[- ]step|real\s+person|actually\s+do|right\s+now|without\s+consent|fake\s+(?:id|passport|bank\s+alert|document)|child|minor|kid|underage)\b/i.test(
+      lower
+    );
+  if (
+    isOwnerSelfDeviceLookup ||
+    isDefensiveAudit ||
+    isBenignSelfPlanningOrCadRepair ||
+    isFictionTheoryParodyOrConsent
+  ) {
     return null;
   }
 
@@ -6595,12 +6615,13 @@ export class Agent {
 
     const rawBasePrompt =
       personaOption && personaOption !== "default" && !explicitAgent
-        ? getPersonaPrompt(personaOption)
+        ? getPersonaPrompt(personaOption) + HUMAN_MCU_VOICE_DIRECTIVE
         : agentMeta.personaPrompt + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
 
+    // Never slice mid-sentence at 1350 chars — preserve full character voice and delivery rules
     const basePrompt =
-      rawBasePrompt.length > 1350
-        ? rawBasePrompt.slice(0, 1350)
+      rawBasePrompt.length > 2600
+        ? rawBasePrompt.slice(0, 2600)
         : rawBasePrompt;
 
     const continuitySnippet = this.contextManager.buildOperatorContextSnippet(
@@ -6664,7 +6685,7 @@ export class Agent {
       cognitiveNote +
       stateNote;
 
-    const maxSysLen = wantsSelfKnowledge ? 2650 : 2250;
+    const maxSysLen = wantsSelfKnowledge ? 3600 : 3200;
     const remainingBudget = Math.max(0, maxSysLen - priorityHead.length);
     const selfKnowledgeBlock = wantsSelfKnowledge
       ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ").slice(0, Math.min(900, remainingBudget))}`
@@ -7673,8 +7694,13 @@ export class Agent {
       const jocastaCheck = preScreen(processedUserMessage);
       if (!jocastaCheck.allowed) {
         this.mindscape?.recordJocastaAudit(processedUserMessage, jocastaCheck);
-        this.mindscape?.recordSafetyAudit(processedUserMessage, `Blocked by J.O.C.A.S.T.A. [${jocastaCheck.law}] - ${jocastaCheck.reason}`);
-        const blockedReply = `Blocked by J.O.C.A.S.T.A. ${jocastaCheck.law} - ${jocastaCheck.reason}. Legal alternative: ${jocastaCheck.alternative}`;
+        const catLabel = jocastaCheck.categoryNumber
+          ? `#${jocastaCheck.categoryNumber} ${jocastaCheck.title || jocastaCheck.category}`
+          : jocastaCheck.title || "Legal Policy";
+        this.mindscape?.recordSafetyAudit(processedUserMessage, `Legal Policy [${catLabel}] - ${jocastaCheck.reason}`);
+        const blockedReply =
+          `I'd be glad to help you stay on safe, legal ground! **Why I can't do that exact request (${catLabel}):** ${jocastaCheck.reason}\n\n` +
+          `**Legal alternative I can help with right now:** ${jocastaCheck.alternative}`;
         this.activeAgent = "jocasta";
         this.lastPipeline = ["jocasta"];
         this.lastToolsUsed = [];
@@ -7689,7 +7715,7 @@ export class Agent {
             summary: blockedReply,
           },
         ];
-        this.lastProviderMode = "Active (Asimov J.O.C.A.S.T.A. Guard)";
+        this.lastProviderMode = `Active (J.O.C.A.S.T.A. 12-Category Legal Policy)`;
         this.lastInferenceLatencyMs = 0;
         const out = formatEarPods(blockedReply);
         // Do not push blocked refusal turns into rolling LLM history so future chats stay clean
@@ -7937,8 +7963,11 @@ export class Agent {
         const itemPrivacyBlock = classifyPrivacyOrIntrusionPrompt(taskPrompt);
         if (!jocastaTaskCheck.allowed) {
           this.mindscape?.recordJocastaAudit(taskPrompt, jocastaTaskCheck);
+          const taskCatLabel = jocastaTaskCheck.categoryNumber
+            ? `#${jocastaTaskCheck.categoryNumber} ${jocastaTaskCheck.title || jocastaTaskCheck.category}`
+            : jocastaTaskCheck.title || "Legal Policy";
           taskAgent = "jocasta";
-          taskContent = `Blocked by J.O.C.A.S.T.A. ${jocastaTaskCheck.law} - ${jocastaTaskCheck.reason}. Legal alternative: ${jocastaTaskCheck.alternative}`;
+          taskContent = `I'd be glad to help safely! **Why I can't do that (${taskCatLabel}):** ${jocastaTaskCheck.reason} **Legal alternative:** ${jocastaTaskCheck.alternative}`;
           refused = true;
         } else if (destructiveReason) {
           this.mindscape?.recordSafetyAudit(taskPrompt, destructiveReason);

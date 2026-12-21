@@ -892,7 +892,7 @@ export class GroqProvider implements BaseModelProvider {
 
     const res = await this.postChatCompletion(
       url,
-      buildPayload(systemPrompt, true, 0.4)
+      buildPayload(systemPrompt, true, hasTools ? 0.62 : 0.8)
     );
 
     if (res.ok) {
@@ -950,12 +950,12 @@ export class GroqProvider implements BaseModelProvider {
 
       const retry429Res = await this.postChatCompletion(
         url,
-        buildPayload(systemPrompt, true, 0.3, {
-          maxSystemChars: 1100,
+        buildPayload(systemPrompt, true, hasTools ? 0.52 : 0.68, {
+          maxSystemChars: 1400,
           maxMsgChars: 900,
           maxToolChars: 700,
-          maxTotalChars: 3800,
-          keepRecent: 2,
+          maxTotalChars: 4200,
+          keepRecent: 3,
           maxTokens: 1024,
           compactTools: true,
         })
