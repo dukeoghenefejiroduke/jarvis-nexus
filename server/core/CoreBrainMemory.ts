@@ -82,25 +82,95 @@ const RECOVERY_WORDLIST: readonly string[] = [
 
 const MAX_FAILED_PIN_ATTEMPTS = 5;
 const PIN_LOCKOUT_MS = 5 * 60 * 1000;
-const EPHEMERAL_HEALTH_KEY = crypto.randomBytes(32);
 
-function deriveHealthNotesKey(salt: Buffer): Buffer {
+export class HealthNotesDecryptionError extends Error {
+  readonly code = "HEALTH_NOTES_DECRYPTION_FAILED";
+  constructor(message = "Failed to decrypt health_notes: vault key mismatch or missing.") {
+    super(message);
+    this.name = "HealthNotesDecryptionError";
+  }
+}
+
+export interface HealthNotesVaultStatus {
+  configured: boolean;
+  mode: "env_vault_key" | "dev_fallback_warning" | "missing_production_error";
+  warning: string | null;
+}
+
+const HEALTH_NOTES_DECRYPT_ERROR_PLACEHOLDER =
+  "[HEALTH_NOTES_DECRYPTION_ERROR: key mismatch or missing vault key — ciphertext preserved]";
+
+let devVaultKeyWarningLogged = false;
+
+function isProductionVaultEnv(): boolean {
+  return /^(?:production|prod|staging)$/i.test((process.env.NODE_ENV || "").trim());
+}
+
+export function getHealthNotesVaultStatus(): HealthNotesVaultStatus {
+  const configured = Boolean(
+    process.env.MINDSCAPE_VAULT_KEY?.trim() || process.env.VAULT_PASSPHRASE?.trim()
+  );
+  if (configured) {
+    return { configured: true, mode: "env_vault_key", warning: null };
+  }
+  if (isProductionVaultEnv()) {
+    return {
+      configured: false,
+      mode: "missing_production_error",
+      warning:
+        "CRITICAL: MINDSCAPE_VAULT_KEY or VAULT_PASSPHRASE is required in production to protect health_notes at rest.",
+    };
+  }
+  return {
+    configured: false,
+    mode: "dev_fallback_warning",
+    warning:
+      "WARNING: MINDSCAPE_VAULT_KEY and VAULT_PASSPHRASE are not set; using non-production fallback key for health_notes.",
+  };
+}
+
+function assertProductionVaultKeyConfigured(): HealthNotesVaultStatus {
+  const status = getHealthNotesVaultStatus();
+  if (!status.configured && isProductionVaultEnv()) {
+    throw new Error(status.warning || "MINDSCAPE_VAULT_KEY or VAULT_PASSPHRASE must be set in production.");
+  }
+  if (!status.configured && !devVaultKeyWarningLogged) {
+    devVaultKeyWarningLogged = true;
+    console.warn(`[SECURITY WARNING] ${status.warning}`);
+  }
+  return status;
+}
+
+function getEffectiveHealthNotesSecret(dbPath?: string): string {
   const configured =
     process.env.MINDSCAPE_VAULT_KEY?.trim() ||
     process.env.VAULT_PASSPHRASE?.trim() ||
     "";
-  if (configured) {
-    return crypto.scryptSync(configured, salt, 32);
+  if (configured) return configured;
+  if (isProductionVaultEnv()) {
+    throw new Error(
+      "CRITICAL: MINDSCAPE_VAULT_KEY or VAULT_PASSPHRASE is required in production to encrypt/decrypt health_notes."
+    );
   }
-  return crypto.scryptSync(EPHEMERAL_HEALTH_KEY, salt, 32);
+  if (!devVaultKeyWarningLogged) {
+    devVaultKeyWarningLogged = true;
+    console.warn(
+      "[SECURITY WARNING] MINDSCAPE_VAULT_KEY and VAULT_PASSPHRASE are not set; using non-production fallback key for health_notes."
+    );
+  }
+  return `NON_PROD_DEV_FALLBACK_KEY:${path.basename(dbPath || "vision_core_memory.db")}`;
 }
 
-function encryptHealthNotesAtRest(plaintext: string): string {
+function deriveHealthNotesKey(salt: Buffer, dbPath?: string): Buffer {
+  return crypto.scryptSync(getEffectiveHealthNotesSecret(dbPath), salt, 32);
+}
+
+function encryptHealthNotesAtRest(plaintext: string, dbPath?: string): string {
   const clean = String(plaintext || "").trim();
   if (!clean) return "";
   if (clean.startsWith("enc:v1:")) return clean;
   const salt = crypto.randomBytes(16);
-  const key = deriveHealthNotesKey(salt);
+  const key = deriveHealthNotesKey(salt, dbPath);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
@@ -108,26 +178,31 @@ function encryptHealthNotesAtRest(plaintext: string): string {
   return `enc:v1:${salt.toString("base64")}:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
 }
 
-function decryptHealthNotesAtRest(stored: string): string {
+function decryptHealthNotesAtRest(stored: string, dbPath?: string): string {
   const raw = String(stored || "");
   if (!raw || !raw.startsWith("enc:v1:")) return raw;
   const parts = raw.split(":");
-  if (parts.length !== 6) return "";
+  if (parts.length !== 6) {
+    throw new HealthNotesDecryptionError("Malformed enc:v1 health_notes ciphertext — preserved in DB.");
+  }
   try {
     const salt = Buffer.from(parts[2], "base64");
     const iv = Buffer.from(parts[3], "base64");
     const tag = Buffer.from(parts[4], "base64");
     const ciphertext = Buffer.from(parts[5], "base64");
-    const key = deriveHealthNotesKey(salt);
+    const key = deriveHealthNotesKey(salt, dbPath);
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
-  } catch {
-    return "";
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new HealthNotesDecryptionError(
+      `Failed to decrypt health_notes (key mismatch or missing vault key; ciphertext preserved): ${detail}`
+    );
   }
 }
 
-export function normalizeRecoveryCode(raw: string): string {
+function normalizeRecoveryCode(raw: string): string {
   return String(raw || "")
     .toLowerCase()
     .replace(/[^a-z\s]+/g, " ")
@@ -135,7 +210,7 @@ export function normalizeRecoveryCode(raw: string): string {
     .replace(/\s+/g, " ");
 }
 
-export function generateRecoveryCode12(): string {
+function generateRecoveryCode12(): string {
   const words: string[] = [];
   for (let i = 0; i < 12; i++) {
     words.push(RECOVERY_WORDLIST[crypto.randomInt(0, RECOVERY_WORDLIST.length)]);
@@ -151,6 +226,7 @@ export interface UserProfileRecord {
   age: number | null;
   home_city: string;
   health_notes: string;
+  health_notes_error?: string;
   preferences: Record<string, unknown>;
   updated_at: string;
 }
@@ -385,15 +461,6 @@ export interface CoreUserSettingsRawRow {
   updated_at: string;
 }
 
-export interface CoreAccountAuditRawRow {
-  id: number;
-  user_id: string;
-  category: string;
-  summary: string;
-  details_json: string;
-  created_at: string;
-}
-
 export interface CoreBrainCloudSnapshot {
   users: CoreUserRawRow[];
   user_profiles: CoreUserProfileRawRow[];
@@ -442,7 +509,7 @@ export interface CoreBrainRouteResult {
   fallbackReason?: string;
 }
 
-export const V7_JSON_CONTRACT_SCHEMA = {
+const V7_JSON_CONTRACT_SCHEMA = {
   type: "object",
   properties: {
     selectedAI: { type: "string" },
@@ -521,8 +588,10 @@ export class CoreBrainMemory {
   readonly dbPath: string;
   private cloudMirror: CoreBrainMirrorAdapter | null = null;
   private isHydratingFromCloud = false;
+  private readonly healthNotesWarnings = new Map<string, string>();
 
   constructor(options?: { dbPath?: string; stateDir?: string }) {
+    assertProductionVaultKeyConfigured();
     if (options?.dbPath) {
       this.dbPath = options.dbPath;
     } else {
@@ -537,6 +606,13 @@ export class CoreBrainMemory {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.initSchema();
+  }
+
+  getHealthNotesWarnings(): Array<{ user_id: string; warning: string }> {
+    return Array.from(this.healthNotesWarnings.entries()).map(([user_id, warning]) => ({
+      user_id,
+      warning,
+    }));
   }
 
   private ensureColumn(table: string, column: string, definition: string): boolean {
@@ -931,7 +1007,7 @@ export class CoreBrainMemory {
             String(p.gender || ""),
             p.dob ?? null,
             String(p.home_city || ""),
-            String(p.health_notes || ""),
+            encryptHealthNotesAtRest(String(p.health_notes || ""), this.dbPath),
             typeof p.preferences_json === "string" ? p.preferences_json : "{}",
             p.updated_at || new Date().toISOString()
           );
@@ -2383,6 +2459,48 @@ export class CoreBrainMemory {
     } catch {
       prefs = {};
     }
+    let resolvedHealthNotes = "";
+    let healthNotesWarning: string | undefined;
+    const rawHealth = String(row.health_notes || "");
+    if (rawHealth) {
+      if (!rawHealth.startsWith("enc:v1:")) {
+        // Legacy plaintext migration: return plaintext, then immediately encrypt and persist in DB.
+        resolvedHealthNotes = rawHealth;
+        try {
+          const migratedCipher = encryptHealthNotesAtRest(rawHealth, this.dbPath);
+          this.db
+            .prepare("UPDATE user_profiles SET health_notes = ? WHERE user_id = ?")
+            .run(migratedCipher, row.user_id);
+        } catch (err) {
+          console.error(
+            `[CoreBrainMemory] Failed to migrate legacy plaintext health_notes for ${row.user_id}:`,
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      } else {
+        try {
+          resolvedHealthNotes = decryptHealthNotesAtRest(rawHealth, this.dbPath);
+          this.healthNotesWarnings.delete(row.user_id);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : "health_notes decryption failed (key mismatch)";
+          healthNotesWarning = msg;
+          this.healthNotesWarnings.set(row.user_id, msg);
+          console.error(`[CoreBrainMemory] ${msg} (user_id=${row.user_id})`);
+          try {
+            this.recordAccountAudit({
+              userId: row.user_id,
+              category: "health_notes_key_mismatch",
+              summary: "Failed to decrypt health_notes; ciphertext preserved in SQLite.",
+              details: { error_code: "HEALTH_NOTES_DECRYPTION_FAILED" },
+            });
+          } catch {
+            // Non-fatal audit write
+          }
+          resolvedHealthNotes = HEALTH_NOTES_DECRYPT_ERROR_PLACEHOLDER;
+        }
+      }
+    }
     return {
       user_id: row.user_id,
       display_name: row.display_name,
@@ -2390,7 +2508,8 @@ export class CoreBrainMemory {
       dob: row.dob,
       age: CoreBrainMemory.computeExactAge(row.dob),
       home_city: row.home_city,
-      health_notes: decryptHealthNotesAtRest(row.health_notes),
+      health_notes: resolvedHealthNotes,
+      ...(healthNotesWarning ? { health_notes_error: healthNotesWarning } : {}),
       preferences: prefs,
       updated_at: row.updated_at,
     };
@@ -2438,10 +2557,13 @@ export class CoreBrainMemory {
       patch.home_city !== undefined
         ? String(patch.home_city).trim().slice(0, 80)
         : existing?.home_city || "";
-    const healthNotes =
+    const rawExistingRow = this.db
+      .prepare("SELECT health_notes FROM user_profiles WHERE user_id = ?")
+      .get(cleanId) as { health_notes: string } | undefined;
+    const storedHealthNotes =
       patch.health_notes !== undefined
-        ? String(patch.health_notes).trim().slice(0, 800)
-        : existing?.health_notes || "";
+        ? encryptHealthNotesAtRest(String(patch.health_notes).trim().slice(0, 800), this.dbPath)
+        : rawExistingRow?.health_notes || "";
     const preferences = {
       ...(existing?.preferences || {}),
       ...(patch.preferences && typeof patch.preferences === "object" ? patch.preferences : {}),
@@ -2466,7 +2588,7 @@ export class CoreBrainMemory {
         gender,
         dob,
         homeCity,
-        encryptHealthNotesAtRest(healthNotes),
+        storedHealthNotes,
         JSON.stringify(preferences),
         now
       );

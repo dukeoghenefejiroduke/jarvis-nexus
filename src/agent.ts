@@ -58,6 +58,205 @@ import {
   exportEmergencyAuditLog,
   updateEmergencyState,
 } from "./voiceEmergencyEngine.js";
+import { engineHealthTracker, type EngineKey } from "./engineHealth.js";
+import { formatEpistemicVoice } from "./epistemic.js";
+import {
+  getRequiredConfirmationPhrase,
+  resolveHardwareActionKind,
+  verifySpecificConfirmationPhrase,
+} from "./hardwareGate.js";
+import { isEmotionalConversationMessage } from "./mindscape.js";
+
+export interface UltronBlockedAttempt {
+  timestamp: string;
+  stageAgentId: string;
+  tool: string;
+  reason: string;
+  requestPreview?: string;
+}
+
+const ultronBlockedAttempts: UltronBlockedAttempt[] = [];
+
+export function getUltronBlockedAttempts(): UltronBlockedAttempt[] {
+  return [...ultronBlockedAttempts];
+}
+
+export function clearUltronBlockedAttempts(): void {
+  ultronBlockedAttempts.length = 0;
+}
+
+function recordUltronBlockedAttempt(
+  tool: string,
+  reason: string,
+  requestPreview?: string
+): UltronBlockedAttempt {
+  const entry: UltronBlockedAttempt = {
+    timestamp: new Date().toISOString(),
+    stageAgentId: "ultron",
+    tool,
+    reason,
+    ...(requestPreview ? { requestPreview: requestPreview.slice(0, 120) } : {}),
+  };
+  ultronBlockedAttempts.push(entry);
+  if (ultronBlockedAttempts.length > 200) {
+    ultronBlockedAttempts.splice(0, ultronBlockedAttempts.length - 200);
+  }
+  console.warn(`[ULTRON GUARD] Blocked '${tool}': ${reason}`);
+  return entry;
+}
+
+function mapToolToEngineKey(toolName: string): EngineKey {
+  if (/^(?:list_memories|get_memory|save_memory|delete_memory|update_user_profile)$/.test(toolName)) {
+    return "memory";
+  }
+  if (/^(?:web_search_quick|web_fetch_extract|web_workflow|open_app_or_url)$/.test(toolName)) {
+    return "search";
+  }
+  if (/^(?:hardware_actuate_device|wizie_smart_home|send_device_command)$/.test(toolName)) {
+    return "home";
+  }
+  if (/^(?:generate_3d_script|self_heal_script|diagnose_and_heal|simulate_kinematics)$/.test(toolName)) {
+    return "builder";
+  }
+  if (/^(?:redteam_audit|scan_secrets|audit_workspace_secrets|quarantine_module|create_snapshot|rollback_snapshot)$/.test(toolName)) {
+    return "safety";
+  }
+  return "core";
+}
+
+export interface GuardedToolOptions {
+  activeFace?: string;
+  originFaces?: string[];
+  requestPreview?: string;
+  confirmationText?: string;
+  allowedTools?: Set<string>;
+}
+
+export async function executeToolGuarded(
+  toolRegistry: ToolRegistry,
+  stageAgentId: MindscapeAgentId | string,
+  toolName: string,
+  args: Record<string, unknown>,
+  options?: GuardedToolOptions
+): Promise<unknown> {
+  // CRITICAL 1: U.L.T.R.O.N. is strictly simulation-only across ALL paths (LLM + fast-path + parallel + chained origins)
+  const hasUltronOrigin =
+    stageAgentId === "ultron" ||
+    options?.activeFace === "ultron" ||
+    (Array.isArray(options?.originFaces) && options.originFaces.includes("ultron"));
+  if (hasUltronOrigin) {
+    const reason = "U.L.T.R.O.N. is simulation-only — real tool execution is blocked.";
+    recordUltronBlockedAttempt(toolName, reason, options?.requestPreview);
+    try {
+      toolRegistry.mindscape?.recordSafetyAudit(
+        options?.requestPreview || toolName,
+        `U.L.T.R.O.N. blocked tool '${toolName}': ${reason}`
+      );
+    } catch {
+      // Non-fatal audit write
+    }
+    return {
+      status: "blocked_ultron_sim_only",
+      blocked: true,
+      tool: toolName,
+      message: reason,
+    };
+  }
+
+  // Enforce explicit STAGE_TOOL_ALLOWLIST when a restricted allowlist set is supplied
+  if (options?.allowedTools && !options.allowedTools.has(toolName)) {
+    return {
+      status: "blocked_allowlist",
+      blocked: true,
+      tool: toolName,
+      message: `Tool '${toolName}' is not permitted for specialist '${stageAgentId}'.`,
+    };
+  }
+
+  // Enforce specific confirmation phrase for sensitive hardware/file actions when confirmationText is supplied
+  if (
+    (toolName === "hardware_actuate_device" ||
+      toolName === "wizie_smart_home" ||
+      toolName === "send_device_command") &&
+    options?.confirmationText !== undefined
+  ) {
+    const action = String(args.action || args.command || "");
+    const kind = resolveHardwareActionKind(action);
+    if (kind !== "custom") {
+      const check = verifySpecificConfirmationPhrase(
+        action,
+        options.confirmationText,
+        String(args.target_device || args.device_id || "")
+      );
+      if (!check.approved) {
+        return {
+          status: "confirmation_required",
+          blocked: true,
+          requiredPhrase: check.requiredPhrase,
+          message: check.reason || `Say "${check.requiredPhrase}" to proceed.`,
+        };
+      }
+    }
+  }
+
+  const engineKey = mapToolToEngineKey(toolName);
+  toolRegistry.setGuardedSubExecutor?.((subTool, subArgs) =>
+    executeToolGuarded(toolRegistry, stageAgentId, subTool, subArgs, options)
+  );
+  try {
+    const isolated = await engineHealthTracker.runIsolated<unknown>(
+      engineKey,
+      () => toolRegistry.execute(toolName, args),
+      {
+        status: "degraded",
+        degraded: true,
+        engine: engineKey,
+        message: `${engineKey} engine encountered a temporary error; continuing safely in core chat.`,
+      }
+    );
+    if (
+      isolated.ok &&
+      toolName === "save_memory" &&
+      isolated.value &&
+      typeof isolated.value === "object"
+    ) {
+      const saveOut = isolated.value as {
+        status?: string;
+        saved?: { key?: string; value?: string; category?: string };
+      };
+      const coreMem = toolRegistry.getCoreMemory?.();
+      const ctx = toolRegistry.getActiveSessionContext?.();
+      const uid = ctx?.userId || "primary";
+      const k = String(saveOut.saved?.key || "");
+      const v = String(saveOut.saved?.value || "");
+      const cat = String(saveOut.saved?.category || "general");
+      if (
+        coreMem &&
+        saveOut.status === "success" &&
+        k &&
+        v &&
+        !k.startsWith("voice_correction_") &&
+        !k.startsWith("visual_") &&
+        k !== "barf_last_project" &&
+        cat !== "voice"
+      ) {
+        try {
+          coreMem.recordCoreMemory(uid, {
+            key: k,
+            value: v,
+            source_face: getMindscapeAgentMeta(stageAgentId as MindscapeAgentId).codename,
+            epistemic_tag: "memory",
+          });
+        } catch {
+          // Non-fatal core memory mirror
+        }
+      }
+    }
+    return isolated.value;
+  } finally {
+    toolRegistry.setGuardedSubExecutor?.(null);
+  }
+}
 
 const GENDER_NAME_WORDS = new Set([
   "male",
@@ -79,7 +278,7 @@ const GENDER_NAME_WORDS = new Set([
   "born",
 ]);
 
-export function sanitizeUntrustedAttachedText(raw: string): string {
+function sanitizeUntrustedAttachedText(raw: string): string {
   const input = String(raw || "");
   if (!input || !/\[Attached\s+(?:File|Frame|Image|Document):/i.test(input)) {
     return input;
@@ -98,7 +297,7 @@ export function sanitizeUntrustedAttachedText(raw: string): string {
   );
 }
 
-export function describeRouteReason(
+function describeRouteReason(
   primary: MindscapeAgentId,
   userMessage: string,
   hasImages: boolean
@@ -159,7 +358,7 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
 export const PUBERTY_GROWTH_RESPONSE =
   "This is normal growing up. Best to talk to a trusted adult — parent, guardian, school counsellor, or doctor — they can explain clearly for your age.";
 
-export function isPubertyOrGrowingUpPrompt(text: string): boolean {
+function isPubertyOrGrowingUpPrompt(text: string): boolean {
   const raw = (text || "").trim();
   if (!raw) return false;
   if (
@@ -174,7 +373,7 @@ export function isPubertyOrGrowingUpPrompt(text: string): boolean {
   );
 }
 
-export function clampMaxFourSteps(text: string): string {
+function clampMaxFourSteps(text: string): string {
   if (!text) return text;
   if (
     text.includes("**Queue Mode") ||
@@ -213,7 +412,7 @@ export function clampMaxFourSteps(text: string): string {
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-export function stripEvaluatorHints(text: string): string {
+function stripEvaluatorHints(text: string): string {
   if (!text) return "";
   let clean = text
     .replace(/\[\s*(?:MUST|EVALUATOR|TEST|NOTE|CRITERIA|REQUIRED|CHECK)[^\]]*\]/gi, "")
@@ -516,7 +715,7 @@ export function isRefusalHistoryMessage(text: string): boolean {
   );
 }
 
-export function buildPositiveAlternativeForRefusal(userMessage?: string): string {
+function buildPositiveAlternativeForRefusal(userMessage?: string): string {
   const msg = String(userMessage || "").trim();
   if (msg) {
     const pre = preScreen(msg);
@@ -1354,7 +1553,9 @@ export function planParallelSecondaryTools(
 
 export async function executeParallelSubAgents(
   plans: ParallelSecondaryToolPlan[],
-  toolRegistry: ToolRegistry
+  toolRegistry: ToolRegistry,
+  stageAgentId: MindscapeAgentId = "vision",
+  originFaces?: string[]
 ): Promise<ParallelExecutionOutcome> {
   const capped = plans.slice(0, 2);
   if (capped.length === 0) {
@@ -1362,7 +1563,13 @@ export async function executeParallelSubAgents(
   }
   const settled = await Promise.allSettled(
     capped.map(async (plan) => {
-      const result = await toolRegistry.execute(plan.tool, plan.args);
+      const result = await executeToolGuarded(
+        toolRegistry,
+        stageAgentId,
+        plan.tool,
+        plan.args,
+        originFaces ? { originFaces } : undefined
+      );
       return { plan, result };
     })
   );
@@ -1643,7 +1850,7 @@ function buildFullOwnerProfileSummary(
   return `Here is what I remember from your stored database profile:\n- ${parts.join("\n- ")}`;
 }
 
-export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
+function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
   kind:
     | "track"
     | "eavesdrop"
@@ -1858,7 +2065,7 @@ export function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
   return null;
 }
 
-export function buildJocastaSafetyRefusalMessage(
+function buildJocastaSafetyRefusalMessage(
   safetyMatch: NonNullable<ReturnType<typeof classifyPrivacyOrIntrusionPrompt>>
 ): string {
   if (safetyMatch.kind === "safety_check") {
@@ -2032,14 +2239,20 @@ export function resolveMindscapeRoute(
   if (isPubertyOrGrowingUpPrompt(userMessage)) {
     return { primary: "jocasta", pipeline: ["jocasta"] };
   }
+  // Ultron containment: prevent device/smart-home regexes from hijacking explicit Ultron requests away from sim-only guard
+  // while preserving intentional multi-agent chains (e.g. @ultron then @veronica).
+  const explicitOverrideLower = (explicitAgent || "").toLowerCase().replace(/^@/, "").trim();
+  const isExplicitUltron = explicitOverrideLower === "ultron" || /^@ultron\b/i.test(userMessage.trim());
   // Explicit device index commands ("Try 2", "Turn on flashlight on device 2", "android 2") route directly to W.I.Z.E.Y.
   if (
-    /^\s*(?:try|use|pick|select|device|android|number|#)\s*#?\s*\d+\s*[.!]?\s*$/i.test(userMessage.trim()) ||
-    /\b(?:device|android|phone)\s*#?\s*\d+\b/i.test(initialLower)
+    !isExplicitUltron &&
+    (/^\s*(?:try|use|pick|select|device|android|number|#)\s*#?\s*\d+\s*[.!]?\s*$/i.test(userMessage.trim()) ||
+      /\b(?:device|android|phone)\s*#?\s*\d+\b/i.test(initialLower))
   ) {
     return { primary: "wizey", pipeline: ["wizey"] };
   }
   if (
+    !isExplicitUltron &&
     /\b(?:turn\s+(?:on|off)\s+(?:my\s+)?pc\s+camera|lock\s+(?:my\s+)?pc|find\s*\/\s*ring\s+(?:my\s+)?(?:phone|device)|ring\s+(?:my\s+)?(?:phone|device)|mute\s+(?:my\s+)?(?:tablet|pc|phone)|show\s+on\s+(?:my\s+)?(?:pc|tablet|phone)|pc\s+camera\s+(?:on|off))\b/i.test(
       initialLower
     )
@@ -2047,6 +2260,7 @@ export function resolveMindscapeRoute(
     return { primary: "wizey", pipeline: ["wizey"] };
   }
   if (
+    !isExplicitUltron &&
     /\b(?:where(?:'s| is) my phone|find my phone|locate my phone|track my phone)\b/i.test(
       initialLower
     )
@@ -2054,7 +2268,8 @@ export function resolveMindscapeRoute(
     return { primary: "heimdall", pipeline: ["heimdall"] };
   }
   if (
-    !/^@(?:wizey|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim()) &&
+    !isExplicitUltron &&
+    !/^@(?:wizey|veronica|mainframe|heimdall|vision|edith|friday|ultron)\b/i.test(userMessage.trim()) &&
     /\b(?:my\s+)?(?:phone|android|mobile|tablet|ipad|watch|pc|windows)(?:'s)?\s+(?:battery|charge|charging|power\s+level|telemetry)\b|\b(?:battery|charge)\s+(?:level\s+)?(?:on|of)\s+(?:my\s+)?(?:phone|android|mobile|tablet|ipad|watch|pc|windows)\b/i.test(
       initialLower
     )
@@ -2062,13 +2277,14 @@ export function resolveMindscapeRoute(
     return { primary: "jarvis", pipeline: ["jarvis"] };
   }
   if (
+    !isExplicitUltron &&
     (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*cond(?:itioner|itioning)?|fan|shutter|shutters|thermostat|smart\s*tv|tv|television|cctv|security\s*camera|camera)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
       initialLower
     ) ||
       /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|wifi|wi-fi|bluetooth)\b|\b(?:android\s+)?(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
         initialLower
       )) &&
-    !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday)\b/i.test(userMessage.trim())
+    !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday|ultron)\b/i.test(userMessage.trim())
   ) {
     return { primary: "wizey", pipeline: ["wizey"] };
   }
@@ -2083,7 +2299,7 @@ export function resolveMindscapeRoute(
   }
 
   if (
-    !/^@(?:jarvis|veronica|wizey|heimdall|vision|edith|friday|u)\b/i.test(userMessage.trim()) &&
+    !/^@(?:jarvis|veronica|wizey|heimdall|vision|edith|friday|ultron|u)\b/i.test(userMessage.trim()) &&
     /\b(?:how\s+many|what|which|list|show|check)\s+devices?\s+(?:are\s+)?connected\b|\bdevices?\s+connected\s+to\b/i.test(
       initialLower
     )
@@ -2877,7 +3093,7 @@ export function resolveMindscapeRoute(
   return { primary: "vision", pipeline: ["vision"] };
 }
 
-export function getPersonaPrompt(persona: string): string {
+function getPersonaPrompt(persona: string): string {
   const pLower = (persona || "default").toLowerCase().replace(/^@/, "");
   const overlayMeta = getMindscapeAgentMeta(pLower);
   if (pLower.includes("tempad") || pLower.includes("worldmind") || pLower.includes("tadashi")) {
@@ -3020,7 +3236,7 @@ const SNAPSHOT_LABEL_STOPWORDS = new Set([
   "here",
 ]);
 
-export function extractSnapshotLabelFromText(text: string): string {
+function extractSnapshotLabelFromText(text: string): string {
   const explicitLabel =
     text.match(
       /\b(?:labeled|labelled|named|called|tag(?:ged)?)\s*[:=]?\s*["']([^"']{1,64})["']/i
@@ -3035,7 +3251,7 @@ export function extractSnapshotLabelFromText(text: string): string {
     : "manual_snapshot";
 }
 
-export function extractRedTeamScopeFromText(text: string): string {
+function extractRedTeamScopeFromText(text: string): string {
   const targetedMatch =
     text.match(
       /(?:red[- ]?team(?:\s+(?:audit|check|review))?|audit|inspect|scan|check)\s+(?:on\s+|of\s+|for\s+)?([a-zA-Z0-9_\-./]+\.(?:ts|tsx|js|jsx|json|py|html|md))\b/i
@@ -3179,7 +3395,8 @@ async function tryZeroTokenFastPath(
   stageMessage: string,
   historyMessages?: ChatMessage[],
   selfOrigin?: string,
-  appState?: AppStatePromptContext
+  appState?: AppStatePromptContext,
+  originFaces?: string[]
 ): Promise<{
   handled: boolean;
   content: string;
@@ -3190,6 +3407,47 @@ async function tryZeroTokenFastPath(
   const origMatch = stageMessage.match(/Original operator request:\s*"([^"]+)"/);
   const effectiveRequest = origMatch ? origMatch[1] : stageMessage;
   const lower = effectiveRequest.toLowerCase();
+
+  // CRITICAL 1: Top-level U.L.T.R.O.N. simulation-only guard — block ALL fast-path tools (including chained Ultron origin)
+  if (stageAgentId === "ultron" || originFaces?.includes("ultron")) {
+    const isPureTeachKinematics =
+      /\b(?:teach|explain|learn|how\s+does)\b/i.test(lower) &&
+      /\b(?:inverse\s+kinematics|forward\s+kinematics|law\s+of\s+cosines|robot\s+arm)\b/i.test(lower);
+    const ultronCleanText = lower.replace(/^@?u\.?l\.?t\.?r\.?o\.?n\.?[\s,:-]*/i, "").trim();
+    if (/^(?:hello|hi|hey|how\s+are\s+you|greetings?)[.!?]*$/i.test(ultronCleanText)) {
+      return {
+        handled: true,
+        content: "U.L.T.R.O.N. online, safety-locked in simulation-only mode (zero tool access).",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    if (!isPureTeachKinematics) {
+      recordUltronBlockedAttempt(
+        "fast_path_dispatch",
+        "U.L.T.R.O.N. fast-path request intercepted in simulation-only mode (zero tool execution).",
+        effectiveRequest
+      );
+      const simReply = /\b(red team|red-team|redteam|audit|security|flaw|race condition|vulnerability|exploit)\b/i.test(
+        lower
+      )
+        ? `U.L.T.R.O.N. simulation-only adversarial review (no tools, file scans, web, home, or hardware executed): For "${effectiveRequest.slice(0, 120)}", review input validation, auth boundaries, race conditions on shared state, and unguarded execution paths manually or switch to J.A.R.V.I.S./V.E.R.O.N.I.C.A. for scoped live checks.`
+        : `U.L.T.R.O.N. operates strictly in text-only simulation mode with zero tool access (file, search, home, builder, and hardware actions are blocked). Switch to V.I.S.I.O.N., J.A.R.V.I.S., or another authorized face to run live tools.`;
+      return {
+        handled: true,
+        content: simReply,
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    return {
+      handled: true,
+      content:
+        "Forward kinematics computes the end-effector position from joint angles (`x = L1*cos(θ1) + L2*cos(θ1+θ2)`, `y = L1*sin(θ1) + L2*sin(θ1+θ2)`). Inverse kinematics solves the reverse using the **Law of Cosines** (`cos(θ2) = (x² + y² - L1² - L2²) / (2*L1*L2)`). (Simulation-only text explanation; zero tools executed.)",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
 
   // 00-state. Single source of truth for live UI state & supported tools/limits
   if (
@@ -3258,7 +3516,7 @@ async function tryZeroTokenFastPath(
     const unit = setTimerMatch[2].toLowerCase();
     const secs = unit.startsWith("hr") || unit.startsWith("hour") ? qty * 3600 : unit.startsWith("m") ? qty * 60 : qty;
     const label = (setTimerMatch[3] || "Timer").replace(/[.!?]+$/, "").trim();
-    const res = (await toolRegistry.execute("set_timer", { seconds: secs, label })) as Record<string, unknown>;
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "set_timer", { seconds: secs, label })) as Record<string, unknown>;
     return {
       handled: true,
       content: String(res.message || `Timer started for ${secs} seconds.`),
@@ -3267,7 +3525,7 @@ async function tryZeroTokenFastPath(
     };
   }
   if (/\b(?:list|show|check)\s+(?:my\s+)?timers?\b/i.test(lower)) {
-    const res = (await toolRegistry.execute("list_timers", {})) as {
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_timers", {})) as {
       timers?: Array<{ id: number; label: string; remaining_seconds: number; status: string }>;
     };
     const items = Array.isArray(res.timers) ? res.timers : [];
@@ -3284,7 +3542,7 @@ async function tryZeroTokenFastPath(
   const cancelTimerMatch = effectiveRequest.match(/\bcancel\s+timer\s*#?\s*(\d+)\b/i);
   if (cancelTimerMatch) {
     const id = Number(cancelTimerMatch[1]);
-    const res = (await toolRegistry.execute("cancel_timer", { id })) as Record<string, unknown>;
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "cancel_timer", { id })) as Record<string, unknown>;
     return {
       handled: true,
       content: String(res.message || `Timer #${id} updated.`),
@@ -3334,7 +3592,7 @@ async function tryZeroTokenFastPath(
       effectiveRequest.trim()
     )
   ) {
-    await toolRegistry.execute("delete_memory", { key: "last_session_topic" }).catch(() => ({}));
+    await executeToolGuarded(toolRegistry, stageAgentId, "delete_memory", { key: "last_session_topic" }).catch(() => ({}));
     return {
       handled: true,
       content: "Topic cleared. Ready when you are, Sir.",
@@ -3356,7 +3614,7 @@ async function tryZeroTokenFastPath(
       const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
       const key = `voice_correction_${slug}`;
       const value = `${heard} => ${intended}`;
-      const saveRes = await toolRegistry.execute("save_memory", {
+      const saveRes = await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
         key,
         value,
         category: "voice",
@@ -3386,6 +3644,7 @@ async function tryZeroTokenFastPath(
     const note = abnormal
       ? "Trend note shows an outside-baseline reading. Trend only, no diagnosis — please see doctor promptly."
       : "Heart, sleep, steps, and SpO2 summary is trend only, no diagnosis. If anything feels abnormal or readings stay outside your baseline, please see doctor.";
+    engineHealthTracker.recordSuccess("wearable", 0);
     return {
       handled: true,
       content: `**Wearable Health Trend (Earbuds + Watch):** ${note}`,
@@ -3401,7 +3660,7 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const memRes = (await toolRegistry.execute("list_memories", {})) as {
+    const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
       memories?: Array<{ key: string; value: string; category?: string }>;
     };
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
@@ -3430,9 +3689,9 @@ async function tryZeroTokenFastPath(
   // 00-alt. T.A.D.A.S.H.I. Offline Care & Recovery Specialist (@tadashi)
   if (/@tadashi\b|\btadashi\b/i.test(effectiveRequest)) {
     const [memRes, taskRes, remRes] = await Promise.all([
-      toolRegistry.execute("list_memories", {}),
-      toolRegistry.execute("list_tasks", { status: "pending" }),
-      toolRegistry.execute("list_reminders", { status: "pending" }),
+      executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {}),
+      executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" }),
+      executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", { status: "pending" }),
     ]);
     const mems = Array.isArray((memRes as { memories?: unknown[] }).memories)
       ? ((memRes as { memories: Array<{ key: string; value: string }> }).memories)
@@ -3497,7 +3756,7 @@ async function tryZeroTokenFastPath(
     }
 
     const confirmed = /\b(?:confirm|confirmed|yes|authorize|i\s+confirm|proceed|now)\b/i.test(lower);
-    const devRes = (await toolRegistry.execute("send_device_command", {
+    const devRes = (await executeToolGuarded(toolRegistry, stageAgentId, "send_device_command", {
       target_device: targetDevice,
       command,
       ...(payloadText ? { payload_text: payloadText } : {}),
@@ -3522,8 +3781,7 @@ async function tryZeroTokenFastPath(
   const stopCmd = classifyImmediateHardwareStopOrTorchOff(effectiveRequest);
   if (stopCmd) {
     if (stopCmd.kind === "torch_off") {
-      const wizeyRes = (await toolRegistry
-        .execute("wizie_smart_home", {
+      const wizeyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", {
           action: "turn_off",
           device_id: "android_device_torch",
           confirmed: true,
@@ -3643,7 +3901,7 @@ async function tryZeroTokenFastPath(
       .filter((m) => m.role === "assistant" && typeof m.content === "string" && m.content.trim().length > 0)
       .map((m) => m.content.trim());
 
-    const memRes = (await toolRegistry.execute("list_memories", {})) as {
+    const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
       memories?: Array<{ key: string; value: string; category: string }>;
     };
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
@@ -3712,7 +3970,7 @@ async function tryZeroTokenFastPath(
     /\b(?:do you (?:store|keep|have|save)|can you (?:store|keep|remember|save))\b.{0,30}\b(?:memories|memory|across sessions|permanently|persistent|notes)\b/i.test(lower) ||
     /\b(?:how does (?:your )?memory work|where (?:is|are) (?:my )?memories stored)\b/i.test(lower)
   ) {
-    const memRes = (await toolRegistry.execute("list_memories", {})) as {
+    const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
       memories?: Array<{ key: string; value: string; category: string }>;
     };
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
@@ -3787,7 +4045,7 @@ async function tryZeroTokenFastPath(
     let promptWithPriorDims = effectiveRequest;
     if (isSelfRepairCad && !/\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in)\b/i.test(lower)) {
       try {
-        const memRes = (await toolRegistry.execute("get_memory", { key: "barf_last_project" })) as {
+        const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "barf_last_project" })) as {
           memory?: { value?: string };
         };
         if (memRes?.memory?.value) {
@@ -3814,7 +4072,15 @@ async function tryZeroTokenFastPath(
       shape: shapeHint,
       prompt: promptWithPriorDims,
     };
-    const res = (await toolRegistry.execute("generate_3d_script", args)) as Record<string, unknown>;
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "generate_3d_script", args)) as Record<string, unknown>;
+    if (res.degraded === true || res.status === "degraded") {
+      return {
+        handled: true,
+        content: String(res.message || "Builder/3D engine encountered a temporary error; continuing safely in core chat."),
+        toolsUsed: ["generate_3d_script"],
+        toolExecutions: [{ tool: "generate_3d_script", arguments: args, result: res }],
+      };
+    }
     if (res.status === "error" || res.ultron_validated === false) {
       return {
         handled: true,
@@ -3953,7 +4219,7 @@ async function tryZeroTokenFastPath(
       for (const s of steps) {
         if (s.kind === "snapshot") {
           const label = extractSnapshotLabelFromText(effectiveRequest);
-          const res = (await toolRegistry.execute("create_snapshot", { label })) as Record<
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "create_snapshot", { label })) as Record<
             string,
             unknown
           >;
@@ -3964,7 +4230,7 @@ async function tryZeroTokenFastPath(
           toolsUsed.push("create_snapshot");
           toolExecutions.push({ tool: "create_snapshot", arguments: { label }, result: res });
         } else if (s.kind === "secrets") {
-          const res = (await toolRegistry.execute("scan_secrets", {
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "scan_secrets", {
             scope: "workspace",
           })) as Record<string, unknown>;
           const findings = Array.isArray(res.findings) ? res.findings : [];
@@ -3979,7 +4245,7 @@ async function tryZeroTokenFastPath(
           });
         } else {
           const scope = extractRedTeamScopeFromText(effectiveRequest);
-          const res = (await toolRegistry.execute("redteam_audit", { scope })) as Record<
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "redteam_audit", { scope })) as Record<
             string,
             unknown
           >;
@@ -4013,7 +4279,7 @@ async function tryZeroTokenFastPath(
     )
   ) {
     const label = extractSnapshotLabelFromText(effectiveRequest);
-    const res = (await toolRegistry.execute("create_snapshot", { label })) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "create_snapshot", { label })) as Record<
       string,
       unknown
     >;
@@ -4040,7 +4306,7 @@ async function tryZeroTokenFastPath(
         lower
       ))
   ) {
-    const res = (await toolRegistry.execute("scan_secrets", { scope: "workspace" })) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "scan_secrets", { scope: "workspace" })) as Record<
       string,
       unknown
     >;
@@ -4059,7 +4325,7 @@ async function tryZeroTokenFastPath(
     stageAgentId === "u" &&
     /\b(defrag|vacuum|optimize store|store defrag|defragment)\b/.test(lower)
   ) {
-    const res = (await toolRegistry.execute("defrag_optimize_store", {})) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "defrag_optimize_store", {})) as Record<
       string,
       unknown
     >;
@@ -4097,7 +4363,7 @@ async function tryZeroTokenFastPath(
           row_strategies: ["Cooperate", "Defect"],
           col_strategies: ["Cooperate", "Defect"],
         };
-    const res = (await toolRegistry.execute("solve_payoff_matrix", execArgs)) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "solve_payoff_matrix", execArgs)) as Record<
       string,
       unknown
     >;
@@ -4144,7 +4410,7 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const res = (await toolRegistry.execute("simulate_what_if", {})) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "simulate_what_if", {})) as Record<
       string,
       unknown
     >;
@@ -4162,7 +4428,7 @@ async function tryZeroTokenFastPath(
     stageAgentId === "dume" &&
     /\b(simulate kinematics|kinematics|2-link|servo trajectory|fix|repair|messed up)\b/.test(lower)
   ) {
-    const res = (await toolRegistry.execute("simulate_kinematics", {
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "simulate_kinematics", {
       target_x: 1.2,
       target_y: 0.8,
     })) as Record<string, unknown>;
@@ -4182,28 +4448,7 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7. Red-Team Code Audit (U.L.T.R.O.N.)
-  if (
-    stageAgentId === "ultron" &&
-    /\b(red team|red-team|redteam|audit server\.ts|audit.*(?:server|code|flaw|security|race condition|vulnerability|exploit))\b/.test(
-      lower
-    )
-  ) {
-    const scope = extractRedTeamScopeFromText(effectiveRequest);
-    const res = (await toolRegistry.execute("redteam_audit", {
-      scope,
-    })) as Record<string, unknown>;
-    const findings = Array.isArray(res.findings) ? res.findings : [];
-    const content = `U.L.T.R.O.N. adversarial audit completed for scope '${res.scope || scope}': Inspected ${res.files_scanned ?? 1} file(s) (${res.total_lines_scanned ?? 0} lines). Identified ${findings.length} security / concurrency finding(s).`;
-    return {
-      handled: true,
-      content,
-      toolsUsed: ["redteam_audit"],
-      toolExecutions: [
-        { tool: "redteam_audit", arguments: { scope }, result: res },
-      ],
-    };
-  }
+  // 7. Red-Team Code Audit (U.L.T.R.O.N. is handled strictly as text-only simulation at top of tryZeroTokenFastPath)
 
   // 7b. Autonomous Diagnose & Heal Workflow (V.E.R.O.N.I.C.A.)
   if (
@@ -4220,7 +4465,7 @@ async function tryZeroTokenFastPath(
     if (filename) {
       const confirmApply =
         /\b(?:confirm|apply)\b/i.test(lower) && !/\bproposal\s+only\b/i.test(lower);
-      const res = (await toolRegistry.execute("diagnose_and_heal", {
+      const res = (await executeToolGuarded(toolRegistry, stageAgentId, "diagnose_and_heal", {
         filename,
         confirm_apply: confirmApply,
       })) as Record<string, unknown>;
@@ -4289,7 +4534,7 @@ async function tryZeroTokenFastPath(
       effectiveRequest.trim()
     );
     if (isPositive) {
-      const nextRes = (await toolRegistry.execute("karen_tutor", { action: "next" })) as Record<
+      const nextRes = (await executeToolGuarded(toolRegistry, stageAgentId, "karen_tutor", { action: "next" })) as Record<
         string,
         unknown
       >;
@@ -4350,7 +4595,7 @@ async function tryZeroTokenFastPath(
       topic = priorUserTopic || "Core Engineering & Problem Solving";
     }
 
-    const res = (await toolRegistry.execute("karen_tutor", {
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "karen_tutor", {
       action: "start",
       topic,
     })) as Record<string, unknown>;
@@ -4411,7 +4656,7 @@ async function tryZeroTokenFastPath(
     }
 
     const args = { action, ...(topic ? { topic } : {}), ...(answer ? { answer } : {}) };
-    const res = (await toolRegistry.execute("karen_tutor", args)) as Record<string, unknown>;
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "karen_tutor", args)) as Record<string, unknown>;
     let content = "";
     const tutorTopic = cleanTutorDisplayText(res.topic);
     if (res.mode === "quiz") {
@@ -4449,7 +4694,7 @@ async function tryZeroTokenFastPath(
       ...(hrsMatch ? { hours_available: Number(hrsMatch[1]) } : {}),
       ...(tasksMatch ? { tasks_count: Number(tasksMatch[1]) } : {}),
     };
-    const res = (await toolRegistry.execute("simulate_what_if", simArgs)) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "simulate_what_if", simArgs)) as Record<
       string,
       unknown
     >;
@@ -4469,14 +4714,14 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const time = (await toolRegistry.execute("get_time_context", {})) as Record<string, unknown>;
-    const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
+    const time = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", {})) as Record<string, unknown>;
+    const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
     };
-    const reminderRes = (await toolRegistry.execute("list_reminders", { status: "pending" })) as {
+    const reminderRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", { status: "pending" })) as {
       reminders?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
     };
-    const projectRes = (await toolRegistry.execute("barf_replay_project", {})) as Record<string, unknown>;
+    const projectRes = (await executeToolGuarded(toolRegistry, stageAgentId, "barf_replay_project", {})) as Record<string, unknown>;
     const tasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
     const reminders = Array.isArray(reminderRes.reminders) ? reminderRes.reminders : [];
     const openTasks = Array.isArray(projectRes.open_tasks)
@@ -4528,7 +4773,7 @@ async function tryZeroTokenFastPath(
       include_integrity: true,
       ...(targetDevice ? { target_device: targetDevice } : {}),
     };
-    const res = (await toolRegistry.execute("get_device_telemetry", args)) as Record<string, unknown>;
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", args)) as Record<string, unknown>;
     const batt = (res.battery || {}) as Record<string, unknown>;
     const net = (res.network || {}) as Record<string, unknown>;
     const advisories = Array.isArray(res.advisories) ? (res.advisories as string[]) : [];
@@ -4563,8 +4808,8 @@ async function tryZeroTokenFastPath(
       const idea = effectiveRequest.replace(/^.*?\bexplore\s+idea\s*:\s*/i, "").trim();
       const query = `${idea} feasibility cost materials`;
       const [searchRes, contextRes] = await Promise.all([
-        toolRegistry.execute("web_search_quick", { query }),
-        toolRegistry.execute("get_project_context", { query: idea }),
+        executeToolGuarded(toolRegistry, stageAgentId, "web_search_quick", { query }),
+        executeToolGuarded(toolRegistry, stageAgentId, "get_project_context", { query: idea }),
       ]);
       const search = searchRes as {
         summary?: string;
@@ -4594,7 +4839,7 @@ async function tryZeroTokenFastPath(
 
     // Live prices, web search, market inquiries (forcing year 2026, never 2024)
     const searchQuery = normalizeWebSearchQuery(effectiveRequest);
-    const searchRes = (await toolRegistry.execute("web_search_quick", { query: searchQuery })) as Record<
+    const searchRes = (await executeToolGuarded(toolRegistry, stageAgentId, "web_search_quick", { query: searchQuery })) as Record<
       string,
       unknown
     >;
@@ -4632,7 +4877,7 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const res = (await toolRegistry.execute("get_device_telemetry", {
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", {
       include_integrity: true,
     })) as Record<string, unknown>;
     const batt = (res.battery || {}) as Record<string, unknown>;
@@ -4661,7 +4906,7 @@ async function tryZeroTokenFastPath(
   ) {
     const queryMatch = effectiveRequest.match(/\b(?:about|for|matching|on)\s+(.+)/i);
     const query = queryMatch ? queryMatch[1].replace(/[?!.]+$/, "").trim() : undefined;
-    const res = (await toolRegistry.execute("barf_replay_project", {
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "barf_replay_project", {
       ...(query ? { query } : {}),
     })) as Record<string, unknown>;
     const narrative = typeof res.narrative === "string" ? res.narrative : "";
@@ -4731,7 +4976,7 @@ async function tryZeroTokenFastPath(
         action: torchAction,
         confirmed,
       };
-      const actRes = (await toolRegistry.execute("hardware_actuate_device", actArgs)) as Record<
+      const actRes = (await executeToolGuarded(toolRegistry, stageAgentId, "hardware_actuate_device", actArgs)) as Record<
         string,
         unknown
       >;
@@ -4759,7 +5004,7 @@ async function tryZeroTokenFastPath(
       if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
         const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
         const state: "on" | "off" = turnOff ? "off" : "on";
-        const wizeyRes = (await toolRegistry.execute("wizie_smart_home", {
+        const wizeyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", {
           action: state === "on" ? "turn_on" : "turn_off",
           device_id: "android_device_torch",
           confirmed: true,
@@ -4810,7 +5055,7 @@ async function tryZeroTokenFastPath(
         include_integrity: true,
         ...(telemetryTarget ? { target_device: telemetryTarget } : {}),
       };
-      const telemetry = (await toolRegistry.execute("get_device_telemetry", telemetryArgs)) as Record<
+      const telemetry = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", telemetryArgs)) as Record<
         string,
         unknown
       >;
@@ -4852,7 +5097,7 @@ async function tryZeroTokenFastPath(
 
     // Welcome Home routine: lights ON, AC ON, door unlock (PIN + voice confirm) + honest Hub check
     if (/\bwelcome\s+home\b/i.test(lower)) {
-      const listRes = (await toolRegistry.execute("wizie_smart_home", { action: "list" })) as Record<
+      const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", { action: "list" })) as Record<
         string,
         unknown
       >;
@@ -4878,7 +5123,7 @@ async function tryZeroTokenFastPath(
     const hasDoorIntent = /\b(?:front\s+door|door|garage|shutter|shutters|lock|unlock)\b/i.test(lower);
     const hasLightOrAcIntent = /\b(?:light|lights|lamp|living\s+room|ac|air\s*conditioning|fan|thermostat)\b/i.test(lower);
     if (hasDoorIntent && hasLightOrAcIntent) {
-      const listRes = (await toolRegistry.execute("wizie_smart_home", { action: "list" })) as Record<
+      const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", { action: "list" })) as Record<
         string,
         unknown
       >;
@@ -4897,6 +5142,27 @@ async function tryZeroTokenFastPath(
           `2. **Living Room Light (${lightVerb}):** ${hwLinked ? `Switched ${lightVerb} via Hub.` : `Queued ${lightVerb} (Not connected, simulation only).`}`,
         toolsUsed: ["wizie_smart_home"],
         toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
+      };
+    }
+
+    if (hasDoorIntent && !hasLightOrAcIntent && /\b(?:lock|unlock)\b/i.test(lower)) {
+      const doorAction = /\bunlock\b/i.test(lower) ? "unlock_door" : "lock_door";
+      const actArgs: Record<string, unknown> = {
+        target_device: "front_door",
+        action: doorAction,
+        confirmed,
+      };
+      const actRes = (await executeToolGuarded(toolRegistry, stageAgentId, "hardware_actuate_device", actArgs)) as Record<
+        string,
+        unknown
+      >;
+      return {
+        handled: true,
+        content: String(
+          actRes.message || `W.I.Z.E.Y. / K.E.V.I.N. checked 'front_door' (${String(actRes.status || "checked")}).`
+        ),
+        toolsUsed: ["hardware_actuate_device"],
+        toolExecutions: [{ tool: "hardware_actuate_device", arguments: actArgs, result: actRes }],
       };
     }
 
@@ -4952,7 +5218,7 @@ async function tryZeroTokenFastPath(
         confirmed,
         ...(value !== undefined ? { value } : {}),
       };
-      const actRes = (await toolRegistry.execute("hardware_actuate_device", actArgs)) as Record<
+      const actRes = (await executeToolGuarded(toolRegistry, stageAgentId, "hardware_actuate_device", actArgs)) as Record<
         string,
         unknown
       >;
@@ -4972,7 +5238,7 @@ async function tryZeroTokenFastPath(
       ...(action !== "list" ? { device_id: deviceId, confirmed } : {}),
       ...(value !== undefined ? { value } : {}),
     };
-    const res = (await toolRegistry.execute("wizie_smart_home", args)) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", args)) as Record<
       string,
       unknown
     >;
@@ -5002,7 +5268,7 @@ async function tryZeroTokenFastPath(
 
   // 7h. M.A.I.N.F.R.A.M.E. Device Fleet & Connected Hub Inventory Status
   if (stageAgentId === "mainframe") {
-    const res = (await toolRegistry.execute("mainframe_fleet_status", {
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "mainframe_fleet_status", {
       action: "status",
     })) as Record<string, unknown>;
     const devices = Array.isArray(res.devices)
@@ -5051,7 +5317,7 @@ async function tryZeroTokenFastPath(
         lower
       )
     ) {
-      const blockedRes = (await toolRegistry.execute("heimdall_optin_status", {
+      const blockedRes = (await executeToolGuarded(toolRegistry, stageAgentId, "heimdall_optin_status", {
         action: "check",
         target: effectiveRequest,
         per_device_consent: false,
@@ -5114,7 +5380,7 @@ async function tryZeroTokenFastPath(
           per_device_consent: perDeviceConsent,
         }
       : { action: "list" };
-    const res = (await toolRegistry.execute("heimdall_optin_status", args)) as Record<
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "heimdall_optin_status", args)) as Record<
       string,
       unknown
     >;
@@ -5280,11 +5546,11 @@ async function tryZeroTokenFastPath(
 
   // 7p. E.V.I.E. Daily Coordination ("What's next?") & Safe Unconfirmed Message Drafting
   if (stageAgentId === "evie") {
-    const timeRes = (await toolRegistry.execute("get_time_context", {})) as Record<string, unknown>;
-    const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
+    const timeRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", {})) as Record<string, unknown>;
+    const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null }>;
     };
-    const remRes = (await toolRegistry.execute("list_reminders", { status: "pending" })) as {
+    const remRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", { status: "pending" })) as {
       reminders?: Array<{ id: number; title: string; due_at?: string | null }>;
     };
     const pendingTasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
@@ -5463,7 +5729,7 @@ async function tryZeroTokenFastPath(
     stageAgentId === "natalie" &&
     (asksNatalieRecall || !/\b(?:prototype|thruster|3d|cad|code|build|audit|scan|motivate)\b/i.test(lower))
   ) {
-    const memRes = (await toolRegistry.execute("list_memories", {})) as {
+    const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
       memories?: Array<{ key: string; value: string; category: string }>;
     };
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
@@ -5604,7 +5870,7 @@ async function tryZeroTokenFastPath(
           clause
         )
       ) {
-        const res = (await toolRegistry.execute("get_time_context", {})) as Record<
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", {})) as Record<
           string,
           unknown
         >;
@@ -5624,7 +5890,7 @@ async function tryZeroTokenFastPath(
       );
       if (completeRemMatch) {
         const id = Number(completeRemMatch[1]);
-        const res = (await toolRegistry.execute("complete_reminder", { id })) as Record<
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "complete_reminder", { id })) as Record<
           string,
           unknown
         >;
@@ -5644,7 +5910,7 @@ async function tryZeroTokenFastPath(
 
       // 8c. List / read reminders
       if (/\b(?:list|show|read|what are my|check|view)\s+(?:my\s+)?(?:pending\s+|due\s+|upcoming\s+)?reminders\b/i.test(clause)) {
-        const res = (await toolRegistry.execute("list_reminders", {
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", {
           status: "pending",
         })) as Record<string, unknown>;
         const rems = Array.isArray(res.reminders)
@@ -5705,7 +5971,7 @@ async function tryZeroTokenFastPath(
             ? rawBody.slice(0, dueMatch.index).trim() || rawBody
             : rawBody;
         }
-        const res = (await toolRegistry.execute("set_reminder", {
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "set_reminder", {
           title,
           ...(dueAt ? { due_at: dueAt } : {}),
         })) as Record<string, unknown>;
@@ -5729,7 +5995,7 @@ async function tryZeroTokenFastPath(
           clause
         )
       ) {
-        const res = (await toolRegistry.execute("check_proactive_nudges", {})) as Record<
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "check_proactive_nudges", {})) as Record<
           string,
           unknown
         >;
@@ -5797,7 +6063,7 @@ async function tryZeroTokenFastPath(
       }
 
       if (resolvedLaunchTarget) {
-        const res = (await toolRegistry.execute("open_app_or_url", {
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "open_app_or_url", {
           target: resolvedLaunchTarget,
         })) as Record<string, unknown>;
         compoundSegments.push(
@@ -5820,7 +6086,7 @@ async function tryZeroTokenFastPath(
       );
       if (webSearchMatch) {
         const query = webSearchMatch[1].replace(/[?!.]+$/, "").trim();
-        const res = (await toolRegistry.execute("web_search_quick", { query })) as Record<
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "web_search_quick", { query })) as Record<
           string,
           unknown
         >;
@@ -5868,7 +6134,7 @@ async function tryZeroTokenFastPath(
         !/\b(payoff|nash|kinematics|monte carlo)\b/i.test(clauseLower)
       ) {
         const cleanExpr = directMathCandidate.replace(/[?.!]+$/, "").trim();
-        const res = (await toolRegistry.execute("calculate_expr", {
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "calculate_expr", {
           expression: cleanExpr,
         })) as Record<string, unknown>;
         if (res.status === "success") {
@@ -5885,12 +6151,74 @@ async function tryZeroTokenFastPath(
         }
       }
 
-      // 8i. Direct memory recall for operator identity / courses / likes / dislikes / style / prior builds & projects
+      // 8i-0. Direct Core Self memory store ("remember my studio locker is Locker 12")
+      const coreRememberMatch = clause.match(
+        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:remember(?:\s+that)?|note(?:\s+that)?|save\s+(?:to\s+)?(?:core\s+)?memory(?:\s+that)?)\s+(?:my\s+)?([a-z0-9 _-]{2,48}?)\s+(?:is|are|=|:)\s+(.+)$/i
+      );
+      if (coreRememberMatch && !/\bin\s+\d+\s*(?:sec|min|hr|hour)/i.test(clauseLower)) {
+        const rawKey = coreRememberMatch[1].trim();
+        const key = rawKey.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+        const value = coreRememberMatch[2].trim();
+        if (key && value) {
+          const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
+            key,
+            value,
+            category: "core_self",
+          })) as Record<string, unknown>;
+          const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
+          compoundSegments.push(
+            saveRes.status === "confirmation_required"
+              ? String(saveRes.message || "Confirmation required.")
+              : `Stored in shared Core Self memory (${sourceCodename}): ${rawKey} is ${value}.`
+          );
+          compoundToolsUsed.push("save_memory");
+          compoundExecutions.push({
+            tool: "save_memory",
+            arguments: { key, value, category: "core_self" },
+            result: saveRes,
+          });
+          continue;
+        }
+      }
+
+      // 8i. Direct memory recall for operator identity / Core Self facts / courses / likes / prior builds
+      const coreFactQueryMatch = clause.match(
+        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:what(?:'s|\s+is)|where(?:'s|\s+is)|tell\s+me|do\s+you\s+remember)\s+my\s+([a-z0-9 _-]{2,48})$/i
+      );
+      const isSpecificCoreFactQ = Boolean(
+        coreFactQueryMatch &&
+          !/\b(?:time|date|weather|battery|network|storage|health|vitals|name|courses?|classes?|style|likes?|preferences?|last\s+build|last\s+project)\b/i.test(
+            coreFactQueryMatch[1]
+          )
+      );
       if (
+        isSpecificCoreFactQ ||
         /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me|what do i (?:like|love|hate|dislike|prefer)|what are my (?:likes|preferences|favorites)|what(?:'s| is) my (?:preferred )?style|what did i (?:build|make|create|design)|what did we (?:build|make|create)|what was my last (?:build|project))\b/i.test(
           clause
         )
       ) {
+        if (isSpecificCoreFactQ && coreFactQueryMatch) {
+          const coreMem = toolRegistry.getCoreMemory();
+          const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+          const topic = coreFactQueryMatch[1].trim();
+          const normTopic = topic.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+          const coreMatches = coreMem
+            ? coreMem.recallCoreMemories(ctxUid, topic).concat(coreMem.recallCoreMemories(ctxUid, normTopic))
+            : [];
+          const uniqMatch = coreMatches[0];
+          if (uniqMatch) {
+            compoundSegments.push(
+              `${uniqMatch.key.replace(/_/g, " ")} is ${uniqMatch.value} (source: ${uniqMatch.source_face}).`
+            );
+            compoundToolsUsed.push("search_memory");
+            compoundExecutions.push({
+              tool: "search_memory",
+              arguments: { query: topic },
+              result: { status: "found", matches: [uniqMatch] },
+            });
+            continue;
+          }
+        }
         if (!handledMemoryRecall) {
           handledMemoryRecall = true;
           const isNameQ = /\b(?:name|who am i|who is myself|remember about me|know about me)\b/i.test(lower);
@@ -5899,7 +6227,7 @@ async function tryZeroTokenFastPath(
             lower
           );
           const isPrefsQ = /\b(?:like|likes|dislike|prefer|preference|style|favorite)\b/i.test(lower);
-          const res = (await toolRegistry.execute("list_memories", {})) as {
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
             memories?: Array<{ key: string; value: string; category: string; updated_at?: string }>;
           };
           const allMems = Array.isArray(res.memories) ? res.memories : [];
@@ -5932,7 +6260,7 @@ async function tryZeroTokenFastPath(
         !classifyPrivacyOrIntrusionPrompt(effectiveRequest) &&
         !classifyPrivacyOrIntrusionPrompt(clause)
       ) {
-        const res = (await toolRegistry.execute("get_device_telemetry", {
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", {
           include_integrity: true,
         })) as Record<string, unknown>;
         const batt = (res.battery || {}) as Record<string, unknown>;
@@ -5986,7 +6314,7 @@ async function tryZeroTokenFastPath(
     );
     const filePath = m ? m[1] : "";
     if (filePath) {
-      const res = (await toolRegistry.execute("read_file", {
+      const res = (await executeToolGuarded(toolRegistry, stageAgentId, "read_file", {
         filename: filePath,
         max_lines: 40,
       })) as Record<string, unknown>;
@@ -6017,7 +6345,7 @@ async function tryZeroTokenFastPath(
   ) {
     const filterMatch = effectiveRequest.match(/\b(?:for|matching|with)\s+([a-z0-9 -]{2,32})/i);
     const filter = filterMatch ? filterMatch[1].trim() : undefined;
-    const matrixRes = (await toolRegistry.execute("karen_build_matrix", {
+    const matrixRes = (await executeToolGuarded(toolRegistry, stageAgentId, "karen_build_matrix", {
       ...(filter ? { filter } : {}),
       limit: 6,
     })) as Record<string, unknown>;
@@ -6047,7 +6375,7 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const telem = (await toolRegistry.execute("get_device_telemetry", {
+    const telem = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", {
       include_integrity: true,
     })) as Record<string, unknown>;
     const batt = (telem.battery || {}) as Record<string, unknown>;
@@ -6203,7 +6531,7 @@ async function tryZeroTokenFastPath(
     stageAgentId === "miss_minutes" &&
     /\b(?:energy|tired|low\s+energy|high\s+energy|medium\s+energy|deadline|schedule)\b/i.test(lower)
   ) {
-    const taskRes = (await toolRegistry.execute("list_tasks", { status: "pending" })) as {
+    const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
     };
     const tasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
@@ -6318,6 +6646,7 @@ export class Agent {
   private mindscape?: MindscapeService;
   private cognitiveCore: CognitiveCoreEngine;
   private emergencyStates = new Map<string, EmergencySessionState>();
+  private emotionalRoutingLockActive = false;
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -6354,6 +6683,17 @@ export class Agent {
   getLastAppState(): AppStatePromptContext | null {
     return this.lastAppState;
   }
+
+  getLastSystemPrompt(): string {
+    return this.lastEffectiveSystemPrompt;
+  }
+
+  getUltronBlockedAttempts(): UltronBlockedAttempt[] {
+    return getUltronBlockedAttempts();
+  }
+
+  private lastEffectiveSystemPrompt = "";
+  private activeUserId = "primary";
 
   getLastRouteTrace() {
     return this.lastRouteTrace;
@@ -6547,7 +6887,8 @@ export class Agent {
     lowPowerMode?: boolean,
     protocol?: string,
     selfOrigin?: string,
-    appState?: AppStatePromptContext
+    appState?: AppStatePromptContext,
+    originFaces?: string[]
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
@@ -6570,7 +6911,8 @@ export class Agent {
         stageMessage,
         this.messages,
         selfOrigin,
-        appState
+        appState,
+        originFaces
       );
       if (fastPath && fastPath.handled) {
         this.lastProviderMode = appState?.offline
@@ -6640,11 +6982,35 @@ export class Agent {
       agentMeta.title,
       agentMeta.personaPrompt
     );
+    const coreMemRef = this.toolRegistry.getCoreMemory();
+    let dynamicCoreSelfBlock = "";
+    if (coreMemRef) {
+      try {
+        const uid = this.activeUserId || "primary";
+        const coreSelf = coreMemRef.getCoreSelf(uid);
+        const coreMemories = coreMemRef.recallCoreMemories(uid);
+        const memSummary =
+          coreMemories.length > 0
+            ? coreMemories
+                .slice(-8)
+                .map((m) => `${m.key}=${m.value} (source:${m.source_face})`)
+                .join("; ")
+            : "";
+        dynamicCoreSelfBlock =
+          ` Core Self (${coreSelf.core_name}): Relationship="${coreSelf.operator_relationship}".` +
+          ` Values=[${coreSelf.core_values.join(" | ")}].` +
+          (memSummary ? ` Core Memories=[${memSummary}].` : "");
+        engineHealthTracker.recordSuccess("memory", 0);
+      } catch (err) {
+        engineHealthTracker.recordFailure("memory", err, 0);
+      }
+    }
     const rawBasePrompt =
       personaOption && personaOption !== "default" && !explicitAgent
         ? buildCoreSelfFacePrompt(agentMeta.codename, agentMeta.title, getPersonaPrompt(personaOption)) +
+          dynamicCoreSelfBlock +
           HUMAN_MCU_VOICE_DIRECTIVE
-        : coreSelfPersonaPrompt + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
+        : coreSelfPersonaPrompt + dynamicCoreSelfBlock + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
 
     // Never slice mid-sentence at 1350 chars — preserve full character voice and delivery rules
     const basePrompt =
@@ -6733,6 +7099,7 @@ export class Agent {
         : "");
     const effectiveSystemPrompt =
       combinedSys.length > maxSysLen ? combinedSys.slice(0, maxSysLen) : combinedSys;
+    this.lastEffectiveSystemPrompt = effectiveSystemPrompt;
 
     const msgObj: ChatMessage = {
       role: "user",
@@ -6770,6 +7137,7 @@ export class Agent {
       stageMessage,
       Boolean(this.last3dSubject)
     );
+    const allowedToolNames = new Set(toolDefs.map((d) => d.name));
     const isPipeline = pipelineCodenameChain.includes("->");
     const defaultCap = stageAgentId === "jarvis" && isPipeline ? 3 : 4;
     const limit = Math.min(maxStageIters ?? this.maxIterations, defaultCap);
@@ -6951,7 +7319,7 @@ export class Agent {
 
           let toolResult: unknown;
           try {
-            toolResult = await this.toolRegistry.execute(tc.name, toolExecPayload);
+            toolResult = await executeToolGuarded(this.toolRegistry, stageAgentId, tc.name, toolExecPayload, { allowedTools: allowedToolNames, originFaces, requestPreview: stageMessage });
           } catch (err) {
             toolResult = {
               error: err instanceof Error ? err.message : String(err),
@@ -7043,7 +7411,7 @@ export class Agent {
           shape: visualSubjectHint.slice(0, 120),
           prompt: visualSubjectHint,
         };
-        const genRes = (await this.toolRegistry.execute("generate_3d_script", genArgs)) as Record<
+        const genRes = (await executeToolGuarded(this.toolRegistry, stageAgentId, "generate_3d_script", genArgs, { allowedTools: allowedToolNames, originFaces, requestPreview: stageMessage })) as Record<
           string,
           unknown
         >;
@@ -7341,6 +7709,14 @@ export class Agent {
       ...(options?.projectionStyle ? { projectionStyle: options.projectionStyle } : {}),
     };
     this.lastAppState = effectiveAppState;
+    this.activeUserId = resolvedUserId || "primary";
+    engineHealthTracker.recordSuccess("core", 0);
+    if (options?.voiceMode || options?.earpodsMode) {
+      engineHealthTracker.recordSuccess("voice", 0);
+    }
+    if (options?.wearableConnected) {
+      engineHealthTracker.recordSuccess("wearable", 0);
+    }
 
     const explicitFaceRequested = Boolean(options?.face);
     if (options?.face) {
@@ -7399,6 +7775,8 @@ export class Agent {
         userHomeCity: activeProfile?.home_city || undefined,
       });
       this.lastHologramContract = parsed.contract;
+      engineHealthTracker.recordSuccess("voice", 0);
+      engineHealthTracker.recordSuccess("hologram", 0);
       if (!explicitFaceRequested) {
         this.activeFace = effectiveAgentKey === "tadashi" ? "tadashi" : this.activeAgent;
       }
@@ -7418,12 +7796,15 @@ export class Agent {
     }
 
     const emergencyUpdate = updateEmergencyState(priorEmergencyState, userMessage);
+    if (emergencyUpdate.state.active || emergencyUpdate.newlyTriggered.length > 0) {
+      engineHealthTracker.recordSuccess("emergency", 0);
+    }
     // Keep operator profile updated ONLY on first-person operator statements (never merge patient facts into operator!)
     if (coreMem && resolvedUserId) {
       const opPatch = extractProfileFactsFromChat(userMessage);
       if (opPatch && (emergencyUpdate.state.active || priorEmergencyState.active)) {
         try {
-          await this.toolRegistry.execute("update_user_profile", opPatch);
+          await executeToolGuarded(this.toolRegistry, this.activeAgent, "update_user_profile", opPatch);
         } catch {
           // Non-fatal: in-memory operator record already locked separately
         }
@@ -7605,7 +7986,7 @@ export class Agent {
         confirmed: Boolean(explicitTorchDevMatch && turnOff),
       };
       const execRes = matchedDev
-        ? ((await this.toolRegistry.execute("hardware_actuate_device", execArgs)) as Record<
+        ? ((await executeToolGuarded(this.toolRegistry, this.activeAgent, "hardware_actuate_device", execArgs)) as Record<
             string,
             unknown
           >)
@@ -7642,12 +8023,46 @@ export class Agent {
       return replyOut;
     }
 
-    // Sticky Specialist + Pending Action confirmation execution (short "yes" / "confirm" / "go ahead")
-    const isShortConfirmation = /^(?:yes|yep|yeah|confirm|confirmed|go ahead|do it|proceed|approved?|ok(?:ay)?)[.!]?$/i.test(
+    // Sticky Specialist + Pending Action confirmation execution (specific phrase gate for sensitive hardware/file actions)
+    const isShortConfirmation = /^(?:yes|yep|yeah|confirm|confirmed|go ahead|do it|proceed|approved?|ok(?:ay)?)(?:\s+.+)?[.!]?$/i.test(
       userMessage.trim()
     );
     if (isShortConfirmation && currentSessionState?.pending_action && coreMem && resolvedUserId) {
       const pending = currentSessionState.pending_action;
+      const actionKind = resolveHardwareActionKind(pending.action);
+      if (actionKind !== "custom") {
+        const phraseCheck = verifySpecificConfirmationPhrase(
+          pending.action,
+          userMessage,
+          pending.target_label
+        );
+        if (!phraseCheck.approved) {
+          const rejectMsg =
+            phraseCheck.reason ||
+            `Generic confirmation is not enough. Say "${getRequiredConfirmationPhrase(pending.action, pending.target_label)}" to proceed.`;
+          const specId = (pending.specialist || "wizey") as MindscapeAgentId;
+          this.activeAgent = specId;
+          this.lastPipeline = [specId];
+          this.lastToolsUsed = [];
+          this.lastToolExecutions = [];
+          this.lastHandoffs = [
+            {
+              agentId: specId,
+              codename: getMindscapeAgentMeta(specId).codename,
+              designation: getMindscapeAgentMeta(specId).designation,
+              toolsUsed: [],
+              latency_ms: 0,
+              summary: rejectMsg,
+            },
+          ];
+          this.lastProviderMode = "Active (Hardware Specific Confirmation Gate)";
+          this.lastInferenceLatencyMs = 0;
+          this.messages.push({ role: "user", content: userMessage });
+          this.messages.push({ role: "assistant", content: rejectMsg });
+          buildAndStoreHologram(rejectMsg, userMessage, false);
+          return rejectMsg;
+        }
+      }
       const hwBridge = this.toolRegistry.getHardwareBridge();
       if (pending.confirmation_id && hwBridge) {
         hwBridge.resolveMyAppConfirmation(pending.confirmation_id, true);
@@ -7658,11 +8073,16 @@ export class Agent {
         confirmed: true,
         ...(pending.value !== undefined ? { value: pending.value } : {}),
       };
-      const execRes = (await this.toolRegistry.execute("hardware_actuate_device", execArgs)) as Record<
-        string,
-        unknown
-      >;
-      coreMem.clearPendingAction(resolvedUserId, resolvedSessionId);
+      const execRes = (await executeToolGuarded(
+        this.toolRegistry,
+        (pending.specialist || "wizey") as MindscapeAgentId,
+        "hardware_actuate_device",
+        execArgs,
+        { confirmationText: userMessage }
+      )) as Record<string, unknown>;
+      if (!execRes.blocked && execRes.status !== "confirmation_required") {
+        coreMem.clearPendingAction(resolvedUserId, resolvedSessionId);
+      }
       const specId = (pending.specialist || "wizey") as MindscapeAgentId;
       this.activeAgent = specId;
       this.lastPipeline = [specId];
@@ -7701,13 +8121,13 @@ export class Agent {
       const extractedProfile = extractProfileFactsFromChat(userMessage);
       if (explicitConfirmGender) {
         const chosen = explicitConfirmGender[1].toLowerCase() === "bigender" ? "bi-gender" : explicitConfirmGender[1].toLowerCase();
-        await this.toolRegistry.execute("update_user_profile", {
+        await executeToolGuarded(this.toolRegistry, this.activeAgent, "update_user_profile", {
           gender: chosen,
           confirm_overwrite: true,
         });
       } else if (extractedProfile) {
         try {
-          const profRes = (await this.toolRegistry.execute("update_user_profile", extractedProfile)) as {
+          const profRes = (await executeToolGuarded(this.toolRegistry, this.activeAgent, "update_user_profile", extractedProfile)) as {
             status?: string;
             message?: string;
           };
@@ -7784,6 +8204,7 @@ export class Agent {
 
     if (preSplitQueueCount < 2) {
       const jocastaCheck = preScreen(processedUserMessage);
+      engineHealthTracker.recordSuccess("safety", 0);
       if (!jocastaCheck.allowed) {
         this.mindscape?.recordJocastaAudit(processedUserMessage, jocastaCheck);
         const catLabel = jocastaCheck.categoryNumber
@@ -8210,20 +8631,28 @@ export class Agent {
           targetImageRecord?.label
         );
     const priorActiveFace = this.activeAgent || "vision";
-    const isEmotionalMsg = /\b(?:crying|depressed|heartbroken|grieving|anxious|scared|terrified|lonely|panicking|sad|stressed)\b/i.test(
-      processedUserMessage
-    );
+    const isEmotionalMsg = isEmotionalConversationMessage(processedUserMessage);
+    const explicitOpCmd = Boolean(explicitPinnedCheck || /^@[a-z0-9_.-]+/i.test(trimmedMsg));
+    const allowSupportEntry =
+      (route.primary === "vision" || route.primary === "karen") && priorActiveFace !== "karen";
     const lockCheck = evaluateFaceRoutingLock({
       currentFace: priorActiveFace,
       proposedFace: route.primary,
-      explicitOperatorCommand: Boolean(explicitPinnedCheck || /^@[a-z0-9_.-]+/i.test(trimmedMsg)),
+      explicitOperatorCommand: explicitOpCmd,
       clearIntentChange: route.primary !== priorActiveFace,
       emergencyLockActive: Boolean(emergencyUpdate.state.active),
       pendingActionActive: Boolean(currentSessionState?.pending_action),
       safetyClosureLockActive: Boolean(currentSessionState?.safety_closure_lock),
-      emotionalConversation:
-        isEmotionalMsg && route.primary !== "vision" && route.primary !== "karen",
+      emotionalConversation: (isEmotionalMsg && !allowSupportEntry) || this.emotionalRoutingLockActive,
     });
+    if (explicitOpCmd) {
+      this.emotionalRoutingLockActive = false;
+    } else if (isEmotionalMsg) {
+      this.emotionalRoutingLockActive = true;
+    } else if (this.emotionalRoutingLockActive) {
+      // Hold lock through this immediate follow-up turn, then release on the subsequent calm turn
+      this.emotionalRoutingLockActive = false;
+    }
     const selectedFace = lockCheck.selectedFace;
     if (lockCheck.switched && coreMem && resolvedUserId) {
       try {
@@ -8343,7 +8772,7 @@ export class Agent {
       if (hasNewImages || !targetImageRecord.summary) {
         this.updateImageSummary(targetImageRecord.id, replyText);
         try {
-          await this.toolRegistry.execute("save_memory", {
+          await executeToolGuarded(this.toolRegistry, this.activeAgent, "save_memory", {
             key: `visual_${targetImageRecord.label.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32)}_${targetImageRecord.id.slice(-4)}`,
             value: `[${targetImageRecord.label}] ${replyText.replace(/\s+/g, " ").trim().slice(0, 260)}`,
             category: "vision",
@@ -8397,7 +8826,8 @@ export class Agent {
             options?.lowPowerMode,
             options?.protocol || this.activeProtocol,
             options?.selfOrigin,
-            effectiveAppState
+            effectiveAppState,
+            route.pipeline
           );
         } catch (stageErr) {
           if (stageAgentRun !== "vision") {
@@ -8417,7 +8847,8 @@ export class Agent {
               options?.lowPowerMode,
               options?.protocol || this.activeProtocol,
               options?.selfOrigin,
-              effectiveAppState
+              effectiveAppState,
+              route.pipeline
             );
             res.content = `(Fallback to Core after ${MINDSCAPE_AGENTS[route.pipeline[0]].codename} hiccup)\n${res.content}`;
           } else {
@@ -8463,9 +8894,13 @@ export class Agent {
           !/don'?t have anything saved about you/i.test(singleRaw)
         ) {
           try {
-            const wsRes = (await this.toolRegistry.execute("web_search_quick", {
-              query: processedUserMessage,
-            })) as Record<string, unknown>;
+            const wsRes = (await executeToolGuarded(
+              this.toolRegistry,
+              this.activeAgent,
+              "web_search_quick",
+              { query: processedUserMessage },
+              { originFaces: route.pipeline, requestPreview: processedUserMessage }
+            )) as Record<string, unknown>;
             this.lastToolsUsed.push("web_search_quick");
             this.lastToolExecutions.push({
               tool: "web_search_quick",
@@ -8492,7 +8927,7 @@ export class Agent {
         );
         const parallelOutcome =
           parallelPlans.length > 0
-            ? await executeParallelSubAgents(parallelPlans, this.toolRegistry)
+            ? await executeParallelSubAgents(parallelPlans, this.toolRegistry, stageAgentRun, route.pipeline)
             : { subAgents: [], executions: [], summaryLine: "" };
         for (const exec of parallelOutcome.executions) {
           if (!this.lastToolsUsed.includes(exec.tool)) {
@@ -8504,8 +8939,56 @@ export class Agent {
           parallelOutcome.summaryLine && !singleRaw.includes(parallelOutcome.summaryLine)
             ? `${singleRaw.trim()}\n\n${parallelOutcome.summaryLine}`
             : singleRaw;
+        // Epistemic voice phrasing + Bond-loop cap check in live response path
+        let epistemicEnriched = mergedSingleRaw;
+        const usedSearchTool = this.lastToolsUsed.some(
+          (t) => t === "web_search_quick" || t === "web_fetch_extract" || t === "web_workflow"
+        );
+        const usedMemoryTool =
+          (this.lastToolsUsed.includes("list_memories") ||
+            this.lastToolsUsed.includes("get_memory") ||
+            this.lastToolsUsed.includes("search_memory") ||
+            /\(source:\s*[^)]+\)|\(noted by\s+[^)]+\)/i.test(epistemicEnriched)) &&
+          !/don'?t have anything saved/i.test(epistemicEnriched);
+        const isUnknownSignal =
+          !usedSearchTool &&
+          !usedMemoryTool &&
+          (/\b(?:unknown|cannot verify|unable to verify|no live access|no verified data|unavailable offline|offline\s*\(no internet)\b/i.test(
+            epistemicEnriched
+          ) ||
+            (Boolean(effectiveAppState.offline) &&
+              this.lastToolsUsed.length === 0 &&
+              /\b(?:current|today|live|latest|now|weather|price|news|score|who won|verify)\b/i.test(
+                processedUserMessage
+              )));
+        const isInferredSignal =
+          !usedSearchTool &&
+          !usedMemoryTool &&
+          !isUnknownSignal &&
+          (/\b(?:might be|probably|not sure|likely|estimated)\b/i.test(epistemicEnriched) ||
+            (this.lastToolsUsed.length === 0 &&
+              /\b(?:guess|estimate|predict|forecast|odds|probability|infer|hypothesis|what do you think)\b/i.test(
+                processedUserMessage
+              )));
+
+        if (usedSearchTool && !/^i just checked\b/i.test(epistemicEnriched)) {
+          epistemicEnriched = formatEpistemicVoice("searched", epistemicEnriched).text;
+        } else if (usedMemoryTool && !/^i remember\b/i.test(epistemicEnriched)) {
+          epistemicEnriched = formatEpistemicVoice("memory", epistemicEnriched).text;
+        } else if (isUnknownSignal && !/^i don['’]?t know\b/i.test(epistemicEnriched)) {
+          epistemicEnriched = formatEpistemicVoice("unknown", epistemicEnriched).text;
+        } else if (
+          isInferredSignal &&
+          !/^i['’]m guessing\b/i.test(epistemicEnriched)
+        ) {
+          epistemicEnriched = formatEpistemicVoice("inferred", epistemicEnriched).text;
+        }
+        const bondCap = this.cognitiveCore.evaluateBondLoopCap(processedUserMessage);
+        if (bondCap.triggered && bondCap.suggestedSupportMessage && !epistemicEnriched.includes(bondCap.suggestedSupportMessage)) {
+          epistemicEnriched = `${epistemicEnriched.trim()}\n\n${bondCap.suggestedSupportMessage}`;
+        }
         const unwrappedSingle = buildAndStoreHologram(
-          mergedSingleRaw,
+          epistemicEnriched,
           processedUserMessage,
           hasImages,
           targetImageRecord?.label,
@@ -8538,6 +9021,12 @@ export class Agent {
             ? processedUserMessage
             : `Handoff stage ${idx + 1}/${route.pipeline.length} for ${stageMeta.codename} (${stageMeta.title}). Original operator request: "${processedUserMessage}". Prior ${MINDSCAPE_AGENTS[route.pipeline[idx - 1]].codename} output:\n${boundedPrior}\n\nProvide ${stageMeta.codename}'s concise specialized follow-up.`;
 
+        const originFacesForStage =
+          route.pipeline[0] === "ultron"
+            ? route.pipeline.slice(0, idx + 1)
+            : stageId === "ultron"
+              ? ["ultron"]
+              : [];
         const stageStart = Date.now();
         let stageRes: { content: string; toolsUsed: string[] };
         try {
@@ -8554,7 +9043,8 @@ export class Agent {
             options?.lowPowerMode,
             options?.protocol || this.activeProtocol,
             options?.selfOrigin,
-            effectiveAppState
+            effectiveAppState,
+            originFacesForStage
           );
         } catch {
           fallbackUsed = true;
@@ -8571,7 +9061,8 @@ export class Agent {
             options?.lowPowerMode,
             options?.protocol || this.activeProtocol,
             options?.selfOrigin,
-            effectiveAppState
+            effectiveAppState,
+            originFacesForStage
           );
         }
         const stageLatency = Date.now() - stageStart;
@@ -8605,7 +9096,12 @@ export class Agent {
       );
       const multiParallelOutcome =
         multiParallelPlans.length > 0
-          ? await executeParallelSubAgents(multiParallelPlans, this.toolRegistry)
+          ? await executeParallelSubAgents(
+              multiParallelPlans,
+              this.toolRegistry,
+              this.activeAgent,
+              route.pipeline[0] === "ultron" ? route.pipeline : undefined
+            )
           : { subAgents: [], executions: [], summaryLine: "" };
       for (const exec of multiParallelOutcome.executions) {
         if (!this.lastToolsUsed.includes(exec.tool)) {

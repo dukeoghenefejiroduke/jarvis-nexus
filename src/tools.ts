@@ -195,6 +195,15 @@ export class ToolRegistry {
   private activeContextUserId = "";
   private activeContextSessionId = "default";
   private activeGuestMode = false;
+  private guardedSubExecutor:
+    | ((toolName: string, args: Record<string, unknown>) => Promise<unknown>)
+    | null = null;
+
+  setGuardedSubExecutor(
+    fn: ((toolName: string, args: Record<string, unknown>) => Promise<unknown>) | null
+  ): void {
+    this.guardedSubExecutor = fn;
+  }
 
   private static readonly GUEST_ALLOWED_TOOLS = new Set([
     "web_search_quick",
@@ -2669,7 +2678,7 @@ export class ToolRegistry {
             device_id: wsMatch.device_id,
             action,
             ...(value !== undefined ? { value } : {}),
-            timeoutMs: 2500,
+            timeoutMs: Number(args.timeout_ms) > 0 ? Number(args.timeout_ms) : 2500,
           });
           if (wsRes?.ok) {
             if (this.coreMemory && hwMatch) {
@@ -2684,6 +2693,7 @@ export class ToolRegistry {
             }
             return {
               status: "success",
+              ack_status: "ack_ok",
               delivered: true,
               hardware_connected: true,
               bridge_executed: true,
@@ -2692,6 +2702,24 @@ export class ToolRegistry {
               dispatch_mode: wsRes.dispatch_mode,
               message: wsRes.message || `Executed '${action}' on '${resolvedLabel}' over live WebSocket bridge.`,
               data: wsRes.data,
+            };
+          }
+          if (wsRes && !wsRes.ok) {
+            const isTimeout = wsRes.dispatch_mode === "websocket_ack_timeout";
+            return {
+              status: isTimeout ? "unknown" : "blocked",
+              ack_status: isTimeout ? "unknown" : "denied",
+              delivered: isTimeout,
+              hardware_connected: true,
+              bridge_executed: false,
+              device_id: wsMatch.device_id,
+              target_device: resolvedLabel,
+              dispatch_mode: wsRes.dispatch_mode,
+              message:
+                wsRes.message ||
+                (isTimeout
+                  ? `Dispatched '${action}' to '${resolvedLabel}', but ACK status is unknown due to bridge timeout.`
+                  : `Bridge denied '${action}' on '${resolvedLabel}'.`),
             };
           }
         }
@@ -3079,9 +3107,20 @@ export class ToolRegistry {
         let text = typeof args.log_text === "string" ? args.log_text.slice(0, 12000) : "";
         let source = "inline_snippet";
         if (!text && typeof args.filename === "string" && args.filename.trim()) {
-          const readRes = (await this.execute("read_file", {
-            filename: args.filename.trim(),
-          })) as { content?: string; error?: string };
+          const readArgs = { filename: args.filename.trim() };
+          const readRes = (this.guardedSubExecutor
+            ? await this.guardedSubExecutor("read_file", readArgs)
+            : this.activeGuestMode && !ToolRegistry.GUEST_ALLOWED_TOOLS.has("read_file")
+              ? { error: "Guest Mode restricts file reading." }
+              : this.fileManager.readFileSmart(readArgs.filename, 60)) as {
+            content?: string;
+            error?: string;
+            blocked?: boolean;
+            message?: string;
+          };
+          if (readRes.blocked) {
+            return { status: "blocked", error: readRes.message || "Blocked by guard/allowlist." };
+          }
           if (readRes.error) {
             return { status: "error", error: readRes.error };
           }

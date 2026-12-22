@@ -844,7 +844,7 @@ test("Multi-intent compound prompts auto-chain all matched specialists in order 
 
     const toolsRun = chatJson.tool_activity.map((t) => t.tool);
     assert.ok(toolsRun.includes("create_snapshot"));
-    assert.ok(toolsRun.includes("redteam_audit"));
+    assert.ok(!toolsRun.includes("redteam_audit"), "U.L.T.R.O.N. must stay simulation-only with zero tool execution");
     assert.ok(toolsRun.includes("solve_payoff_matrix") || toolsRun.includes("simulate_what_if"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -2876,9 +2876,8 @@ test("Articulated robot arm 3D CAD + matching usage, chained snapshot+secret-sca
       const rtAct = res.tool_activity.find((t) => t.tool === "redteam_audit");
       assert.ok(snapAct, "create_snapshot must execute");
       assert.ok(secAct, "scan_secrets must execute");
-      assert.ok(rtAct, "redteam_audit must execute");
+      assert.equal(rtAct, undefined, "U.L.T.R.O.N. redteam_audit must stay simulation-only with zero tool execution");
       assert.equal(snapAct?.result?.label, "demo_cut");
-      assert.equal(rtAct?.arguments?.scope, "server.ts");
       assert.match(res.response, /demo_cut/);
       assert.match(res.response, /server\.ts/);
     } finally {

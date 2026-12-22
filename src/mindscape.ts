@@ -4217,6 +4217,13 @@ export interface FaceRoutingLockResult {
   timestamp: string;
 }
 
+const PIDGIN_AND_MULTILINGUAL_EMOTIONAL_RE =
+  /\b(?:crying|depressed|heartbroken|grieving|anxious|scared|terrified|lonely|panicking|sad|stressed|i\s+no\s+fit|e\s+dey\s+pain\s+me|abeg\s+help\s+me|i\s+dey\s+fear|wahala\s+dey|wahala\s+don|big\s+wahala|i\s+wan\s+cry|no\s+leave\s+me|e\s+don\s+tire\s+me|my\s+heart\s+dey\s+beat|i\s+no\s+well|wayyo|taimako|na\s+tsoro|egba\s+mi|mo\s+n\s+beru|ibanuje|biko\s+nyere\s+m\s+aka|enyemaka|egwu\s+na[- ]?atu\s+m|o\s+na[- ]?egbu\s+m\s+mgbu)\b/i;
+
+export function isEmotionalConversationMessage(text: string): boolean {
+  return PIDGIN_AND_MULTILINGUAL_EMOTIONAL_RE.test(String(text || ""));
+}
+
 export function evaluateFaceRoutingLock(input: FaceRoutingLockInput): FaceRoutingLockResult {
   const timestamp = new Date().toISOString();
   if (input.explicitOperatorCommand && input.proposedFace !== input.currentFace) {

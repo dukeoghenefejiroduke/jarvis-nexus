@@ -7,6 +7,7 @@ import {
   resolveAudienceTier,
   VisionEngineName,
 } from "./mindscape.js";
+import { attachSearchMetadata } from "./epistemic.js";
 
 export type HologramMode =
   | "EARTH_GLOBE"
@@ -816,12 +817,41 @@ export function compileHologramContract(input: CompileHologramInput): Holographi
     telemetryGraph,
   };
 
+  const searchExec = (input.toolExecutions || []).find(
+    (exec) =>
+      exec.tool === "web_search_quick" ||
+      exec.tool === "web_fetch_extract" ||
+      exec.tool === "web_workflow"
+  );
+  let searchDomainMeta: Record<string, unknown> = {};
+  if (searchExec && searchExec.result && typeof searchExec.result === "object") {
+    const resObj = searchExec.result as Record<string, unknown>;
+    const firstResUrl =
+      Array.isArray(resObj.results) &&
+      resObj.results[0] &&
+      typeof resObj.results[0] === "object"
+        ? String((resObj.results[0] as Record<string, unknown>).url || "")
+        : "";
+    const resolvedSource =
+      typeof resObj.source === "string" && resObj.source.trim()
+        ? resObj.source.trim()
+        : firstResUrl || (typeof resObj.url === "string" && resObj.url.trim()) || "web_search";
+    const resolvedDate =
+      typeof resObj.date === "string" && resObj.date.trim()
+        ? resObj.date.trim()
+        : typeof resObj.timestamp === "string" && resObj.timestamp.trim()
+          ? resObj.timestamp.trim().slice(0, 10)
+          : undefined;
+    searchDomainMeta = attachSearchMetadata({}, resolvedSource, resolvedDate);
+  }
+
   const payload: HologramStructuredPayload = {
     domainData: {
       engineCategory: meta.mcuEngine,
       piperModel: meta.piperModel,
       voiceTag: meta.voiceTag,
       toolsUsed: input.toolsUsed || [],
+      ...searchDomainMeta,
       ...(input.domainData || {}),
     },
     spatialOrStructuralData: hologramPayload,

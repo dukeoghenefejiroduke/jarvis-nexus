@@ -5,7 +5,7 @@ import http, { type Server as HttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Agent } from "./src/agent.js";
+import { Agent, executeToolGuarded } from "./src/agent.js";
 import {
   Config,
   GEMINI_FLASH_MODELS,
@@ -75,10 +75,15 @@ import {
   webFetchExtract,
   webWorkflow,
 } from "./src/webAndSelfHeal.js";
-import { CoreBrainMemory } from "./server/core/CoreBrainMemory.js";
+import { CoreBrainMemory, getHealthNotesVaultStatus } from "./server/core/CoreBrainMemory.js";
 import { type AppStatePromptContext } from "./server/core/UnrestrictedV7Prompt.js";
 import { SystemWatchdog } from "./server/core/SystemWatchdog.js";
 import { HardwareSyncBridge } from "./server/hardware/HardwareSyncBridge.js";
+import {
+  dispatchWithHonestAckTimeout,
+  resolveHardwareActionKind,
+  verifySpecificConfirmationPhrase,
+} from "./src/hardwareGate.js";
 import {
   attachWizeyWebSocketBridge,
   WizeyWebSocketBridgeHub,
@@ -136,7 +141,7 @@ function getDeploymentInfo(): Record<string, unknown> {
   };
 }
 
-export function getProviderMode(): string {
+function getProviderMode(): string {
   const groqOk = isValidSecretKey(Config.GROQ_API_KEY);
   const mistralOk = isValidSecretKey(Config.MISTRAL_API_KEY);
   const cerebrasOk = isValidSecretKey(Config.CEREBRAS_API_KEY);
@@ -2379,13 +2384,87 @@ export function createMindscapeApp(options?: {
       const device = String(req.body?.device || req.body?.target_device || req.body?.device_id || "pc").trim();
       const action = String(req.body?.action || req.body?.command || "show").trim();
       const payload = req.body?.payload_text ?? req.body?.message;
-      const result = await toolRegistry.execute("send_device_command", {
-        target_device: device,
-        command: action,
-        payload_text: payload ? String(payload) : undefined,
-        confirmed: Boolean(req.body?.confirmed),
+      const confirmationText =
+        req.body?.confirmation_text ?? req.body?.confirmationPhrase ?? req.body?.confirm_phrase;
+      const actionKind = resolveHardwareActionKind(action);
+      if (actionKind !== "custom") {
+        const phraseCheck = verifySpecificConfirmationPhrase(
+          action,
+          String(confirmationText ?? ""),
+          device
+        );
+        if (!phraseCheck.approved) {
+          res.status(400).json({
+            status: "confirmation_required",
+            approved: false,
+            requiredPhrase: phraseCheck.requiredPhrase,
+            message: phraseCheck.reason,
+          });
+          return;
+        }
+      }
+      const ackTimeoutMs = Math.max(50, Math.min(Number(req.body?.ack_timeout_ms) || 3000, 15_000));
+      const isolated = await engineHealthTracker.runIsolated(
+        "home",
+        () =>
+          dispatchWithHonestAckTimeout(
+            device,
+            async () => {
+              const requestedFace =
+                String(req.body?.agent || req.body?.face || req.body?.specialist || "wizey")
+                  .toLowerCase()
+                  .trim() || "wizey";
+              const rawResult = (await executeToolGuarded(
+                toolRegistry,
+                requestedFace,
+                "send_device_command",
+                {
+                  target_device: device,
+                  command: action,
+                  payload_text: payload ? String(payload) : undefined,
+                  confirmed: actionKind !== "custom" ? true : Boolean(req.body?.confirmed),
+                },
+                {
+                  allowedTools: new Set(["send_device_command"]),
+                  confirmationText: confirmationText !== undefined ? String(confirmationText) : undefined,
+                  requestPreview: `/api/devices/command:${device}:${action}`,
+                }
+              )) as Record<string, unknown>;
+              const statusStr = String(rawResult?.status || "");
+              if (statusStr === "unknown" || statusStr === "pending_ack") {
+                return null;
+              }
+              return {
+                ok:
+                  !rawResult?.blocked &&
+                  statusStr !== "error" &&
+                  statusStr !== "blocked" &&
+                  statusStr !== "failed",
+                data: rawResult,
+                message: typeof rawResult?.message === "string" ? rawResult.message : undefined,
+              };
+            },
+            ackTimeoutMs
+          ),
+        {
+          status: "unknown" as const,
+          acknowledged: false,
+          message: `Home engine degraded while dispatching to ${device}; command status is unknown.`,
+        }
+      );
+      if (isolated.value.data && typeof isolated.value.data === "object") {
+        res.json({
+          ...(isolated.value.data as Record<string, unknown>),
+          ack_status: isolated.value.status,
+          acknowledged: isolated.value.acknowledged,
+        });
+        return;
+      }
+      res.json({
+        status: isolated.value.status,
+        acknowledged: isolated.value.acknowledged,
+        message: isolated.value.message,
       });
-      res.json(result);
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
@@ -2511,6 +2590,7 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/api/wearable/status", (_req: Request, res: Response) => {
+    engineHealthTracker.recordSuccess("wearable", 0);
     res.json({ status: "success", wearable: mongoPersistence.getWearableStatus() });
   });
 
@@ -2526,8 +2606,10 @@ export function createMindscapeApp(options?: {
         mode: req.body?.mode ? (String(req.body.mode) as "bluetooth" | "lte_wifi_standalone" | "disconnected") : undefined,
         devices: Array.isArray(req.body?.devices) ? req.body.devices.map(String) : undefined,
       });
+      engineHealthTracker.recordSuccess("wearable", 0);
       res.json({ status: "success", wearable });
     } catch (err) {
+      engineHealthTracker.recordFailure("wearable", err, 0);
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
   });
@@ -2537,6 +2619,7 @@ export function createMindscapeApp(options?: {
 
   // ---- V7 Voice & Accent Corrections ----
   app.get("/api/voice/corrections", (_req: Request, res: Response) => {
+    engineHealthTracker.recordSuccess("voice", 0);
     const corrections = memoryStore
       .listMemories()
       .filter((m) => m.key.startsWith("voice_correction_") || m.category === "voice");
@@ -2558,10 +2641,12 @@ export function createMindscapeApp(options?: {
     const key = `voice_correction_${slug}`;
     memoryStore.saveMemory(key, `${heard} => ${intended}`, "voice");
     await syncStoresToPersistence();
+    engineHealthTracker.recordSuccess("voice", 0);
     res.json({ status: "success", key, heard, intended });
   });
 
   app.get("/api/home/state", (_req: Request, res: Response) => {
+    engineHealthTracker.recordSuccess("home", 0);
     const hasSmartBridge = wsHub
       .getConnectedDevices()
       .some((d) => Array.isArray(d.capabilities) && d.capabilities.includes("smart_home"));
@@ -3676,6 +3761,8 @@ export function createMindscapeApp(options?: {
     res.json({
       status: "success",
       ...engineHealthTracker.getSnapshot(),
+      vault: getHealthNotesVaultStatus(),
+      healthNotesWarnings: coreMemory.getHealthNotesWarnings(),
     });
   });
 

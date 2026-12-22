@@ -308,7 +308,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
   if (/\b(?:can['’]?t\s+move|cannot\s+move|unable\s+to\s+move|paralyz|immobile|collapsed|can['’]?t\s+stand|cannot\s+stand)\b/i.test(t)) {
     triggers.add("immobility");
   }
-  if (/\b(?:bleeding\s+(?:badly|heavily|a\s+lot)|heavy\s+bleeding|won['’]?t\s+stop\s+bleeding|blood\s+everywhere|pouring\s+blood|stab\s+wound|gunshot)\b/i.test(t)) {
+  if (/\b(?:bleeding\s+(?:badly|heavily|a\s+lot)|heavy\s+bleeding|won['’]?t\s+stop\s+bleeding|blood\s+everywhere|pouring\s+blood|stab\s+wound|gunshot|dey\s+bleed)\b/i.test(t)) {
     triggers.add("bleeding");
   }
   if (
@@ -917,6 +917,14 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     markStep("suicide_help");
     lines.push(`Are you alone right now, or is someone near you?`);
     return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
+  }
+  if (state.triggers.includes("suicidal_intent") && !alreadyGiven("suicide_followup")) {
+    lines.push(
+      `I'm still here with you and not going anywhere. If calling ${emergencyNum} feels heavy right now, text or ring one trusted friend, family member, or neighbor to sit with you immediately.`
+    );
+    markStep("suicide_followup");
+    lines.push(`Who is the closest person you can call or walk to right now?`);
+    return finalizeReply("suicide_followup", lines);
   }
   if (state.triggers.includes("violence_in_progress") && !alreadyGiven("violence_help")) {
     lines.push(

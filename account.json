@@ -1,0 +1,220 @@
+{
+  "account_id": "owner_primary",
+  "owner_name": "Duke Oghenefejiro Duke",
+  "team": "Team Polygon",
+  "university": "Federal University Otuoke",
+  "location": "Bayelsa State, Nigeria",
+  "single_account_locked": true,
+  "created_at": "2026-12-22T15:24:47.023Z",
+  "last_login_at": "2026-12-22T15:24:47.023Z",
+  "pin_configured": false,
+  "active_browsers": [],
+  "permissions": {
+    "camera": false,
+    "mic": false,
+    "location": false,
+    "torch": false,
+    "smart_home": false,
+    "drone": false,
+    "file_scan": false
+  },
+  "family_opt_ins": {},
+  "synced_memories": [],
+  "synced_tasks": [],
+  "synced_reminders": [],
+  "synced_projects": [],
+  "synced_chats": [],
+  "connected_apps": {
+    "google": {
+      "app_id": "google",
+      "label": "Google Account",
+      "category": "cloud",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "gmail": {
+      "app_id": "gmail",
+      "label": "Gmail",
+      "category": "communication",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "whatsapp": {
+      "app_id": "whatsapp",
+      "label": "WhatsApp",
+      "category": "communication",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "spotify": {
+      "app_id": "spotify",
+      "label": "Spotify",
+      "category": "media",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "google_home": {
+      "app_id": "google_home",
+      "label": "Google Home",
+      "category": "smart_home",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "alexa": {
+      "app_id": "alexa",
+      "label": "Amazon Alexa",
+      "category": "smart_home",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "smart_life": {
+      "app_id": "smart_life",
+      "label": "Smart Life / Tuya",
+      "category": "smart_home",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "google_fit": {
+      "app_id": "google_fit",
+      "label": "Google Fit",
+      "category": "health",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "apple_health": {
+      "app_id": "apple_health",
+      "label": "Apple Health",
+      "category": "health",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "maps": {
+      "app_id": "maps",
+      "label": "Google Maps",
+      "category": "navigation",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    },
+    "drive": {
+      "app_id": "drive",
+      "label": "Google Drive",
+      "category": "cloud",
+      "connected": false,
+      "mode": "not_connected_simulation",
+      "status_label": "Not connected, simulation only",
+      "scopes": [],
+      "linked_at": null
+    }
+  },
+  "my_apps": [],
+  "hub_status": {
+    "linked": false,
+    "platform": "Raspberry Pi / Mini-PC",
+    "protocols": [
+      "WiFi",
+      "Zigbee",
+      "Matter"
+    ],
+    "last_seen": null
+  },
+  "wearable_status": {
+    "connected": false,
+    "mode": "disconnected",
+    "no_phone_needed": true,
+    "devices": [],
+    "last_seen": null
+  },
+  "health_vitals": {
+    "heart_rate_bpm": null,
+    "spo2_pct": null,
+    "steps": null,
+    "sleep_hours": null,
+    "temp_c": null,
+    "emergency_contact": "",
+    "emergency_phone": "",
+    "non_diagnostic_note": "Software wellness log only — NOT a medical diagnosis. Consult a qualified clinician for symptoms or emergencies.",
+    "updated_at": null
+  },
+  "home_automation": {
+    "welcome_home_enabled": true,
+    "home_wifi_ssid": "",
+    "home_lat": null,
+    "home_lon": null,
+    "inverter_status": "not_connected_simulation",
+    "inverter_pct": null,
+    "last_welcome_home_at": null,
+    "controls": {
+      "door": {
+        "state": "locked",
+        "mode": "not_connected_simulation",
+        "status_label": "Not connected, simulation only",
+        "requires_pin": true,
+        "updated_at": null,
+        "last_note": "Not connected, simulation only. Link Google Home / Alexa / Smart Life or a live W.I.Z.E.Y. bridge to control physical hardware."
+      },
+      "light": {
+        "state": "off",
+        "mode": "not_connected_simulation",
+        "status_label": "Not connected, simulation only",
+        "requires_pin": false,
+        "updated_at": null,
+        "last_note": "Not connected, simulation only. Link Google Home / Alexa / Smart Life or a live W.I.Z.E.Y. bridge to control physical hardware."
+      },
+      "ac": {
+        "state": "off",
+        "mode": "not_connected_simulation",
+        "status_label": "Not connected, simulation only",
+        "requires_pin": false,
+        "updated_at": null,
+        "last_note": "Not connected, simulation only. Link Google Home / Alexa / Smart Life or a live W.I.Z.E.Y. bridge to control physical hardware."
+      },
+      "garage": {
+        "state": "closed",
+        "mode": "not_connected_simulation",
+        "status_label": "Not connected, simulation only",
+        "requires_pin": true,
+        "updated_at": null,
+        "last_note": "Not connected, simulation only. Link Google Home / Alexa / Smart Life or a live W.I.Z.E.Y. bridge to control physical hardware."
+      },
+      "camera": {
+        "state": "standby",
+        "mode": "not_connected_simulation",
+        "status_label": "Not connected, simulation only",
+        "requires_pin": true,
+        "updated_at": null,
+        "last_note": "Not connected, simulation only. Link Google Home / Alexa / Smart Life or a live W.I.Z.E.Y. bridge to control physical hardware."
+      }
+    }
+  },
+  "last_synced_at": null
+}

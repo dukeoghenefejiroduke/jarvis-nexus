@@ -156,8 +156,15 @@ test("Bug 2: 'Try 2' and 'Turn on flashlight on device 2' never hit web_search a
     assert.ok(!agent.getLastToolsUsed().includes("web_search_quick"));
     assert.match(askConfirm, /confirm/i);
 
-    // Confirm without any Android client ACK -> honest queued message after 2s wait
-    const queuedReply = await agent.chat("confirm", {
+    // Generic "confirm" must be rejected by the specific hardware confirmation gate
+    const rejectedGeneric = await agent.chat("confirm", {
+      userId: env.user.user_id,
+      sessionId: "sess1",
+    });
+    assert.match(rejectedGeneric, /confirm torch on/i);
+
+    // Specific phrase without any Android client ACK -> honest queued message after 2s wait
+    const queuedReply = await agent.chat("confirm torch on", {
       userId: env.user.user_id,
       sessionId: "sess1",
     });

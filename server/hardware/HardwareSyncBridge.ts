@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import cron, { type ScheduledTask } from "node-cron";
 
+import { engineHealthTracker } from "../../src/engineHealth.js";
 import {
   compileHologramContract,
   type HolographicOutputContract,
@@ -1019,6 +1020,7 @@ export class HardwareSyncBridge {
     proactive_alert?: ProactiveHologramAlert;
   }> {
     const devId = String(payload.device_id || "wearable-watch-earbuds").trim().slice(0, 64);
+    engineHealthTracker.recordSuccess("wearable", 0);
     this.coreMemory.upsertHardwareState({
       deviceId: devId,
       source: "wearable",

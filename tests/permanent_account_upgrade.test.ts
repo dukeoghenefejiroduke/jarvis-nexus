@@ -351,11 +351,24 @@ test("Permanent Account 3: Pre-flight rejects unlinked AC/TV/CCTV without asking
     assert.equal(tJson.pending_action?.target_device_id, dev2.device.device_id);
     assert.equal(tJson.pending_action?.specialist, "wizey");
 
-    // Short "yes" executes immediately on exact Device #2 without switching specialist
-    const yesRes = await fetch(`${baseUrl}/api/chat`, {
+    // Generic "yes" must be rejected by the specific hardware confirmation gate
+    const genericYesRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({ message: "yes", session_id: "sess_sticky" }),
+    });
+    const genericYesJson = (await genericYesRes.json()) as {
+      response: string;
+      pending_action: unknown;
+    };
+    assert.match(genericYesJson.response, /confirm torch on/i);
+    assert.ok(genericYesJson.pending_action);
+
+    // Specific confirmation phrase executes immediately on exact Device #2 without switching specialist
+    const yesRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ message: "confirm torch on", session_id: "sess_sticky" }),
     });
     const yesJson = (await yesRes.json()) as {
       active_agent: string;
