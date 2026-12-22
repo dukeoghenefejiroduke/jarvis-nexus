@@ -3469,9 +3469,19 @@ export function normalizeWebSearchQuery(rawQuery: string): string {
 }
 
 const SEARCH_TIMEOUT_MS = 4000;
+const WEATHER_TIMEOUT_MS = 6000;
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
+
+const weatherCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+
+export function clearWeatherCache(): void {
+  weatherCache.clear();
+}
 
 interface SearchDiagEntry {
   provider: string;
+  step?: "geocoding" | "forecast" | "search" | "rss";
+  attempt?: number;
   host: string;
   status: number | null;
   error_name: string | null;
@@ -3614,6 +3624,27 @@ const KNOWN_WEATHER_COORDS: Record<string, { name: string; lat: number; lon: num
   warri: { name: "Warri", lat: 5.5167, lon: 5.75, timezone: "Africa/Lagos" },
   calabar: { name: "Calabar", lat: 4.9757, lon: 8.3417, timezone: "Africa/Lagos" },
   abeokuta: { name: "Abeokuta", lat: 7.1475, lon: 3.3619, timezone: "Africa/Lagos" },
+  owerri: { name: "Owerri", lat: 5.484, lon: 7.0351, timezone: "Africa/Lagos" },
+  uyo: { name: "Uyo", lat: 5.0377, lon: 7.9128, timezone: "Africa/Lagos" },
+  maiduguri: { name: "Maiduguri", lat: 11.8311, lon: 13.151, timezone: "Africa/Lagos" },
+  sokoto: { name: "Sokoto", lat: 13.0059, lon: 5.2476, timezone: "Africa/Lagos" },
+  zaria: { name: "Zaria", lat: 11.0855, lon: 7.7199, timezone: "Africa/Lagos" },
+  akure: { name: "Akure", lat: 7.2571, lon: 5.2058, timezone: "Africa/Lagos" },
+  osogbo: { name: "Osogbo", lat: 7.7827, lon: 4.5418, timezone: "Africa/Lagos" },
+  asaba: { name: "Asaba", lat: 6.2059, lon: 6.6959, timezone: "Africa/Lagos" },
+  awka: { name: "Awka", lat: 6.2105, lon: 7.0719, timezone: "Africa/Lagos" },
+  makurdi: { name: "Makurdi", lat: 7.7322, lon: 8.5391, timezone: "Africa/Lagos" },
+  minna: { name: "Minna", lat: 9.6139, lon: 6.5569, timezone: "Africa/Lagos" },
+  yola: { name: "Yola", lat: 9.2035, lon: 12.4954, timezone: "Africa/Lagos" },
+  bauchi: { name: "Bauchi", lat: 10.3158, lon: 9.8442, timezone: "Africa/Lagos" },
+  lokoja: { name: "Lokoja", lat: 7.7969, lon: 6.7405, timezone: "Africa/Lagos" },
+  "ado ekiti": { name: "Ado Ekiti", lat: 7.6211, lon: 5.2215, timezone: "Africa/Lagos" },
+  "ado-ekiti": { name: "Ado Ekiti", lat: 7.6211, lon: 5.2215, timezone: "Africa/Lagos" },
+  ogbomoso: { name: "Ogbomoso", lat: 8.1337, lon: 4.2401, timezone: "Africa/Lagos" },
+  katsina: { name: "Katsina", lat: 12.9908, lon: 7.6018, timezone: "Africa/Lagos" },
+  gombe: { name: "Gombe", lat: 10.2897, lon: 11.1673, timezone: "Africa/Lagos" },
+  umuahia: { name: "Umuahia", lat: 5.5249, lon: 7.4946, timezone: "Africa/Lagos" },
+  abakaliki: { name: "Abakaliki", lat: 6.3249, lon: 8.1137, timezone: "Africa/Lagos" },
   london: { name: "London", lat: 51.5072, lon: -0.1276, timezone: "Europe/London" },
   "new york": { name: "New York", lat: 40.7128, lon: -74.006, timezone: "America/New_York" },
   dubai: { name: "Dubai", lat: 25.2048, lon: 55.2708, timezone: "Asia/Dubai" },
@@ -3668,57 +3699,92 @@ async function fetchOpenMeteoWeather(
 ): Promise<Record<string, unknown>> {
   const cityRaw = extractWeatherCity(query);
   const cityKey = cityRaw.toLowerCase();
+  const useCache = fetchFn === fetch;
+  if (useCache) {
+    const cached = weatherCache.get(cityKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return {
+        ...cached.payload,
+        query,
+        cached: true,
+        latency_ms: 0,
+      };
+    }
+  }
+
   const searchUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
   let coords = KNOWN_WEATHER_COORDS[cityKey] || null;
   let lastDiag: SearchDiagEntry | null = null;
 
+  // Geocode ONLY unknown cities; known Nigerian/global cities skip geocoding completely.
   if (!coords) {
     const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityRaw)}&count=1&format=json`;
-    const geoStart = Date.now();
-    try {
-      validateSafePublicUrl(geoUrl);
-      const geoRes = await fetchFn(geoUrl, {
-        method: "GET",
-        headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
-        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
-      });
-      if (geoRes.ok) {
-        const geoData = (await geoRes.json()) as {
-          results?: Array<{ name?: string; latitude?: number; longitude?: number; timezone?: string }>;
-        };
-        const hit = geoData.results?.[0];
-        if (hit && typeof hit.latitude === "number" && typeof hit.longitude === "number") {
-          coords = {
-            name: hit.name || cityRaw,
-            lat: hit.latitude,
-            lon: hit.longitude,
-            timezone: hit.timezone || "auto",
+    for (let attempt = 1; attempt <= 2 && !coords; attempt++) {
+      const geoStart = Date.now();
+      try {
+        validateSafePublicUrl(geoUrl);
+        const geoRes = await fetchFn(geoUrl, {
+          method: "GET",
+          headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
+          signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
+        });
+        const geoLatency = Date.now() - geoStart;
+        if (geoRes.ok) {
+          const geoData = (await geoRes.json()) as {
+            results?: Array<{ name?: string; latitude?: number; longitude?: number; timezone?: string }>;
           };
+          const hit = geoData.results?.[0];
+          if (hit && typeof hit.latitude === "number" && typeof hit.longitude === "number") {
+            coords = {
+              name: hit.name || cityRaw,
+              lat: hit.latitude,
+              lon: hit.longitude,
+              timezone: hit.timezone || "auto",
+            };
+          } else {
+            lastDiag = {
+              provider: "open_meteo",
+              step: "geocoding",
+              attempt,
+              host: safeHost(geoUrl),
+              status: geoRes.status,
+              error_name: "CityNotFound",
+              timeout_ms: WEATHER_TIMEOUT_MS,
+              latency_ms: geoLatency,
+              reason: "no_geocoding_match",
+            };
+            logSearchDiag(lastDiag);
+            break;
+          }
+        } else {
+          lastDiag = {
+            provider: "open_meteo",
+            step: "geocoding",
+            attempt,
+            host: safeHost(geoUrl),
+            status: geoRes.status,
+            error_name: `HTTP_${geoRes.status}`,
+            timeout_ms: WEATHER_TIMEOUT_MS,
+            latency_ms: geoLatency,
+            reason: "geocoding_http_error",
+          };
+          logSearchDiag(lastDiag);
         }
-      } else {
+      } catch (err) {
+        const info = classifyFetchError(err);
         lastDiag = {
-          provider: "open_meteo_geocoding",
+          provider: "open_meteo",
+          step: "geocoding",
+          attempt,
           host: safeHost(geoUrl),
-          status: geoRes.status,
-          error_name: `HTTP_${geoRes.status}`,
-          timeout_ms: SEARCH_TIMEOUT_MS,
+          status: null,
+          error_name: info.name,
+          timeout_ms: WEATHER_TIMEOUT_MS,
           latency_ms: Date.now() - geoStart,
-          reason: "geocoding_http_error",
+          reason: info.reason,
         };
         logSearchDiag(lastDiag);
       }
-    } catch (err) {
-      const info = classifyFetchError(err);
-      lastDiag = {
-        provider: "open_meteo_geocoding",
-        host: safeHost(geoUrl),
-        status: null,
-        error_name: info.name,
-        timeout_ms: SEARCH_TIMEOUT_MS,
-        latency_ms: Date.now() - geoStart,
-        reason: info.reason,
-      };
-      logSearchDiag(lastDiag);
     }
   }
 
@@ -3746,29 +3812,35 @@ async function fetchOpenMeteoWeather(
     `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m` +
     `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
     `&timezone=${encodeURIComponent(coords.timezone)}&forecast_days=1`;
-  const t0 = Date.now();
 
-  try {
-    validateSafePublicUrl(forecastUrl);
-    const res = await fetchFn(forecastUrl, {
-      method: "GET",
-      headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
-      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
-    });
-    const latencyMs = Date.now() - t0;
+  // 6s timeout, retry once on failure/timeout
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const t0 = Date.now();
+    try {
+      validateSafePublicUrl(forecastUrl);
+      const res = await fetchFn(forecastUrl, {
+        method: "GET",
+        headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
+        signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
+      });
+      const latencyMs = Date.now() - t0;
 
-    if (!res.ok) {
-      lastDiag = {
-        provider: "open_meteo",
-        host: safeHost(forecastUrl),
-        status: res.status,
-        error_name: `HTTP_${res.status}`,
-        timeout_ms: SEARCH_TIMEOUT_MS,
-        latency_ms: latencyMs,
-        reason: "forecast_http_error",
-      };
-      logSearchDiag(lastDiag);
-    } else {
+      if (!res.ok) {
+        lastDiag = {
+          provider: "open_meteo",
+          step: "forecast",
+          attempt,
+          host: safeHost(forecastUrl),
+          status: res.status,
+          error_name: `HTTP_${res.status}`,
+          timeout_ms: WEATHER_TIMEOUT_MS,
+          latency_ms: latencyMs,
+          reason: "forecast_http_error",
+        };
+        logSearchDiag(lastDiag);
+        continue;
+      }
+
       const data = (await res.json()) as {
         timezone?: string;
         current?: {
@@ -3815,7 +3887,7 @@ async function fetchOpenMeteoWeather(
             ? ` Today's range: ${minT}°C–${maxT}°C${typeof rainProb === "number" ? `, rain chance ${rainProb}%` : ""}.`
             : "";
         const summary = `${parts.join(", ")}.${dailyNote} Source: Open-Meteo (${obsDate}).`;
-        return attachSearchMetadata(
+        const payload = attachSearchMetadata(
           {
             status: "success",
             query,
@@ -3823,6 +3895,7 @@ async function fetchOpenMeteoWeather(
             source: "open_meteo",
             date: obsDate,
             latency_ms: latencyMs,
+            cached: false,
             summary,
             weather: {
               city: coords.name,
@@ -3855,30 +3928,42 @@ async function fetchOpenMeteoWeather(
           "open_meteo",
           obsDate
         );
+        if (useCache) {
+          weatherCache.set(cityKey, {
+            expiresAt: Date.now() + WEATHER_CACHE_TTL_MS,
+            payload,
+          });
+        }
+        return payload;
       }
+
       lastDiag = {
         provider: "open_meteo",
+        step: "forecast",
+        attempt,
         host: safeHost(forecastUrl),
         status: res.status,
         error_name: "EmptyWeatherPayload",
-        timeout_ms: SEARCH_TIMEOUT_MS,
+        timeout_ms: WEATHER_TIMEOUT_MS,
         latency_ms: latencyMs,
         reason: "missing_current_temperature",
       };
       logSearchDiag(lastDiag);
+    } catch (err) {
+      const info = classifyFetchError(err);
+      lastDiag = {
+        provider: "open_meteo",
+        step: "forecast",
+        attempt,
+        host: safeHost(forecastUrl),
+        status: null,
+        error_name: info.name,
+        timeout_ms: WEATHER_TIMEOUT_MS,
+        latency_ms: Date.now() - t0,
+        reason: info.reason,
+      };
+      logSearchDiag(lastDiag);
     }
-  } catch (err) {
-    const info = classifyFetchError(err);
-    lastDiag = {
-      provider: "open_meteo",
-      host: safeHost(forecastUrl),
-      status: null,
-      error_name: info.name,
-      timeout_ms: SEARCH_TIMEOUT_MS,
-      latency_ms: Date.now() - t0,
-      reason: info.reason,
-    };
-    logSearchDiag(lastDiag);
   }
 
   return attachSearchMetadata(

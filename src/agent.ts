@@ -9688,7 +9688,20 @@ export class Agent {
           latency_ms: stageLatency,
           summary: stageRes.content,
         });
-        sections.push(`### ${stageMeta.codename} — ${stageMeta.title}\n${stageRes.content}`);
+        const isUltronBlockMsg =
+          /U\.L\.T\.R\.O\.N\.\s+(?:operates\s+strictly\s+in\s+text-only\s+simulation\s+mode|simulation-only\s+adversarial\s+review)/i.test(
+            stageRes.content
+          );
+        const alreadyBlocked = sections.some((s) =>
+          /U\.L\.T\.R\.O\.N\.\s+(?:operates\s+strictly\s+in\s+text-only\s+simulation\s+mode|simulation-only\s+adversarial\s+review)/i.test(
+            s
+          )
+        );
+        const sectionBody =
+          isUltronBlockMsg && alreadyBlocked
+            ? `*(Held under the same simulation-only chain guard; no tools executed.)*`
+            : stageRes.content;
+        sections.push(`### ${stageMeta.codename} — ${stageMeta.title}\n${sectionBody}`);
       }
 
       // Active visual badge shifts to the final responding entity in the chain

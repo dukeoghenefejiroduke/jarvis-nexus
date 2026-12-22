@@ -153,4 +153,83 @@ test("HUD retries chat fetch once after 2s with waking-server status before Offl
   assert.match(html, /Waking server… retrying in 2s/);
   assert.match(html, /setTimeout\(r,\s*2000\)/);
   assert.match(html, /res\.fetch_failed\s*!==\s*true/);
+  assert.doesNotMatch(html, /res\.summary\s*\?\s*`<div style="font-size:0\.78rem/);
 });
+
+test("Yenagoa skips geocoding, logs forecast step on retry, and succeeds on 2nd attempt", async () => {
+  const seenHosts: string[] = [];
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => warns.push(args.join(" "));
+  let callCount = 0;
+  try {
+    const res = await webSearchQuick("weather for Yenagoa", async (input) => {
+      const url = new URL(String(input));
+      seenHosts.push(url.hostname);
+      callCount++;
+      if (callCount === 1) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      return new Response(
+        JSON.stringify({
+          timezone: "Africa/Lagos",
+          current: {
+            time: "2026-12-22T22:00",
+            temperature_2m: 28.5,
+            apparent_temperature: 32.1,
+            relative_humidity_2m: 81,
+            wind_speed_10m: 9.4,
+            precipitation: 0,
+            weather_code: 2,
+          },
+          daily: {
+            temperature_2m_min: [24.2],
+            temperature_2m_max: [31.9],
+            precipitation_probability_max: [40],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+    assert.deepEqual(seenHosts, ["api.open-meteo.com", "api.open-meteo.com"]);
+    assert.equal(res.provider, "open_meteo");
+    assert.match(String(res.summary), /Weather in Yenagoa/);
+    assert.match(String(res.summary), /28\.5°C/);
+    assert.ok(
+      warns.some(
+        (w) =>
+          w.includes('"step":"forecast"') &&
+          w.includes('"attempt":1') &&
+          w.includes('"host":"api.open-meteo.com"') &&
+          w.includes('"status":502') &&
+          w.includes('"timeout_ms":6000')
+      )
+    );
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("Unknown city geocoding failure logs step=geocoding with 6s timeout", async () => {
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => warns.push(args.join(" "));
+  try {
+    const res = await webSearchQuick("weather in Xyznowhereville", async () => {
+      return new Response("Timeout", { status: 504 });
+    });
+    assert.equal(res.fetch_failed, true);
+    assert.ok(
+      warns.some(
+        (w) =>
+          w.includes('"step":"geocoding"') &&
+          w.includes('"host":"geocoding-api.open-meteo.com"') &&
+          w.includes('"status":504') &&
+          w.includes('"timeout_ms":6000')
+      )
+    );
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
