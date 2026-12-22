@@ -955,13 +955,8 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
 
   // --- Priority 3: Ambulance delayed -> concrete Nigerian transport problem-solving (Rule 4) ---
   if (update.mentionsAmbulanceDelay || (state.delays.includes("ambulance/help delayed") && !alreadyGiven("delay_transport"))) {
-    const resourceHint = state.resourcesAvailable.includes("car")
-      ? "Use that car now"
-      : state.resourcesAvailable.includes("keke")
-        ? "Flag down the keke now"
-        : "Ask a neighbor for a car, flag a keke, or call a private ambulance/taxi";
     lines.push(
-      `Don't just wait. ${resourceHint} and go straight to the nearest clinic or general hospital.`
+      `Don't just wait. Ask a neighbor for a car, flag a keke, or call a taxi and go straight to the nearest clinic or general hospital.`
     );
     if (isOther && state.canMove === false) {
       lines.push(`Have one or two helpers carry ${objPronoun} flat on a strong sheet, wrapper, or mat so ${objPronoun} stays steady.`);
@@ -971,7 +966,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
       markStep("bring_container");
     }
     markStep("delay_transport");
-    lines.push(`Is there a neighbor, keke, or car you can get within 5 minutes?`);
+    lines.push(`Is there a neighbor car, keke, or taxi you can get within 5 minutes?`);
     return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 

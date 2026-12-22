@@ -4226,10 +4226,10 @@ export function isEmotionalConversationMessage(text: string): boolean {
 
 export function evaluateFaceRoutingLock(input: FaceRoutingLockInput): FaceRoutingLockResult {
   const timestamp = new Date().toISOString();
-  if (input.explicitOperatorCommand && input.proposedFace !== input.currentFace) {
+  if (input.explicitOperatorCommand) {
     return {
       selectedFace: input.proposedFace,
-      switched: true,
+      switched: input.proposedFace !== input.currentFace,
       locked: false,
       reason: "explicit_operator_command",
       timestamp,

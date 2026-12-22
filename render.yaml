@@ -15,3 +15,5 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: MINDSCAPE_VAULT_KEY
+        generateValue: true

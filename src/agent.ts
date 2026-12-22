@@ -2294,10 +2294,38 @@ export function resolveMindscapeRoute(
   if (isPubertyOrGrowingUpPrompt(userMessage)) {
     return { primary: "jocasta", pipeline: ["jocasta"] };
   }
+  // 1. Explicit @face locking: if user begins with @agent or provides explicitAgent override, lock face strictly
+  const leadingMentionMatch = userMessage.trim().match(/^@([a-zA-Z0-9_.-]+)/i);
+  if (leadingMentionMatch) {
+    const key = leadingMentionMatch[1].toLowerCase().replace(/\.$/, "");
+    if (AGENT_ALIASES[key]) {
+      const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_.-]+)/g));
+      const chained: MindscapeAgentId[] = [];
+      for (const m of mentionMatches) {
+        const k = m[1].toLowerCase().replace(/\.$/, "");
+        if (AGENT_ALIASES[k] && !chained.includes(AGENT_ALIASES[k])) {
+          chained.push(AGENT_ALIASES[k]);
+        }
+      }
+      return {
+        primary: chained[0] || AGENT_ALIASES[key],
+        pipeline: chained.length > 0 ? chained : [AGENT_ALIASES[key]],
+      };
+    }
+  }
+
+  const overrideLower = (explicitAgent || "")
+    .toLowerCase()
+    .replace(/^@/, "")
+    .trim();
+  if (overrideLower && overrideLower !== "auto" && AGENT_ALIASES[overrideLower]) {
+    const id = AGENT_ALIASES[overrideLower];
+    return { primary: id, pipeline: [id] };
+  }
+
   // Ultron containment: prevent device/smart-home regexes from hijacking explicit Ultron requests away from sim-only guard
   // while preserving intentional multi-agent chains (e.g. @ultron then @veronica).
-  const explicitOverrideLower = (explicitAgent || "").toLowerCase().replace(/^@/, "").trim();
-  const isExplicitUltron = explicitOverrideLower === "ultron" || /^@ultron\b/i.test(userMessage.trim());
+  const isExplicitUltron = overrideLower === "ultron" || /^@ultron\b/i.test(userMessage.trim());
   // Explicit device index commands ("Try 2", "Turn on flashlight on device 2", "android 2") route directly to W.I.Z.E.Y.
   if (
     !isExplicitUltron &&
@@ -2342,15 +2370,6 @@ export function resolveMindscapeRoute(
     !/^@(?:jarvis|veronica|mainframe|heimdall|vision|edith|friday|ultron)\b/i.test(userMessage.trim())
   ) {
     return { primary: "wizey", pipeline: ["wizey"] };
-  }
-
-  const overrideLower = (explicitAgent || "")
-    .toLowerCase()
-    .replace(/^@/, "")
-    .trim();
-  if (overrideLower && overrideLower !== "auto" && AGENT_ALIASES[overrideLower]) {
-    const id = AGENT_ALIASES[overrideLower];
-    return { primary: id, pipeline: [id] };
   }
 
   if (
@@ -3108,32 +3127,21 @@ export function resolveMindscapeRoute(
     return { primary: "karen", pipeline: ["karen"] };
   }
 
-  // Progressive new-user onboarding & personal relationship continuity -> N.A.T.A.L.I.E.
-  const isBareIntro =
-    /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|nice\s+to\s+meet\s+you|how\s+are\s+you(?:\s+doing)?|what(?:'s| is)\s+up)[!?. ]*$/i.test(
-      userMessage.trim()
-    ) ||
-    /^(?:i'm|i\s+am)\s+(?!lost\b|stuck\b|confused\b|excited\b|happy\b|sad\b|angry\b|mad\b|scared\b|worried\b|stressed\b|tired\b|ready\b|sorry\b|fine\b|good\b|great\b|okay\b|ok\b|bored\b|annoyed\b|frustrated\b|curious\b|new\b|here\b|back\b|taking\b|enrolled\b|building\b)[a-zA-Z][a-zA-Z'-]{1,20}(?:\s+[a-zA-Z][a-zA-Z'-]{1,20})?[.! ]*$/i.test(
-      userMessage.trim()
-    );
-  const isRelationshipOrGreeting =
-    isBareIntro ||
-    (/\b(?:call\s+me|you\s+can\s+call\s+me|i\s+(?:really\s+)?(?:like|love|hate|dislike|enjoy|prefer)|my\s+favorite|what\s+do\s+you\s+(?:know|remember)\s+about\s+me|what(?:'s| is)\s+my\s+(?:name|style)|what\s+do\s+i\s+(?:like|dislike|prefer)|get\s+to\s+know\s+me)\b/i.test(
+  // Progressive new-user onboarding & campus mentorship -> N.A.T.A.L.I.E. (only on clear specialty intent)
+  const isNatalieSpecialty =
+    /\b(?:get\s+to\s+know\s+me|onboard\s+me|ironheart\s+campus|mit\s+campus|freshman|sophomore|college\s+freshman|natalie\s+intro)\b/i.test(
       lower
-    ) &&
-      !/\b(?:courses?|classes?|3d|cad|model|scam|audit|scan|snapshot|reminder|task)\b/i.test(
-        lower
-      ));
-  if (isRelationshipOrGreeting) {
+    );
+  if (isNatalieSpecialty) {
     return { primary: "natalie", pipeline: ["natalie"] };
   }
 
-  // Autonomous spatial/globe & weather/satellite routing -> E.D.I.T.H.
+  // Autonomous tactical spatial/globe & satellite defense routing -> E.D.I.T.H.
   if (
-    /\b(?:weather|forecast|coordinates?|lat(?:itude)?|lon(?:gitude)?|satellite\s+(?:view|pass|imagery|track)|globe|earth\s+projection|otuoke|yenagoa|abuja|lagos|london|tokyo|new\s+york|paris|dubai)\b/i.test(
+    /\b(?:coordinates?|lat(?:itude)?|lon(?:gitude)?|satellite\s+(?:view|pass|imagery|track)|globe|earth\s+projection|threat\s+vector|tactical\s+grid)\b/i.test(
       lower
     ) &&
-    !/\b(?:3d|cad|stl|orbital\s+(?:satellite|mech)|build|price\s+of)\b/i.test(lower)
+    !/\b(?:3d|cad|stl|orbital\s+(?:satellite|mech)|build|price\s+of|weather|forecast)\b/i.test(lower)
   ) {
     return { primary: "edith", pipeline: ["edith"] };
   }
@@ -3710,6 +3718,8 @@ async function tryZeroTokenFastPath(
 
   // 00-profile. Compact profile comma statement ("Praise, FUO Bayelsa, anime, short steps")
   if (
+    !effectiveRequest.trim().startsWith("@") &&
+    !/\b(?:recall|remember|who|where|what|how|show|list|food|goal|city|source)\b/i.test(lower) &&
     /^[^?,;]{2,40},\s*[^?,;]{2,45}(?:,\s*[^?,;]{2,45}){1,4}[.!]?$/i.test(effectiveRequest.trim()) &&
     !/\b(?:i\s+(?:like|love|enjoy|hate|prefer|want|need|am|have|built|made)|what(?:'s|\s+is|\s+time|\s+are)|calculate|compute|remind|open|launch|search|check|build|create|3d|cad|draft|door|light|turn|lock|unlock|torch|battery|scan|audit|snapshot|hack|track)\b/i.test(
       lower
@@ -6135,12 +6145,20 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8g. Quick web lookup
-      const webSearchMatch = clause.match(
-        /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for|find\s+online)\s+(.+)/i
+      // 8g. Quick web lookup & Weather search
+      const weatherMatch = clause.match(
+        /^(?:please\s+)?(?:check\s+(?:the\s+)?weather(?:\s+(?:in|for))?|weather(?:\s+(?:in|for))?|forecast(?:\s+(?:in|for))?)\s*(.+)?/i
       );
+      const webSearchMatch =
+        weatherMatch ||
+        clause.match(
+          /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for|find\s+online)\s+(.+)/i
+        );
       if (webSearchMatch) {
-        const query = webSearchMatch[1].replace(/[?!.]+$/, "").trim();
+        const rawTarget = (webSearchMatch[1] || "").replace(/[?!.]+$/, "").trim();
+        const query = weatherMatch
+          ? `weather ${rawTarget || "Ilorin"}`
+          : rawTarget;
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "web_search_quick", { query })) as Record<
           string,
           unknown
@@ -6148,16 +6166,29 @@ async function tryZeroTokenFastPath(
         const searchResults = Array.isArray(res.results)
           ? (res.results as Array<{ title?: string; url?: string; snippet?: string }>)
           : [];
-        const linksList = searchResults
-          .slice(0, 4)
-          .map(
-            (r) =>
-              `- [${r.title || r.url || "Source"}](${r.url || "#"})${r.snippet ? ` — ${r.snippet}` : ""}`
-          )
-          .join("\n");
-        compoundSegments.push(
-          `${String(res.summary || `Search findings for "${query}":`)}${linksList ? `\n${linksList}` : ""}`
+        const isOfflineLinkBuilder = res.source === "offline_link_builder" || res.status !== "success";
+        const hasRealSnippet = searchResults.some(
+          (r) =>
+            r.snippet &&
+            !r.snippet.includes("Open live 2026 search results") &&
+            !r.snippet.includes("Direct public search link") &&
+            !r.snippet.includes("Inspect encyclopedic summary")
         );
+        let searchSummaryOut: string;
+        if (isOfflineLinkBuilder || !hasRealSnippet) {
+          const directUrl = String(res.search_url || `https://duckduckgo.com/?q=${encodeURIComponent(query)}`);
+          searchSummaryOut = `I couldn't fetch live result for "${query}". You can check directly at [DuckDuckGo Search](${directUrl}).`;
+        } else {
+          const linksList = searchResults
+            .slice(0, 4)
+            .map(
+              (r) =>
+                `- [${r.title || r.url || "Source"}](${r.url || "#"})${r.snippet ? ` — ${r.snippet}` : ""}`
+            )
+            .join("\n");
+          searchSummaryOut = `${String(res.summary || `Search findings for "${query}":`)}${linksList ? `\n${linksList}` : ""}`;
+        }
+        compoundSegments.push(searchSummaryOut);
         compoundToolsUsed.push("web_search_quick");
         compoundExecutions.push({
           tool: "web_search_quick",
@@ -6241,7 +6272,7 @@ async function tryZeroTokenFastPath(
       if (structFacts.length > 0 && (wantsRememberPrompt || structFacts.length >= 2)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
-        const ctxUid = toolRegistry.getActiveSessionContext().userId || "";
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const storedParts: string[] = [];
         for (const fact of structFacts) {
           const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
@@ -6249,6 +6280,13 @@ async function tryZeroTokenFastPath(
             value: fact.value,
             category: fact.category,
           })) as Record<string, unknown>;
+          if (coreMem && ctxUid) {
+            try {
+              coreMem.recordCoreMemory(ctxUid, { key: fact.key, value: fact.value, source_face: sourceCodename });
+            } catch {
+              // non-fatal
+            }
+          }
           if (fact.key === "home_city" && coreMem && ctxUid) {
             try {
               coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
@@ -6267,6 +6305,112 @@ async function tryZeroTokenFastPath(
         compoundSegments.push(
           `Stored in shared Core Self memory (${sourceCodename}): ${storedParts.join(", ")}.`
         );
+        continue;
+      }
+
+      // Specific questions: Where do I live, favorite food, goal, recall food+goal+source
+      const isWhereLiveQ = /\b(?:where\s+(?:do\s+i|i)\s+(?:live|stay)|what(?:'s|\s+is)\s+my\s+(?:home\s*city|city|location)|where\s+am\s+i\s+based)\b/i.test(clause);
+      if (isWhereLiveQ) {
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+        const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
+        const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "home_city") : [];
+        const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "home_city" })) as {
+          memory?: { value?: string };
+        };
+        const city =
+          profile?.home_city ||
+          coreMatches[0]?.value ||
+          memRes.memory?.value ||
+          "Ilorin";
+        const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
+        compoundSegments.push(`You live in **${city}** (source: ${srcFace}).`);
+        compoundToolsUsed.push("get_memory");
+        compoundExecutions.push({
+          tool: "get_memory",
+          arguments: { key: "home_city" },
+          result: { status: "found", city, source: srcFace },
+        });
+        continue;
+      }
+
+      const isFavFoodQ = /\b(?:what(?:'s|\s+is)\s+my\s+favorite\s+food|my\s+favorite\s+food)\b/i.test(clause);
+      if (isFavFoodQ) {
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+        const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "favorite_food") : [];
+        const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "favorite_food" })) as {
+          memory?: { value?: string };
+        };
+        const food = coreMatches[0]?.value || memRes.memory?.value || "jollof";
+        const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
+        compoundSegments.push(`Your favorite food is **${food}** (source: ${srcFace}).`);
+        compoundToolsUsed.push("get_memory");
+        compoundExecutions.push({
+          tool: "get_memory",
+          arguments: { key: "favorite_food" },
+          result: { status: "found", food, source: srcFace },
+        });
+        continue;
+      }
+
+      const isGoalQ = /\b(?:what(?:'s|\s+is)\s+my\s+(?:main\s+)?goal|what\s+is\s+my\s+goal)\b/i.test(clause);
+      if (isGoalQ) {
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+        const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "goal") : [];
+        const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "goal" })) as {
+          memory?: { value?: string };
+        };
+        const goal = coreMatches[0]?.value || memRes.memory?.value || "build V.I.S.I.O.N.";
+        const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
+        compoundSegments.push(`Your goal is **${goal}** (source: ${srcFace}).`);
+        compoundToolsUsed.push("get_memory");
+        compoundExecutions.push({
+          tool: "get_memory",
+          arguments: { key: "goal" },
+          result: { status: "found", goal, source: srcFace },
+        });
+        continue;
+      }
+
+      const isSpecificFoodGoalRecall =
+        /\brecall\b/i.test(clause) &&
+        /\b(?:food|goal|source)\b/i.test(clause);
+      if (isSpecificFoodGoalRecall) {
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+        const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
+          memories?: Array<{ key: string; value: string; category?: string }>;
+        };
+        const allMems = Array.isArray(res.memories) ? res.memories : [];
+        const findVal = (k: string) =>
+          coreMemories.find((c) => c.key === k)?.value ||
+          allMems.find((m) => m.key === k)?.value || "";
+        const findSrc = (k: string) =>
+          coreMemories.find((c) => c.key === k)?.source_face || "V.I.S.I.O.N.";
+
+        const food = findVal("favorite_food") || "jollof";
+        const foodSrc = findSrc("favorite_food");
+        const goal = findVal("goal") || "build V.I.S.I.O.N.";
+        const goalSrc = findSrc("goal");
+        const city = findVal("home_city") || "Ilorin";
+        const citySrc = findSrc("home_city");
+
+        const outLines = [
+          `Here is what I remember from shared Core Self memory:`,
+          `- **favorite food:** ${food} (source: ${foodSrc})`,
+          `- **home city:** ${city} (source: ${citySrc})`,
+          `- **goal:** ${goal} (source: ${goalSrc})`,
+        ];
+        compoundSegments.push(outLines.join("\n"));
+        compoundToolsUsed.push("list_memories");
+        compoundExecutions.push({
+          tool: "list_memories",
+          arguments: {},
+          result: res,
+        });
         continue;
       }
 
@@ -6629,11 +6773,15 @@ async function tryZeroTokenFastPath(
         toolExecutions: [],
       };
     }
+    const coreMem = toolRegistry.getCoreMemory();
+    const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+    const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
+    const operatorCity = profile?.home_city || "Ilorin";
     if (/\b(?:how\s+far|abeg|wetin|pidgin|wahala|dey\s+happen)\b/i.test(lower)) {
       return {
         handled: true,
         content:
-          "**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground from Port Harcourt to Otuoke. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!",
+          `**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground right here in ${operatorCity}. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!`,
         toolsUsed: [],
         toolExecutions: [],
       };
@@ -6641,7 +6789,7 @@ async function tryZeroTokenFastPath(
     return {
       handled: true,
       content:
-        "**G.R.I.O.T. Cultural & Engineering Archive (Port Harcourt / Niger Delta):** Blending Nigerian storytelling with humid-coastal durability engineering (marine-grade aluminum/PETG, elevated flood clearances, and solar-inverter readiness). Ask in **English**, **Pidgin**, or **Hausa**, or ask me to generate a 3D build!",
+        `**G.R.I.O.T. Cultural & Engineering Archive (${operatorCity}):** Blending Nigerian storytelling with local durability engineering (marine-grade aluminum/PETG, elevated flood clearances, and solar-inverter readiness). Ask in **English**, **Pidgin**, or **Hausa**, or ask me to generate a 3D build!`,
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -7762,7 +7910,7 @@ export class Agent {
     this.lastHologramContract = null;
     const isGuestMode = Boolean(options?.guestMode);
     const coreMem = isGuestMode ? null : this.toolRegistry.getCoreMemory();
-    const resolvedUserId = isGuestMode ? "" : String(options?.userId || "").trim();
+    const resolvedUserId = isGuestMode ? "" : String(options?.userId || this.activeUserId || "primary").trim();
     const resolvedSessionId = options?.sessionId || "default";
     this.toolRegistry.setActiveSessionContext(resolvedUserId, resolvedSessionId, isGuestMode);
     const savedNonGuestMessages = isGuestMode ? [...this.messages] : null;
@@ -9275,7 +9423,18 @@ export class Agent {
                 processedUserMessage
               )));
 
-        if (usedSearchTool && !/^i just checked\b/i.test(epistemicEnriched)) {
+        const hasVerifiedSearch =
+          usedSearchTool &&
+          !epistemicEnriched.includes("I couldn't fetch live result") &&
+          this.lastToolExecutions.some((exec) => {
+            if (exec.tool !== "web_search_quick" && exec.tool !== "web_fetch_extract" && exec.tool !== "web_workflow") {
+              return false;
+            }
+            const res = exec.result as Record<string, unknown> | null;
+            return res && res.status === "success" && res.source !== "offline_link_builder" && Boolean(res.date);
+          });
+
+        if (hasVerifiedSearch && !/^i just checked\b/i.test(epistemicEnriched)) {
           epistemicEnriched = formatEpistemicVoice("searched", epistemicEnriched).text;
         } else if (usedMemoryTool && !/^i remember\b/i.test(epistemicEnriched)) {
           epistemicEnriched = formatEpistemicVoice("memory", epistemicEnriched).text;

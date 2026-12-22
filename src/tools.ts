@@ -16,6 +16,7 @@ import {
   handleCulturalRecommend,
   handleCulturalTrending,
 } from "./qloo.js";
+import { getRequiredConfirmationPhrase } from "./hardwareGate.js";
 import { isPublicDemo } from "./security.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore, TimerStore } from "./stores.js";
 import {
@@ -2580,38 +2581,16 @@ export class ToolRegistry {
           smartMatch?.name ||
           targetRaw;
 
-        // Honest Pre-Flight Gate before asking "Confirm?" on smart-home / CCTV / unlinked hardware
-        if (!confirmed && isWrite && this.hardwareBridge) {
-          const preFlight = this.hardwareBridge.runPreFlightCheck({
-            userId: activeCtxUid || undefined,
-            targetQuery: targetRaw,
-            action,
-            smartDeviceLinked: Boolean(smartMatch?.bridge_connected || wsMatch?.capabilities?.includes("smart_home")),
-          });
-          if (!preFlight.ready) {
-            return {
-              status: "pre_flight_blocked",
-              gatekeeper: "K.E.V.I.N.",
-              device_id: preFlight.deviceId || resolvedId,
-              target_device: preFlight.targetLabel,
-              requires_confirmation: false,
-              hardware_connected: false,
-              bridge_source: preFlight.bridgeSource,
-              missing_capability: preFlight.missingCapability,
-              message: preFlight.reason,
-            };
-          }
-        }
-
-        if (!confirmed && isWrite && this.hardwareBridge) {
-          const decision = this.hardwareBridge.evaluateMyAppExecution({
+        // Hardware Specific Confirmation Gate before device offline check
+        if (!confirmed && isWrite) {
+          const decision = this.hardwareBridge?.evaluateMyAppExecution({
             app_id: resolvedId,
             app_name: resolvedLabel,
             action,
             is_write_or_actuation: true,
             payload: { target_device: targetRaw, ...(value !== undefined ? { value } : {}) },
           });
-          if (decision.status === "blocked") {
+          if (decision?.status === "blocked") {
             return {
               status: "blocked",
               gatekeeper: "K.E.V.I.N.",
@@ -2623,53 +2602,64 @@ export class ToolRegistry {
               message: decision.message,
             };
           }
-          if (decision.status === "confirmation_required") {
-            if (this.coreMemory && activeCtxUid) {
-              this.coreMemory.setPendingAction(activeCtxUid, activeCtxSid, {
-                action_id: decision.confirmation_id || `act_${Date.now().toString(36)}`,
-                specialist: "wizey",
-                target_device_id: resolvedId,
-                target_label: resolvedLabel,
-                command: action,
-                action,
-                value,
-                confirmation_id: decision.confirmation_id,
-                created_at: new Date().toISOString(),
-              });
-            }
-            return {
-              status: "confirmation_required",
-              gatekeeper: "K.E.V.I.N.",
-              confirmation_id: decision.confirmation_id,
-              device_id: resolvedId,
-              target_device: resolvedLabel,
-              proposed_action: action,
-              requires_confirmation: true,
-              access_level: decision.access_level,
-              hardware_connected: Boolean(wsMatch || hwMatch?.status === "online" || smartMatch?.bridge_connected),
-              bridge_source: wsMatch
-                ? "websocket_bridge"
-                : hwMatch
-                  ? hwMatch.source
-                  : smartMatch?.bridge_connected
-                    ? "smart_home_bridge"
-                    : "unlinked",
-              message: `${decision.message} Target: '${resolvedLabel}' (${wsMatch ? "WebSocket connected" : hwMatch ? `Hub/Telemetry ${hwMatch.protocol} (${hwMatch.status})` : "no live hardware bridge linked yet"}).`,
-            };
+          const confirmationId = decision?.confirmation_id || `act_${Date.now().toString(36)}`;
+          const effectiveUid = activeCtxUid || "primary";
+          if (this.coreMemory && effectiveUid) {
+            this.coreMemory.setPendingAction(effectiveUid, activeCtxSid, {
+              action_id: confirmationId,
+              specialist: "wizey",
+              target_device_id: resolvedId,
+              target_label: resolvedLabel,
+              command: action,
+              action,
+              value,
+              confirmation_id: confirmationId,
+              created_at: new Date().toISOString(),
+            });
           }
-        }
-
-        if (!confirmed && isWrite) {
+          const reqPhrase = getRequiredConfirmationPhrase(action, resolvedLabel);
           return {
             status: "confirmation_required",
             gatekeeper: "K.E.V.I.N.",
+            confirmation_id: confirmationId,
             device_id: resolvedId,
             target_device: resolvedLabel,
             proposed_action: action,
             requires_confirmation: true,
+            access_level: decision?.access_level || "ASK_FIRST",
             hardware_connected: Boolean(wsMatch || hwMatch?.status === "online" || smartMatch?.bridge_connected),
-            message: `K.E.V.I.N. confirmation required before running '${action}' on '${resolvedLabel}'. Reply 'confirm' to proceed.`,
+            bridge_source: wsMatch
+              ? "websocket_bridge"
+              : hwMatch
+                ? hwMatch.source
+                : smartMatch?.bridge_connected
+                  ? "smart_home_bridge"
+                  : "unlinked",
+            message: `K.E.V.I.N. confirmation required before running '${action}' on '${resolvedLabel}'. Say "${reqPhrase}" to proceed.`,
           };
+        }
+
+        // Confirmed write execution path — pre-flight gate on offline/unlinked hardware
+        if (confirmed && isWrite && this.hardwareBridge) {
+          const preFlight = this.hardwareBridge.runPreFlightCheck({
+            userId: activeCtxUid || undefined,
+            targetQuery: targetRaw,
+            action,
+            smartDeviceLinked: Boolean(smartMatch?.bridge_connected || wsMatch?.capabilities?.includes("smart_home")),
+          });
+          if (!preFlight.ready) {
+            return {
+              status: "device_offline",
+              gatekeeper: "K.E.V.I.N.",
+              device_id: preFlight.deviceId || resolvedId,
+              target_device: preFlight.targetLabel,
+              requires_confirmation: false,
+              hardware_connected: false,
+              bridge_source: preFlight.bridgeSource,
+              missing_capability: preFlight.missingCapability,
+              message: preFlight.reason,
+            };
+          }
         }
 
         // Confirmed write execution path
