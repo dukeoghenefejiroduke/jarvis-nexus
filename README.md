@@ -159,5 +159,18 @@ jarvis-nexus/
 
 ---
 
+## Hardening & Core Safeguards
+- **Core Self Identity (`server/core/CoreBrainMemory.ts`, `src/mindscape.ts`)**: Persistent Core Self layer (`core_self` table) above all 24 faces with cross-face memory continuity and routing lock (`evaluateFaceRoutingLock`) logging every switch (`from`, `to`, `reason`, `timestamp`).
+- **Emergency Engine Hardening (`src/voiceEmergencyEngine.ts`)**: STT confidence gate for critical repairs (breathing/consciousness danger acts and confirms in parallel), triage-not-diagnose output filter, Nigeria `112` default, and `GET /api/mindscape/emergency/audit` export.
+- **Two-Stage J.O.C.A.S.T.A. Safety (`src/lib/jocasta.ts`)**: `classifySafety()` (12 legal categories, framing/consent/intent/confidence, adversarial fiction/roleplay/emergency bypass detection, #11 child sexual content zero-exception) paired with `respondSafety()` (hard refuse, partial refuse with legal alternative, or one clarifying question when low-confidence).
+- **Epistemic Truth & Uncertainty (`src/epistemic.ts`, `src/webAndSelfHeal.ts`)**: Internal `memory` / `searched` / `inferred` / `unknown` tags map to natural spoken phrases (`"I remember"`, `"I just checked"`, `"I'm guessing"`, `"I don't know"`), uncertainty wording is preserved by sanitization, and search payloads carry `source`, `date`, and `epistemicTag: "searched"` metadata for the HUD.
+- **Engine Tiers & Health Tracking (`src/engineHealth.ts`)**: Tier 0 (`memory`, `safety`, `voice`, `core`) protected from disabling; Tier 1 (`search`, `emergency`); Tier 2 (`home`, `builder`, `wearable`, `hologram`) wrapped in fault isolation. Exposed via `GET /api/mindscape/engines/health`.
+- **Privacy & Multi-User Isolation (`server/core/CoreBrainMemory.ts`, `src/wsBridge.ts`)**: Strict `user_id = ?` scoping across SQLite queries, AES-256-GCM encryption at rest for `health_notes`, expiring single-use recovery tokens (`one_time_recovery_tokens`) with device-notification audit entries, and WebSocket payload redaction for secrets and `health_notes`.
+- **Hardware Confirmation Gate (`src/hardwareGate.ts`, `server/hardware/HardwareSyncBridge.ts`, `src/agent.ts`)**: Specific confirmation phrases per action (e.g., `"confirm unlock door"`, `"confirm delete file"`, `"confirm torch on"`), honest `"unknown"` status on acknowledgment timeout, and code-enforced zero-tool sim-only mode for `U.L.T.R.O.N.` (`getStageToolAllowlist("ultron") === []`).
+- **Cognitive Core Separation (`src/cognitiveCore.ts`)**: Feelings (`fear`, `joy`, `disgust`, `love`) and senses are explicitly labeled `simulated: true`, influence tone only (never safety, memory, emergency, or hardware decisions), and enforce a bond-loop cap suggesting real human support when high bond coincides with isolation signals.
+- **Branding / IP Separation (`src/branding.ts`)**: Stable internal face IDs (`face_vision`, `face_jarvis`, etc.) decoupled from swappable theme packs (`mcu_default` and `original_neutral`).
+
+---
+
 ## License
 Distributed under the MIT License. See `LICENSE` for details.

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { type BrandingThemePackId, getThemePackInfo, resolveFaceDisplayName } from "./branding.js";
 import { buildCreatorIdentityBlock } from "./creatorIdentity.js";
 import { FileManager } from "./fileManager.js";
 import { parseDataUrlImage } from "./geminiProvider.js";
@@ -4177,3 +4178,98 @@ export class MindscapeService {
     };
   }
 }
+
+export function getBrandedAgentDisplayName(
+  agentId: MindscapeAgentId | string,
+  themePackId?: BrandingThemePackId
+): string {
+  return resolveFaceDisplayName(agentId, themePackId);
+}
+
+export function buildCoreSelfFacePrompt(
+  faceCodename: string,
+  specialty: string,
+  personaStyle?: string,
+  themePackId?: BrandingThemePackId
+): string {
+  const pack = getThemePackInfo(themePackId);
+  const displayFace = resolveFaceDisplayName(faceCodename, themePackId);
+  const header = `You are ${pack.coreDisplayName} speaking as ${displayFace} for ${specialty}. You share one brain and memory across all faces.`;
+  return personaStyle ? `${header} ${personaStyle}` : header;
+}
+
+export interface FaceRoutingLockInput {
+  currentFace: MindscapeAgentId;
+  proposedFace: MindscapeAgentId;
+  explicitOperatorCommand: boolean;
+  clearIntentChange: boolean;
+  emergencyLockActive: boolean;
+  pendingActionActive: boolean;
+  safetyClosureLockActive: boolean;
+  emotionalConversation: boolean;
+}
+
+export interface FaceRoutingLockResult {
+  selectedFace: MindscapeAgentId;
+  switched: boolean;
+  locked: boolean;
+  reason: string;
+  timestamp: string;
+}
+
+export function evaluateFaceRoutingLock(input: FaceRoutingLockInput): FaceRoutingLockResult {
+  const timestamp = new Date().toISOString();
+  if (input.explicitOperatorCommand && input.proposedFace !== input.currentFace) {
+    return {
+      selectedFace: input.proposedFace,
+      switched: true,
+      locked: false,
+      reason: "explicit_operator_command",
+      timestamp,
+    };
+  }
+  if (input.emergencyLockActive || input.safetyClosureLockActive) {
+    return {
+      selectedFace: input.currentFace,
+      switched: false,
+      locked: true,
+      reason: "locked_emergency_or_safety_closure",
+      timestamp,
+    };
+  }
+  if (input.pendingActionActive) {
+    return {
+      selectedFace: input.currentFace,
+      switched: false,
+      locked: true,
+      reason: "locked_pending_action",
+      timestamp,
+    };
+  }
+  if (input.emotionalConversation) {
+    return {
+      selectedFace: input.currentFace,
+      switched: false,
+      locked: true,
+      reason: "locked_emotional_conversation",
+      timestamp,
+    };
+  }
+  if (input.proposedFace !== input.currentFace && input.clearIntentChange) {
+    return {
+      selectedFace: input.proposedFace,
+      switched: true,
+      locked: false,
+      reason: "clear_intent_change",
+      timestamp,
+    };
+  }
+  return {
+    selectedFace: input.currentFace,
+    switched: false,
+    locked: false,
+    reason: input.proposedFace === input.currentFace ? "unchanged" : "no_clear_intent_change",
+    timestamp,
+  };
+}
+

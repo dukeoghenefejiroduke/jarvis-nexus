@@ -13,7 +13,9 @@ import { GeminiProvider, type ImageAttachment } from "./geminiProvider.js";
 import { GroqProvider, OpenAICompatibleProvider, screenPromptSafety } from "./groqProvider.js";
 import {
   type AudienceTier,
+  buildCoreSelfFacePrompt,
   buildMindscapeSelfKnowledgeSummary,
+  evaluateFaceRoutingLock,
   getMindscapeAgentMeta,
   MINDSCAPE_AGENTS,
   type MindscapeAgentId,
@@ -53,6 +55,7 @@ import {
   buildVisionNigerianVoiceDirective,
   createEmergencySessionState,
   type EmergencySessionState,
+  exportEmergencyAuditLog,
   updateEmergencyState,
 } from "./voiceEmergencyEngine.js";
 
@@ -589,15 +592,7 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
     "list_files",
     "search_files",
   ],
-  ultron: [
-    "redteam_audit",
-    "scan_secrets",
-    "audit_workspace_secrets",
-    "sandbox_execute",
-    "list_files",
-    "read_file",
-    "search_files",
-  ],
+  ultron: [],
   edith: [
     "solve_payoff_matrix",
     "simulate_what_if",
@@ -862,12 +857,21 @@ const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
   ],
 };
 
+export function getStageToolAllowlist(agentId: MindscapeAgentId): string[] {
+  if (agentId === "ultron") return [];
+  return [...(STAGE_TOOL_ALLOWLIST[agentId] || [])];
+}
+
 function selectToolsForStage(
   allDefs: ReturnType<ToolRegistry["getDefinitions"]>,
   stageAgentId: MindscapeAgentId,
   userMessage: string,
   hasPrior3d = false
 ) {
+  if (stageAgentId === "ultron") {
+    // U.L.T.R.O.N. is strictly simulation-only in code — zero tool execution allowed.
+    return [];
+  }
   const staticAllowed = new Set<string>(STAGE_TOOL_ALLOWLIST[stageAgentId] || []);
   const dynamicAllowed = new Set<string>();
   const addDyn = (name: string) => {
@@ -937,7 +941,6 @@ function selectToolsForStage(
     addDyn("get_device_telemetry");
   }
   if (
-    stageAgentId !== "ultron" &&
     /\b(teach|tutor|step[- ]by[- ]step|quiz me|practice quiz|next step|answer\s+[a-d])\b/.test(lower)
   ) {
     addDyn("karen_tutor");
@@ -6338,6 +6341,12 @@ export class Agent {
     return this.emergencyStates.get(key) ?? null;
   }
 
+  exportEmergencyAuditLog(userId?: string, sessionId?: string) {
+    const st = this.getEmergencyState(userId, sessionId);
+    if (!st) return { sessionKey: `${userId || "anon"}:${sessionId || "default"}`, active: false, location: "Nigeria", operator: { gender: "unspecified", name: null }, others: [], entries: [] };
+    return exportEmergencyAuditLog(st);
+  }
+
   getCognitiveSnapshot(): CognitiveSnapshot {
     return this.cognitiveCore.getSnapshot();
   }
@@ -6626,10 +6635,16 @@ export class Agent {
             ? " Emotion: Celebrate briefly, suggest next step."
             : "";
 
+    const coreSelfPersonaPrompt = buildCoreSelfFacePrompt(
+      agentMeta.codename,
+      agentMeta.title,
+      agentMeta.personaPrompt
+    );
     const rawBasePrompt =
       personaOption && personaOption !== "default" && !explicitAgent
-        ? getPersonaPrompt(personaOption) + HUMAN_MCU_VOICE_DIRECTIVE
-        : agentMeta.personaPrompt + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
+        ? buildCoreSelfFacePrompt(agentMeta.codename, agentMeta.title, getPersonaPrompt(personaOption)) +
+          HUMAN_MCU_VOICE_DIRECTIVE
+        : coreSelfPersonaPrompt + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
 
     // Never slice mid-sentence at 1350 chars — preserve full character voice and delivery rules
     const basePrompt =
@@ -8194,8 +8209,36 @@ export class Agent {
           options?.selfOrigin,
           targetImageRecord?.label
         );
-    this.activeAgent = route.primary;
-    this.lastPipeline = route.pipeline;
+    const priorActiveFace = this.activeAgent || "vision";
+    const isEmotionalMsg = /\b(?:crying|depressed|heartbroken|grieving|anxious|scared|terrified|lonely|panicking|sad|stressed)\b/i.test(
+      processedUserMessage
+    );
+    const lockCheck = evaluateFaceRoutingLock({
+      currentFace: priorActiveFace,
+      proposedFace: route.primary,
+      explicitOperatorCommand: Boolean(explicitPinnedCheck || /^@[a-z0-9_.-]+/i.test(trimmedMsg)),
+      clearIntentChange: route.primary !== priorActiveFace,
+      emergencyLockActive: Boolean(emergencyUpdate.state.active),
+      pendingActionActive: Boolean(currentSessionState?.pending_action),
+      safetyClosureLockActive: Boolean(currentSessionState?.safety_closure_lock),
+      emotionalConversation:
+        isEmotionalMsg && route.primary !== "vision" && route.primary !== "karen",
+    });
+    const selectedFace = lockCheck.selectedFace;
+    if (lockCheck.switched && coreMem && resolvedUserId) {
+      try {
+        coreMem.logFaceSwitch(resolvedUserId, resolvedSessionId, {
+          from: priorActiveFace,
+          to: selectedFace,
+          reason: lockCheck.reason,
+          timestamp: lockCheck.timestamp,
+        });
+      } catch {
+        // Non-fatal
+      }
+    }
+    this.activeAgent = selectedFace;
+    this.lastPipeline = lockCheck.locked ? [selectedFace] : route.pipeline;
     this.lastToolsUsed = [];
     this.lastToolExecutions = [];
     this.lastHandoffs = [];

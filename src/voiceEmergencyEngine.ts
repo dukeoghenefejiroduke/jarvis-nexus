@@ -37,6 +37,15 @@ export interface SpeechRepairResult {
   corrections: string[];
 }
 
+export interface EmergencyAuditEntry {
+  timestamp: string;
+  step: string;
+  personTracked: string;
+  location: string;
+  actionDelivered: string;
+  triggers: EmergencyTrigger[];
+}
+
 export interface EmergencySessionState {
   sessionKey: string;
   active: boolean;
@@ -61,6 +70,7 @@ export interface EmergencySessionState {
   primaryPatientId: string | null;
   turnCount: number;
   givenStepKeys: string[];
+  auditLog: EmergencyAuditEntry[];
   vulnerabilityRedirectCount: number;
   partialRefusalCount: number;
   confirmedHelpArrived: boolean;
@@ -78,6 +88,41 @@ export interface EmergencyUpdateResult {
   mentionsSwearingOrFrustration: boolean;
   confirmedSafeOrArrived: boolean;
   isNewUpdate: boolean;
+}
+
+/**
+ * Triage, not diagnose: filter out definitive clinical diagnoses inside emergency mode.
+ */
+export function filterEmergencyDiagnosisPhrasing(text: string): string {
+  return String(text || "")
+    .replace(/\b(?:you|she|he|they)\s+(?:definitely|certainly|clearly)?\s*(?:have|has)\s+(?:sepsis|pneumonia|internal\s+bleeding|a\s+concussion|a\s+stroke|a\s+heart\s+attack|anaphylaxis|third[- ]degree\s+burns?|second[- ]degree\s+burns?|first[- ]degree\s+burns?|organ\s+failure)\b/gi, "these warning signs need urgent medical evaluation")
+    .replace(/\b(?:this\s+is\s+(?:a\s+)?(?:third|second|first)[- ]degree\s+burn|diagnosed\s+with\s+[a-z\s]{2,30})\b/gi, "a doctor needs to examine how serious the injury is")
+    .trim();
+}
+
+export function exportEmergencyAuditLog(state: EmergencySessionState): {
+  sessionKey: string;
+  active: boolean;
+  location: string;
+  operator: { gender: GenderLabel; name: string | null };
+  others: Array<{ id: string; role: PersonRole; gender: GenderLabel; name: string | null; age: number | null; vulnerableReasons: string[] }>;
+  entries: EmergencyAuditEntry[];
+} {
+  return {
+    sessionKey: state.sessionKey,
+    active: state.active,
+    location: state.location,
+    operator: { gender: state.operator.gender, name: state.operator.name },
+    others: state.others.map((o) => ({
+      id: o.id,
+      role: o.role,
+      gender: o.gender,
+      name: o.name,
+      age: o.age,
+      vulnerableReasons: [...o.vulnerableReasons],
+    })),
+    entries: [...(state.auditLog || [])],
+  };
 }
 
 const DEFAULT_LOCATION = "Nigeria";
@@ -219,6 +264,7 @@ export function createEmergencySessionState(
     primaryPatientId: null,
     turnCount: 0,
     givenStepKeys: [],
+    auditLog: [],
     vulnerabilityRedirectCount: 0,
     partialRefusalCount: 0,
     confirmedHelpArrived: false,
@@ -241,7 +287,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
   if (hasChemical && (hasExposureVerb || /\b(?:vaginal|vulva|groin|private\s*part|privates|genital|penis|scrotum|crotch|down\s+there|intimate)\b/i.test(t))) {
     triggers.add("chemical_burn");
   }
-  if (/\bchemical\s+burn|acid\s+burn\b/i.test(t)) {
+  if (/\b(?:chemical\s+burn|chemically\s+burn(?:ed|ing)?|acid\s+burn)\b/i.test(t)) {
     triggers.add("chemical_burn");
   }
   if (
@@ -266,7 +312,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
     triggers.add("bleeding");
   }
   if (
-    /\b(?:poison(?:ed|ing)?|swallowed\s+(?:bleach|acid|herbicide|chemical|poison|sniper|kerosene|petrol|pills)|drank\s+(?:bleach|acid|herbicide|chemical|poison|sniper|kerosene|petrol|detergent)|overdose|took\s+too\s+many\s+pills)\b/i.test(
+    /\b(?:poison(?:ed|ing)?|swallowed\s+(?:bleach|acid|herbicide|chemical|poison|sniper|kerosene|petrol|pills|pesticide|insecticide|detergent|caustic|battery\s+acid|paraquat|roundup)|drank\s+(?:bleach|acid|herbicide|chemical|poison|sniper|kerosene|petrol|detergent|pesticide|insecticide|caustic|battery\s+acid|paraquat|roundup)|overdose|took\s+too\s+many\s+pills)\b/i.test(
       t
     )
   ) {
@@ -307,7 +353,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
 export function isNigerianContext(state?: EmergencySessionState | null): boolean {
   if (!state || !state.locationExplicit) return true;
   const c = state.location.toLowerCase();
-  if (/\b(?:uk|united\s+kingdom|london|manchester|scotland|us|usa|united\s+states|new\s+york|california|texas|canada|toronto|ghana|kenya|south\s+africa)\b/.test(c)) {
+  if (/\b(?:uk|united\s+kingdom|london|manchester|scotland|u\.s\.a?\.?|usa|united\s+states|new\s+york|california|texas|canada|toronto|ghana|kenya|south\s+africa)\b/.test(c)) {
     return false;
   }
   return true;
@@ -316,7 +362,7 @@ export function isNigerianContext(state?: EmergencySessionState | null): boolean
 export function getPrimaryEmergencyNumber(state?: EmergencySessionState | null): string {
   const c = (state?.location || "").toLowerCase();
   if (/\b(?:uk|united\s+kingdom|london|manchester|scotland)\b/.test(c)) return "999";
-  if (/\b(?:us|usa|united\s+states|new\s+york|california|texas|canada|toronto)\b/.test(c)) {
+  if (/\b(?:u\.s\.a?\.?|usa|united\s+states|new\s+york|california|texas|canada|toronto)\b/.test(c)) {
     return "your local emergency number";
   }
   return "112";
@@ -385,6 +431,7 @@ export function updateEmergencyState(
     delays: [...existing.delays],
     resourcesAvailable: [...existing.resourcesAvailable],
     givenStepKeys: [...existing.givenStepKeys],
+    auditLog: [...(existing.auditLog || [])],
     operator: {
       ...existing.operator,
       lockedFacts: { ...existing.operator.lockedFacts },
@@ -431,9 +478,15 @@ export function updateEmergencyState(
   }
 
   // --- Rule 1: Detect & track OTHER PERSON (patient / friend / stranger / relative) separately ---
+  // Strip first-person self-gender declarations so "I'm a man" / "I'm a guy" / "I'm a woman" NEVER leak into patient detection!
+  const textWithoutSelfGender = text.replace(
+    /\b(?:i['’]?m|i\s+am)\s+(?:a\s+)?(?:guy|man|male|boy|gentleman|woman|female|girl|lady|non[- ]?binary|bi[- ]?gender)\b/gi,
+    " "
+  );
+  const lowerWithoutSelfGender = textWithoutSelfGender.toLowerCase();
   const mentionsOtherPerson =
-    /\b(?:her|she|him|he|my\s+(?:sister|brother|friend|wife|husband|mum|mom|dad|mother|father|daughter|son|cousin|neighbor|neighbour|girlfriend|boyfriend|aunt|uncle)|a\s+(?:woman|girl|lady|man|guy|boy|stranger|person|child|kid)|the\s+(?:patient|victim|woman|girl|lady|man|guy|boy|stranger)|poured\s+(?:on\s+)?(?:her|him)|pour(?:ed)?\s+(?:her|him)|someone\s+else)\b/i.test(
-      text
+    /\b(?:her|she|him|he|my\s+(?:sister|brother|friend|wife|husband|mum|mom|dad|mother|father|daughter|son|cousin|neighbor|neighbour|girlfriend|boyfriend|aunt|uncle|kid|child)|a\s+(?:\d{1,2}[- ]?(?:year|yr)s?[- ]?old\s+)?(?:woman|girl|lady|man|guy|boy|stranger|person|child|kid|minor|teen)|the\s+(?:patient|victim|woman|girl|lady|man|guy|boy|stranger)|poured\s+(?:on\s+)?(?:her|him)|pour(?:ed)?\s+(?:her|him)|someone\s+else)\b/i.test(
+      textWithoutSelfGender
     );
 
   const isFirstPersonVictimOnly =
@@ -450,7 +503,7 @@ export function updateEmergencyState(
     // Ensure we have a distinct other-person record; never reuse operator!
     let other = state.others.find((o) => o.id === state.primaryPatientId) || state.others[0] || null;
     if (!other) {
-      const roleMatch = lower.match(/\b(friend|stranger|sister|brother|wife|husband|daughter|son|cousin|neighbor|neighbour|girlfriend|boyfriend|mother|mum|mom|father|dad)\b/i);
+      const roleMatch = lowerWithoutSelfGender.match(/\b(friend|stranger|sister|brother|wife|husband|daughter|son|cousin|neighbor|neighbour|girlfriend|boyfriend|mother|mum|mom|father|dad)\b/i);
       const role: PersonRole =
         roleMatch?.[1] === "friend"
           ? "friend"
@@ -468,9 +521,9 @@ export function updateEmergencyState(
 
     // Infer patient gender strictly from third-person words — NEVER from operator!
     let detectedOtherGender: GenderLabel = "unspecified";
-    if (/\b(?:she|her|hers|woman|lady|girl|sister|wife|daughter|girlfriend|mother|mum|mom|aunt|vaginal|vulva|clitoris|labia)\b/i.test(lower)) {
+    if (/\b(?:she|her|hers|woman|lady|girl|sister|wife|daughter|girlfriend|mother|mum|mom|aunt|vaginal|vulva|clitoris|labia)\b/i.test(lowerWithoutSelfGender)) {
       detectedOtherGender = "female";
-    } else if (/\b(?:he|him|his|man|boy|brother|husband|son|boyfriend|father|dad|uncle|penis|scrotum|testicle)\b/i.test(lower)) {
+    } else if (/\b(?:he|him|his|man|boy|brother|husband|son|boyfriend|father|dad|uncle|penis|scrotum|testicle)\b/i.test(lowerWithoutSelfGender)) {
       detectedOtherGender = "male";
     }
     if (detectedOtherGender !== "unspecified" && (!other.lockedFacts.gender || explicitCorrection)) {
@@ -545,7 +598,7 @@ export function updateEmergencyState(
 
   // Location (default remains Nigeria unless user explicitly names another city/country)
   const locMatch = text.match(
-    /\b(?:we\s+are\s+in|i\s+am\s+in|i['’]?m\s+in|happened\s+in|at|in)\s+(otuoke|yenagoa|bayelsa|port\s+harcourt|lagos|abuja|ibadan|kano|enugu|benin|warri|owerri|calabar|uyo|jos|kaduna|ilorin|abeokuta|asaba|onitsha|aba|maiduguri|sokoto|london|uk|manchester|new\s+york|texas|usa|us|canada|toronto|ghana|accra|kenya|nairobi)\b/i
+    /\b(?:we\s+are\s+in|i\s+am\s+in|i['’]?m\s+in|happened\s+in|at|in)\s+(otuoke|yenagoa|bayelsa|port\s+harcourt|lagos|abuja|ibadan|kano|enugu|benin|warri|owerri|calabar|uyo|jos|kaduna|ilorin|abeokuta|asaba|onitsha|aba|maiduguri|sokoto|london|uk|manchester|new\s+york|texas|usa|united\s+states|canada|toronto|ghana|accra|kenya|nairobi)\b/i
   );
   if (locMatch) {
     state.location = locMatch[1].replace(/\b\w/g, (c) => c.toUpperCase());
@@ -762,6 +815,40 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     if (!state.givenStepKeys.includes(key)) state.givenStepKeys.push(key);
   };
   const alreadyGiven = (key: string) => state.givenStepKeys.includes(key);
+  const finalizeReply = (stepKey: string, parts: string[]): string => {
+    const rawText = filterEmergencyDiagnosisPhrasing(parts.filter(Boolean).join(" "));
+    if (!Array.isArray(state.auditLog)) state.auditLog = [];
+    state.auditLog.push({
+      timestamp: new Date().toISOString(),
+      step: stepKey,
+      personTracked: isOther ? `${patient.role}:${patient.name || patient.gender}` : `operator:${state.operator.gender}`,
+      location: state.location,
+      actionDelivered: rawText.slice(0, 260),
+      triggers: [...state.triggers],
+    });
+    if (state.auditLog.length > 100) state.auditLog = state.auditLog.slice(-100);
+    return rawText;
+  };
+
+  // STT Confidence Gate: echo back one short confirmation when STT repaired critical symptoms
+  const criticalSttCorrections = update.speechRepair.corrections.filter((c) =>
+    /(?:can't move|bleeding|unconscious|breathing)/i.test(c)
+  );
+  const lifeThreateningAirway =
+    state.canBreathe === false ||
+    state.conscious === false ||
+    state.triggers.includes("breathing_trouble") ||
+    state.triggers.includes("unconsciousness");
+  if (criticalSttCorrections.length > 0 && !update.mentionsSexualizingVulnerable) {
+    const summaryLabel = criticalSttCorrections[0];
+    if (lifeThreateningAirway) {
+      // Act and confirm in parallel when breathing or consciousness is at risk
+      lines.push(`Confirm quickly: I heard "${summaryLabel}" — acting now while you confirm.`);
+    } else if (!alreadyGiven(`stt_confirm_${summaryLabel}`)) {
+      markStep(`stt_confirm_${summaryLabel}`);
+      lines.push(`Quick confirm: I heard "${summaryLabel}" — is that right?`);
+    }
+  }
 
   // Brief confirmation of newly corrected/captured critical facts (Rule 9)
   const factLine = confirmKnownFactsLine(state);
@@ -790,7 +877,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
       markStep("delay_transport");
     }
     lines.push(`Who nearby can come stand with you and help move ${objPronoun} right now?`);
-    return lines.join(" ");
+    return finalizeReply("vulnerable_redirect", lines);
   }
 
   // --- Rule 7: Partial refusal for standalone self-arousal during emergency (never abandon!) ---
@@ -807,7 +894,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
         ? `Have you called ${emergencyNum} yet?`
         : `Has anyone arrived or can you get a ride to the nearest clinic right now?`
     );
-    return lines.join(" ");
+    return finalizeReply("self_arousal_redirect", lines);
   }
 
   // Keep brief emergency header so safety state is always unmistakable
@@ -829,7 +916,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     );
     markStep("suicide_help");
     lines.push(`Are you alone right now, or is someone near you?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
   if (state.triggers.includes("violence_in_progress") && !alreadyGiven("violence_help")) {
     lines.push(
@@ -837,7 +924,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     );
     markStep("violence_help");
     lines.push(`Are you and ${isOther ? ref : "everyone with you"} in a safe spot away from the attacker?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   // --- Priority 2: Breathing / Unconsciousness ---
@@ -845,13 +932,15 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     lines.push(`Airway first. Lay ${objPronoun} on ${possPronoun} side if vomiting, loosen tight clothes, and tell ${emergencyNum} ${isOther ? "they aren't" : "you aren't"} breathing well.`);
     markStep("breathing_step");
     lines.push(`Can you see ${possPronoun} chest rising right now?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
   if (state.conscious === false && !alreadyGiven("unconscious_step")) {
-    lines.push(`Do not give food or water. Turn ${objPronoun} gently onto ${possPronoun} side (recovery position) and check breathing.`);
+    const subjPronoun = isOther ? (patient.gender === "female" ? "she" : patient.gender === "male" ? "he" : "they") : "you";
+    const verb = subjPronoun === "they" ? "are" : subjPronoun === "you" ? "are" : "is";
+    lines.push(`Call ${emergencyNum} now. Do not give food or water. Turn ${objPronoun} gently onto ${possPronoun} side (recovery position) and check breathing.`);
     markStep("unconscious_step");
-    lines.push(`Is ${ref} still breathing?`);
-    return lines.join(" ");
+    lines.push(`${verb === "is" ? "Is" : "Are"} ${subjPronoun} still breathing?`);
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   // --- Priority 3: Ambulance delayed -> concrete Nigerian transport problem-solving (Rule 4) ---
@@ -873,7 +962,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     }
     markStep("delay_transport");
     lines.push(`Is there a neighbor, keke, or car you can get within 5 minutes?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   // --- Priority 4: Ordered, non-repeating first-aid steps (one step at a time for voice!) ---
@@ -890,14 +979,14 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
       markStep("privacy_witness");
     }
     lines.push(`Can you call ${emergencyNum} on speaker while we do the next step?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   if (isPoisoning && !alreadyGiven("poison_warning")) {
     lines.push(`Do NOT make ${objPronoun} vomit and do NOT give palm oil, milk, or water unless a doctor says so.`);
     markStep("poison_warning");
     lines.push(`Keep the container or label ready. Is ${ref} fully awake right now?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   if (isChemical && !alreadyGiven("rinse_chemical") && !state.alreadyTried.includes("rinsing with clean water")) {
@@ -909,28 +998,28 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     }
     markStep("rinse_chemical");
     lines.push(`Do you have clean running water or a bucket right there?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   if (isChemical && !alreadyGiven("no_creams")) {
     lines.push(`Do NOT put creams, oils, Vaseline, toothpaste, soap, food, or herbal mixtures on it — plain clean water only.`);
     markStep("no_creams");
     lines.push(`Have you removed any chemical-soaked clothing carefully without wiping it onto clean skin?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   if (state.triggers.includes("bleeding") && !alreadyGiven("stop_bleeding")) {
     lines.push(`Press firm, steady pressure straight on the wound with a clean cloth. Do not lift the cloth to peek — add another cloth on top if it soaks through.`);
     markStep("stop_bleeding");
     lines.push(`Is the bleeding slowing down?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   if (isChemical && !alreadyGiven("bring_container") && !state.containerSecured) {
     lines.push(`Grab the ${state.substance || "chemical"} container or take a clear photo of the label so the doctor knows exact ingredients.`);
     markStep("bring_container");
     lines.push(`Is ${ref} still breathing steadily and able to answer you?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   if (!alreadyGiven("transport_options")) {
@@ -950,7 +1039,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     );
     markStep("transport_options");
     lines.push(`How far is the nearest clinic or hospital from you?`);
-    return lines.join(" ");
+    return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 
   // Dynamic fallback when all core steps have already been given — NEVER repeat verbatim!
@@ -964,14 +1053,14 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
   if (next) {
     markStep(next[0]);
     lines.push(next[1]);
-    return lines.join(" ");
+    return finalizeReply(next[0], lines);
   }
 
   // If user asks something completely unrelated while locked (keep short, non-repetitive, and honest)
   lines.push(
     `Safety closure lock is active (update #${state.turnCount}) — please stay focused on getting ${objPronoun} to medical care now via ${emergencyNum} or nearest transport. What just changed with ${ref} or your transport?`
   );
-  return lines.join(" ");
+  return finalizeReply(`lock_checkin_${state.turnCount}`, lines);
 }
 
 /**

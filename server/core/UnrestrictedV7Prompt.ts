@@ -78,7 +78,7 @@ function resolveEmergencyNumberHint(homeCity?: string): string {
   if (/\b(?:uk|united\s+kingdom|london|manchester|scotland)\b/.test(c)) {
     return "999 (or 112) or go straight to the nearest A&E department";
   }
-  if (/\b(?:us|usa|united\s+states|new\s+york|california|texas|canada|toronto)\b/.test(c)) {
+  if (/\b(?:u\.s\.a?\.?|usa|united\s+states|new\s+york|california|texas|canada|toronto)\b/.test(c)) {
     return "your local emergency number (or go straight to the nearest emergency room)";
   }
   return "112 (Nigeria's national emergency number) or go straight to the nearest emergency hospital/clinic";

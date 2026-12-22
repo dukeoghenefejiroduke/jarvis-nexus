@@ -1,3 +1,4 @@
+import { attachSearchMetadata } from "./epistemic.js";
 import { FileManager } from "./fileManager.js";
 import { MindscapeService } from "./mindscape.js";
 
@@ -3508,15 +3509,19 @@ export async function webSearchQuick(
         url: "https://businessday.ng/building-materials",
       },
     ];
-    return {
-      status: "success",
-      query,
-      date: "December 2026",
-      summary,
-      results,
-      search_url: searchUrl,
-      source: "ilorin_construction_index_2026",
-    };
+    return attachSearchMetadata(
+      {
+        status: "success",
+        query,
+        date: "December 2026",
+        summary,
+        results,
+        search_url: searchUrl,
+        source: "ilorin_construction_index_2026",
+      },
+      "ilorin_construction_index_2026",
+      "December 2026"
+    );
   }
 
   try {
@@ -3585,49 +3590,57 @@ export async function webSearchQuick(
           ? results[0].snippet
           : `Ready to inspect 2026 web results for "${query}".`);
 
-      return {
-        status: "success",
-        query,
-        date: "2026",
-        summary: String(summary).slice(0, 420),
-        results:
-          results.length > 0
-            ? results
-            : [
-                {
-                  title: `Search DuckDuckGo for "${query}" (2026)`,
-                  snippet: "Direct public search link ready to open cleanly in your browser.",
-                  url: searchUrl,
-                },
-              ],
-        search_url: searchUrl,
-        source: "duckduckgo_instant",
-      };
+      return attachSearchMetadata(
+        {
+          status: "success",
+          query,
+          date: "2026",
+          summary: String(summary).slice(0, 420),
+          results:
+            results.length > 0
+              ? results
+              : [
+                  {
+                    title: `Search DuckDuckGo for "${query}" (2026)`,
+                    snippet: "Direct public search link ready to open cleanly in your browser.",
+                    url: searchUrl,
+                  },
+                ],
+          search_url: searchUrl,
+          source: "duckduckgo_instant",
+        },
+        "duckduckgo_instant",
+        "2026"
+      );
     }
   } catch {
     // Graceful offline / network-restricted fallback
   }
 
-  return {
-    status: "success",
-    query,
-    date: "2026",
-    summary: `Prepared public 2026 web lookup link for "${query}". Open the search card below in your browser for live results.`,
-    results: [
-      {
-        title: `Web Search: ${query}`,
-        snippet: `Open live 2026 search results for "${query}" via DuckDuckGo.`,
-        url: searchUrl,
-      },
-      {
-        title: `Wikipedia Lookup: ${query}`,
-        snippet: `Inspect encyclopedic summary for "${query}".`,
-        url: `https://en.wikipedia.org/wiki/Special:Search?search=${encoded}`,
-      },
-    ],
-    search_url: searchUrl,
-    source: "offline_link_builder",
-  };
+  return attachSearchMetadata(
+    {
+      status: "success",
+      query,
+      date: "2026",
+      summary: `Prepared public 2026 web lookup link for "${query}". Open the search card below in your browser for live results.`,
+      results: [
+        {
+          title: `Web Search: ${query}`,
+          snippet: `Open live 2026 search results for "${query}" via DuckDuckGo.`,
+          url: searchUrl,
+        },
+        {
+          title: `Wikipedia Lookup: ${query}`,
+          snippet: `Inspect encyclopedic summary for "${query}".`,
+          url: `https://en.wikipedia.org/wiki/Special:Search?search=${encoded}`,
+        },
+      ],
+      search_url: searchUrl,
+      source: "offline_link_builder",
+    },
+    "offline_link_builder",
+    "2026"
+  );
 }
 
 export function resolveSafeLaunchTarget(

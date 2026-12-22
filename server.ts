@@ -18,6 +18,7 @@ import {
   OPENROUTER_VISION_FREE_MODELS,
 } from "./src/config.js";
 import { ContextManager } from "./src/context.js";
+import { engineHealthTracker } from "./src/engineHealth.js";
 import { FileManager } from "./src/fileManager.js";
 import {
   GeminiProvider,
@@ -3659,6 +3660,22 @@ export function createMindscapeApp(options?: {
     res.json({
       status: "success",
       ...agent.getCognitiveSnapshot(),
+    });
+  });
+
+  app.get("/api/mindscape/emergency/audit", (req: Request, res: Response) => {
+    const userId = req.query.userId ? String(req.query.userId) : undefined;
+    const sessionId = req.query.sessionId ? String(req.query.sessionId) : undefined;
+    res.json({
+      status: "success",
+      audit: agent.exportEmergencyAuditLog(userId, sessionId),
+    });
+  });
+
+  app.get("/api/mindscape/engines/health", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      ...engineHealthTracker.getSnapshot(),
     });
   });
 

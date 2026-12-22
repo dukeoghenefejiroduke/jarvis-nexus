@@ -46,6 +46,25 @@ function safeTokenEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+const SENSITIVE_BRIDGE_KEY_RE =
+  /^(?:health_?notes|password|pin|pin_?hash|recovery_?token|recovery_?code|token|secret|api_?key|authorization|cookie|private_?key|access_?token|refresh_?token)$/i;
+
+export function redactSensitiveBridgePayload(input: Record<string, unknown>): Record<string, unknown> {
+  const walk = (value: unknown, depth: number): unknown => {
+    if (depth > 6 || value === null || value === undefined) return value;
+    if (Array.isArray(value)) return value.map((item) => walk(item, depth + 1));
+    if (typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = SENSITIVE_BRIDGE_KEY_RE.test(k) ? "[REDACTED]" : walk(v, depth + 1);
+      }
+      return out;
+    }
+    return value;
+  };
+  return walk(input, 0) as Record<string, unknown>;
+}
+
 function sendWsJson(ws: WebSocket, payload: Record<string, unknown>): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   try {
@@ -184,7 +203,7 @@ export class WizeyWebSocketBridgeHub {
     const msg = {
       type: "sync_event",
       event: eventName,
-      data,
+      data: redactSensitiveBridgePayload(data),
       timestamp: new Date().toISOString(),
     };
     for (const c of this.clients.values()) {
@@ -238,7 +257,7 @@ export class WizeyWebSocketBridgeHub {
         device_id: norm,
         action: input.action,
         ...(input.value !== undefined ? { value: input.value } : {}),
-        ...(input.params ? { params: input.params } : {}),
+        ...(input.params ? { params: redactSensitiveBridgePayload(input.params) } : {}),
         timestamp: new Date().toISOString(),
       });
     });
@@ -291,7 +310,7 @@ export class WizeyWebSocketBridgeHub {
         request_id: requestId,
         device_id: norm,
         action: input.action || input.command,
-        ...(input.params ? { params: input.params } : {}),
+        ...(input.params ? { params: redactSensitiveBridgePayload(input.params) } : {}),
         timestamp: new Date().toISOString(),
       });
     });
@@ -408,11 +427,14 @@ export class WizeyWebSocketBridgeHub {
           }
           if (activeDeviceId && msg.telemetry && typeof msg.telemetry === "object") {
             const clientReg = this.clients.get(activeDeviceId)?.registration;
-            this.hooks.onDeviceTelemetry?.(activeDeviceId, {
-              ...(msg.telemetry as Record<string, unknown>),
-              ...(clientReg?.platform ? { platform: clientReg.platform } : {}),
-              ...(clientReg?.label ? { label: clientReg.label } : {}),
-            });
+            this.hooks.onDeviceTelemetry?.(
+              activeDeviceId,
+              redactSensitiveBridgePayload({
+                ...(msg.telemetry as Record<string, unknown>),
+                ...(clientReg?.platform ? { platform: clientReg.platform } : {}),
+                ...(clientReg?.label ? { label: clientReg.label } : {}),
+              })
+            );
           }
           sendWsJson(ws, { type: "heartbeat_ack", timestamp: new Date().toISOString() });
           return;

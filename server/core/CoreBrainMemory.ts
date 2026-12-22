@@ -82,6 +82,50 @@ const RECOVERY_WORDLIST: readonly string[] = [
 
 const MAX_FAILED_PIN_ATTEMPTS = 5;
 const PIN_LOCKOUT_MS = 5 * 60 * 1000;
+const EPHEMERAL_HEALTH_KEY = crypto.randomBytes(32);
+
+function deriveHealthNotesKey(salt: Buffer): Buffer {
+  const configured =
+    process.env.MINDSCAPE_VAULT_KEY?.trim() ||
+    process.env.VAULT_PASSPHRASE?.trim() ||
+    "";
+  if (configured) {
+    return crypto.scryptSync(configured, salt, 32);
+  }
+  return crypto.scryptSync(EPHEMERAL_HEALTH_KEY, salt, 32);
+}
+
+function encryptHealthNotesAtRest(plaintext: string): string {
+  const clean = String(plaintext || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("enc:v1:")) return clean;
+  const salt = crypto.randomBytes(16);
+  const key = deriveHealthNotesKey(salt);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${salt.toString("base64")}:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
+}
+
+function decryptHealthNotesAtRest(stored: string): string {
+  const raw = String(stored || "");
+  if (!raw || !raw.startsWith("enc:v1:")) return raw;
+  const parts = raw.split(":");
+  if (parts.length !== 6) return "";
+  try {
+    const salt = Buffer.from(parts[2], "base64");
+    const iv = Buffer.from(parts[3], "base64");
+    const tag = Buffer.from(parts[4], "base64");
+    const ciphertext = Buffer.from(parts[5], "base64");
+    const key = deriveHealthNotesKey(salt);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
 
 export function normalizeRecoveryCode(raw: string): string {
   return String(raw || "")
@@ -153,6 +197,30 @@ export interface DesignSceneState {
   updated_at: string;
 }
 
+export interface FaceSwitchLogEntry {
+  from: string;
+  to: string;
+  reason: string;
+  timestamp: string;
+}
+
+export interface CoreMemoryItem {
+  key: string;
+  value: string;
+  source_face: string;
+  epistemic_tag: "memory" | "searched" | "inferred" | "unknown";
+  updated_at: string;
+}
+
+export interface CoreSelfIdentity {
+  user_id: string;
+  core_name: string;
+  core_values: string[];
+  core_memories: CoreMemoryItem[];
+  operator_relationship: string;
+  updated_at: string;
+}
+
 export interface SessionStateRecord {
   user_id: string;
   session_id: string;
@@ -161,6 +229,7 @@ export interface SessionStateRecord {
   design_scene_state: DesignSceneState | null;
   safety_closure_lock: boolean;
   safety_closure_reason: string | null;
+  face_switch_log?: FaceSwitchLogEntry[];
   updated_at: string;
 }
 
@@ -620,8 +689,18 @@ export class CoreBrainMemory {
         design_scene_state_json TEXT,
         safety_closure_lock INTEGER NOT NULL DEFAULT 0,
         safety_closure_reason TEXT,
+        face_switch_log_json TEXT NOT NULL DEFAULT '[]',
         updated_at TEXT NOT NULL,
         PRIMARY KEY (user_id, session_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS core_self (
+        user_id TEXT PRIMARY KEY,
+        core_name TEXT NOT NULL DEFAULT 'V.I.S.I.O.N. Mindscape',
+        core_values_json TEXT NOT NULL DEFAULT '[]',
+        core_memories_json TEXT NOT NULL DEFAULT '[]',
+        operator_relationship TEXT NOT NULL DEFAULT 'Trusted partner and unified voice-first assistant',
+        updated_at TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS user_settings (
@@ -638,6 +717,17 @@ export class CoreBrainMemory {
         details_json TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS one_time_recovery_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        device_label TEXT NOT NULL DEFAULT '',
+        expires_at_ms INTEGER NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        used_at TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(user_id)
+      );
     `);
 
     // Safe forward migrations for pre-existing SQLite WAL files
@@ -650,6 +740,7 @@ export class CoreBrainMemory {
     this.ensureColumn("conversation_turns", "user_id", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("spatial_coordinates", "user_id", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("cad_assemblies", "user_id", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("session_state", "face_switch_log_json", "TEXT NOT NULL DEFAULT '[]'");
     // All active linked devices are full Owners under the updated fleet policy
     this.db.prepare("UPDATE user_devices SET is_owner_device = 1 WHERE unlinked = 0 AND is_owner_device = 0").run();
 
@@ -1926,6 +2017,86 @@ export class CoreBrainMemory {
   }
 
   /**
+   * Issues an expiring, single-use device recovery token.
+   * Only the SHA-256 hash is persisted in SQLite.
+   */
+  issueOneTimeRecoveryToken(
+    userId: string,
+    options?: { ttlMs?: number; deviceLabel?: string; nowMs?: number }
+  ): { token: string; expiresAtMs: number; ttlMs: number } {
+    const cleanId = String(userId || "").trim();
+    if (!cleanId || !this.getUserById(cleanId)) {
+      throw new Error("Cannot issue recovery token: user not found.");
+    }
+    const nowMs = options?.nowMs ?? Date.now();
+    const ttlMs = Math.max(1000, Math.min(options?.ttlMs ?? 15 * 60 * 1000, 24 * 60 * 60 * 1000));
+    const expiresAtMs = nowMs + ttlMs;
+    const token = `rc_${crypto.randomBytes(24).toString("hex")}`;
+    const tokenHash = this.hashToken(token);
+    const createdAt = new Date(nowMs).toISOString();
+    const deviceLabel = String(options?.deviceLabel || "").trim().slice(0, 64);
+
+    this.db.prepare("DELETE FROM one_time_recovery_tokens WHERE expires_at_ms < ? AND used = 1").run(nowMs);
+    this.db
+      .prepare(
+        "INSERT INTO one_time_recovery_tokens (token_hash, user_id, device_label, expires_at_ms, used, used_at, created_at) VALUES (?, ?, ?, ?, 0, NULL, ?)"
+      )
+      .run(tokenHash, cleanId, deviceLabel, expiresAtMs, createdAt);
+
+    return { token, expiresAtMs, ttlMs };
+  }
+
+  /**
+   * Atomically consumes a single-use recovery token (rejects expired or already-used tokens)
+   * and records an audit alert notifying existing devices on the account.
+   */
+  consumeOneTimeRecoveryToken(
+    token: string,
+    options?: { nowMs?: number; consumingDeviceLabel?: string }
+  ): {
+    ok: boolean;
+    userId?: string;
+    reason?: "invalid" | "expired" | "already_used";
+    notifiedDeviceIds?: string[];
+  } {
+    const cleanToken = String(token || "").trim();
+    if (!cleanToken) return { ok: false, reason: "invalid" };
+    const tokenHash = this.hashToken(cleanToken);
+    const nowMs = options?.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const row = this.db
+      .prepare("SELECT token_hash, user_id, device_label, expires_at_ms, used FROM one_time_recovery_tokens WHERE token_hash = ?")
+      .get(tokenHash) as
+      | { token_hash: string; user_id: string; device_label: string; expires_at_ms: number; used: number }
+      | undefined;
+    if (!row) return { ok: false, reason: "invalid" };
+    if (row.used === 1) return { ok: false, reason: "already_used" };
+    if (row.expires_at_ms < nowMs) return { ok: false, reason: "expired" };
+
+    const update = this.db
+      .prepare(
+        "UPDATE one_time_recovery_tokens SET used = 1, used_at = ? WHERE token_hash = ? AND used = 0 AND expires_at_ms >= ?"
+      )
+      .run(nowIso, tokenHash, nowMs);
+    if (update.changes !== 1) return { ok: false, reason: "already_used" };
+
+    const existingDevices = this.listUserDevices(row.user_id).filter((d) => !d.unlinked);
+    const notifiedDeviceIds = existingDevices.map((d) => d.device_id);
+    this.recordAccountAudit({
+      userId: row.user_id,
+      category: "recovery_token_used",
+      summary: "One-time recovery token redeemed — existing devices notified.",
+      details: {
+        device_label: String(options?.consumingDeviceLabel || row.device_label || "new_device").slice(0, 64),
+        notified_device_count: notifiedDeviceIds.length,
+        notified_device_ids: notifiedDeviceIds,
+      },
+    });
+    return { ok: true, userId: row.user_id, notifiedDeviceIds };
+  }
+
+  /**
    * Unlinks a single device from its current account (PIN confirmed when the user has a PIN).
    * Preserves the user account and all memories/data completely untouched.
    */
@@ -2219,7 +2390,7 @@ export class CoreBrainMemory {
       dob: row.dob,
       age: CoreBrainMemory.computeExactAge(row.dob),
       home_city: row.home_city,
-      health_notes: row.health_notes,
+      health_notes: decryptHealthNotesAtRest(row.health_notes),
       preferences: prefs,
       updated_at: row.updated_at,
     };
@@ -2289,7 +2460,16 @@ export class CoreBrainMemory {
           preferences_json = excluded.preferences_json,
           updated_at = excluded.updated_at
       `)
-      .run(cleanId, displayName, gender, dob, homeCity, healthNotes, JSON.stringify(preferences), now);
+      .run(
+        cleanId,
+        displayName,
+        gender,
+        dob,
+        homeCity,
+        encryptHealthNotesAtRest(healthNotes),
+        JSON.stringify(preferences),
+        now
+      );
 
     this.mirrorUserProfileById(cleanId);
     this.recordAccountAudit({
@@ -2566,6 +2746,7 @@ export class CoreBrainMemory {
           design_scene_state_json: string | null;
           safety_closure_lock: number;
           safety_closure_reason: string | null;
+          face_switch_log_json?: string | null;
           updated_at: string;
         }
       | undefined;
@@ -2579,12 +2760,14 @@ export class CoreBrainMemory {
         design_scene_state: null,
         safety_closure_lock: false,
         safety_closure_reason: null,
+        face_switch_log: [],
         updated_at: new Date().toISOString(),
       };
     }
 
     let pendingAction: PendingActionState | null = null;
     let designSceneState: DesignSceneState | null = null;
+    let faceSwitchLog: FaceSwitchLogEntry[] = [];
     try {
       pendingAction = row.pending_action_json ? JSON.parse(row.pending_action_json) : null;
     } catch {
@@ -2595,6 +2778,12 @@ export class CoreBrainMemory {
     } catch {
       designSceneState = null;
     }
+    try {
+      faceSwitchLog = row.face_switch_log_json ? JSON.parse(row.face_switch_log_json) : [];
+      if (!Array.isArray(faceSwitchLog)) faceSwitchLog = [];
+    } catch {
+      faceSwitchLog = [];
+    }
     return {
       user_id: row.user_id,
       session_id: row.session_id,
@@ -2603,23 +2792,26 @@ export class CoreBrainMemory {
       design_scene_state: designSceneState,
       safety_closure_lock: row.safety_closure_lock === 1,
       safety_closure_reason: row.safety_closure_reason,
+      face_switch_log: faceSwitchLog,
       updated_at: row.updated_at,
     };
   }
 
   private upsertSessionState(state: SessionStateRecord): SessionStateRecord {
     const now = new Date().toISOString();
+    const switchLog = Array.isArray(state.face_switch_log) ? state.face_switch_log.slice(-50) : [];
     this.db
       .prepare(`
         INSERT INTO session_state
-          (user_id, session_id, sticky_specialist, pending_action_json, design_scene_state_json, safety_closure_lock, safety_closure_reason, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (user_id, session_id, sticky_specialist, pending_action_json, design_scene_state_json, safety_closure_lock, safety_closure_reason, face_switch_log_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, session_id) DO UPDATE SET
           sticky_specialist = excluded.sticky_specialist,
           pending_action_json = excluded.pending_action_json,
           design_scene_state_json = excluded.design_scene_state_json,
           safety_closure_lock = excluded.safety_closure_lock,
           safety_closure_reason = excluded.safety_closure_reason,
+          face_switch_log_json = excluded.face_switch_log_json,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -2630,6 +2822,7 @@ export class CoreBrainMemory {
         state.design_scene_state ? JSON.stringify(state.design_scene_state) : null,
         state.safety_closure_lock ? 1 : 0,
         state.safety_closure_reason,
+        JSON.stringify(switchLog),
         now
       );
     const rawSessionRow: CoreSessionStateRawRow = {
@@ -2643,7 +2836,144 @@ export class CoreBrainMemory {
       updated_at: now,
     };
     this.fireMirror(this.cloudMirror?.mirrorSessionState(rawSessionRow));
-    return { ...state, updated_at: now };
+    return { ...state, face_switch_log: switchLog, updated_at: now };
+  }
+
+  logFaceSwitch(
+    userId: string,
+    sessionId: string,
+    entry: Omit<FaceSwitchLogEntry, "timestamp"> & { timestamp?: string }
+  ): SessionStateRecord {
+    const cur = this.getSessionState(userId, sessionId);
+    const log = Array.isArray(cur.face_switch_log) ? [...cur.face_switch_log] : [];
+    log.push({
+      from: String(entry.from || "vision"),
+      to: String(entry.to || "vision"),
+      reason: String(entry.reason || "intent_change"),
+      timestamp: entry.timestamp || new Date().toISOString(),
+    });
+    return this.upsertSessionState({ ...cur, sticky_specialist: entry.to, face_switch_log: log.slice(-50) });
+  }
+
+  getCoreSelf(userId = "primary"): CoreSelfIdentity {
+    const uid = String(userId || "primary").trim().slice(0, 80) || "primary";
+    const row = this.db
+      .prepare("SELECT * FROM core_self WHERE user_id = ?")
+      .get(uid) as
+      | {
+          user_id: string;
+          core_name: string;
+          core_values_json: string;
+          core_memories_json: string;
+          operator_relationship: string;
+          updated_at: string;
+        }
+      | undefined;
+
+    const defaultValues = [
+      "Truthfulness and calibrated uncertainty",
+      "Operator sovereignty and safety under the 12-category legal policy",
+      "One unified brain and memory across all 24 faces",
+      "Calm, practical human-sounding voice-first help",
+    ];
+    if (!row) {
+      return {
+        user_id: uid,
+        core_name: "V.I.S.I.O.N. Mindscape",
+        core_values: defaultValues,
+        core_memories: [],
+        operator_relationship: "Trusted partner and unified voice-first assistant",
+        updated_at: new Date().toISOString(),
+      };
+    }
+    let values = defaultValues;
+    let memories: CoreMemoryItem[] = [];
+    try {
+      const parsed = JSON.parse(row.core_values_json);
+      if (Array.isArray(parsed) && parsed.length > 0) values = parsed;
+    } catch {
+      values = defaultValues;
+    }
+    try {
+      const parsed = JSON.parse(row.core_memories_json);
+      if (Array.isArray(parsed)) memories = parsed;
+    } catch {
+      memories = [];
+    }
+    return {
+      user_id: row.user_id,
+      core_name: row.core_name || "V.I.S.I.O.N. Mindscape",
+      core_values: values,
+      core_memories: memories,
+      operator_relationship: row.operator_relationship,
+      updated_at: row.updated_at,
+    };
+  }
+
+  updateCoreSelf(
+    userId: string,
+    patch: Partial<Pick<CoreSelfIdentity, "core_values" | "core_memories" | "operator_relationship">>
+  ): CoreSelfIdentity {
+    const cur = this.getCoreSelf(userId);
+    const now = new Date().toISOString();
+    const next: CoreSelfIdentity = {
+      user_id: cur.user_id,
+      core_name: "V.I.S.I.O.N. Mindscape",
+      core_values: patch.core_values ?? cur.core_values,
+      core_memories: patch.core_memories ?? cur.core_memories,
+      operator_relationship: patch.operator_relationship ?? cur.operator_relationship,
+      updated_at: now,
+    };
+    this.db
+      .prepare(`
+        INSERT INTO core_self (user_id, core_name, core_values_json, core_memories_json, operator_relationship, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          core_name = excluded.core_name,
+          core_values_json = excluded.core_values_json,
+          core_memories_json = excluded.core_memories_json,
+          operator_relationship = excluded.operator_relationship,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        next.user_id,
+        next.core_name,
+        JSON.stringify(next.core_values),
+        JSON.stringify(next.core_memories.slice(-100)),
+        next.operator_relationship,
+        now
+      );
+    return next;
+  }
+
+  recordCoreMemory(
+    userId: string,
+    item: { key: string; value: string; source_face: string; epistemic_tag?: CoreMemoryItem["epistemic_tag"] }
+  ): CoreMemoryItem {
+    const cur = this.getCoreSelf(userId);
+    const key = String(item.key || "").trim().slice(0, 80);
+    const value = String(item.value || "").trim().slice(0, 500);
+    const source_face = String(item.source_face || "V.I.S.I.O.N.").trim().slice(0, 60);
+    const rec: CoreMemoryItem = {
+      key,
+      value,
+      source_face,
+      epistemic_tag: item.epistemic_tag || "memory",
+      updated_at: new Date().toISOString(),
+    };
+    const filtered = cur.core_memories.filter((m) => m.key.toLowerCase() !== key.toLowerCase());
+    filtered.push(rec);
+    this.updateCoreSelf(userId, { core_memories: filtered.slice(-100) });
+    return rec;
+  }
+
+  recallCoreMemories(userId: string, query?: string): CoreMemoryItem[] {
+    const cur = this.getCoreSelf(userId);
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return [...cur.core_memories];
+    return cur.core_memories.filter(
+      (m) => m.key.toLowerCase().includes(q) || m.value.toLowerCase().includes(q)
+    );
   }
 
   setStickySpecialist(userId: string, sessionId: string, specialist: string | null): SessionStateRecord {

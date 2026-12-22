@@ -1,0 +1,175 @@
+export type HardwareActionKind =
+  | "unlock_door"
+  | "lock_door"
+  | "disarm_alarm"
+  | "arm_alarm"
+  | "delete_file"
+  | "power_off"
+  | "factory_reset"
+  | "torch_on"
+  | "torch_off"
+  | "custom";
+
+export const REQUIRED_CONFIRMATION_PHRASES: Record<Exclude<HardwareActionKind, "custom">, string> = {
+  unlock_door: "confirm unlock door",
+  lock_door: "confirm lock door",
+  disarm_alarm: "confirm disarm alarm",
+  arm_alarm: "confirm arm alarm",
+  delete_file: "confirm delete file",
+  power_off: "confirm power off",
+  factory_reset: "confirm factory reset",
+  torch_on: "confirm torch on",
+  torch_off: "confirm torch off",
+};
+
+const GENERIC_AFFIRMATIVES_RE =
+  /^(?:yes|y|yeah|yep|yup|ok|okay|sure|confirm|go ahead|do it|proceed|approved|fine|alright|please)[.!\s]*$/i;
+
+export interface ConfirmationGateResult {
+  approved: boolean;
+  requiredPhrase: string;
+  reason?: string;
+}
+
+/**
+ * Normalizes an action string into a known HardwareActionKind for strict confirmation phrases.
+ */
+export function resolveHardwareActionKind(action: string): HardwareActionKind {
+  const norm = String(action || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_");
+  if (/(?:unlock|open).*(?:door|gate|lock)|door_unlock/.test(norm)) return "unlock_door";
+  if (/(?:lock|close).*(?:door|gate)|door_lock/.test(norm)) return "lock_door";
+  if (/disarm.*alarm|alarm_off|silence_alarm/.test(norm)) return "disarm_alarm";
+  if (/arm.*alarm|alarm_on/.test(norm)) return "arm_alarm";
+  if (/delete.*file|remove.*file|unlink_file|rm_/.test(norm)) return "delete_file";
+  if (/factory_reset|wipe_device|reset_all/.test(norm)) return "factory_reset";
+  if (/power_off|shutdown|turn_off_pc|reboot/.test(norm)) return "power_off";
+  if (/torch_on|flashlight_on/.test(norm)) return "torch_on";
+  if (/torch_off|flashlight_off/.test(norm)) return "torch_off";
+  return "custom";
+}
+
+export function getRequiredConfirmationPhrase(action: string, customTargetLabel?: string): string {
+  const kind = resolveHardwareActionKind(action);
+  if (kind !== "custom") {
+    return REQUIRED_CONFIRMATION_PHRASES[kind];
+  }
+  const clean = String(customTargetLabel || action || "action")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40);
+  return `confirm ${clean || "action"}`;
+}
+
+/**
+ * Enforces specific confirmation phrase per physical/destructive action.
+ * Generic replies like "yes", "ok", "sure", or bare "confirm" are rejected.
+ */
+export function verifySpecificConfirmationPhrase(
+  action: string,
+  userReply: string,
+  customTargetLabel?: string
+): ConfirmationGateResult {
+  const requiredPhrase = getRequiredConfirmationPhrase(action, customTargetLabel);
+  const normalizedReply = String(userReply || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,]+$/g, "")
+    .replace(/\s+/g, " ");
+
+  if (!normalizedReply) {
+    return {
+      approved: false,
+      requiredPhrase,
+      reason: `No confirmation received. Say "${requiredPhrase}" to proceed.`,
+    };
+  }
+
+  if (GENERIC_AFFIRMATIVES_RE.test(normalizedReply)) {
+    return {
+      approved: false,
+      requiredPhrase,
+      reason: `Generic "${normalizedReply}" is not enough for this action. Say "${requiredPhrase}" to proceed.`,
+    };
+  }
+
+  if (normalizedReply === requiredPhrase || normalizedReply.includes(requiredPhrase)) {
+    return { approved: true, requiredPhrase };
+  }
+
+  return {
+    approved: false,
+    requiredPhrase,
+    reason: `Confirmation phrase did not match. Say "${requiredPhrase}" to proceed.`,
+  };
+}
+
+export interface HonestHardwareAckResult<T = unknown> {
+  status: "acknowledged" | "unknown" | "failed";
+  acknowledged: boolean;
+  data?: T;
+  message: string;
+  timeoutMs?: number;
+}
+
+/**
+ * Wraps a hardware dispatch (ESP32, Android, or bridge) with an acknowledgment timeout.
+ * If the device does not explicitly acknowledge in time, status is "unknown" — never claims success.
+ */
+export async function dispatchWithHonestAckTimeout<T>(
+  deviceLabel: string,
+  dispatchFn: () => Promise<{ ok: boolean; data?: T; message?: string } | null>,
+  timeoutMs = 3000
+): Promise<HonestHardwareAckResult<T>> {
+  const label = String(deviceLabel || "device").trim();
+  const safeTimeout = Math.max(20, Math.min(timeoutMs, 30_000));
+
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const result = await Promise.race([
+      dispatchFn(),
+      new Promise<"__TIMEOUT__">((resolve) => {
+        timer = setTimeout(() => resolve("__TIMEOUT__"), safeTimeout);
+      }),
+    ]);
+
+    if (result === "__TIMEOUT__" || result === null) {
+      return {
+        status: "unknown",
+        acknowledged: false,
+        timeoutMs: safeTimeout,
+        message: `No acknowledgment from ${label} within ${safeTimeout}ms — command status is unknown.`,
+      };
+    }
+
+    if (!result.ok) {
+      return {
+        status: "failed",
+        acknowledged: true,
+        data: result.data,
+        message: result.message || `${label} reported the command failed.`,
+      };
+    }
+
+    return {
+      status: "acknowledged",
+      acknowledged: true,
+      data: result.data,
+      message: result.message || `${label} acknowledged the command.`,
+    };
+  } catch (err) {
+    return {
+      status: "unknown",
+      acknowledged: false,
+      timeoutMs: safeTimeout,
+      message: `Unable to confirm status from ${label}: ${err instanceof Error ? err.message : String(err)}.`,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

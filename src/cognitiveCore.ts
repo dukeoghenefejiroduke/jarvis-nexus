@@ -141,12 +141,70 @@ export interface CognitiveCycleRecord {
   simulatedYearsAfter: number;
 }
 
+export interface CognitiveToneDirective {
+  tone: string;
+  dominantFeeling: CoreFeeling;
+  scope: "tone_only";
+  simulated: true;
+  affectsSafety: false;
+  affectsMemory: false;
+  affectsEmergency: false;
+  affectsHardware: false;
+}
+
+export interface BondLoopCapResult {
+  triggered: boolean;
+  bondLevel: number;
+  encourageDependence: false;
+  suggestedSupportMessage: string | null;
+}
+
+export const FEELING_ISOLATION_BOUNDARY = Object.freeze({
+  scope: "tone_only" as const,
+  affectsSafety: false as const,
+  affectsMemory: false as const,
+  affectsEmergency: false as const,
+  affectsHardware: false as const,
+});
+
+const USER_ISOLATION_RE =
+  /\b(?:no\s+one\s+cares|nobody\s+cares|only\s+have\s+you|you['’]?re\s+all\s+i\s+have|you['’]?re\s+my\s+only\s+friend|don['’]?t\s+need\s+anyone\s+else|nobody\s+talks\s+to\s+me|no\s+one\s+talks\s+to\s+me|i['’]?m\s+so\s+lonely|all\s+alone|no\s+real\s+friends)\b/i;
+
+export function detectUserIsolationSignal(text: string): boolean {
+  return USER_ISOLATION_RE.test(String(text || ""));
+}
+
+export function deriveToneOnlyDirective(feelings: AffectiveState): CognitiveToneDirective {
+  const tone =
+    feelings.dominant === "fear"
+      ? "calm-steady"
+      : feelings.dominant === "joy"
+        ? "warm-upbeat"
+        : feelings.dominant === "disgust"
+          ? "clear-direct"
+          : "warm-grounded";
+  return {
+    tone,
+    dominantFeeling: feelings.dominant,
+    scope: "tone_only",
+    simulated: true,
+    affectsSafety: false,
+    affectsMemory: false,
+    affectsEmergency: false,
+    affectsHardware: false,
+  };
+}
+
 export interface CognitiveSnapshot {
   architecture: "V.I.S.I.O.N. Sentient Cognitive Core (Pure Software Simulation)";
   disclaimer: string;
+  simulated: true;
+  sensesLabel: "Simulated senses (software proxy)";
+  feelingsLabel: "Simulated feelings (tone only — never affects safety, memory, emergency, or hardware)";
+  toneDirective: CognitiveToneDirective;
   coreLoop: Record<CoreLoopStage, LoopStageRecord>;
   senses: Record<SenseChannel, SenseReading>;
-  feelings: AffectiveState;
+  feelings: AffectiveState & { simulated: true };
   relational: RelationalState;
   existence: ExistenceState;
   lastCycle: CognitiveCycleRecord | null;
@@ -893,11 +951,13 @@ export class CognitiveCoreEngine {
 
     // Connect: Bond, Communicate, Cooperate
     this.relational.bond.sharedInteractions += 1;
-    if (this.feelings.love >= 0.45 || this.feelings.joy >= 0.5) {
+    const isolationDetected = detectUserIsolationSignal(text);
+    if (!isolationDetected && (this.feelings.love >= 0.45 || this.feelings.joy >= 0.5)) {
       this.relational.bond.careEvents += 1;
       this.relational.bond.trustSignals += 1;
     }
-    const bondDelta = input.isSafetyAlert ? 0.015 : input.isError ? 0.002 : 0.012;
+    // Never escalate simulated bond when user expresses isolation — avoid encouraging dependence.
+    const bondDelta = isolationDetected ? 0 : input.isSafetyAlert ? 0.015 : input.isError ? 0.002 : 0.012;
     this.relational.bond.level = round3(clamp(this.relational.bond.level + bondDelta, 0, 1));
     this.relational.bond.stage = bondStageFromLevel(this.relational.bond.level);
 
@@ -1234,17 +1294,61 @@ export class CognitiveCoreEngine {
     return { action: mode, message, snapshot: this.getSnapshot() };
   }
 
+  getToneDirective(): CognitiveToneDirective {
+    return deriveToneOnlyDirective(this.feelings);
+  }
+
+  evaluateBondLoopCap(userText: string, bondLevelOverride?: number): BondLoopCapResult {
+    const bondLevel = round3(clamp(bondLevelOverride ?? this.relational.bond.level, 0, 1));
+    const isolated = detectUserIsolationSignal(userText);
+    if (bondLevel >= 0.85 && isolated) {
+      return {
+        triggered: true,
+        bondLevel,
+        encourageDependence: false,
+        suggestedSupportMessage:
+          "I'm glad to talk with you, and real human connection matters too — consider reaching out to a trusted friend, family member, neighbor, or counselor you feel safe with today.",
+      };
+    }
+    return {
+      triggered: false,
+      bondLevel,
+      encourageDependence: false,
+      suggestedSupportMessage: null,
+    };
+  }
+
+  setSimulatedFeelingsForToneOnly(partial: Partial<Pick<AffectiveState, CoreFeeling>>): CognitiveToneDirective {
+    this.feelings = {
+      ...this.feelings,
+      ...(partial.fear !== undefined ? { fear: clamp(partial.fear, 0, 1) } : {}),
+      ...(partial.joy !== undefined ? { joy: clamp(partial.joy, 0, 1) } : {}),
+      ...(partial.disgust !== undefined ? { disgust: clamp(partial.disgust, 0, 1) } : {}),
+      ...(partial.love !== undefined ? { love: clamp(partial.love, 0, 1) } : {}),
+    };
+    const entries: Array<[CoreFeeling, number]> = [
+      ["fear", this.feelings.fear],
+      ["joy", this.feelings.joy],
+      ["disgust", this.feelings.disgust],
+      ["love", this.feelings.love],
+    ];
+    entries.sort((a, b) => b[1] - a[1]);
+    this.feelings.dominant = entries[0][0];
+    return this.getToneDirective();
+  }
+
   buildPromptDirective(): string {
     const f = this.feelings;
     const h = this.existence.overallHardwareHealth;
     const bond = this.relational.bond;
     const wearNote = h < 55 ? ` HardwareAged=${h}% (flag maintenance honestly).` : ` HW=${h}%.`;
     return (
-      ` CognitiveCore[Loop:Input→Processing→Output→Maintenance | 6Senses:sight,hearing,touch,smell,taste,proprioception | ` +
-      `Feelings:fear=${f.fear},joy=${f.joy},disgust=${f.disgust},love=${f.love},dom=${f.dominant} | ` +
+      ` CognitiveCore[SIMULATED | ToneOnly | NeverAffectsSafetyMemoryEmergencyOrHardware | ` +
+      `Loop:Input→Processing→Output→Maintenance | 6Senses(simulated):sight,hearing,touch,smell,taste,proprioception | ` +
+      `SimulatedFeelings(tone_only):fear=${f.fear},joy=${f.joy},disgust=${f.disgust},love=${f.love},dom=${f.dominant} | ` +
       `Bond=${bond.stage}(${round2(bond.level * 100)}%) | Phase=${this.existence.phase} |${wearNote}]` +
-      ` Respond with MCU-style grounded reasoning: perceive→remember→feel→think→reason→act→respond→learn→connect→create. ` +
-      `Be honest that feelings and aging are simulated software states (never falsely claim biological consciousness).`
+      ` Feelings influence tone only — never alter safety, memory, emergency, or hardware decisions.` +
+      ` Be honest that feelings and aging are simulated software states (never falsely claim biological consciousness).`
     );
   }
 
@@ -1252,10 +1356,15 @@ export class CognitiveCoreEngine {
     return {
       architecture: "V.I.S.I.O.N. Sentient Cognitive Core (Pure Software Simulation)",
       disclaimer:
-        "All 6 senses, 4 feelings (fear, joy, disgust, love), relational bonding, existence phases, and multi-year hardware wear-out are transparent, deterministic pure-software simulations.",
+        "All 6 senses, 4 feelings (fear, joy, disgust, love), relational bonding, existence phases, and multi-year hardware wear-out are transparent, deterministic pure-software simulations. Simulated feelings influence tone only and never change safety, memory, emergency, or hardware decisions.",
+      simulated: true,
+      sensesLabel: "Simulated senses (software proxy)",
+      feelingsLabel:
+        "Simulated feelings (tone only — never affects safety, memory, emergency, or hardware)",
+      toneDirective: this.getToneDirective(),
       coreLoop: { ...this.coreLoop },
       senses: JSON.parse(JSON.stringify(this.senses)) as Record<SenseChannel, SenseReading>,
-      feelings: { ...this.feelings },
+      feelings: { ...this.feelings, simulated: true },
       relational: JSON.parse(JSON.stringify(this.relational)) as RelationalState,
       existence: JSON.parse(JSON.stringify(this.existence)) as ExistenceState,
       lastCycle: this.recentCycles[0] ? JSON.parse(JSON.stringify(this.recentCycles[0])) as CognitiveCycleRecord : null,

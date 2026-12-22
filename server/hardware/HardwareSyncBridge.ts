@@ -851,6 +851,17 @@ export class HardwareSyncBridge {
     });
   }
 
+  async waitForCommandAckStatus(
+    requestId: string,
+    timeoutMs = 4000
+  ): Promise<{ status: "acknowledged" | "unknown"; ack: QueuedCommandAckResult | null }> {
+    const ack = await this.waitForCommandAck(requestId, timeoutMs);
+    if (!ack) {
+      return { status: "unknown", ack: null };
+    }
+    return { status: "acknowledged", ack };
+  }
+
   pushProactiveHologramAlert(input: {
     trigger: ProactiveHologramAlert["trigger"];
     severity: ProactiveHologramAlert["severity"];
