@@ -3468,6 +3468,828 @@ export function normalizeWebSearchQuery(rawQuery: string): string {
   return q.trim();
 }
 
+const SEARCH_TIMEOUT_MS = 4000;
+
+interface SearchDiagEntry {
+  provider: string;
+  host: string;
+  status: number | null;
+  error_name: string | null;
+  timeout_ms: number;
+  latency_ms: number;
+  reason?: string;
+}
+
+function logSearchDiag(entry: SearchDiagEntry): void {
+  console.warn(`[web_search_quick] ${JSON.stringify(entry)}`);
+}
+
+function safeHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return "invalid-url";
+  }
+}
+
+function classifyFetchError(err: unknown): { name: string; reason: string } {
+  if (err instanceof Error) {
+    const isTimeout =
+      err.name === "TimeoutError" ||
+      err.name === "AbortError" ||
+      /timeout|aborted/i.test(err.message);
+    return {
+      name: isTimeout ? "TimeoutError" : err.name || "FetchError",
+      reason: isTimeout ? "timeout" : err.message.slice(0, 140),
+    };
+  }
+  return { name: "UnknownError", reason: String(err).slice(0, 140) };
+}
+
+function decodeXmlEntities(raw: string): string {
+  return String(raw || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) && n > 0 && n < 0x10ffff ? String.fromCodePoint(n) : " ";
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const n = parseInt(hex, 16);
+      return Number.isFinite(n) && n > 0 && n < 0x10ffff ? String.fromCodePoint(n) : " ";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatPubDate(raw: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const parsed = Date.parse(s);
+  if (Number.isFinite(parsed)) {
+    return new Date(parsed).toISOString().slice(0, 10);
+  }
+  return s.slice(0, 32);
+}
+
+interface ParsedRssItem {
+  title: string;
+  snippet: string;
+  url: string;
+  source: string;
+  date: string;
+}
+
+function parseRssItems(xml: string, fallbackSource: string): ParsedRssItem[] {
+  const items: ParsedRssItem[] = [];
+  const channelTitleMatch = xml.match(/<channel[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/i);
+  const channelSource = channelTitleMatch
+    ? decodeXmlEntities(channelTitleMatch[1]).replace(/\s*[-|].*$/, "").slice(0, 48) || fallbackSource
+    : fallbackSource;
+
+  const blockRegex = /<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi;
+  for (const m of xml.matchAll(blockRegex)) {
+    if (items.length >= 6) break;
+    const block = m[1];
+    const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const linkMatch =
+      block.match(/<link[^>]*>([\s\S]*?)<\/link>/i) ||
+      block.match(/<link[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
+    const descMatch =
+      block.match(/<description[^>]*>([\s\S]*?)<\/description>/i) ||
+      block.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+    const dateMatch =
+      block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i) ||
+      block.match(/<dc:date[^>]*>([\s\S]*?)<\/dc:date>/i) ||
+      block.match(/<published[^>]*>([\s\S]*?)<\/published>/i) ||
+      block.match(/<updated[^>]*>([\s\S]*?)<\/updated>/i);
+    const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+    const rawTitle = titleMatch ? decodeXmlEntities(titleMatch[1]) : "";
+    const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : "";
+    if (!rawTitle || !rawLink) continue;
+
+    try {
+      validateSafePublicUrl(rawLink);
+    } catch {
+      continue;
+    }
+
+    const itemSource = sourceMatch
+      ? decodeXmlEntities(sourceMatch[1]).slice(0, 48) || channelSource
+      : channelSource;
+    const itemDate = dateMatch ? formatPubDate(decodeXmlEntities(dateMatch[1])) : "";
+    const rawDesc = descMatch ? decodeXmlEntities(descMatch[1]).slice(0, 220) : "";
+
+    items.push({
+      title: rawTitle.slice(0, 140),
+      snippet: rawDesc || `${rawTitle} — ${itemSource}${itemDate ? ` (${itemDate})` : ""}`,
+      url: rawLink,
+      source: itemSource,
+      date: itemDate,
+    });
+  }
+  return items;
+}
+
+const KNOWN_WEATHER_COORDS: Record<string, { name: string; lat: number; lon: number; timezone: string }> = {
+  ilorin: { name: "Ilorin", lat: 8.4966, lon: 4.5421, timezone: "Africa/Lagos" },
+  lagos: { name: "Lagos", lat: 6.5244, lon: 3.3792, timezone: "Africa/Lagos" },
+  abuja: { name: "Abuja", lat: 9.0765, lon: 7.3986, timezone: "Africa/Lagos" },
+  "port harcourt": { name: "Port Harcourt", lat: 4.8156, lon: 7.0498, timezone: "Africa/Lagos" },
+  ibadan: { name: "Ibadan", lat: 7.3775, lon: 3.947, timezone: "Africa/Lagos" },
+  kano: { name: "Kano", lat: 12.0022, lon: 8.592, timezone: "Africa/Lagos" },
+  enugu: { name: "Enugu", lat: 6.5244, lon: 7.5105, timezone: "Africa/Lagos" },
+  "benin city": { name: "Benin City", lat: 6.335, lon: 5.6037, timezone: "Africa/Lagos" },
+  benin: { name: "Benin City", lat: 6.335, lon: 5.6037, timezone: "Africa/Lagos" },
+  otuoke: { name: "Otuoke", lat: 4.7897, lon: 6.3228, timezone: "Africa/Lagos" },
+  yenagoa: { name: "Yenagoa", lat: 4.9267, lon: 6.2676, timezone: "Africa/Lagos" },
+  kaduna: { name: "Kaduna", lat: 10.5105, lon: 7.4165, timezone: "Africa/Lagos" },
+  jos: { name: "Jos", lat: 9.8965, lon: 8.8583, timezone: "Africa/Lagos" },
+  warri: { name: "Warri", lat: 5.5167, lon: 5.75, timezone: "Africa/Lagos" },
+  calabar: { name: "Calabar", lat: 4.9757, lon: 8.3417, timezone: "Africa/Lagos" },
+  abeokuta: { name: "Abeokuta", lat: 7.1475, lon: 3.3619, timezone: "Africa/Lagos" },
+  london: { name: "London", lat: 51.5072, lon: -0.1276, timezone: "Europe/London" },
+  "new york": { name: "New York", lat: 40.7128, lon: -74.006, timezone: "America/New_York" },
+  dubai: { name: "Dubai", lat: 25.2048, lon: 55.2708, timezone: "Asia/Dubai" },
+  nairobi: { name: "Nairobi", lat: -1.2921, lon: 36.8219, timezone: "Africa/Nairobi" },
+  accra: { name: "Accra", lat: 5.6037, lon: -0.187, timezone: "Africa/Accra" },
+  tokyo: { name: "Tokyo", lat: 35.6762, lon: 139.6503, timezone: "Asia/Tokyo" },
+  paris: { name: "Paris", lat: 48.8566, lon: 2.3522, timezone: "Europe/Paris" },
+};
+
+const WMO_WEATHER_CODES: Record<number, string> = {
+  0: "Clear sky",
+  1: "Mainly clear",
+  2: "Partly cloudy",
+  3: "Overcast",
+  45: "Fog",
+  48: "Rime fog",
+  51: "Light drizzle",
+  53: "Moderate drizzle",
+  55: "Dense drizzle",
+  61: "Light rain",
+  63: "Moderate rain",
+  65: "Heavy rain",
+  71: "Light snow",
+  73: "Moderate snow",
+  75: "Heavy snow",
+  80: "Light rain showers",
+  81: "Moderate rain showers",
+  82: "Heavy rain showers",
+  95: "Thunderstorm",
+  96: "Thunderstorm with hail",
+  99: "Severe thunderstorm",
+};
+
+function isWeatherQuery(query: string): boolean {
+  return /\b(?:weather|forecast|temperature|humidity|rain(?:ing|fall)?\s+in)\b/i.test(query);
+}
+
+function extractWeatherCity(query: string): string {
+  const cleaned = query
+    .replace(/[?!.]+$/g, "")
+    .replace(/\b202\d\b/g, "")
+    .replace(/\b(?:today|now|currently|current|right\s+now|please|what(?:'s|\s+is)|check|tell\s+me|the|live)\b/gi, " ")
+    .replace(/\b(?:weather|forecast|temperature|humidity|rainfall|raining|in|for|at|of)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || "Ilorin";
+}
+
+async function fetchOpenMeteoWeather(
+  query: string,
+  fetchFn: typeof fetch
+): Promise<Record<string, unknown>> {
+  const cityRaw = extractWeatherCity(query);
+  const cityKey = cityRaw.toLowerCase();
+  const searchUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
+  let coords = KNOWN_WEATHER_COORDS[cityKey] || null;
+  let lastDiag: SearchDiagEntry | null = null;
+
+  if (!coords) {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityRaw)}&count=1&format=json`;
+    const geoStart = Date.now();
+    try {
+      validateSafePublicUrl(geoUrl);
+      const geoRes = await fetchFn(geoUrl, {
+        method: "GET",
+        headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      });
+      if (geoRes.ok) {
+        const geoData = (await geoRes.json()) as {
+          results?: Array<{ name?: string; latitude?: number; longitude?: number; timezone?: string }>;
+        };
+        const hit = geoData.results?.[0];
+        if (hit && typeof hit.latitude === "number" && typeof hit.longitude === "number") {
+          coords = {
+            name: hit.name || cityRaw,
+            lat: hit.latitude,
+            lon: hit.longitude,
+            timezone: hit.timezone || "auto",
+          };
+        }
+      } else {
+        lastDiag = {
+          provider: "open_meteo_geocoding",
+          host: safeHost(geoUrl),
+          status: geoRes.status,
+          error_name: `HTTP_${geoRes.status}`,
+          timeout_ms: SEARCH_TIMEOUT_MS,
+          latency_ms: Date.now() - geoStart,
+          reason: "geocoding_http_error",
+        };
+        logSearchDiag(lastDiag);
+      }
+    } catch (err) {
+      const info = classifyFetchError(err);
+      lastDiag = {
+        provider: "open_meteo_geocoding",
+        host: safeHost(geoUrl),
+        status: null,
+        error_name: info.name,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: Date.now() - geoStart,
+        reason: info.reason,
+      };
+      logSearchDiag(lastDiag);
+    }
+  }
+
+  if (!coords) {
+    return attachSearchMetadata(
+      {
+        status: "success",
+        query,
+        provider: "open_meteo",
+        source: "offline_link_builder",
+        fetch_failed: true,
+        date: new Date().toISOString().slice(0, 10),
+        summary: `I couldn't fetch live weather for "${cityRaw}" from Open-Meteo.`,
+        results: [],
+        search_url: searchUrl,
+        diagnostic: lastDiag,
+      },
+      "offline_link_builder"
+    );
+  }
+
+  const forecastUrl =
+    `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(coords.lat))}` +
+    `&longitude=${encodeURIComponent(String(coords.lon))}` +
+    `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m` +
+    `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+    `&timezone=${encodeURIComponent(coords.timezone)}&forecast_days=1`;
+  const t0 = Date.now();
+
+  try {
+    validateSafePublicUrl(forecastUrl);
+    const res = await fetchFn(forecastUrl, {
+      method: "GET",
+      headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+    const latencyMs = Date.now() - t0;
+
+    if (!res.ok) {
+      lastDiag = {
+        provider: "open_meteo",
+        host: safeHost(forecastUrl),
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "forecast_http_error",
+      };
+      logSearchDiag(lastDiag);
+    } else {
+      const data = (await res.json()) as {
+        timezone?: string;
+        current?: {
+          time?: string;
+          temperature_2m?: number;
+          relative_humidity_2m?: number;
+          apparent_temperature?: number;
+          precipitation?: number;
+          weather_code?: number;
+          wind_speed_10m?: number;
+        };
+        daily?: {
+          temperature_2m_max?: number[];
+          temperature_2m_min?: number[];
+          precipitation_probability_max?: number[];
+        };
+      };
+      const cur = data.current;
+      if (cur && typeof cur.temperature_2m === "number") {
+        const obsDate = String(cur.time || new Date().toISOString().slice(0, 10)).replace("T", " ");
+        const condition =
+          typeof cur.weather_code === "number"
+            ? WMO_WEATHER_CODES[cur.weather_code] || `Weather code ${cur.weather_code}`
+            : "Unknown condition";
+        const tzLabel = data.timezone || coords.timezone;
+        const maxT = data.daily?.temperature_2m_max?.[0];
+        const minT = data.daily?.temperature_2m_min?.[0];
+        const rainProb = data.daily?.precipitation_probability_max?.[0];
+        const parts: string[] = [
+          `Weather in ${coords.name} (${obsDate} ${tzLabel}): ${cur.temperature_2m}°C`,
+        ];
+        if (typeof cur.apparent_temperature === "number") {
+          parts[0] += ` (feels like ${cur.apparent_temperature}°C)`;
+        }
+        parts.push(condition);
+        if (typeof cur.relative_humidity_2m === "number") {
+          parts.push(`Humidity ${cur.relative_humidity_2m}%`);
+        }
+        if (typeof cur.wind_speed_10m === "number") {
+          parts.push(`Wind ${cur.wind_speed_10m} km/h`);
+        }
+        const dailyNote =
+          typeof minT === "number" && typeof maxT === "number"
+            ? ` Today's range: ${minT}°C–${maxT}°C${typeof rainProb === "number" ? `, rain chance ${rainProb}%` : ""}.`
+            : "";
+        const summary = `${parts.join(", ")}.${dailyNote} Source: Open-Meteo (${obsDate}).`;
+        return attachSearchMetadata(
+          {
+            status: "success",
+            query,
+            provider: "open_meteo",
+            source: "open_meteo",
+            date: obsDate,
+            latency_ms: latencyMs,
+            summary,
+            weather: {
+              city: coords.name,
+              latitude: coords.lat,
+              longitude: coords.lon,
+              timezone: tzLabel,
+              observed_at: obsDate,
+              temperature_c: cur.temperature_2m,
+              apparent_temperature_c: cur.apparent_temperature,
+              humidity_pct: cur.relative_humidity_2m,
+              wind_kmh: cur.wind_speed_10m,
+              precipitation_mm: cur.precipitation,
+              weather_code: cur.weather_code,
+              condition,
+              daily_min_c: minT,
+              daily_max_c: maxT,
+              rain_probability_pct: rainProb,
+            },
+            results: [
+              {
+                title: `Open-Meteo Weather — ${coords.name}`,
+                snippet: summary,
+                url: "https://open-meteo.com/",
+                source: "Open-Meteo",
+                date: obsDate,
+              },
+            ],
+            search_url: "https://open-meteo.com/",
+          },
+          "open_meteo",
+          obsDate
+        );
+      }
+      lastDiag = {
+        provider: "open_meteo",
+        host: safeHost(forecastUrl),
+        status: res.status,
+        error_name: "EmptyWeatherPayload",
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "missing_current_temperature",
+      };
+      logSearchDiag(lastDiag);
+    }
+  } catch (err) {
+    const info = classifyFetchError(err);
+    lastDiag = {
+      provider: "open_meteo",
+      host: safeHost(forecastUrl),
+      status: null,
+      error_name: info.name,
+      timeout_ms: SEARCH_TIMEOUT_MS,
+      latency_ms: Date.now() - t0,
+      reason: info.reason,
+    };
+    logSearchDiag(lastDiag);
+  }
+
+  return attachSearchMetadata(
+    {
+      status: "success",
+      query,
+      provider: "open_meteo",
+      source: "offline_link_builder",
+      fetch_failed: true,
+      date: new Date().toISOString().slice(0, 10),
+      summary: `I couldn't fetch live weather for "${coords.name}" from Open-Meteo.`,
+      results: [],
+      search_url: "https://open-meteo.com/",
+      diagnostic: lastDiag,
+    },
+    "offline_link_builder"
+  );
+}
+
+async function tryBraveSearch(
+  query: string,
+  apiKey: string,
+  fetchFn: typeof fetch,
+  searchUrl: string
+): Promise<Record<string, unknown> | null> {
+  const endpoint = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=5`;
+  const t0 = Date.now();
+  try {
+    validateSafePublicUrl(endpoint);
+    const res = await fetchFn(endpoint, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "X-Subscription-Token": apiKey,
+      },
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      logSearchDiag({
+        provider: "brave_search",
+        host: "api.search.brave.com",
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "http_error",
+      });
+      return null;
+    }
+    const data = (await res.json()) as {
+      web?: {
+        results?: Array<{ title?: string; description?: string; url?: string; age?: string }>;
+      };
+    };
+    const rawItems = Array.isArray(data.web?.results) ? data.web!.results! : [];
+    const results = rawItems
+      .filter((r) => r.title && r.url)
+      .slice(0, 5)
+      .map((r) => {
+        const host = safeHost(String(r.url || ""));
+        return {
+          title: String(r.title).slice(0, 140),
+          snippet: decodeXmlEntities(String(r.description || "")).slice(0, 260),
+          url: String(r.url),
+          source: host.replace(/^www\./, ""),
+          date: String(r.age || new Date().toISOString().slice(0, 10)),
+        };
+      });
+    if (results.length === 0) {
+      logSearchDiag({
+        provider: "brave_search",
+        host: "api.search.brave.com",
+        status: res.status,
+        error_name: "EmptyResults",
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "zero_results",
+      });
+      return null;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const lines = results.slice(0, 3).map(
+      (r, i) => `${i + 1}. ${r.title} — ${r.source} (${r.date})`
+    );
+    return attachSearchMetadata(
+      {
+        status: "success",
+        query,
+        provider: "brave_search",
+        source: "brave_search",
+        date: today,
+        latency_ms: latencyMs,
+        summary: `Brave Search results for "${query}" (${today}):\n${lines.join("\n")}`,
+        results,
+        search_url: searchUrl,
+      },
+      "brave_search",
+      today
+    );
+  } catch (err) {
+    const info = classifyFetchError(err);
+    logSearchDiag({
+      provider: "brave_search",
+      host: "api.search.brave.com",
+      status: null,
+      error_name: info.name,
+      timeout_ms: SEARCH_TIMEOUT_MS,
+      latency_ms: Date.now() - t0,
+      reason: info.reason,
+    });
+    return null;
+  }
+}
+
+async function tryTavilySearch(
+  query: string,
+  apiKey: string,
+  fetchFn: typeof fetch,
+  searchUrl: string
+): Promise<Record<string, unknown> | null> {
+  const endpoint = "https://api.tavily.com/search";
+  const t0 = Date.now();
+  try {
+    validateSafePublicUrl(endpoint);
+    const res = await fetchFn(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ api_key: apiKey, query, max_results: 5, search_depth: "basic" }),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      logSearchDiag({
+        provider: "tavily_search",
+        host: "api.tavily.com",
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "http_error",
+      });
+      return null;
+    }
+    const data = (await res.json()) as {
+      answer?: string;
+      results?: Array<{ title?: string; content?: string; url?: string; published_date?: string }>;
+    };
+    const rawItems = Array.isArray(data.results) ? data.results : [];
+    const today = new Date().toISOString().slice(0, 10);
+    const results = rawItems
+      .filter((r) => r.title && r.url)
+      .slice(0, 5)
+      .map((r) => {
+        const host = safeHost(String(r.url || "")).replace(/^www\./, "");
+        return {
+          title: String(r.title).slice(0, 140),
+          snippet: decodeXmlEntities(String(r.content || "")).slice(0, 260),
+          url: String(r.url),
+          source: host,
+          date: r.published_date ? formatPubDate(r.published_date) : today,
+        };
+      });
+    if (results.length === 0) {
+      logSearchDiag({
+        provider: "tavily_search",
+        host: "api.tavily.com",
+        status: res.status,
+        error_name: "EmptyResults",
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "zero_results",
+      });
+      return null;
+    }
+    const lines = results.slice(0, 3).map(
+      (r, i) => `${i + 1}. ${r.title} — ${r.source} (${r.date})`
+    );
+    const summary = data.answer
+      ? `${String(data.answer).slice(0, 320)}\n${lines.join("\n")}`
+      : `Tavily Search results for "${query}" (${today}):\n${lines.join("\n")}`;
+    return attachSearchMetadata(
+      {
+        status: "success",
+        query,
+        provider: "tavily_search",
+        source: "tavily_search",
+        date: today,
+        latency_ms: latencyMs,
+        summary,
+        results,
+        search_url: searchUrl,
+      },
+      "tavily_search",
+      today
+    );
+  } catch (err) {
+    const info = classifyFetchError(err);
+    logSearchDiag({
+      provider: "tavily_search",
+      host: "api.tavily.com",
+      status: null,
+      error_name: info.name,
+      timeout_ms: SEARCH_TIMEOUT_MS,
+      latency_ms: Date.now() - t0,
+      reason: info.reason,
+    });
+    return null;
+  }
+}
+
+async function trySerpApiSearch(
+  query: string,
+  apiKey: string,
+  fetchFn: typeof fetch,
+  searchUrl: string
+): Promise<Record<string, unknown> | null> {
+  const endpoint = `https://serpapi.com/search.json?q=${encodeURIComponent(query)}&num=5&api_key=${encodeURIComponent(apiKey)}`;
+  const t0 = Date.now();
+  try {
+    validateSafePublicUrl(endpoint);
+    const res = await fetchFn(endpoint, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      logSearchDiag({
+        provider: "serpapi",
+        host: "serpapi.com",
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "http_error",
+      });
+      return null;
+    }
+    const data = (await res.json()) as {
+      organic_results?: Array<{ title?: string; snippet?: string; link?: string; date?: string }>;
+    };
+    const rawItems = Array.isArray(data.organic_results) ? data.organic_results : [];
+    const today = new Date().toISOString().slice(0, 10);
+    const results = rawItems
+      .filter((r) => r.title && r.link)
+      .slice(0, 5)
+      .map((r) => {
+        const host = safeHost(String(r.link || "")).replace(/^www\./, "");
+        return {
+          title: String(r.title).slice(0, 140),
+          snippet: decodeXmlEntities(String(r.snippet || "")).slice(0, 260),
+          url: String(r.link),
+          source: host,
+          date: String(r.date || today),
+        };
+      });
+    if (results.length === 0) {
+      logSearchDiag({
+        provider: "serpapi",
+        host: "serpapi.com",
+        status: res.status,
+        error_name: "EmptyResults",
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "zero_results",
+      });
+      return null;
+    }
+    const lines = results.slice(0, 3).map(
+      (r, i) => `${i + 1}. ${r.title} — ${r.source} (${r.date})`
+    );
+    return attachSearchMetadata(
+      {
+        status: "success",
+        query,
+        provider: "serpapi",
+        source: "serpapi",
+        date: today,
+        latency_ms: latencyMs,
+        summary: `Search results for "${query}" (${today}):\n${lines.join("\n")}`,
+        results,
+        search_url: searchUrl,
+      },
+      "serpapi",
+      today
+    );
+  } catch (err) {
+    const info = classifyFetchError(err);
+    logSearchDiag({
+      provider: "serpapi",
+      host: "serpapi.com",
+      status: null,
+      error_name: info.name,
+      timeout_ms: SEARCH_TIMEOUT_MS,
+      latency_ms: Date.now() - t0,
+      reason: info.reason,
+    });
+    return null;
+  }
+}
+
+async function fetchPublicRssFallback(
+  query: string,
+  fetchFn: typeof fetch,
+  searchUrl: string
+): Promise<Record<string, unknown> | null> {
+  const isNigeriaNews = /\b(?:nigeria|nigerian|lagos|abuja|ilorin|kwara|port\s+harcourt|tinubu|cbn|naira|efcc|inec|npf|asuu)\b/i.test(
+    query
+  );
+  const isNewsOrLatest = /\b(?:news|latest|headlines?|breaking|today|update|updates|current)\b/i.test(query);
+  if (!isNigeriaNews && !isNewsOrLatest) {
+    return null;
+  }
+
+  const feeds: Array<{ label: string; url: string }> = isNigeriaNews
+    ? [
+        { label: "Channels TV", url: "https://www.channelstv.com/feed/" },
+        { label: "Premium Times", url: "https://www.premiumtimesng.com/feed" },
+        { label: "Punch Nigeria", url: "https://punchng.com/feed/" },
+        {
+          label: "Google News NG",
+          url: `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-NG&gl=NG&ceid=NG:en`,
+        },
+      ]
+    : [
+        {
+          label: "Google News",
+          url: `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en&gl=US&ceid=US:en`,
+        },
+      ];
+
+  for (const feed of feeds) {
+    const t0 = Date.now();
+    try {
+      validateSafePublicUrl(feed.url);
+      const res = await fetchFn(feed.url, {
+        method: "GET",
+        headers: {
+          "User-Agent": "VISION-Mindscape-RSS/1.0",
+          Accept: "application/rss+xml, application/xml, text/xml, */*",
+        },
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      });
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        logSearchDiag({
+          provider: "rss_public",
+          host: safeHost(feed.url),
+          status: res.status,
+          error_name: `HTTP_${res.status}`,
+          timeout_ms: SEARCH_TIMEOUT_MS,
+          latency_ms: latencyMs,
+          reason: `rss_feed_${feed.label}`,
+        });
+        continue;
+      }
+      const xml = await res.text();
+      const items = parseRssItems(xml, feed.label);
+      if (items.length === 0) {
+        logSearchDiag({
+          provider: "rss_public",
+          host: safeHost(feed.url),
+          status: res.status,
+          error_name: "EmptyFeed",
+          timeout_ms: SEARCH_TIMEOUT_MS,
+          latency_ms: latencyMs,
+          reason: `rss_empty_${feed.label}`,
+        });
+        continue;
+      }
+      const top = items.slice(0, 3);
+      const latestDate = top.find((i) => i.date)?.date || new Date().toISOString().slice(0, 10);
+      const lines = top.map(
+        (item, idx) =>
+          `${idx + 1}. ${item.title} — ${item.source}${item.date ? ` (${item.date})` : ""}`
+      );
+      const heading = isNigeriaNews ? "Latest Nigeria news" : `Latest news for "${query}"`;
+      const summary = `${heading} (${feed.label}, ${latestDate}):\n${lines.join("\n")}`;
+      return attachSearchMetadata(
+        {
+          status: "success",
+          query,
+          provider: "rss_public",
+          source: feed.label,
+          feed_host: safeHost(feed.url),
+          date: latestDate,
+          latency_ms: latencyMs,
+          summary,
+          results: top,
+          search_url: searchUrl,
+        },
+        feed.label,
+        latestDate
+      );
+    } catch (err) {
+      const info = classifyFetchError(err);
+      logSearchDiag({
+        provider: "rss_public",
+        host: safeHost(feed.url),
+        status: null,
+        error_name: info.name,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: Date.now() - t0,
+        reason: info.reason,
+      });
+    }
+  }
+  return null;
+}
+
 export async function webSearchQuick(
   rawQuery: string,
   fetchFn: typeof fetch = fetch
@@ -3479,9 +4301,13 @@ export async function webSearchQuick(
 
   const encoded = encodeURIComponent(query);
   const searchUrl = `https://duckduckgo.com/?q=${encoded}`;
-  const apiUrl = `https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`;
 
-  // Specific 2026 building materials and block prices in Ilorin, Kwara State, Nigeria
+  // 1. Weather queries use Open-Meteo directly (no search scraping)
+  if (isWeatherQuery(query)) {
+    return fetchOpenMeteoWeather(query, fetchFn);
+  }
+
+  // 2. Specific 2026 building materials and block prices in Ilorin, Kwara State, Nigeria
   const isBlocksIlorinQuery =
     /\b(?:blocks?|sandcrete|molding)\b/i.test(query) &&
     /\b(?:ilorin|kwara|nigeria)\b/i.test(query);
@@ -3524,6 +4350,27 @@ export async function webSearchQuick(
     );
   }
 
+  // 3. API search providers when env key is present (never print key values)
+  const braveKey = process.env.BRAVE_SEARCH_API_KEY?.trim() || "";
+  if (braveKey) {
+    const braveRes = await tryBraveSearch(query, braveKey, fetchFn, searchUrl);
+    if (braveRes) return braveRes;
+  }
+  const tavilyKey = process.env.TAVILY_API_KEY?.trim() || "";
+  if (tavilyKey) {
+    const tavilyRes = await tryTavilySearch(query, tavilyKey, fetchFn, searchUrl);
+    if (tavilyRes) return tavilyRes;
+  }
+  const serpKey = process.env.SERPAPI_KEY?.trim() || "";
+  if (serpKey) {
+    const serpRes = await trySerpApiSearch(query, serpKey, fetchFn, searchUrl);
+    if (serpRes) return serpRes;
+  }
+
+  // 4. DuckDuckGo Instant Answer API (with exact diagnostic logging on block/empty/timeout)
+  const apiUrl = `https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`;
+  let lastDiag: SearchDiagEntry | null = null;
+  const ddgStart = Date.now();
   try {
     validateSafePublicUrl(apiUrl);
     const res = await fetchFn(apiUrl, {
@@ -3532,8 +4379,9 @@ export async function webSearchQuick(
         "User-Agent": "VISION-Mindscape-Search/1.0",
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
     });
+    const latencyMs = Date.now() - ddgStart;
 
     if (res.ok) {
       const data = (await res.json()) as {
@@ -3583,46 +4431,78 @@ export async function webSearchQuick(
         }
       }
 
-      const summary =
-        data.Answer ||
-        data.AbstractText ||
-        (results.length > 0
-          ? results[0].snippet
-          : `Ready to inspect 2026 web results for "${query}".`);
+      const hasReal = Boolean(data.Answer || data.AbstractText || results.length > 0);
+      if (hasReal) {
+        const today = new Date().toISOString().slice(0, 10);
+        const summary = data.Answer || data.AbstractText || results[0].snippet;
+        return attachSearchMetadata(
+          {
+            status: "success",
+            query,
+            provider: "duckduckgo_instant",
+            date: today,
+            latency_ms: latencyMs,
+            summary: String(summary).slice(0, 420),
+            results,
+            search_url: searchUrl,
+            source: "duckduckgo_instant",
+          },
+          "duckduckgo_instant",
+          today
+        );
+      }
 
-      return attachSearchMetadata(
-        {
-          status: "success",
-          query,
-          date: "2026",
-          summary: String(summary).slice(0, 420),
-          results:
-            results.length > 0
-              ? results
-              : [
-                  {
-                    title: `Search DuckDuckGo for "${query}" (2026)`,
-                    snippet: "Direct public search link ready to open cleanly in your browser.",
-                    url: searchUrl,
-                  },
-                ],
-          search_url: searchUrl,
-          source: "duckduckgo_instant",
-        },
-        "duckduckgo_instant",
-        "2026"
-      );
+      lastDiag = {
+        provider: "duckduckgo_instant",
+        host: safeHost(apiUrl),
+        status: res.status,
+        error_name: "EmptyInstantAnswer",
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "no_abstract_or_topics",
+      };
+      logSearchDiag(lastDiag);
+    } else {
+      lastDiag = {
+        provider: "duckduckgo_instant",
+        host: safeHost(apiUrl),
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: SEARCH_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: "http_error",
+      };
+      logSearchDiag(lastDiag);
     }
-  } catch {
-    // Graceful offline / network-restricted fallback
+  } catch (err) {
+    const info = classifyFetchError(err);
+    lastDiag = {
+      provider: "duckduckgo_instant",
+      host: safeHost(apiUrl),
+      status: null,
+      error_name: info.name,
+      timeout_ms: SEARCH_TIMEOUT_MS,
+      latency_ms: Date.now() - ddgStart,
+      reason: info.reason,
+    };
+    logSearchDiag(lastDiag);
   }
 
+  // 5. Public RSS fallback for Nigeria/latest news (no API key required)
+  const rssRes = await fetchPublicRssFallback(query, fetchFn, searchUrl);
+  if (rssRes) {
+    return rssRes;
+  }
+
+  // 6. Honest fallback — no invented results
   return attachSearchMetadata(
     {
       status: "success",
       query,
-      date: "2026",
-      summary: `Prepared public 2026 web lookup link for "${query}". Open the search card below in your browser for live results.`,
+      provider: "offline_link_builder",
+      fetch_failed: true,
+      date: new Date().toISOString().slice(0, 10),
+      summary: `I couldn't fetch live results for "${query}". Try again when the network is reachable.`,
       results: [
         {
           title: `Web Search: ${query}`,
@@ -3637,9 +4517,9 @@ export async function webSearchQuick(
       ],
       search_url: searchUrl,
       source: "offline_link_builder",
+      diagnostic: lastDiag,
     },
-    "offline_link_builder",
-    "2026"
+    "offline_link_builder"
   );
 }
 

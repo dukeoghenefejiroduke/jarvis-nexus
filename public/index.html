@@ -5924,7 +5924,7 @@
             let data = null;
             let lastError = null;
 
-            // Robust fetch with 60s timeout and single retry backoff on transient drops
+            // Robust fetch with 60s timeout and single 2s retry showing "Waking server…" for cold starts
             for (let attempt = 0; attempt < 2; attempt++) {
                 const timeoutController = new AbortController();
                 const timeoutTimer = setTimeout(() => timeoutController.abort(), 60000);
@@ -5966,8 +5966,18 @@
                     if (activeChatAbortController && activeChatAbortController.signal.aborted) {
                         break; // voice barge-in or explicit abort
                     }
-                    if (attempt === 0 && !(navigator.onLine === false && isTransientNetworkError(err))) {
-                        await new Promise(r => setTimeout(r, 1000)); // one bounded retry with backoff
+                    if (attempt === 0 && isTransientNetworkError(err) && navigator.onLine !== false) {
+                        const wakeEl = document.getElementById(loadingId);
+                        if (wakeEl) {
+                            wakeEl.textContent = 'Waking server… retrying in 2s';
+                        }
+                        const engineEl = document.getElementById('telemetryEngine');
+                        if (engineEl) {
+                            engineEl.textContent = 'Waking server…';
+                        }
+                        await new Promise(r => setTimeout(r, 2000));
+                    } else if (attempt === 0 && !(navigator.onLine === false && isTransientNetworkError(err))) {
+                        await new Promise(r => setTimeout(r, 2000));
                     }
                 }
             }
@@ -8704,7 +8714,7 @@
                             = <strong>${escapeHtml(outVal)}</strong>${res.detail ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(res.detail)}</div>` : ''}
                         </div>
                     </div>`);
-                } else if (name === 'web_search_quick' && res && res.status === 'success' && res.source !== 'offline_link_builder') {
+                } else if (name === 'web_search_quick' && res && res.status === 'success' && res.source !== 'offline_link_builder' && res.fetch_failed !== true) {
                     const items = Array.isArray(res.results) ? res.results.filter(it => it && !String(it.snippet || '').includes('Direct public search link') && !String(it.snippet || '').includes('Open live 2026 search results')) : [];
                     if (items.length === 0) continue;
                     const linksHtml = items.slice(0, 3).map(it => {

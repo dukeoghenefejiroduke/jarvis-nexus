@@ -2348,7 +2348,7 @@ export class MockModelProvider implements BaseModelProvider {
         userContent.match(
           /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|online|news)?(?:\s+for)?|search\s+for|search|web\s+search|look\s+up|search\s+online\s+for)\s+(.+)/i
         ) ||
-        (/\b(?:price\s+of|cost\s+of|market\s+price|today'?s\s+price|current\s+price|how\s+much\s+(?:is|are))\b/i.test(
+        (/\b(?:price\s+of|cost\s+of|market\s+price|today'?s\s+price|current\s+price|how\s+much\s+(?:is|are)|weather\s+(?:in|for)|forecast\s+(?:in|for)|temperature\s+(?:in|for))\b/i.test(
           userContent
         ) &&
           !/\b(?:3d|cad|model|chair|drone|house|code|server)\b/i.test(userContent));

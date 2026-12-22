@@ -2518,7 +2518,7 @@ export function resolveMindscapeRoute(
   }
   if (
     /\bexplore\s+idea\s*:/i.test(userMessage) ||
-    (/\b(?:price\s+of|cost\s+of|how\s+much\s+(?:is|are|does)|market\s+price|today'?s\s+price|current\s+price|in\s+[a-zA-Z\s]+\s+today|news\s+today|latest\s+news|search\s+(?:the\s+)?(?:web|online|news|latest)|look\s+up\s+online)\b/i.test(
+    (/\b(?:price\s+of|cost\s+of|how\s+much\s+(?:is|are|does)|market\s+price|today'?s\s+price|current\s+price|in\s+[a-zA-Z\s]+\s+today|news\s+today|latest\s+news|search\s+(?:the\s+)?(?:web|online|news|latest)|look\s+up\s+online|(?:weather|forecast|temperature)\s+(?:in|for)\b|what(?:'s|\s+is)\s+the\s+weather)\b/i.test(
       lower
     ) &&
       !/\b(?:3d|cad|model|chair|drone|house|code|server|token|audit|hack)\b/i.test(lower) &&
@@ -4977,13 +4977,16 @@ async function tryZeroTokenFastPath(
     const searchData = searchRes as {
       status?: string;
       source?: string;
+      provider?: string;
+      fetch_failed?: boolean;
       summary?: string;
       date?: string;
-      results?: Array<{ title?: string; snippet?: string; url?: string }>;
+      results?: Array<{ title?: string; snippet?: string; url?: string; source?: string; date?: string }>;
     };
     const results = Array.isArray(searchData.results) ? searchData.results : [];
     const hasRealResult =
       searchRes.status === "success" &&
+      searchData.fetch_failed !== true &&
       searchData.source !== "offline_link_builder" &&
       results.some(
         (r) =>
@@ -4992,11 +4995,12 @@ async function tryZeroTokenFastPath(
           !String(r.snippet).includes("Open live 2026 search results") &&
           !String(r.snippet).includes("Inspect encyclopedic summary")
       );
-    const dateStr = searchData.date || "December 2026";
+    const dateStr = searchData.date || "";
     const domains = Array.from(
       new Set(
         results
           .map((r) => {
+            if (r.source) return String(r.source);
             try {
               return new URL(String(r.url || "")).hostname.replace(/^www\./, "");
             } catch {
@@ -5006,9 +5010,21 @@ async function tryZeroTokenFastPath(
           .filter(Boolean)
       )
     ).slice(0, 3);
+    const alreadyFormatted =
+      searchData.provider === "open_meteo" ||
+      searchData.provider === "rss_public" ||
+      searchData.provider === "brave_search" ||
+      searchData.provider === "tavily_search" ||
+      searchData.provider === "serpapi";
     const content = !hasRealResult
-      ? `I couldn't fetch live result for "${searchQuery}". Try again when the network is reachable.`
-      : `${searchData.summary || "Current search findings retrieved."}${dateStr ? ` (${dateStr})` : ""}${domains.length ? `\nSources: ${domains.join(", ")}` : ""}`;
+      ? String(
+          searchData.summary && searchData.provider === "open_meteo"
+            ? searchData.summary
+            : `I couldn't fetch live result for "${searchQuery}". Try again when the network is reachable.`
+        )
+      : alreadyFormatted
+        ? String(searchData.summary || "Current search findings retrieved.")
+        : `${searchData.summary || "Current search findings retrieved."}${dateStr ? ` (${dateStr})` : ""}${domains.length ? `\nSources: ${domains.join(", ")}` : ""}`;
 
     return {
       handled: true,
@@ -6251,7 +6267,10 @@ async function tryZeroTokenFastPath(
         const searchResults = Array.isArray(res.results)
           ? (res.results as Array<{ title?: string; url?: string; snippet?: string }>)
           : [];
-        const isOfflineLinkBuilder = res.source === "offline_link_builder" || res.status !== "success";
+        const isOfflineLinkBuilder =
+          res.source === "offline_link_builder" ||
+          res.fetch_failed === true ||
+          res.status !== "success";
         const hasRealSnippet = searchResults.some(
           (r) =>
             r.snippet &&
@@ -6261,7 +6280,10 @@ async function tryZeroTokenFastPath(
         );
         let searchSummaryOut: string;
         if (isOfflineLinkBuilder || !hasRealSnippet) {
-          searchSummaryOut = `I couldn't fetch live result for "${query}". Try again when the network is reachable.`;
+          searchSummaryOut =
+            typeof res.summary === "string" && res.summary.toLowerCase().includes("couldn't fetch")
+              ? res.summary
+              : `I couldn't fetch live result for "${query}". Try again when the network is reachable.`;
         } else {
           searchSummaryOut = String(res.summary || `Search findings for "${query}".`);
         }
@@ -9479,6 +9501,7 @@ export class Agent {
             });
             const wsOk =
               wsRes.status === "success" &&
+              wsRes.fetch_failed !== true &&
               wsRes.source !== "offline_link_builder";
             singleRaw = wsOk
               ? `I need to check.\n\n${String(wsRes.summary || "Live 2026 search check completed.")}`
