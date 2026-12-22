@@ -3155,6 +3155,7 @@ export class CoreBrainMemory {
       ...cur,
       safety_closure_lock: false,
       safety_closure_reason: null,
+      sticky_specialist: null,
     });
   }
 

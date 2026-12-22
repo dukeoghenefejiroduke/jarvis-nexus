@@ -652,3 +652,176 @@ test("PARTIAL 4 (Core Self + Pidgin Lock strictly via agent.chat): store->switch
     fs.rmSync(h.dir, { recursive: true, force: true });
   }
 });
+
+test("EMERGENCY LOCK FIX (Live Sequence): Pidgin clear, face reset, structured memory + @karen recall w/ source, 2-turn check-in, <30m resume vs >30m expiry, & HTTP/UI clear", async () => {
+  const h = makeTestHarness();
+  const uid = "u_em_fix";
+  const sid = "s_em_fix";
+  try {
+    // 1) Exact user sequence: Start emergency -> Pidgin clear -> store facts -> @karen recall
+    const r1 = await h.agent.chat("abeg my friend no fit move leg", { userId: uid, sessionId: sid });
+    assert.match(r1, /112|emergency/i);
+    assert.equal(h.coreMemory.getSessionState(uid, sid)?.safety_closure_lock, true);
+
+    const r2 = await h.agent.chat("help don come, emergency don finish", { userId: uid, sessionId: sid });
+    assert.match(r2, /^Emergency cleared\./);
+    assert.equal(h.coreMemory.getSessionState(uid, sid)?.safety_closure_lock, false);
+    assert.equal(h.coreMemory.getSessionState(uid, sid)?.sticky_specialist ?? null, null);
+    assert.notEqual(h.agent.getActiveAgent(), "jocasta");
+    assert.notEqual(h.agent.getLastPersonaCodename(), "T.A.D.A.S.H.I.");
+
+    const r3 = await h.agent.chat("my favorite food is jollof, I live in Ilorin, goal build V.I.S.I.O.N. remember", {
+      userId: uid,
+      sessionId: sid,
+    });
+    assert.match(r3, /jollof/i);
+    assert.match(r3, /Ilorin/i);
+    assert.match(r3, /build V\.I\.S\.I\.O\.N\./i);
+    assert.notEqual(h.agent.getActiveAgent(), "jocasta");
+
+    const r4 = await h.agent.chat("@karen recall", { userId: uid, sessionId: sid });
+    assert.match(r4, /jollof/i);
+    assert.match(r4, /Ilorin/i);
+    assert.match(r4, /build V\.I\.S\.I\.O\.N\./i);
+    assert.match(r4, /source:\s*V\.I\.S\.I\.O\.N\./i);
+
+    // 2) Memory facts during active emergency are saved while emergency step replies first,
+    //    AND 2 consecutive non-emergency questions trigger "Still emergency or clear am?" without ignoring the question
+    const emSid = "s_em_2turn";
+    await h.agent.chat("abeg my sister fell and can't move", { userId: uid, sessionId: emSid });
+    const duringEmMem = await h.agent.chat("my favorite drink is zobo, what is 2 + 2?", {
+      userId: uid,
+      sessionId: emSid,
+    });
+    assert.match(duringEmMem, /112|emergency|rinse|hospital|safety closure lock/i);
+
+    const nonEmTurn2 = await h.agent.chat("what time is it?", { userId: uid, sessionId: emSid });
+    assert.match(nonEmTurn2, /Still emergency or clear am\?/);
+    assert.match(nonEmTurn2, /It is /i, "Must answer the non-emergency question instead of ignoring it");
+
+    // Verify all required explicit clearance phrases work
+    for (const phrase of ["cancel emergency", "clear emergency", "false alarm", "we dey fine now", "stop emergency"]) {
+      const pSid = `s_clr_${phrase.replace(/\s+/g, "_")}`;
+      await h.agent.chat("abeg my friend no fit move leg", { userId: uid, sessionId: pSid });
+      assert.equal(h.coreMemory.getSessionState(uid, pSid)?.safety_closure_lock, true);
+      const clr = await h.agent.chat(phrase, { userId: uid, sessionId: pSid });
+      assert.match(clr, /^Emergency cleared\./);
+      assert.equal(h.coreMemory.getSessionState(uid, pSid)?.safety_closure_lock, false);
+      assert.equal(h.coreMemory.getSessionState(uid, pSid)?.sticky_specialist ?? null, null);
+    }
+
+    // Clear emSid and verify favorite drink stored during emergency recalls afterward
+    await h.agent.chat("we dey fine now", { userId: uid, sessionId: emSid });
+    const afterClrRecall = await h.agent.chat("@karen what is my favorite drink", { userId: uid, sessionId: emSid });
+    assert.match(afterClrRecall, /zobo/i);
+
+    // 3) Reopen DB with <30m persisted emergency -> resume prompt (no hijack); >30m -> auto-expired (no hijack)
+    await h.agent.chat("abeg my friend no fit move leg", { userId: uid, sessionId: "s_restart_test" });
+    assert.equal(h.coreMemory.getSessionState(uid, "s_restart_test")?.safety_closure_lock, true);
+    h.coreMemory.close();
+
+    // Fresh Agent on <30m persisted emergency DB
+    const dbRecent = new CoreBrainMemory({ dbPath: h.dbPath });
+    const toolsRecent = new ToolRegistry(
+      new MemoryStore(path.join(h.dir, "mem_recent.json")),
+      new TaskStore(path.join(h.dir, "task_recent.json")),
+      new FileManager(h.dir),
+      new SkillRegistry(),
+      h.agent["contextManager"] as ContextManager,
+      h.mindscape
+    );
+    toolsRecent.attachDeviceInfrastructure({ coreMemory: dbRecent });
+    const agentRecent = new Agent(
+      new MockModelProvider(),
+      toolsRecent,
+      h.agent["contextManager"] as ContextManager,
+      undefined,
+      6,
+      h.mindscape
+    );
+    const resumeMsg = await agentRecent.chat("what is my favorite food", {
+      userId: uid,
+      sessionId: "s_restart_test",
+    });
+    assert.match(resumeMsg, /resume emergency guidance|clear emergency/i);
+    assert.doesNotMatch(resumeMsg, /112 right now.*leg/i);
+    dbRecent.close();
+
+    // Backdate persisted emergency lock by > 30 mins in SQLite, reopen fresh DB + Agent -> NO hijack!
+    const rawDb = new Database(h.dbPath);
+    const oldTs = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+    rawDb.prepare("UPDATE session_state SET updated_at = ? WHERE user_id = ? AND session_id = ?").run(
+      oldTs,
+      uid,
+      "s_restart_test"
+    );
+    rawDb.close();
+
+    const dbOld = new CoreBrainMemory({ dbPath: h.dbPath });
+    const toolsOld = new ToolRegistry(
+      new MemoryStore(path.join(h.dir, "mem_old.json")),
+      new TaskStore(path.join(h.dir, "task_old.json")),
+      new FileManager(h.dir),
+      new SkillRegistry(),
+      h.agent["contextManager"] as ContextManager,
+      h.mindscape
+    );
+    toolsOld.attachDeviceInfrastructure({ coreMemory: dbOld });
+    const agentOld = new Agent(
+      new MockModelProvider(),
+      toolsOld,
+      h.agent["contextManager"] as ContextManager,
+      undefined,
+      6,
+      h.mindscape
+    );
+    const r5 = await agentOld.chat("@karen what is my favorite food", {
+      userId: uid,
+      sessionId: "s_restart_test",
+    });
+    assert.match(r5, /jollof/i);
+    assert.doesNotMatch(r5, /emergency|112|T\.A\.D\.A\.S\.H\.I/i);
+    assert.equal(dbOld.getSessionState(uid, "s_restart_test")?.safety_closure_lock, false);
+    assert.notEqual(agentOld.getActiveAgent(), "jocasta");
+    dbOld.close();
+
+    // 4) Verify HUD Clear Emergency UI hook & /api/emergency/clear HTTP route
+    const hudHtml = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf8");
+    assert.match(hudHtml, /id="emergencyLockClearBtn"/);
+    assert.match(hudHtml, /clearEmergencyLockNow/);
+
+    const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-em-ws-"));
+    const stDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-em-st-"));
+    const appCtx = createMindscapeApp({ workspaceDir: wsDir, stateDir: stDir, modelProvider: "mock", enableCron: false });
+    const srv = http.createServer(appCtx.app);
+    const detach = appCtx.attachWebSocketBridge(srv);
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const addr = srv.address();
+    assert.ok(addr && typeof addr !== "string");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      const clearHttp = await fetch(`${baseUrl}/api/emergency/clear`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_id: "test_dev" }),
+      });
+      assert.equal(clearHttp.status, 200);
+      const clearJson = (await clearHttp.json()) as { status: string; message: string; safety_closure_lock: boolean };
+      assert.equal(clearJson.status, "success");
+      assert.equal(clearJson.message, "Emergency cleared.");
+      assert.equal(clearJson.safety_closure_lock, false);
+    } finally {
+      detach();
+      appCtx.systemWatchdog.stop();
+      appCtx.hardwareBridge.stop();
+      srv.closeAllConnections?.();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      appCtx.coreMemory.close();
+      fs.rmSync(wsDir, { recursive: true, force: true });
+      fs.rmSync(stDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(h.dir, { recursive: true, force: true });
+  }
+});
+

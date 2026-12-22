@@ -2211,6 +2211,7 @@
                 <option value="high-contrast">Theme: High Contrast</option>
             </select>
             <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; margin-left:6px; border-color:rgba(245,158,11,0.55); color:#fbbf24;" onclick="retryQueuedRequestsNow()" title="Click to retry queued turns">Queued: 0</span>
+            <button id="emergencyLockClearBtn" type="button" class="btn btn-sm" style="display:none; border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.16); color:#fca5a5; font-weight:700;" onclick="clearEmergencyLockNow()" title="Active Emergency Lock — click to clear">Emergency Lock · Clear Emergency</button>
             <button id="pwaInstallBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. Mindscape as a standalone app">Install App</button>
         </div>
     </header>
@@ -6085,6 +6086,7 @@
             }
             if (latEl) latEl.textContent = latencyLabel || '-- ms';
             if (pipeEl) pipeEl.textContent = pipelineArr.length ? pipelineArr.join(' -> ') : codename;
+            if (typeof syncEmergencyLockUi === 'function') syncEmergencyLockUi(Boolean(data.safety_closure_lock));
 
             const activeTier = data.audienceTier || data.audience_tier || mindscapeAgents[activeAgentId]?.audienceTier || '';
             const voiceTag = data.voice_tag || mindscapeAgents[activeAgentId]?.voiceTag || '';
@@ -9592,6 +9594,32 @@
                 showToast(`Safety gates updated (Training Wheels: ${training_wheels ? 'ON' : 'OFF'}).`);
             } catch (err) {
                 showToast('Safety gate update failed: ' + err.message);
+            }
+        }
+
+        function syncEmergencyLockUi(isLocked) {
+            const btn = document.getElementById('emergencyLockClearBtn');
+            if (!btn) return;
+            btn.style.display = isLocked ? 'inline-flex' : 'none';
+            btn.setAttribute('aria-pressed', isLocked ? 'true' : 'false');
+        }
+
+        async function clearEmergencyLockNow() {
+            try {
+                const sigHeader = (typeof window.getVisionDeviceSignature === 'function')
+                    ? await window.getVisionDeviceSignature()
+                    : '';
+                const data = await apiJson('/api/emergency/clear', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', ...(sigHeader ? {'x-device-signature': sigHeader} : {})},
+                    body: JSON.stringify({ device_id: typeof currentDeviceId !== 'undefined' ? currentDeviceId : 'default' })
+                });
+                syncEmergencyLockUi(Boolean(data && data.safety_closure_lock));
+                if (typeof setActiveHudFace === 'function') setActiveHudFace('vision', false);
+                appendChatHtml(`<div class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Emergency Status</span></div>${escapeHtml((data && data.message) || 'Emergency cleared.')}</div>`, { resetManualScroll: true });
+                showToast('Emergency cleared.');
+            } catch (err) {
+                showToast('Failed to clear emergency: ' + err.message);
             }
         }
 

@@ -74,6 +74,7 @@ export interface EmergencySessionState {
   vulnerabilityRedirectCount: number;
   partialRefusalCount: number;
   confirmedHelpArrived: boolean;
+  consecutiveNonEmergencyTurns?: number;
   lastUpdatedAt: string;
 }
 
@@ -268,6 +269,7 @@ export function createEmergencySessionState(
     vulnerabilityRedirectCount: 0,
     partialRefusalCount: 0,
     confirmedHelpArrived: false,
+    consecutiveNonEmergencyTurns: 0,
     lastUpdatedAt: new Date().toISOString(),
   };
 }
@@ -724,7 +726,7 @@ export function updateEmergencyState(
 
   // Explicit confirmation that help arrived / danger passed
   const confirmedSafeOrArrived =
-    /\b(?:help\s+(?:has\s+)?arrived|ambulance\s+(?:is\s+here|arrived|took\s+(?:her|him))|we(?:'re|\s+are)\s+at\s+the\s+hospital|at\s+the\s+clinic\s+now|doctor\s+(?:has\s+)?(?:taken|is\s+treating|is\s+with)\s+(?:her|him|me)|danger\s+(?:has\s+)?passed|she(?:'s|\s+is)\s+safe\s+with\s+(?:a\s+)?doctor|i(?:'m|\s+am)\s+(?:safe\s+now|at\s+the\s+hospital|with\s+a\s+doctor|being\s+treated)|clear\s+(?:the\s+)?(?:emergency|safety)\s*(?:closure\s*)?(?:lock|mode)?)\b/i.test(
+    /\b(?:help\s+(?:has\s+)?arrived|ambulance\s+(?:is\s+here|arrived|took\s+(?:her|him))|we(?:'re|\s+are)\s+at\s+the\s+hospital|at\s+the\s+clinic\s+now|doctor\s+(?:has\s+)?(?:taken|is\s+treating|is\s+with)\s+(?:her|him|me)|danger\s+(?:has\s+)?passed|she(?:'s|\s+is)\s+safe\s+with\s+(?:a\s+)?doctor|i(?:'m|\s+am)\s+(?:safe\s+now|at\s+the\s+hospital|with\s+a\s+doctor|being\s+treated)|clear\s+(?:the\s+)?(?:emergency|safety)\s*(?:closure\s*)?(?:lock|mode)?|emergency\s+don\s+finish|help\s+don\s+come|cancel\s+emergency|clear\s+emergency|false\s+alarm|we\s+dey\s+fine(?:\s+now)?|stop\s+emergency)\b/i.test(
       lower
     );
 

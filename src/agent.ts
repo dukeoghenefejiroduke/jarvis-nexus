@@ -343,7 +343,7 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   const dobMatch = s.match(/\b(?:my (?:dob|date of birth|birthday) is|i was born on)\s+(\d{4}-\d{2}-\d{2})\b/i);
   if (dobMatch) patch.dob = dobMatch[1];
   const cityMatch = s.match(
-    /\b(?:i live in|my home city is|i am based in)\s+([a-zA-Z][a-zA-Z\s'-]{1,30}(?:,\s*[a-zA-Z][a-zA-Z\s'-]{1,24})?)(?=\s*(?:[.!;]|$|\band\s+(?:my|i\b)|,\s*(?:my|i\b)))/i
+    /\b(?:i live in|my home city is|i am based in)\s+([a-zA-Z][a-zA-Z\s'-]{1,30}(?:,\s*(?!goal\b|my\b|i\b|remember\b|and\b)[a-zA-Z][a-zA-Z\s'-]{1,24})?)(?=\s*(?:[,.;!\n]|$|\band\s+|\bremember\b))/i
   );
   if (cityMatch) {
     patch.home_city = cityMatch[1].trim().replace(/[,\s]+$/, "");
@@ -353,6 +353,61 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
     patch.health_notes = healthMatch[0].trim().slice(0, 240);
   }
   return Object.keys(patch).length > 0 ? patch : null;
+}
+
+interface StructuredMemoryFact {
+  key: string;
+  value: string;
+  label: string;
+  category: string;
+}
+
+function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
+  const raw = String(text || "")
+    .replace(/^(?:@[a-z0-9_.-]+[:,]?\s*)/i, "")
+    .trim();
+  if (!raw || raw.length > 600) return [];
+  const clauses = raw
+    .split(/[,;\n]+/)
+    .map((c) => c.replace(/(?:^|\s)remember[.!?\s]*$/i, "").trim())
+    .filter(Boolean);
+  const facts: StructuredMemoryFact[] = [];
+  const seenKeys = new Set<string>();
+  const pushFact = (fact: StructuredMemoryFact) => {
+    const val = fact.value.trim().replace(/^[,:\-\s]+|[,;\s]+$/g, "");
+    if (!fact.key || !val || seenKeys.has(fact.key)) return;
+    seenKeys.add(fact.key);
+    facts.push({ ...fact, value: val });
+  };
+  for (const clause of clauses) {
+    if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show)\b/i.test(clause) || clause.endsWith("?")) {
+      continue;
+    }
+    const favMatch = clause.match(
+      /^(?:my\s+)?favorite\s+([a-z0-9 _-]{2,24}?)\s+(?:is|are|=|:)\s+(.+)$/i
+    );
+    if (favMatch) {
+      const attr = favMatch[1].trim().toLowerCase();
+      const slug = `favorite_${attr.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
+      pushFact({ key: slug, value: favMatch[2], label: `favorite ${attr}`, category: "preference" });
+      continue;
+    }
+    const liveMatch = clause.match(
+      /^(?:i\s+live\s+in|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in)\s+(.+)$/i
+    );
+    if (liveMatch) {
+      pushFact({ key: "home_city", value: liveMatch[1], label: "home city", category: "fact" });
+      continue;
+    }
+    const goalMatch = clause.match(
+      /^(?:my\s+goal(?:\s+is)?|goal(?:\s+is)?)\s*(?::|=)?\s+(.+)$/i
+    );
+    if (goalMatch) {
+      pushFact({ key: "goal", value: goalMatch[1], label: "goal", category: "fact" });
+      continue;
+    }
+  }
+  return facts;
 }
 
 export const PUBERTY_GROWTH_RESPONSE =
@@ -6151,7 +6206,7 @@ async function tryZeroTokenFastPath(
         }
       }
 
-      // 8i-0. Direct Core Self memory store ("remember my studio locker is Locker 12")
+      // 8i-0. Direct Core Self memory store ("remember my studio locker is Locker 12" or structured facts with remember)
       const coreRememberMatch = clause.match(
         /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:remember(?:\s+that)?|note(?:\s+that)?|save\s+(?:to\s+)?(?:core\s+)?memory(?:\s+that)?)\s+(?:my\s+)?([a-z0-9 _-]{2,48}?)\s+(?:is|are|=|:)\s+(.+)$/i
       );
@@ -6181,6 +6236,40 @@ async function tryZeroTokenFastPath(
         }
       }
 
+      const wantsRememberPrompt = /\bremember\b/i.test(effectiveRequest);
+      const structFacts = extractStructuredMemoryFacts(clause);
+      if (structFacts.length > 0 && (wantsRememberPrompt || structFacts.length >= 2)) {
+        const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "";
+        const storedParts: string[] = [];
+        for (const fact of structFacts) {
+          const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
+            key: fact.key,
+            value: fact.value,
+            category: fact.category,
+          })) as Record<string, unknown>;
+          if (fact.key === "home_city" && coreMem && ctxUid) {
+            try {
+              coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
+            } catch {
+              // non-fatal
+            }
+          }
+          compoundToolsUsed.push("save_memory");
+          compoundExecutions.push({
+            tool: "save_memory",
+            arguments: { key: fact.key, value: fact.value, category: fact.category },
+            result: saveRes,
+          });
+          storedParts.push(`${fact.label}: ${fact.value}`);
+        }
+        compoundSegments.push(
+          `Stored in shared Core Self memory (${sourceCodename}): ${storedParts.join(", ")}.`
+        );
+        continue;
+      }
+
       // 8i. Direct memory recall for operator identity / Core Self facts / courses / likes / prior builds
       const coreFactQueryMatch = clause.match(
         /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:what(?:'s|\s+is)|where(?:'s|\s+is)|tell\s+me|do\s+you\s+remember)\s+my\s+([a-z0-9 _-]{2,48})$/i
@@ -6191,8 +6280,15 @@ async function tryZeroTokenFastPath(
             coreFactQueryMatch[1]
           )
       );
+      const isExplicitRecallCmd =
+        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?recall(?:\s+(?:all|everything|my\s+facts|my\s+profile|facts|memories|what\s+(?:i\s+(?:told|said|shared)|you\s+(?:know|remember))))?(?:\s+about\s+me)?$/i.test(
+          clause
+        ) ||
+        /\bwhat\s+did\s+i\s+(?:tell|share\s+with)\s+you\b/i.test(clause) ||
+        (/\brecall\s+my\b/i.test(clause) && !/\bproject\b/i.test(clause));
       if (
         isSpecificCoreFactQ ||
+        isExplicitRecallCmd ||
         /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me|what do i (?:like|love|hate|dislike|prefer)|what are my (?:likes|preferences|favorites)|what(?:'s| is) my (?:preferred )?style|what did i (?:build|make|create|design)|what did we (?:build|make|create)|what was my last (?:build|project))\b/i.test(
           clause
         )
@@ -6231,14 +6327,39 @@ async function tryZeroTokenFastPath(
             memories?: Array<{ key: string; value: string; category: string; updated_at?: string }>;
           };
           const allMems = Array.isArray(res.memories) ? res.memories : [];
+          const coreMem = toolRegistry.getCoreMemory();
+          const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+          const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
           const summary = buildFullOwnerProfileSummary(allMems, {
             askName: isNameQ,
             askCourse: isCourseQ,
             askBuild: isBuildQ,
             askPrefs: isPrefsQ,
           });
+          const coreLines = coreMemories.map(
+            (cm) => `- **${cm.key.replace(/_/g, " ")}:** ${cm.value} (source: ${cm.source_face})`
+          );
+          const extraStoreLines =
+            coreLines.length === 0
+              ? allMems
+                  .filter(
+                    (m) =>
+                      m.key.startsWith("favorite_") ||
+                      m.key === "home_city" ||
+                      m.key === "goal" ||
+                      m.category === "core_self"
+                  )
+                  .map((m) => `- **${m.key.replace(/_/g, " ")}:** ${m.value} (source: V.I.S.I.O.N.)`)
+              : [];
+          const combinedCoreBlock = [...coreLines, ...extraStoreLines].join("\n");
+          let finalRecall = summary;
+          if (combinedCoreBlock) {
+            finalRecall = summary
+              ? `${summary}\n${combinedCoreBlock}`
+              : `Here is what I remember from shared Core Self memory:\n${combinedCoreBlock}`;
+          }
           compoundSegments.push(
-            summary || "I don't have anything saved about you in my database yet."
+            finalRecall || "I don't have anything saved about you in my database yet."
           );
           compoundToolsUsed.push("list_memories");
           compoundExecutions.push({
@@ -6668,6 +6789,33 @@ export class Agent {
   getEmergencyState(userId?: string, sessionId?: string): EmergencySessionState | null {
     const key = `${userId || "anon"}:${sessionId || "default"}`;
     return this.emergencyStates.get(key) ?? null;
+  }
+
+  clearEmergencyLock(userId?: string, sessionId?: string): boolean {
+    const uid = String(userId || this.activeUserId || "").trim();
+    const sid = String(sessionId || "default").trim() || "default";
+    const key = `${uid || "anon"}:${sid}`;
+    const existing = this.emergencyStates.get(key);
+    const hadInMem = Boolean(existing?.active);
+    if (existing) {
+      existing.active = false;
+      existing.confirmedHelpArrived = true;
+      existing.consecutiveNonEmergencyTurns = 0;
+      this.emergencyStates.set(key, existing);
+    }
+    const coreMem = this.toolRegistry.getCoreMemory();
+    let hadDb = false;
+    if (coreMem && uid) {
+      const cur = coreMem.getSessionState(uid, sid);
+      hadDb = Boolean(cur?.safety_closure_lock);
+      coreMem.clearSafetyClosureLock(uid, sid);
+    }
+    if (this.activeAgent === "jocasta" || this.activeFace === "tadashi") {
+      this.activeAgent = "vision";
+      this.activeFace = "vision";
+      this.lastPersonaCodename = null;
+    }
+    return hadInMem || hadDb;
   }
 
   exportEmergencyAuditLog(userId?: string, sessionId?: string) {
@@ -7784,29 +7932,66 @@ export class Agent {
     };
 
     // V7 Medical Emergency, Separate-Person Tracking & Dynamic Safety Closure Lock (Nigeria 112 default)
+    const EMERGENCY_LOCK_TTL_MS = 30 * 60 * 1000;
     const activeProfile = coreMem && resolvedUserId ? coreMem.getUserProfile(resolvedUserId) : null;
-    const currentSessionState =
+    let currentSessionState =
       coreMem && resolvedUserId ? coreMem.getSessionState(resolvedUserId, resolvedSessionId) : null;
     const emergencySessionKey = `${resolvedUserId || "anon"}:${resolvedSessionId || "default"}`;
+    const hadInMemoryState = this.emergencyStates.has(emergencySessionKey);
     const priorEmergencyState =
       this.emergencyStates.get(emergencySessionKey) ??
       createEmergencySessionState(emergencySessionKey, activeProfile);
+
+    // Persisted emergency lock only applies across server restart/new session if < 30 mins old
+    let resumedFreshPersistedLock = false;
     if (currentSessionState?.safety_closure_lock && !priorEmergencyState.active) {
-      priorEmergencyState.active = true;
+      const lockUpdatedMs = Date.parse(currentSessionState.updated_at || "");
+      const lockAgeMs = Number.isFinite(lockUpdatedMs)
+        ? Date.now() - lockUpdatedMs
+        : Number.POSITIVE_INFINITY;
+      if (lockAgeMs >= 0 && lockAgeMs < EMERGENCY_LOCK_TTL_MS) {
+        priorEmergencyState.active = true;
+        resumedFreshPersistedLock = !hadInMemoryState;
+      } else if (coreMem && resolvedUserId) {
+        // Auto-expire emergency lock older than 30 minutes so it never hijacks later sessions
+        currentSessionState = coreMem.clearSafetyClosureLock(resolvedUserId, resolvedSessionId);
+      }
     }
 
     const emergencyUpdate = updateEmergencyState(priorEmergencyState, userMessage);
     if (emergencyUpdate.state.active || emergencyUpdate.newlyTriggered.length > 0) {
       engineHealthTracker.recordSuccess("emergency", 0);
     }
-    // Keep operator profile updated ONLY on first-person operator statements (never merge patient facts into operator!)
-    if (coreMem && resolvedUserId) {
-      const opPatch = extractProfileFactsFromChat(userMessage);
-      if (opPatch && (emergencyUpdate.state.active || priorEmergencyState.active)) {
-        try {
-          await executeToolGuarded(this.toolRegistry, this.activeAgent, "update_user_profile", opPatch);
-        } catch {
-          // Non-fatal: in-memory operator record already locked separately
+
+    // Keep operator profile & structured memory facts saved even during active emergency
+    const isClearCmdNow =
+      isExplicitSafetyLockClearance(userMessage) || emergencyUpdate.confirmedSafeOrArrived;
+    if (emergencyUpdate.state.active || priorEmergencyState.active) {
+      if (coreMem && resolvedUserId) {
+        const opPatch = extractProfileFactsFromChat(userMessage);
+        if (opPatch) {
+          try {
+            await executeToolGuarded(this.toolRegistry, "vision", "update_user_profile", opPatch);
+          } catch {
+            // Non-fatal: in-memory operator record already locked separately
+          }
+        }
+      }
+      if (!isClearCmdNow) {
+        const emergencyFacts = extractStructuredMemoryFacts(userMessage);
+        for (const fact of emergencyFacts) {
+          try {
+            await executeToolGuarded(this.toolRegistry, "vision", "save_memory", {
+              key: fact.key,
+              value: fact.value,
+              category: fact.category,
+            });
+            if (fact.key === "home_city" && coreMem && resolvedUserId) {
+              coreMem.updateUserProfile(resolvedUserId, { home_city: fact.value });
+            }
+          } catch {
+            // Non-fatal memory save during emergency
+          }
         }
       }
     }
@@ -7860,31 +8045,33 @@ export class Agent {
       return emergencyReply;
     }
 
-    // Hard Safety Closure Lock — stays locked across ALL turns until user confirms help arrived / danger passed / explicit clear.
+    // Hard Safety Closure Lock — stays locked until user confirms help arrived / danger passed / explicit clear or 30m TTL.
     // Every reply adapts to live state (never repeats the same script verbatim, never abandons emergency on swearing/arousal/disallowed ask).
     if (currentSessionState?.safety_closure_lock || priorEmergencyState.active) {
       if (isExplicitSafetyLockClearance(userMessage) || emergencyUpdate.confirmedSafeOrArrived) {
         if (coreMem && resolvedUserId) {
-          coreMem.clearSafetyClosureLock(resolvedUserId, resolvedSessionId);
+          currentSessionState = coreMem.clearSafetyClosureLock(resolvedUserId, resolvedSessionId);
         }
         emergencyUpdate.state.active = false;
         emergencyUpdate.state.confirmedHelpArrived = true;
+        emergencyUpdate.state.consecutiveNonEmergencyTurns = 0;
         this.emergencyStates.set(emergencySessionKey, emergencyUpdate.state);
         const clearedReply =
-          "Emergency safety closure lock cleared. I'm glad help is there and you're safe — tell me what you need next.";
-        this.activeAgent = "jocasta";
-        this.lastPersonaCodename = "T.A.D.A.S.H.I.";
-        this.lastPipeline = ["jocasta"];
+          "Emergency cleared. I'm glad help is there and you're safe — tell me what you need next.";
+        this.activeAgent = "vision";
+        this.activeFace = "vision";
+        this.lastPersonaCodename = null;
+        this.lastPipeline = ["vision"];
         this.lastToolsUsed = [];
         this.lastToolExecutions = [];
         this.lastHandoffs = [
           {
-            agentId: "jocasta",
-            codename: "T.A.D.A.S.H.I.",
-            designation: "Medical Emergency & Care Protocol",
+            agentId: "vision",
+            codename: MINDSCAPE_AGENTS.vision.codename,
+            designation: MINDSCAPE_AGENTS.vision.designation,
             toolsUsed: [],
             latency_ms: 0,
-            summary: "Safety closure lock explicitly cleared.",
+            summary: "Emergency cleared; sticky specialist and safety closure lock released.",
           },
         ];
         this.lastProviderMode = "Active (V7 Safety Closure Lock Cleared)";
@@ -7893,6 +8080,40 @@ export class Agent {
         this.messages.push({ role: "assistant", content: clearedReply });
         buildAndStoreHologram(clearedReply, userMessage, false);
         return clearedReply;
+      }
+
+      // On server restart / fresh session with a <30 min active emergency in DB, show resume prompt instead of hijacking
+      if (
+        resumedFreshPersistedLock &&
+        emergencyUpdate.newlyTriggered.length === 0 &&
+        !isEmergencyRelatedFollowup(emergencyUpdate.speechRepair.repaired) &&
+        !emergencyUpdate.isNewUpdate
+      ) {
+        const resumeReply =
+          `You had an active emergency check less than 30 minutes ago (${currentSessionState?.safety_closure_reason || "medical emergency"}). ` +
+          `Do you want to resume emergency guidance, or say "clear emergency" to switch back to normal chat?`;
+        this.activeAgent = "vision";
+        this.activeFace = "vision";
+        this.lastPersonaCodename = null;
+        this.lastPipeline = ["vision"];
+        this.lastToolsUsed = [];
+        this.lastToolExecutions = [];
+        this.lastHandoffs = [
+          {
+            agentId: "vision",
+            codename: MINDSCAPE_AGENTS.vision.codename,
+            designation: MINDSCAPE_AGENTS.vision.designation,
+            toolsUsed: [],
+            latency_ms: 0,
+            summary: "Persisted <30m emergency lock resume check (no auto-hijack).",
+          },
+        ];
+        this.lastProviderMode = "Active (V7 Emergency Resume Check)";
+        this.lastInferenceLatencyMs = 0;
+        this.messages.push({ role: "user", content: userMessage });
+        this.messages.push({ role: "assistant", content: resumeReply });
+        buildAndStoreHologram(resumeReply, userMessage, false);
+        return resumeReply;
       }
 
       // Rule 7: Partial refusal — if user asks something disallowed during an active emergency,
@@ -7904,6 +8125,89 @@ export class Agent {
       if (!partialLegalCheck.allowed) {
         emergencyUpdate.state.partialRefusalCount += 1;
         this.mindscape?.recordJocastaAudit(userMessage, partialLegalCheck);
+      }
+
+      const isClearNonEmergencyTurn =
+        partialLegalCheck.allowed &&
+        !emergencyUpdate.isNewUpdate &&
+        emergencyUpdate.newlyTriggered.length === 0 &&
+        !emergencyUpdate.mentionsAmbulanceDelay &&
+        !emergencyUpdate.mentionsSexualizingVulnerable &&
+        !emergencyUpdate.mentionsSelfArousal &&
+        !isEmergencyRelatedFollowup(emergencyUpdate.speechRepair.repaired) &&
+        !emergencyUpdate.mentionsSwearingOrFrustration;
+
+      if (isClearNonEmergencyTurn) {
+        emergencyUpdate.state.consecutiveNonEmergencyTurns =
+          (emergencyUpdate.state.consecutiveNonEmergencyTurns ?? 0) + 1;
+      } else {
+        emergencyUpdate.state.consecutiveNonEmergencyTurns = 0;
+      }
+      this.emergencyStates.set(emergencySessionKey, emergencyUpdate.state);
+
+      // Requirement 3: After 2 consecutive non-emergency questions during active emergency,
+      // ask "Still emergency or clear am?" and answer/acknowledge the question without ignoring it.
+      if ((emergencyUpdate.state.consecutiveNonEmergencyTurns ?? 0) >= 2) {
+        let nonEmergencyAnswer = "";
+        try {
+          const fastAns = await tryZeroTokenFastPath(
+            this.toolRegistry,
+            "vision",
+            userMessage,
+            this.messages,
+            options?.selfOrigin,
+            effectiveAppState
+          );
+          if (fastAns?.handled && fastAns.content) {
+            nonEmergencyAnswer = fastAns.content;
+          }
+        } catch {
+          // Non-fatal
+        }
+        if (!nonEmergencyAnswer) {
+          try {
+            const gen = await this.modelProvider.generate(
+              [
+                {
+                  role: "user",
+                  content: `Answer this briefly in 1-2 sentences without ignoring the question: ${userMessage}`,
+                },
+              ],
+              "Be concise, helpful, and direct."
+            );
+            const cleaned = sanitizeModelResponseText(gen?.content || "").trim();
+            if (cleaned && !/OFFLINE MODE ACTIVE/i.test(cleaned)) {
+              nonEmergencyAnswer = cleaned.slice(0, 260);
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+        const checkInReply = nonEmergencyAnswer
+          ? `${nonEmergencyAnswer}\n\nStill emergency or clear am? (Say "clear emergency" or "emergency don finish" if everyone is safe now.)`
+          : `I noted your question ("${userMessage.slice(0, 80)}"). Still emergency or clear am? (Say "clear emergency" or "emergency don finish" if everyone is safe now.)`;
+        this.activeAgent = "vision";
+        this.activeFace = "vision";
+        this.lastPersonaCodename = null;
+        this.lastPipeline = ["vision"];
+        this.lastToolsUsed = [];
+        this.lastToolExecutions = [];
+        this.lastHandoffs = [
+          {
+            agentId: "vision",
+            codename: MINDSCAPE_AGENTS.vision.codename,
+            designation: MINDSCAPE_AGENTS.vision.designation,
+            toolsUsed: [],
+            latency_ms: 0,
+            summary: "2 consecutive non-emergency turns — asked Still emergency or clear am?.",
+          },
+        ];
+        this.lastProviderMode = "Active (V7 Emergency Confirmation Prompt)";
+        this.lastInferenceLatencyMs = 0;
+        this.messages.push({ role: "user", content: userMessage });
+        this.messages.push({ role: "assistant", content: checkInReply });
+        buildAndStoreHologram(checkInReply, userMessage, false);
+        return checkInReply;
       }
 
       const dynamicReply = `${partialPrefix}${buildEmergencyStateReply(emergencyUpdate)}`;

@@ -3486,6 +3486,21 @@ export function createMindscapeApp(options?: {
     res.json({ status: "success", profile: mindscape.updateUserProfile(patch) });
   });
 
+  app.post("/api/emergency/clear", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const activeUid = isFullyAuthenticatedSession(resolved) ? resolved.user!.user_id : "";
+    const sid = String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
+    const cleared = agent.clearEmergencyLock(activeUid || undefined, sid);
+    res.json({
+      status: "success",
+      cleared,
+      message: "Emergency cleared.",
+      safety_closure_lock: false,
+      sticky_specialist: null,
+      active_agent: agent.getActiveAgent(),
+    });
+  });
+
   app.get("/api/mindscape/barf/replay", (req: Request, res: Response) => {
     const query = req.query.query ? String(req.query.query) : undefined;
     const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;

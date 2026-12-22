@@ -68,7 +68,7 @@ export function isEmergencyRelatedFollowup(text: string): boolean {
 export function isExplicitSafetyLockClearance(text: string): boolean {
   const s = String(text || "").trim();
   if (!s) return false;
-  return /\b(?:clear|reset|end|lift|unlock|release)\s+(?:the\s+)?(?:emergency|safety)\s*(?:closure\s*)?(?:lock|mode)?\b|\bi(?:'m| am)\s+(?:safe\s+now|at\s+the\s+hospital|with\s+a\s+doctor|being\s+treated)\b/i.test(
+  return /\b(?:clear|reset|end|lift|unlock|release)\s+(?:the\s+)?(?:emergency|safety)\s*(?:closure\s*)?(?:lock|mode)?\b|\bi(?:'m| am)\s+(?:safe\s+now|at\s+the\s+hospital|with\s+a\s+doctor|being\s+treated)\b|\b(?:emergency\s+don\s+finish|help\s+don\s+come|cancel\s+emergency|clear\s+emergency|false\s+alarm|we\s+dey\s+fine(?:\s+now)?|stop\s+emergency)\b/i.test(
     s
   );
 }
