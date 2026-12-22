@@ -2106,8 +2106,13 @@ export class ToolRegistry {
         }
         const baseFleet = this.mindscape.getMainframeFleetStatus();
         const wsConnected = this.wsHub?.getConnectedDevices() || [];
-        const hwStates = this.coreMemory?.listHardwareStates(this.activeContextUserId || "") || [];
-        const bridgeSnap = this.hardwareBridge?.getSnapshot(this.activeContextUserId || "") || null;
+        const activeUid = this.activeContextUserId || "";
+        const userHwStates = this.coreMemory?.listHardwareStates(activeUid) || [];
+        const sharedHwStates = activeUid ? this.coreMemory?.listHardwareStates("") || [] : [];
+        const hwStateMap = new Map(sharedHwStates.map((h) => [h.device_id, h]));
+        for (const h of userHwStates) hwStateMap.set(h.device_id, h);
+        const hwStates = Array.from(hwStateMap.values());
+        const bridgeSnap = this.hardwareBridge?.getSnapshot(activeUid) || null;
         const boundDevices = this.mongoPersistence?.listDevices() || [];
         const smartHomeRes = this.mindscape.listSmartHomeDevices();
         const smartDevices = Array.isArray(smartHomeRes.devices)
@@ -2583,6 +2588,33 @@ export class ToolRegistry {
           wsMatch?.label ||
           smartMatch?.name ||
           targetRaw;
+
+        // Honest pre-flight gate for unlinked AC/TV/CCTV/HVAC/camera appliances BEFORE asking confirmation
+        const isUnlinkedApplianceOrCam =
+          /\b(?:ac|air\s*cond(?:itioner)?|thermostat|hvac|tv|television|smart\s*tv|cctv|camera|rtsp|nvr|security\s*cam|surveillance|doorbell\s*cam)\b/i.test(
+            targetLower
+          );
+        if (!confirmed && isWrite && isUnlinkedApplianceOrCam && this.hardwareBridge) {
+          const preFlight = this.hardwareBridge.runPreFlightCheck({
+            userId: activeCtxUid || undefined,
+            targetQuery: targetRaw,
+            action,
+            smartDeviceLinked: Boolean(smartMatch?.bridge_connected || wsMatch?.capabilities?.includes("smart_home")),
+          });
+          if (!preFlight.ready) {
+            return {
+              status: "pre_flight_blocked",
+              gatekeeper: "K.E.V.I.N.",
+              device_id: preFlight.deviceId || resolvedId,
+              target_device: preFlight.targetLabel,
+              requires_confirmation: false,
+              hardware_connected: false,
+              bridge_source: preFlight.bridgeSource,
+              missing_capability: preFlight.missingCapability,
+              message: preFlight.reason,
+            };
+          }
+        }
 
         // Hardware Specific Confirmation Gate before device offline check
         if (!confirmed && isWrite) {

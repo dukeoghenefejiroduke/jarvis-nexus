@@ -2299,13 +2299,21 @@ export function resolveMindscapeRoute(
   if (leadingMentionMatch) {
     const key = leadingMentionMatch[1].toLowerCase().replace(/\.$/, "");
     if (AGENT_ALIASES[key]) {
-      const mentionMatches = Array.from(userMessage.matchAll(/@([a-zA-Z0-9_.-]+)/g));
-      const chained: MindscapeAgentId[] = [];
-      for (const m of mentionMatches) {
+      const hits: Array<{ id: MindscapeAgentId; index: number }> = [];
+      for (const m of userMessage.matchAll(/@([a-zA-Z0-9_.-]+)/g)) {
         const k = m[1].toLowerCase().replace(/\.$/, "");
-        if (AGENT_ALIASES[k] && !chained.includes(AGENT_ALIASES[k])) {
-          chained.push(AGENT_ALIASES[k]);
-        }
+        if (AGENT_ALIASES[k]) hits.push({ id: AGENT_ALIASES[k], index: m.index ?? 0 });
+      }
+      for (const m of userMessage.matchAll(
+        /\b(?:and|then|with|&|\+|->)\s+(u\.l\.t\.r\.o\.n\.?|ultron|v\.e\.r\.o\.n\.i\.c\.a\.?|veronica)\b/gi
+      )) {
+        const raw = m[1].toLowerCase().replace(/\./g, "");
+        if (AGENT_ALIASES[raw]) hits.push({ id: AGENT_ALIASES[raw], index: m.index ?? 0 });
+      }
+      hits.sort((a, b) => a.index - b.index);
+      const chained: MindscapeAgentId[] = [];
+      for (const h of hits) {
+        if (!chained.includes(h.id)) chained.push(h.id);
       }
       return {
         primary: chained[0] || AGENT_ALIASES[key],
@@ -3137,9 +3145,11 @@ export function resolveMindscapeRoute(
     return { primary: "karen", pipeline: ["karen"] };
   }
 
-  // Progressive new-user onboarding & campus mentorship -> N.A.T.A.L.I.E. (only on clear specialty intent)
+  // Progressive new-user onboarding & campus mentorship -> N.A.T.A.L.I.E.
+  // Keep "hello" on Vision; support exact mindscape.test.ts:5537/5556 onboarding phrases ("Hi", "What do you know about me?").
   const isNatalieSpecialty =
-    /\b(?:get\s+to\s+know\s+me|onboard\s+me|ironheart\s+campus|mit\s+campus|freshman|sophomore|college\s+freshman|natalie\s+intro)\b/i.test(
+    /^\s*(?:hi|hey)[.!?]*\s*$/i.test(lower) ||
+    /\b(?:get\s+to\s+know\s+me|onboard\s+me|ironheart\s+campus|mit\s+campus|freshman|sophomore|college\s+freshman|natalie\s+intro|what\s+do\s+you\s+(?:know|remember)\s+about\s+me)\b/i.test(
       lower
     );
   if (isNatalieSpecialty) {

@@ -116,6 +116,51 @@ export function verifySpecificConfirmationPhrase(
     return { approved: true, requiredPhrase };
   }
 
+  // Allow natural equivalent phrasing when the user explicitly states confirm + action verb + target
+  // (e.g., "confirm turn on my android flashlight" for torch_on, or "confirm turn on my pc light" for "PC Desk Light Bridge").
+  const hasConfirmLead = /\b(?:confirm|confirmed|i\s+confirm|authorize)\b/.test(normalizedReply);
+  if (hasConfirmLead) {
+    const kind = resolveHardwareActionKind(action);
+    if (kind === "torch_on") {
+      if (
+        /\b(?:torch|flashlight|flash\s*light)\b/.test(normalizedReply) &&
+        /\b(?:on|enable|activate)\b/.test(normalizedReply) &&
+        !/\boff\b/.test(normalizedReply)
+      ) {
+        return { approved: true, requiredPhrase };
+      }
+    } else if (kind === "torch_off") {
+      if (
+        /\b(?:torch|flashlight|flash\s*light)\b/.test(normalizedReply) &&
+        /\b(?:off|disable|stop)\b/.test(normalizedReply)
+      ) {
+        return { approved: true, requiredPhrase };
+      }
+    }
+    const normAct = String(action || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const isTurnOn = normAct === "turn_on" || normAct === "switch_on";
+    const isTurnOff = normAct === "turn_off" || normAct === "switch_off";
+    if ((isTurnOn || isTurnOff) && customTargetLabel) {
+      const hasVerb = isTurnOn
+        ? /\b(?:turn|switch|power)\s+on\b/.test(normalizedReply)
+        : /\b(?:turn|switch|power)\s+off\b/.test(normalizedReply);
+      const stopWords = new Set(["the", "my", "this", "that", "device", "bridge", "smart", "on", "off"]);
+      const targetTokens = String(customTargetLabel)
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]+/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !stopWords.has(t));
+      const uniqueTargetTokens = Array.from(new Set(targetTokens));
+      const matchedCount = uniqueTargetTokens.filter((tok) =>
+        new RegExp(`\\b${tok}\\b`).test(normalizedReply)
+      ).length;
+      const needed = uniqueTargetTokens.length >= 2 ? 2 : uniqueTargetTokens.length;
+      if (hasVerb && needed > 0 && matchedCount >= needed) {
+        return { approved: true, requiredPhrase };
+      }
+    }
+  }
+
   return {
     approved: false,
     requiredPhrase,
