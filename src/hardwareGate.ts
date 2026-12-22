@@ -52,18 +52,32 @@ export function resolveHardwareActionKind(action: string): HardwareActionKind {
 }
 
 export function getRequiredConfirmationPhrase(action: string, customTargetLabel?: string): string {
-  const kind = resolveHardwareActionKind(action);
-  if (kind !== "custom") {
-    return REQUIRED_CONFIRMATION_PHRASES[kind];
-  }
-  const clean = String(customTargetLabel || action || "action")
+  const normAct = String(action || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const cleanTarget = String(customTargetLabel || "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 40);
-  return `confirm ${clean || "action"}`;
+
+  if (normAct === "turn_on" || normAct === "switch_on") {
+    return cleanTarget ? `confirm turn on ${cleanTarget}` : "confirm turn on";
+  }
+  if (normAct === "turn_off" || normAct === "switch_off") {
+    return cleanTarget ? `confirm turn off ${cleanTarget}` : "confirm turn off";
+  }
+  if (normAct === "unlock_door" || normAct === "unlock") {
+    return cleanTarget && !cleanTarget.includes("door") ? `confirm unlock ${cleanTarget}` : "confirm unlock door";
+  }
+  if (normAct === "lock_door" || normAct === "lock") {
+    return cleanTarget && !cleanTarget.includes("door") ? `confirm lock ${cleanTarget}` : "confirm lock door";
+  }
+  const kind = resolveHardwareActionKind(action);
+  if (kind !== "custom") {
+    return REQUIRED_CONFIRMATION_PHRASES[kind];
+  }
+  return `confirm ${cleanTarget || normAct || "action"}`;
 }
 
 /**

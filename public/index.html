@@ -8560,7 +8560,7 @@
             if (name === 'calculate_expr' || name === 'calculator') {
                 return `calc:${String(res?.expression || args?.expression || '')}`;
             }
-            if (name === 'web_search_quick') return `web_search_quick:${String(res?.query || args?.query || '')}`;
+            if (name === 'web_search_quick') return 'web_search_quick';
             if (name === 'open_app_or_url') return `open_app_or_url:${String(res?.url || args?.target || '')}`;
             if (name === 'set_reminder' || name === 'complete_reminder') {
                 return `${name}:${String(res?.reminder?.id || args?.id || args?.title || '')}`;
@@ -8704,15 +8704,15 @@
                             = <strong>${escapeHtml(outVal)}</strong>${res.detail ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(res.detail)}</div>` : ''}
                         </div>
                     </div>`);
-                } else if (name === 'web_search_quick' && res && res.status === 'success') {
-                    const items = Array.isArray(res.results) ? res.results : [];
-                    const linksHtml = items.map(it => {
+                } else if (name === 'web_search_quick' && res && res.status === 'success' && res.source !== 'offline_link_builder') {
+                    const items = Array.isArray(res.results) ? res.results.filter(it => it && !String(it.snippet || '').includes('Direct public search link') && !String(it.snippet || '').includes('Open live 2026 search results')) : [];
+                    if (items.length === 0) continue;
+                    const linksHtml = items.slice(0, 3).map(it => {
                         const safeHref = isSafeHttpUrl(it.url) ? escapeHtml(it.url) : '';
                         return `<div style="padding:6px 8px; border-left:2px solid var(--accent-border); margin-bottom:5px; background:var(--bg-inset); border-radius:4px;">
                             <div style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">
                                 ${safeHref ? `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none;">${escapeHtml(it.title || it.url)}</a>` : escapeHtml(it.title || '')}
                             </div>
-                            ${it.snippet ? `<div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">${escapeHtml(it.snippet)}</div>` : ''}
                         </div>`;
                     }).join('');
                     cards.push(`<div class="hud-card">

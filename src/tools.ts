@@ -2567,7 +2567,10 @@ export class ToolRegistry {
         const smartMatch =
           smartDevices
             .map((s) => ({ dev: s, score: scoreMatch(s.id, s.name, s.kind || "") }))
-            .filter((x) => x.score >= 30)
+            .filter((x) => {
+              const tokens = targetLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+              return tokens.length >= 2 ? x.score >= 70 : x.score >= 40;
+            })
             .sort((a, b) => b.score - a.score)[0]?.dev || null;
 
         const resolvedId =

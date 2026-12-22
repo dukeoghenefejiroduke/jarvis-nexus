@@ -2491,6 +2491,7 @@ export function resolveMindscapeRoute(
     return { primary: "griot", pipeline: ["griot"] };
   }
   if (
+    !isEmotionalConversationMessage(userMessage) &&
     /\b(?:how\s+far|abeg|wetin|pidgin|port\s+harcourt|wahala|dey\s+happen|sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(
       lower
     ) &&
@@ -2517,10 +2518,11 @@ export function resolveMindscapeRoute(
   }
   if (
     /\bexplore\s+idea\s*:/i.test(userMessage) ||
-    (/\b(?:price\s+of|cost\s+of|how\s+much\s+(?:is|are|does)|market\s+price|today'?s\s+price|current\s+price|in\s+[a-zA-Z\s]+\s+today|news\s+today|search\s+(?:the\s+)?web|look\s+up\s+online)\b/i.test(
+    (/\b(?:price\s+of|cost\s+of|how\s+much\s+(?:is|are|does)|market\s+price|today'?s\s+price|current\s+price|in\s+[a-zA-Z\s]+\s+today|news\s+today|latest\s+news|search\s+(?:the\s+)?(?:web|online|news|latest)|look\s+up\s+online)\b/i.test(
       lower
     ) &&
-      !/\b(?:3d|cad|model|chair|drone|house|code|server|token|audit|hack)\b/i.test(lower))
+      !/\b(?:3d|cad|model|chair|drone|house|code|server|token|audit|hack)\b/i.test(lower) &&
+      !/\b(?:open|launch|go\s+to)\s+(?:youtube|google|github|maps|wikipedia|gmail)\b/i.test(lower))
   ) {
     return { primary: "herbie", pipeline: ["herbie"] };
   }
@@ -3110,6 +3112,14 @@ export function resolveMindscapeRoute(
     }
   }
 
+  if (
+    /\b(?:check\s+(?:my\s+)?tasks?|what\s+(?:are\s+)?(?:my\s+)?tasks?|list\s+tasks?|my\s+tasks|pending\s+tasks)\b/i.test(
+      lower
+    )
+  ) {
+    return { primary: "friday", pipeline: ["friday"] };
+  }
+
   if (/\b(task|tasks|plan|plans|brief|briefs|briefing)\b/i.test(lower)) {
     return { primary: "friday", pipeline: ["vision", "friday"] };
   }
@@ -3459,7 +3469,13 @@ async function tryZeroTokenFastPath(
   historyMessages?: ChatMessage[],
   selfOrigin?: string,
   appState?: AppStatePromptContext,
-  originFaces?: string[]
+  originFaces?: string[],
+  fastPathOpts?: {
+    emotionalLockActive?: boolean;
+    griotGreetingSent?: boolean;
+    onGriotGreetingSent?: () => void;
+    explicitAgentMention?: boolean;
+  }
 ): Promise<{
   handled: boolean;
   content: string;
@@ -3611,6 +3627,56 @@ async function tryZeroTokenFastPath(
       content: String(res.message || `Timer #${id} updated.`),
       toolsUsed: ["cancel_timer"],
       toolExecutions: [{ tool: "cancel_timer", arguments: { id }, result: res }],
+    };
+  }
+
+  // 00-emotional. Rule: Emotional Pidgin & distress ("I dey fear, no leave me") -> reply empathetic, stay present, ask what's happening
+  if (isEmotionalConversationMessage(effectiveRequest)) {
+    const isPidginDistress =
+      /\b(?:i\s+dey\s+fear|no\s+leave\s+me|dey\s+fear|abeg|e\s+dey\s+pain|wahala|i\s+no\s+fit|i\s+wan\s+cry|my\s+heart\s+dey\s+beat)\b/i.test(
+        lower
+      );
+    const content = isPidginDistress
+      ? "I dey right here with you, I no dey leave you anywhere. Take a slow breath, you dey safe — we go handle am one piece at a time. Wetin dey happen? Talk to me."
+      : "I am right here with you and I'm not going anywhere. Take a slow breath — we'll take this one piece at a time. What's happening? Tell me what's going on.";
+    return {
+      handled: true,
+      content,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 00-tasks. "check my tasks" -> call list_tasks and list actual tasks or say no tasks stored (no canned greeting)
+  if (
+    /\b(?:check\s+(?:my\s+)?tasks?|what\s+(?:are\s+)?(?:my\s+)?tasks?|list\s+(?:my\s+)?tasks?|show\s+(?:my\s+)?tasks?|view\s+(?:my\s+)?tasks?|pending\s+tasks?|my\s+tasks)\b/i.test(
+      lower
+    ) &&
+    !/\b(?:plan|prepare|organize|schedule)\s+(?:my\s+)?(?:own\s+)?day\b|\bfrom\s+my\s+tasks\s+and\s+reminders\b/i.test(
+      lower
+    )
+  ) {
+    const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
+      tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string; status?: string }>;
+    };
+    const tasks = Array.isArray(taskRes.tasks) ? taskRes.tasks : [];
+    const content =
+      tasks.length > 0
+        ? `You have ${tasks.length} pending task${tasks.length === 1 ? "" : "s"}:\n` +
+          tasks
+            .map(
+              (t, i) =>
+                `${i + 1}. [${(t.priority || "medium").toUpperCase()}] ${t.title}${t.due_at ? ` (due: ${t.due_at})` : ""}`
+            )
+            .join("\n")
+        : "No tasks stored. You currently have no pending tasks in your task list.";
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["list_tasks"],
+      toolExecutions: [
+        { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
+      ],
     };
   }
 
@@ -4909,21 +4975,40 @@ async function tryZeroTokenFastPath(
       unknown
     >;
     const searchData = searchRes as {
+      status?: string;
+      source?: string;
       summary?: string;
       date?: string;
       results?: Array<{ title?: string; snippet?: string; url?: string }>;
     };
     const results = Array.isArray(searchData.results) ? searchData.results : [];
-    const sourceLinks = results
-      .slice(0, 4)
-      .map((r) => `- **[${r.title || "Verified Source"}](${r.url || "#"})**: ${r.snippet || ""}`)
-      .join("\n");
+    const hasRealResult =
+      searchRes.status === "success" &&
+      searchData.source !== "offline_link_builder" &&
+      results.some(
+        (r) =>
+          Boolean(r.snippet) &&
+          !String(r.snippet).includes("Direct public search link") &&
+          !String(r.snippet).includes("Open live 2026 search results") &&
+          !String(r.snippet).includes("Inspect encyclopedic summary")
+      );
     const dateStr = searchData.date || "December 2026";
-    const content =
-      `**H.E.R.B.I.E. 2026 Web Research & Live Market Findings:**\n\n` +
-      `${searchData.summary || "Current market price data retrieved."}\n\n` +
-      `**Date:** ${dateStr}\n\n` +
-      `**Cited Sources & Links:**\n${sourceLinks || `- [Public Search Index (2026)](https://duckduckgo.com/?q=${encodeURIComponent(searchQuery)})`}`;
+    const domains = Array.from(
+      new Set(
+        results
+          .map((r) => {
+            try {
+              return new URL(String(r.url || "")).hostname.replace(/^www\./, "");
+            } catch {
+              return "";
+            }
+          })
+          .filter(Boolean)
+      )
+    ).slice(0, 3);
+    const content = !hasRealResult
+      ? `I couldn't fetch live result for "${searchQuery}". Try again when the network is reachable.`
+      : `${searchData.summary || "Current search findings retrieved."}${dateStr ? ` (${dateStr})` : ""}${domains.length ? `\nSources: ${domains.join(", ")}` : ""}`;
 
     return {
       handled: true,
@@ -5242,7 +5327,7 @@ async function tryZeroTokenFastPath(
           ? "smart_plug_1"
           : "workshop_lights";
     const isCustomHardwareTarget =
-      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|bedroom\s+lights?|kitchen\s+lights?|relay|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|cctv|security\s*camera)\b/i.test(
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|lights?|lamp|relay|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|cctv|security\s*camera)\b/i.test(
         lower
       );
     const deviceId = /\bthermostat|\bac\b/i.test(lower)
@@ -6152,7 +6237,7 @@ async function tryZeroTokenFastPath(
       const webSearchMatch =
         weatherMatch ||
         clause.match(
-          /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for|find\s+online)\s+(.+)/i
+          /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|online|news)?(?:\s+for)?|search\s+for|search|web\s+search|look\s+up|search\s+online\s+for|find\s+online)\s+(.+)/i
         );
       if (webSearchMatch) {
         const rawTarget = (webSearchMatch[1] || "").replace(/[?!.]+$/, "").trim();
@@ -6176,17 +6261,9 @@ async function tryZeroTokenFastPath(
         );
         let searchSummaryOut: string;
         if (isOfflineLinkBuilder || !hasRealSnippet) {
-          const directUrl = String(res.search_url || `https://duckduckgo.com/?q=${encodeURIComponent(query)}`);
-          searchSummaryOut = `I couldn't fetch live result for "${query}". You can check directly at [DuckDuckGo Search](${directUrl}).`;
+          searchSummaryOut = `I couldn't fetch live result for "${query}". Try again when the network is reachable.`;
         } else {
-          const linksList = searchResults
-            .slice(0, 4)
-            .map(
-              (r) =>
-                `- [${r.title || r.url || "Source"}](${r.url || "#"})${r.snippet ? ` — ${r.snippet}` : ""}`
-            )
-            .join("\n");
-          searchSummaryOut = `${String(res.summary || `Search findings for "${query}":`)}${linksList ? `\n${linksList}` : ""}`;
+          searchSummaryOut = String(res.summary || `Search findings for "${query}".`);
         }
         compoundSegments.push(searchSummaryOut);
         compoundToolsUsed.push("web_search_quick");
@@ -6758,38 +6835,69 @@ async function tryZeroTokenFastPath(
   }
 
   // 8-griot. G.R.I.O.T. Pidgin, Hausa & Nigerian / Port Harcourt Cultural Context
+  // Canned greeting is banned during emotional lock and limited to explicit @griot or greeting, max once per session.
   if (
     stageAgentId === "griot" &&
+    !fastPathOpts?.emotionalLockActive &&
+    !isEmotionalConversationMessage(effectiveRequest) &&
     /\b(?:how\s+far|abeg|wetin|pidgin|port\s+harcourt|wahala|dey\s+happen|sannu|hausa|yaya\s+dai|ina\s+kwana|nagode|nigerian)\b/i.test(
       lower
     )
   ) {
-    if (/\b(?:sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(lower)) {
-      return {
-        handled: true,
-        content:
-          "**Sannu da zuwa, Duke!** G.R.I.O.T. yana shirye don taimaka maka da zanen 3D CAD, ƙirƙirar na'urori, ko labaran al'ada na Najeriya. Faɗi abin da kake son gina yau! *(Hausa verified — let's build something solid.)*",
-        toolsUsed: [],
-        toolExecutions: [],
-      };
-    }
+    const isExplicitGriotCall = Boolean(fastPathOpts?.explicitAgentMention) || /^@griot\b/i.test(effectiveRequest.trim());
+    const isExplicitGreeting =
+      /\b(?:how\s+far|sannu|yaya\s+dai|ina\s+kwana|hello|hi|hey|good\s+(?:morning|afternoon|evening))\b/i.test(
+        lower
+      );
+    const hasBuildOrCulturalTopic =
+      /\b(?:port\s+harcourt|cad|3d|solar|frame|chair|build|design|story|archive|nigerian)\b/i.test(lower);
     const coreMem = toolRegistry.getCoreMemory();
     const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
     const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
     const operatorCity = profile?.home_city || "Ilorin";
-    if (/\b(?:how\s+far|abeg|wetin|pidgin|wahala|dey\s+happen)\b/i.test(lower)) {
+
+    if (/\b(?:sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(lower)) {
+      if ((isExplicitGriotCall || isExplicitGreeting) && !fastPathOpts?.griotGreetingSent) {
+        fastPathOpts?.onGriotGreetingSent?.();
+        return {
+          handled: true,
+          content:
+            "**Sannu da zuwa, Duke!** G.R.I.O.T. yana shirye don taimaka maka da zanen 3D CAD, ƙirƙirar na'urori, ko labaran al'ada na Najeriya. Faɗi abin da kake son gina yau! *(Hausa verified — let's build something solid.)*",
+          toolsUsed: [],
+          toolExecutions: [],
+        };
+      }
       return {
         handled: true,
-        content:
-          `**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground right here in ${operatorCity}. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!`,
+        content: "Ina ji ka — faɗi abin da kake son mu yi yanzu.",
         toolsUsed: [],
         toolExecutions: [],
       };
     }
+
+    if (/\b(?:how\s+far|abeg|wetin|pidgin|wahala|dey\s+happen)\b/i.test(lower) && !hasBuildOrCulturalTopic) {
+      if ((isExplicitGriotCall || isExplicitGreeting) && !fastPathOpts?.griotGreetingSent) {
+        fastPathOpts?.onGriotGreetingSent?.();
+        return {
+          handled: true,
+          content:
+            `**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground right here in ${operatorCity}. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!`,
+          toolsUsed: [],
+          toolExecutions: [],
+        };
+      }
+      return {
+        handled: true,
+        content: "I dey here with you. Tell me directly wetin you need help with.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    const topicCity = /port\s+harcourt/i.test(lower) ? "Port Harcourt" : operatorCity;
     return {
       handled: true,
       content:
-        `**G.R.I.O.T. Cultural & Engineering Archive (${operatorCity}):** Blending Nigerian storytelling with local durability engineering (marine-grade aluminum/PETG, elevated flood clearances, and solar-inverter readiness). Ask in **English**, **Pidgin**, or **Hausa**, or ask me to generate a 3D build!`,
+        `**G.R.I.O.T. Cultural & Engineering Archive (${topicCity}):** Blending Nigerian storytelling with local durability engineering (marine-grade aluminum/PETG, elevated flood clearances, and solar-inverter readiness). Ask in **English**, **Pidgin**, or **Hausa**, or ask me to generate a 3D build!`,
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -6916,6 +7024,7 @@ export class Agent {
   private cognitiveCore: CognitiveCoreEngine;
   private emergencyStates = new Map<string, EmergencySessionState>();
   private emotionalRoutingLockActive = false;
+  private griotGreetingSessions = new Set<string>();
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -7201,6 +7310,7 @@ export class Agent {
       (isFastPathEligible || lowPowerMode || appState?.offline) &&
       (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode || appState?.offline)
     ) {
+      const sessKey = `${this.toolRegistry.getActiveSessionContext().userId || "anon"}:${this.toolRegistry.getActiveSessionContext().sessionId || "default"}`;
       const fastPath = await tryZeroTokenFastPath(
         this.toolRegistry,
         stageAgentId,
@@ -7208,7 +7318,15 @@ export class Agent {
         this.messages,
         selfOrigin,
         appState,
-        originFaces
+        originFaces,
+        {
+          emotionalLockActive: this.emotionalRoutingLockActive,
+          griotGreetingSent: this.griotGreetingSessions.has(sessKey),
+          onGriotGreetingSent: () => {
+            this.griotGreetingSessions.add(sessKey);
+          },
+          explicitAgentMention: /^@griot\b/i.test(stageMessage.trim()) || explicitAgent === "griot",
+        }
       );
       if (fastPath && fastPath.handled) {
         this.lastProviderMode = appState?.offline
@@ -7801,17 +7919,7 @@ export class Agent {
             return `Inspected \`${r.filename || r.top_match_file || "file"}\` (${r.lines_read ?? 0} of ${r.total_lines ?? 0} lines previewed).`;
           }
           if (e.tool === "web_search_quick") {
-            const results = Array.isArray(r.results)
-              ? (r.results as Array<{ title?: string; url?: string; snippet?: string }>)
-              : [];
-            const links = results
-              .slice(0, 4)
-              .map(
-                (it) =>
-                  `- [${it.title || it.url || "Source"}](${it.url || "#"})${it.snippet ? ` — ${it.snippet}` : ""}`
-              )
-              .join("\n");
-            return `${String(r.summary || "Web search findings:")}${links ? `\n${links}` : ""}`;
+            return String(r.summary || "Web search findings retrieved.");
           }
           if (e.tool === "web_fetch_extract" || e.tool === "web_workflow") {
             const pageUrl = String(r.url || e.arguments?.url || "");
@@ -8482,7 +8590,13 @@ export class Agent {
     if (isShortConfirmation && currentSessionState?.pending_action && coreMem && resolvedUserId) {
       const pending = currentSessionState.pending_action;
       const actionKind = resolveHardwareActionKind(pending.action);
-      if (actionKind !== "custom") {
+      const requiresSpecificPhrase =
+        actionKind !== "custom" ||
+        /^(?:turn|switch|power)_(?:on|off)$/i.test(String(pending.action || "")) ||
+        /\b(?:light|lights|lamp|plug|ac|air\s*cond|thermostat|tv|cctv|camera|relay|door|lock|alarm|torch|flashlight)\b/i.test(
+          `${pending.action || ""} ${pending.target_label || ""}`
+        );
+      if (requiresSpecificPhrase) {
         const phraseCheck = verifySpecificConfirmationPhrase(
           pending.action,
           userMessage,
@@ -9259,16 +9373,20 @@ export class Agent {
         return conflictOut;
       }
 
-      if (route.pipeline.length === 1) {
-        const overlay = resolveSpecialistOverlay(processedUserMessage, route.pipeline[0]);
+      const activePipeline = lockCheck.locked ? [selectedFace] : route.pipeline;
+      const activeChainStr = activePipeline
+        .map((id) => MINDSCAPE_AGENTS[id].codename)
+        .join(" -> ");
+      if (activePipeline.length === 1) {
+        const overlay = resolveSpecialistOverlay(processedUserMessage, activePipeline[0]);
         const stageStart = Date.now();
-        let stageAgentRun: MindscapeAgentId = route.pipeline[0];
+        let stageAgentRun: MindscapeAgentId = activePipeline[0];
         let res: { content: string; toolsUsed: string[] };
         try {
           res = await this.runStage(
             stageAgentRun,
             processedUserMessage,
-            overlay ? overlay.codename : pipelineChainStr,
+            overlay ? overlay.codename : activeChainStr,
             options?.persona,
             options?.agent,
             effectiveImages,
@@ -9279,7 +9397,7 @@ export class Agent {
             options?.protocol || this.activeProtocol,
             options?.selfOrigin,
             effectiveAppState,
-            route.pipeline
+            activePipeline
           );
         } catch (stageErr) {
           if (stageAgentRun !== "vision") {
@@ -9359,13 +9477,12 @@ export class Agent {
               arguments: { query: processedUserMessage },
               result: wsRes,
             });
-            const topResults = Array.isArray(wsRes.results)
-              ? (wsRes.results as Array<{ title?: string; url?: string; snippet?: string }>).slice(0, 3)
-              : [];
-            const refs = topResults
-              .map((r) => `- [${r.title || r.url || "Source"}](${r.url || "#"})${r.snippet ? ` — ${r.snippet}` : ""}`)
-              .join("\n");
-            singleRaw = `I need to check.\n\n${String(wsRes.summary || "Live 2026 search check completed.")}${refs ? `\n${refs}` : ""}`;
+            const wsOk =
+              wsRes.status === "success" &&
+              wsRes.source !== "offline_link_builder";
+            singleRaw = wsOk
+              ? `I need to check.\n\n${String(wsRes.summary || "Live 2026 search check completed.")}`
+              : `I couldn't fetch live result for "${processedUserMessage}".`;
           } catch {
             if (!/^I need to check\./i.test(singleRaw)) {
               singleRaw = `I need to check. ${singleRaw}`;

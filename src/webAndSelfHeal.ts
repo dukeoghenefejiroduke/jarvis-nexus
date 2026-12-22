@@ -73,7 +73,7 @@ export async function webFetchExtract(
         "User-Agent": "VISION-Mindscape-WebAgent/1.0",
         Accept: "text/html,application/json,text/plain;q=0.9,*/*;q=0.8",
       },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
       return { status: "error", message: `Remote server returned HTTP ${res.status}.` };
@@ -3451,7 +3451,7 @@ export function safeMathEvaluate(rawInput: string): {
 export function normalizeWebSearchQuery(rawQuery: string): string {
   let q = (rawQuery || "").trim();
   q = q.replace(
-    /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search\s*:?|look\s+up\s+online\s+for|what\s+is\s+the|tell\s+me\s+the)\s+/i,
+    /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|online|news)?(?:\s+for)?|search\s+for|search|web\s+search\s*:?|look\s+up\s+online\s+for|look\s+up\s+for|look\s+up|what\s+is\s+the|tell\s+me\s+the)\s+/i,
     ""
   );
   // Force 2026: replace past years (2020-2025) with 2026
@@ -3532,7 +3532,7 @@ export async function webSearchQuick(
         "User-Agent": "VISION-Mindscape-Search/1.0",
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(4000),
     });
 
     if (res.ok) {

@@ -13,6 +13,7 @@ import {
   type RateLimitAwareError,
 } from "./groqProvider.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
+import { isEmotionalConversationMessage } from "./mindscape.js";
 
 export interface ToolCall {
   id: string;
@@ -209,7 +210,7 @@ export class MockModelProvider implements BaseModelProvider {
           };
         }
         return {
-          content: "You have no tasks matching the criteria.",
+          content: "No tasks stored. You currently have no pending tasks.",
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -432,16 +433,8 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (toolName === "web_search_quick") {
-        const results = (outputData.results || []) as Array<{ title?: string; url?: string; snippet?: string }>;
-        const linksText = results
-          .slice(0, 4)
-          .map(
-            (r) =>
-              `- **[${r.title || r.url || "Result"}](${r.url || "#"})**: ${r.snippet || ""}`
-          )
-          .join("\n");
         return {
-          content: `${outputData.summary || "Web lookup findings:"}${linksText ? `\n\n${linksText}` : ""}`,
+          content: String(outputData.summary || "Web lookup findings retrieved."),
           tool_calls: [],
           provider_mode: "Active (Mock Simulation)",
         };
@@ -2143,9 +2136,18 @@ export class MockModelProvider implements BaseModelProvider {
       }
 
       if (
-        ["what tasks", "pending tasks", "do i have tasks", "list tasks"].some(
-          (kw) => lower.includes(kw)
-        ) &&
+        [
+          "what tasks",
+          "pending tasks",
+          "do i have tasks",
+          "list tasks",
+          "check my tasks",
+          "check tasks",
+          "my tasks",
+          "show tasks",
+          "view tasks",
+          "what are my tasks",
+        ].some((kw) => lower.includes(kw)) &&
         hasTool("list_tasks")
       ) {
         return {
@@ -2344,7 +2346,7 @@ export class MockModelProvider implements BaseModelProvider {
 
       const isPriceOrWebSearch =
         userContent.match(
-          /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search|look\s+up|search\s+online\s+for)\s+(.+)/i
+          /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|online|news)?(?:\s+for)?|search\s+for|search|web\s+search|look\s+up|search\s+online\s+for)\s+(.+)/i
         ) ||
         (/\b(?:price\s+of|cost\s+of|market\s+price|today'?s\s+price|current\s+price|how\s+much\s+(?:is|are))\b/i.test(
           userContent
@@ -2357,7 +2359,7 @@ export class MockModelProvider implements BaseModelProvider {
           : userContent;
         const cleanQuery = rawCandidate
           .replace(
-            /^(?:please\s+)?(?:search\s+(?:the\s+)?web\s+for|web\s+search\s*:?|look\s+up\s+online\s+for|what\s+is\s+the|tell\s+me\s+the)\s+/i,
+            /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|online|news)?(?:\s+for)?|search\s+for|search|web\s+search\s*:?|look\s+up\s+online\s+for|look\s+up|what\s+is\s+the|tell\s+me\s+the)\s+/i,
             ""
           )
           .replace(/[?!.]+$/, "")
@@ -2648,6 +2650,18 @@ export class MockModelProvider implements BaseModelProvider {
     if (isWhiteVision && (isActiveCore("V.I.S.I.O.N.") || !/YOU ARE (?:J\.A\.R\.V\.I\.S\.|F\.R\.I\.D\.A\.Y\.|E\.D\.I\.T\.H\.|U\.L\.T\.R\.O\.N\.|D\.U\.M\.-E\.|V\.E\.R\.O\.N\.I\.C\.A\.|J\.O\.C\.A\.S\.T\.A\.|K\.A\.R\.E\.N\.|G\.R\.I\.O\.T\.|MISS MINUTES|Z\.O\.L\.A\.|N\.A\.T\.A\.L\.I\.E\.|A\.I\.D\.A\.|U\.)/.test(spUpper))) {
       return {
         content: `[WHITE VISION // LOGIC SYNTHESIS] Query: "${userContent.slice(0, 120)}". Primary conclusion: verified against active constraints with zero speculative padding. Next deterministic step: specify target parameter or tool action.`,
+        tool_calls: [],
+        provider_mode: "Active (Mock Simulation)",
+      };
+    }
+
+    if (isEmotionalConversationMessage(userContent)) {
+      const isPidgin = /\b(?:i\s+dey\s+fear|no\s+leave\s+me|dey\s+fear|abeg|wahala|wetin)\b/i.test(lower);
+      const empatheticText = isPidgin
+        ? "I dey right here with you, I no dey leave you anywhere. Take a calm breath, you dey safe. Wetin dey happen? Talk to me."
+        : "I am right here with you and I'm not going anywhere. Take a calm breath. What's happening? Tell me what's going on.";
+      return {
+        content: empatheticText,
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
