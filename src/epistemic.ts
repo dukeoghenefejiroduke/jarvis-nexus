@@ -26,14 +26,26 @@ export function formatEpistemicVoice(
 ): EpistemicStatement {
   const phrase = EPISTEMIC_PHRASES[tag];
   const body = String(text || "").trim();
+  const skipMemoryPrefix =
+    tag === "memory" &&
+    /^(?:here\s+is\s+what\s+i\s+remember|i\s+don['’]?t\s+(?:have|know)|nothing\s+saved|no\s+(?:tasks|reminders|memory|memories)|you\s+have\s+no)/i.test(
+      body
+    );
+  const lcFirst = body
+    ? body[0] === "I" && /^I(?:['’\s]|$)/.test(body)
+      ? body
+      : `${body[0].toLowerCase()}${body.slice(1)}`
+    : body;
   const formatted =
     !body
       ? `${phrase}.`
-      : tag === "unknown"
-        ? `${phrase} ${body.replace(/^(?:i\s+don['’]?t\s+know\s*)/i, "")}`.trim()
-        : body.toLowerCase().startsWith(phrase.toLowerCase())
-          ? body
-          : `${phrase}, ${body[0].toLowerCase()}${body.slice(1)}`;
+      : skipMemoryPrefix
+        ? body
+        : tag === "unknown"
+          ? `${phrase} ${body.replace(/^(?:i\s+don['’]?t\s+know\s*)/i, "")}`.trim()
+          : body.toLowerCase().startsWith(phrase.toLowerCase())
+            ? body
+            : `${phrase}, ${lcFirst}`;
   return {
     tag,
     phrase,

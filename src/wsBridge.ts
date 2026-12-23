@@ -90,6 +90,7 @@ export class WizeyWebSocketBridgeHub {
   private readonly keepaliveTimer: NodeJS.Timeout;
   private lastAckAt: string | null = null;
   private lastAckDeviceId: string | null = null;
+  private duplicateAcksIgnored = 0;
 
   constructor(options?: { hooks?: WizeyBridgeHooks; authToken?: string }) {
     this.hooks = options?.hooks || {};
@@ -164,6 +165,7 @@ export class WizeyWebSocketBridgeHub {
     last_ack_at: string | null;
     last_ack_device_id: string | null;
     pending_command_count: number;
+    duplicate_acks_ignored: number;
     auth_token_env: "VISION_BRIDGE_TOKEN";
     auth_required: boolean;
     ws_path: "/ws/hologram";
@@ -176,6 +178,7 @@ export class WizeyWebSocketBridgeHub {
       last_ack_at: this.lastAckAt,
       last_ack_device_id: this.lastAckDeviceId,
       pending_command_count: this.pendingCommands.size,
+      duplicate_acks_ignored: this.duplicateAcksIgnored,
       auth_token_env: "VISION_BRIDGE_TOKEN",
       auth_required: Boolean(this.requiredToken),
       ws_path: "/ws/hologram",
@@ -487,6 +490,8 @@ export class WizeyWebSocketBridgeHub {
                 ? { data: msg.data as Record<string, unknown> }
                 : {}),
             });
+          } else {
+            this.duplicateAcksIgnored += 1;
           }
           return;
         }

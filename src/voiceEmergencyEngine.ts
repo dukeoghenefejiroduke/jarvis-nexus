@@ -159,6 +159,11 @@ export function repairSpeechToText(raw: string): SpeechRepairResult {
     [/\b(?:payn|painin)\b/gi, "pain", "pain typo repaired"],
     [/\b(?:sniper\s+chemical|sniper)\b/gi, "Sniper insecticide", "Sniper → Sniper insecticide"],
     [/\b(?:dey\s+pain\s+(?:am|her|him|me)\s*(?:bad|well|well well|plenty)?)\b/gi, "is in severe pain", "Pidgin severe pain understood"],
+    [/\b(check|list|show|view|my)\s+(?:my\s+)?tax\b/gi, "$1 my tasks", "tax → tasks (command context)"],
+    [/\bcox\s+(?:my\s+)?(tasks?|reminders?|weather|status|battery|storage|calendar|notes?)\b/gi, "check my $1", "cox → check (command context)"],
+    [/\brubbish\s+fried\b/gi, "friday", "rubbish fried → friday"],
+    [/^(?:hey\s+)?(?:mission|person)(?=\s*[,.:;-]|\s+(?:check|weather|turn|what|i\s+dey|stop|remind|search|call|help))/gi, "vision", "mission/person → vision (wake context)"],
+    [/\b(dey\s+|is\s+|are\s+|wan\s+)?portion(?:ing)?\s+me\b/gi, "$1pursue me", "portion me → pursue me (distress context)"],
   ];
 
   // Repair "poured for her/him/me" -> "poured on her/him/me"
@@ -342,7 +347,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
     triggers.add("suicidal_intent");
   }
   if (
-    /\b(?:beating\s+(?:her|him|me|someone)|attacking\s+(?:her|him|me|us)|stabbing|shooting\s+at|trying\s+to\s+kill\s+(?:her|him|me)|violence\s+in\s+progress|has\s+a\s+(?:knife|gun|cutlass|machete)|breaking\s+in\s+to\s+hurt)\b/i.test(
+    /\b(?:beating\s+(?:her|him|me|someone)|attacking\s+(?:her|him|me|us)|stabbing|shooting\s+at|trying\s+to\s+kill\s+(?:her|him|me)|violence\s+in\s+progress|has\s+a\s+(?:knife|gun|cutlass|machete)|breaking\s+in\s+to\s+hurt|pursu(?:e|ing|ed)\s+me|dey\s+pursue\s+me|chasing\s+me|dey\s+chase\s+me|trying\s+to\s+catch\s+me)\b/i.test(
       t
     )
   ) {

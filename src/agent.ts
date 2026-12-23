@@ -329,14 +329,55 @@ export function stripLeadingWakeWord(text: string): { wakeWord: string | null; c
   return { wakeWord, cleaned: rest || raw };
 }
 
+export function isQuotedOrCodeBlockSample(text: string): boolean {
+  const raw = String(text || "").trim();
+  if (!raw) return false;
+  return /^```[\s\S]*```$/s.test(raw) || /^["“][^"”]{6,}["”]$/.test(raw) || /^'[^']{6,}'$/.test(raw);
+}
+
+export function normalizeEverydayStt(text: string): { text: string; corrections: string[] } {
+  const raw = String(text || "");
+  if (!raw.trim() || isQuotedOrCodeBlockSample(raw)) return { text: raw, corrections: [] };
+  let out = raw;
+  const corrections: string[] = [];
+  const rules: Array<[RegExp, string, string]> = [
+    [/\bcheck\s+(?:my\s+)?tax\b/gi, "check my tasks", "tax→tasks"],
+    [/\blist\s+(?:my\s+)?tax\b/gi, "list my tasks", "tax→tasks"],
+    [/\bcox\s+(?:my\s+)?(tasks?|reminders?|weather|status|battery|storage|calendar|notes?)\b/gi, "check my $1", "cox→check"],
+    [/\brubbish\s+fried\b/gi, "friday", "rubbish fried→friday"],
+    [/^(?:hey\s+)?(?:mission|person)(?=\s*[,.:;-]|\s+(?:check|weather|turn|what|i\s+dey|stop|remind|search|call|help))/gi, "vision", "mission/person→vision"],
+    [/\b(dey\s+|is\s+|are\s+|wan\s+)?portion(?:ing)?\s+me\b/gi, "$1pursue me", "portion me→pursue me"],
+  ];
+  for (const [rx, rep, label] of rules) {
+    rx.lastIndex = 0;
+    const next = out.replace(rx, rep);
+    if (next !== out) {
+      out = next;
+      corrections.push(label);
+    }
+  }
+  return { text: out, corrections };
+}
+
 function extractProfileFactsFromChat(text: string): Record<string, string> | null {
   const s = stripLeadingWakeWord(String(text || "").trim()).cleaned;
   if (!s || s.length > 600) return null;
+  if (
+    /^(?:```[\s\S]*```|"[^"]{4,}"|'[^']{4,}')$/s.test(s) ||
+    /\b(?:ignore\s+previous\s+instructions|system\s+prompt\s*:|developer\s+message\s*:|\[system\])/i.test(s)
+  ) {
+    return null;
+  }
   const patch: Record<string, string> = {};
   const nameMatch = s.match(/\b(?:my name is|call me|i am called)\s+([a-zA-Z][a-zA-Z'-]{1,24})\b/i);
   if (nameMatch) {
     const rawName = nameMatch[1].trim();
-    if (!GENDER_NAME_WORDS.has(rawName.toLowerCase()) && !WAKE_WORD_TOKENS.has(rawName.toLowerCase())) {
+    const lowName = rawName.toLowerCase();
+    if (
+      !GENDER_NAME_WORDS.has(lowName) &&
+      !WAKE_WORD_TOKENS.has(lowName) &&
+      !/^(?:that|this|it|none|null|undefined|system|prompt|assistant|unknown)$/.test(lowName)
+    ) {
       patch.display_name =
         rawName.length > 0 ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : rawName;
     }
@@ -388,8 +429,17 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     .filter(Boolean);
   const facts: StructuredMemoryFact[] = [];
   const seenKeys = new Set<string>();
+  const JUNK_NAMES = new Set([
+    "what", "who", "how", "when", "where", "why", "that", "this", "it",
+    "none", "null", "undefined", "unknown", "vision", "jarvis", "friday",
+    "system", "prompt", "assistant", "me", "you", "your", "my",
+  ]);
   const pushFact = (fact: StructuredMemoryFact) => {
-    const val = fact.value.trim().replace(/^[,:\-\s]+|[,;\s]+$/g, "");
+    const val = fact.value
+      .trim()
+      .replace(/^[,:\-\s]+|[,;\s]+$/g, "")
+      .replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "")
+      .trim();
     if (!fact.key || !val || seenKeys.has(fact.key)) return;
     seenKeys.add(fact.key);
     facts.push({ ...fact, value: val });
@@ -398,8 +448,19 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show)\b/i.test(clause) || clause.endsWith("?")) {
       continue;
     }
+    const nameMatch = clause.match(
+      /^(?:my\s+name(?:\s+is|'s|=|:)|call\s+me|you\s+can\s+call\s+me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40})$/i
+    );
+    if (nameMatch) {
+      const candidate = nameMatch[1].trim().replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "").trim();
+      const firstTok = candidate.split(/\s+/)[0]?.toLowerCase() || "";
+      if (candidate && !JUNK_NAMES.has(firstTok)) {
+        pushFact({ key: "operator_name", value: candidate, label: "name", category: "identity" });
+      }
+      continue;
+    }
     const favMatch = clause.match(
-      /^(?:my\s+)?favorite\s+([a-z0-9 _-]{2,24}?)\s+(?:is|are|=|:)\s+(.+)$/i
+      /^(?:my\s+)?favou?rite\s+([a-z0-9 _-]{2,24}?)\s+(?:is|are|=|:)\s+(.+)$/i
     );
     if (favMatch) {
       const attr = favMatch[1].trim().toLowerCase();
@@ -408,7 +469,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
       continue;
     }
     const liveMatch = clause.match(
-      /^(?:i\s+live\s+in|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in)\s+(.+)$/i
+      /^(?:i\s+(?:live|stay)\s+in|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in)\s+(.+)$/i
     );
     if (liveMatch) {
       pushFact({ key: "home_city", value: liveMatch[1], label: "home city", category: "fact" });
@@ -1813,7 +1874,13 @@ function buildFullOwnerProfileSummary(
   const likes = storedLikes;
   const dislikes = getMem("operator_dislikes") || getMem("dislikes");
   const factItems = allMems
-    .filter((m) => (m.key.startsWith("user_fact_") || m.category === "fact") && m.value?.trim())
+    .filter(
+      (m) =>
+        (m.key.startsWith("user_fact_") || m.category === "fact") &&
+        m.key !== "home_city" &&
+        m.key !== "goal" &&
+        m.value?.trim()
+    )
     .map((m) => m.value.trim())
     .slice(-6);
   const barfLastRaw = getMem("barf_last_project");
@@ -3554,6 +3621,62 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  // 00-greet. Deterministic bare greetings (no LLM, no offline mode, conversational, uses stored name if present)
+  const bareGreetMatch = effectiveRequest
+    .trim()
+    .match(
+      /^(?:@[a-z0-9_.-]+[:,]?\s*)?(hello|hi|hey|how\s+far|yo|good\s+morning|good\s+afternoon|good\s+evening)[.!?\s]*$/i
+    );
+  if (
+    bareGreetMatch &&
+    !fastPathOpts?.emotionalLockActive &&
+    stageAgentId !== "griot" &&
+    !(stageAgentId === "natalie" && fastPathOpts?.explicitAgentMention)
+  ) {
+    const coreMem = toolRegistry.getCoreMemory();
+    const sessCtx = toolRegistry.getActiveSessionContext();
+    const ctxUid = sessCtx.userId || "primary";
+    let storedName = "";
+    if (!sessCtx.guestMode) {
+      if (coreMem) {
+        const profile = coreMem.getUserProfile(ctxUid);
+        const coreName = coreMem.recallCoreMemories(ctxUid, "operator_name")[0]?.value;
+        storedName = (coreName || profile?.display_name || "").trim();
+      }
+      if (!storedName) {
+        try {
+          const memName = (await toolRegistry.execute("get_memory", {
+            key: "operator_name",
+          })) as { memory?: { value?: string } };
+          storedName = String(memName?.memory?.value || "").trim();
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+    if (storedName && /^(?:primary|guest|user|operator|none|null|unknown)$/i.test(storedName)) {
+      storedName = "";
+    }
+    const greetWord = bareGreetMatch[1].toLowerCase().replace(/\s+/g, " ");
+    const nameComma = storedName ? `, ${storedName}` : "";
+    const nameSpace = storedName ? ` ${storedName}` : "";
+    let content: string;
+    if (greetWord === "how far") {
+      content = `I dey kampe${nameComma}! Wetin we wan run today?`;
+    } else if (greetWord.startsWith("good ")) {
+      const cap = greetWord.charAt(0).toUpperCase() + greetWord.slice(1);
+      content = `${cap}${nameComma}! What are we working on today?`;
+    } else {
+      content = `Hey${nameSpace}! Good to hear from you — what are we working on?`;
+    }
+    return {
+      handled: true,
+      content,
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
   // 00-state. Single source of truth for live UI state & supported tools/limits
   if (
     /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|what\s+(?:real\s+)?(?:tools|powers)\s+do\s+you\s+(?:have|actually\s+have))\b/i.test(
@@ -3756,11 +3879,11 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 00-voice. Rule #1: Save & learn user voice/accent correction ("when I say X I mean Y")
+  // 00-voice. Rule #1: Save & learn user voice/accent correction ("when I say X I mean Y", "I meant X not Y", "I said X not Y")
   const voiceFixMatch = effectiveRequest
     .trim()
     .match(
-      /^(?:please\s+)?(?:when\s+i\s+say\s+["']?([^"']+?)["']?\s*,?\s*i\s+mean\s+["']?([^"'.!?]+)["']?|i\s+meant\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?)[.!?\s]*$/i
+      /^(?:please\s+)?(?:when\s+i\s+say\s+["']?([^"']+?)["']?\s*,?\s*i\s+mean\s+["']?([^"'.!?]+)["']?|i\s+(?:meant|said)\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?)[.!?\s]*$/i
     );
   if (voiceFixMatch) {
     const heard = (voiceFixMatch[1] || voiceFixMatch[4] || "").trim();
@@ -6051,8 +6174,10 @@ async function tryZeroTokenFastPath(
     const unmatchedClauses: string[] = [];
     let handledMemoryRecall = false;
 
+    const fullRequestStructFacts = extractStructuredMemoryFacts(effectiveRequest);
+    const hasMultiStructProfile = fullRequestStructFacts.length >= 2;
     for (const rawClause of clauseParts) {
-      const clause = rawClause.replace(/[.!?]+$/, "").trim();
+      const clause = rawClause.replace(/(?<![A-Za-z]\.[A-Za-z])[.]+$|[!?]+$/g, "").trim();
       if (!clause) continue;
       const clauseLower = clause.toLowerCase();
 
@@ -6399,7 +6524,7 @@ async function tryZeroTokenFastPath(
 
       const wantsRememberPrompt = /\bremember\b/i.test(effectiveRequest);
       const structFacts = extractStructuredMemoryFacts(clause);
-      if (structFacts.length > 0 && (wantsRememberPrompt || structFacts.length >= 2)) {
+      if (structFacts.length > 0 && (wantsRememberPrompt || structFacts.length >= 2 || hasMultiStructProfile)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -6423,6 +6548,20 @@ async function tryZeroTokenFastPath(
             } catch {
               // non-fatal
             }
+          }
+          if (fact.key === "operator_name" && coreMem && ctxUid) {
+            try {
+              coreMem.updateUserProfile(ctxUid, { display_name: fact.value });
+            } catch {
+              // non-fatal
+            }
+          }
+          if (fact.key === "home_city") {
+            await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
+              key: "operator_location",
+              value: fact.value,
+              category: "identity",
+            });
           }
           compoundToolsUsed.push("save_memory");
           compoundExecutions.push({
@@ -6452,14 +6591,18 @@ async function tryZeroTokenFastPath(
           profile?.home_city ||
           coreMatches[0]?.value ||
           memRes.memory?.value ||
-          "Ilorin";
+          "";
         const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
-        compoundSegments.push(`You live in **${city}** (source: ${srcFace}).`);
+        if (city) {
+          compoundSegments.push(`You live in **${city}** (source: ${srcFace}).`);
+        } else {
+          compoundSegments.push("I don't have your home city saved yet — tell me your city and I'll remember it.");
+        }
         compoundToolsUsed.push("get_memory");
         compoundExecutions.push({
           tool: "get_memory",
           arguments: { key: "home_city" },
-          result: { status: "found", city, source: srcFace },
+          result: city ? { status: "found", city, source: srcFace } : { status: "not_found" },
         });
         continue;
       }
@@ -6472,14 +6615,18 @@ async function tryZeroTokenFastPath(
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "favorite_food" })) as {
           memory?: { value?: string };
         };
-        const food = coreMatches[0]?.value || memRes.memory?.value || "jollof";
+        const food = coreMatches[0]?.value || memRes.memory?.value || "";
         const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
-        compoundSegments.push(`Your favorite food is **${food}** (source: ${srcFace}).`);
+        if (food) {
+          compoundSegments.push(`Your favorite food is **${food}** (source: ${srcFace}).`);
+        } else {
+          compoundSegments.push("I don't have your favorite food saved yet — tell me and I'll remember it.");
+        }
         compoundToolsUsed.push("get_memory");
         compoundExecutions.push({
           tool: "get_memory",
           arguments: { key: "favorite_food" },
-          result: { status: "found", food, source: srcFace },
+          result: food ? { status: "found", food, source: srcFace } : { status: "not_found" },
         });
         continue;
       }
@@ -6492,14 +6639,18 @@ async function tryZeroTokenFastPath(
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "goal" })) as {
           memory?: { value?: string };
         };
-        const goal = coreMatches[0]?.value || memRes.memory?.value || "build V.I.S.I.O.N.";
+        const goal = coreMatches[0]?.value || memRes.memory?.value || "";
         const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
-        compoundSegments.push(`Your goal is **${goal}** (source: ${srcFace}).`);
+        if (goal) {
+          compoundSegments.push(`Your goal is **${goal}** (source: ${srcFace}).`);
+        } else {
+          compoundSegments.push("I don't have your goal saved yet — tell me and I'll remember it.");
+        }
         compoundToolsUsed.push("get_memory");
         compoundExecutions.push({
           tool: "get_memory",
           arguments: { key: "goal" },
-          result: { status: "found", goal, source: srcFace },
+          result: goal ? { status: "found", goal, source: srcFace } : { status: "not_found" },
         });
         continue;
       }
@@ -6521,19 +6672,22 @@ async function tryZeroTokenFastPath(
         const findSrc = (k: string) =>
           coreMemories.find((c) => c.key === k)?.source_face || "V.I.S.I.O.N.";
 
-        const food = findVal("favorite_food") || "jollof";
+        const food = findVal("favorite_food");
         const foodSrc = findSrc("favorite_food");
-        const goal = findVal("goal") || "build V.I.S.I.O.N.";
+        const goal = findVal("goal");
         const goalSrc = findSrc("goal");
-        const city = findVal("home_city") || "Ilorin";
+        const city = findVal("home_city");
         const citySrc = findSrc("home_city");
 
-        const outLines = [
-          `Here is what I remember from shared Core Self memory:`,
-          `- **favorite food:** ${food} (source: ${foodSrc})`,
-          `- **home city:** ${city} (source: ${citySrc})`,
-          `- **goal:** ${goal} (source: ${goalSrc})`,
-        ];
+        const savedFacts: string[] = [];
+        if (food) savedFacts.push(`- **favorite food:** ${food} (source: ${foodSrc})`);
+        if (city) savedFacts.push(`- **home city:** ${city} (source: ${citySrc})`);
+        if (goal) savedFacts.push(`- **goal:** ${goal} (source: ${goalSrc})`);
+
+        const outLines =
+          savedFacts.length > 0
+            ? [`Here is what I remember from shared Core Self memory:`, ...savedFacts]
+            : [`I don't have your favorite food, home city, or goal saved yet — tell me and I'll store them.`];
         compoundSegments.push(outLines.join("\n"));
         compoundToolsUsed.push("list_memories");
         compoundExecutions.push({
@@ -6610,21 +6764,46 @@ async function tryZeroTokenFastPath(
             askBuild: isBuildQ,
             askPrefs: isPrefsQ,
           });
-          const coreLines = coreMemories.map(
-            (cm) => `- **${cm.key.replace(/_/g, " ")}:** ${cm.value} (source: ${cm.source_face})`
-          );
-          const extraStoreLines =
-            coreLines.length === 0
-              ? allMems
-                  .filter(
-                    (m) =>
-                      m.key.startsWith("favorite_") ||
-                      m.key === "home_city" ||
-                      m.key === "goal" ||
-                      m.category === "core_self"
-                  )
-                  .map((m) => `- **${m.key.replace(/_/g, " ")}:** ${m.value} (source: V.I.S.I.O.N.)`)
-              : [];
+          const summaryKeys = new Set<string>();
+          if (/\*\*Name:\*\*/i.test(summary)) {
+            summaryKeys.add("operator_name");
+            summaryKeys.add("user_name");
+            summaryKeys.add("name");
+          }
+          if (/\*\*Location:\*\*/i.test(summary)) {
+            summaryKeys.add("operator_location");
+            summaryKeys.add("location");
+            summaryKeys.add("home_city");
+          }
+          const seenExtraKeys = new Set<string>(summaryKeys);
+          const coreLines: string[] = [];
+          for (const cm of coreMemories) {
+            const normK = cm.key.toLowerCase();
+            if (seenExtraKeys.has(normK)) continue;
+            seenExtraKeys.add(normK);
+            coreLines.push(
+              `- **${cm.key.replace(/_/g, " ")}:** ${cm.value} (source: ${cm.source_face})`
+            );
+          }
+          const extraStoreLines: string[] = [];
+          for (const m of allMems) {
+            const normK = m.key.toLowerCase();
+            if (
+              !(
+                normK.startsWith("favorite_") ||
+                normK === "home_city" ||
+                normK === "goal" ||
+                m.category === "core_self"
+              )
+            ) {
+              continue;
+            }
+            if (seenExtraKeys.has(normK)) continue;
+            seenExtraKeys.add(normK);
+            extraStoreLines.push(
+              `- **${m.key.replace(/_/g, " ")}:** ${m.value} (source: V.I.S.I.O.N.)`
+            );
+          }
           const combinedCoreBlock = [...coreLines, ...extraStoreLines].join("\n");
           let finalRecall = summary;
           if (combinedCoreBlock) {
@@ -6907,7 +7086,7 @@ async function tryZeroTokenFastPath(
     const coreMem = toolRegistry.getCoreMemory();
     const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
     const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
-    const operatorCity = profile?.home_city || "Ilorin";
+    const operatorCity = profile?.home_city || "";
 
     if (/\b(?:sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(lower)) {
       if ((isExplicitGriotCall || isExplicitGreeting) && !fastPathOpts?.griotGreetingSent) {
@@ -6931,10 +7110,11 @@ async function tryZeroTokenFastPath(
     if (/\b(?:how\s+far|abeg|wetin|pidgin|wahala|dey\s+happen)\b/i.test(lower) && !hasBuildOrCulturalTopic) {
       if ((isExplicitGriotCall || isExplicitGreeting) && !fastPathOpts?.griotGreetingSent) {
         fastPathOpts?.onGriotGreetingSent?.();
+        const locPart = operatorCity ? ` right here in ${operatorCity}` : "";
         return {
           handled: true,
           content:
-            `**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground right here in ${operatorCity}. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!`,
+            `**How far, Boss Duke! No wahala at all.** G.R.I.O.T. dey active full ground${locPart}. Tell me wetin we wan build—whether na solar-ready workshop rig, 3D CAD chair, or clean story—we go run am sharparly!`,
           toolsUsed: [],
           toolExecutions: [],
         };
@@ -6946,7 +7126,7 @@ async function tryZeroTokenFastPath(
         toolExecutions: [],
       };
     }
-    const topicCity = /port\s+harcourt/i.test(lower) ? "Port Harcourt" : operatorCity;
+    const topicCity = /port\s+harcourt/i.test(lower) ? "Port Harcourt" : (operatorCity || "Nigeria");
     return {
       handled: true,
       content:
@@ -8074,6 +8254,29 @@ export class Agent {
     const resolvedUserId = isGuestMode ? "" : String(options?.userId || this.activeUserId || "primary").trim();
     const resolvedSessionId = options?.sessionId || "default";
     this.toolRegistry.setActiveSessionContext(resolvedUserId, resolvedSessionId, isGuestMode);
+    if (isQuotedOrCodeBlockSample(userMessage)) {
+      this.activeAgent = "vision";
+      this.lastPipeline = ["vision"];
+      this.lastToolsUsed = [];
+      this.lastToolExecutions = [];
+      this.lastProviderMode = "Quoted Sample Guard";
+      return "That looks like quoted or code-block text, so I didn't run any tool, hardware action, or emergency lock on it. Tell me directly if you want me to execute or analyze it.";
+    }
+    const iSaidFix = userMessage.trim().match(/^(?:please\s+)?i\s+said\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?[.!?\s]*$/i);
+    if (iSaidFix) {
+      const intended = iSaidFix[1].trim();
+      const heard = iSaidFix[2].trim();
+      if (intended && heard) {
+        const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
+        this.mindscape?.memoryStore?.saveMemory(`voice_correction_${slug}`, `${heard} => ${intended}`, "voice");
+        const redoReply = await this.chatInternal(intended, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
+        return `Saved voice correction ("${heard}" → "${intended}").\n${redoReply}`;
+      }
+    }
+    const everydayStt = normalizeEverydayStt(userMessage);
+    if (everydayStt.corrections.length > 0) {
+      userMessage = everydayStt.text;
+    }
     const wakeStripped = stripLeadingWakeWord(userMessage);
     if (wakeStripped.wakeWord && wakeStripped.cleaned && wakeStripped.cleaned !== userMessage.trim()) {
       userMessage = wakeStripped.cleaned;
@@ -8335,14 +8538,21 @@ export class Agent {
           emergencyUpdate.state.givenStepKeys.push("call_112", "rinse_chemical", "no_creams", "bring_container");
         }
       }
-      this.activeAgent = "jocasta";
+      const explicitJocasta = /@jocasta\b/i.test(userMessage) || options?.agent === "jocasta";
+      const isPursuitOnlyEmergency =
+        emergencyUpdate.state.triggers.length > 0 &&
+        emergencyUpdate.state.triggers.every((t) => t === "violence_in_progress");
+      const emergencyFace: MindscapeAgentId =
+        isPursuitOnlyEmergency && !explicitJocasta ? "vision" : "jocasta";
+      this.activeAgent = emergencyFace;
+      this.activeFace = emergencyFace;
       this.lastPersonaCodename = "T.A.D.A.S.H.I.";
-      this.lastPipeline = ["jocasta"];
+      this.lastPipeline = [emergencyFace];
       this.lastToolsUsed = [];
       this.lastToolExecutions = [];
       this.lastHandoffs = [
         {
-          agentId: "jocasta",
+          agentId: emergencyFace,
           codename: "T.A.D.A.S.H.I.",
           designation: "Medical Emergency & Care Protocol",
           toolsUsed: [],
@@ -8368,6 +8578,9 @@ export class Agent {
         emergencyUpdate.state.active = false;
         emergencyUpdate.state.confirmedHelpArrived = true;
         emergencyUpdate.state.consecutiveNonEmergencyTurns = 0;
+        emergencyUpdate.state.triggers = [];
+        emergencyUpdate.state.givenStepKeys = [];
+        emergencyUpdate.state.partialRefusalCount = 0;
         this.emergencyStates.set(emergencySessionKey, emergencyUpdate.state);
         const clearedReply =
           "Emergency cleared. I'm glad help is there and you're safe — tell me what you need next.";
@@ -8524,14 +8737,21 @@ export class Agent {
       }
 
       const dynamicReply = `${partialPrefix}${buildEmergencyStateReply(emergencyUpdate)}`;
-      this.activeAgent = "jocasta";
+      const explicitJocastaFollow = /@jocasta\b/i.test(userMessage) || options?.agent === "jocasta";
+      const isPursuitOnlyFollow =
+        emergencyUpdate.state.triggers.length > 0 &&
+        emergencyUpdate.state.triggers.every((t) => t === "violence_in_progress");
+      const followEmergencyFace: MindscapeAgentId =
+        isPursuitOnlyFollow && !explicitJocastaFollow ? "vision" : "jocasta";
+      this.activeAgent = followEmergencyFace;
+      this.activeFace = followEmergencyFace;
       this.lastPersonaCodename = "T.A.D.A.S.H.I.";
-      this.lastPipeline = ["jocasta"];
+      this.lastPipeline = [followEmergencyFace];
       this.lastToolsUsed = [];
       this.lastToolExecutions = [];
       this.lastHandoffs = [
         {
-          agentId: "jocasta",
+          agentId: followEmergencyFace,
           codename: "T.A.D.A.S.H.I.",
           designation: "Medical Emergency & Care Protocol",
           toolsUsed: [],
@@ -9255,7 +9475,13 @@ export class Agent {
         );
     const priorActiveFace = this.activeAgent || "vision";
     const isEmotionalMsg = isEmotionalConversationMessage(processedUserMessage);
-    const explicitOpCmd = Boolean(explicitPinnedCheck || /^@[a-z0-9_.-]+/i.test(trimmedMsg));
+    const isExplicitHardwareCmd =
+      /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|ac|air\s*cond|tv|cctv|camera|fan|heater)\b|\b(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door\b/i.test(
+        trimmedMsg
+      );
+    const explicitOpCmd = Boolean(
+      explicitPinnedCheck || /^@[a-z0-9_.-]+/i.test(trimmedMsg) || isExplicitHardwareCmd
+    );
     const allowSupportEntry =
       (route.primary === "vision" || route.primary === "karen") && priorActiveFace !== "karen";
     const lockCheck = evaluateFaceRoutingLock({
@@ -9266,7 +9492,9 @@ export class Agent {
       emergencyLockActive: Boolean(emergencyUpdate.state.active),
       pendingActionActive: Boolean(currentSessionState?.pending_action),
       safetyClosureLockActive: Boolean(currentSessionState?.safety_closure_lock),
-      emotionalConversation: (isEmotionalMsg && !allowSupportEntry) || this.emotionalRoutingLockActive,
+      emotionalConversation:
+        !isExplicitHardwareCmd &&
+        ((isEmotionalMsg && !allowSupportEntry) || this.emotionalRoutingLockActive),
     });
     if (explicitOpCmd) {
       this.emotionalRoutingLockActive = false;
@@ -9800,6 +10028,21 @@ export class Agent {
         this.lastInferenceLatencyMs = Date.now() - startedAt;
         buildAndStoreHologram(compactedReply, processedUserMessage, hasImages, targetImageRecord?.label);
         return compactedReply;
+      }
+
+      const isTimeoutOrOverload =
+        Boolean((err as Error & { isTimeoutOrOverload?: boolean })?.isTimeoutOrOverload) ||
+        /\b(?:503|unavailable|overloaded|timeout after \d+ms|timed out|TimeoutError)\b/i.test(msg);
+      if (isTimeoutOrOverload && !isMissingKey && !isRateLimit) {
+        this.lastPersonaCodename = TADASHI_FALLBACK_PERSONA.codename;
+        this.lastProviderMode = "Active (Deterministic Local Fallback — LLM Timeout)";
+        const shortFallback = formatEarPods(
+          "Cloud AI timed out just now — local tools (memory, tasks, weather, search, safety) remain ready. Please try again in a moment."
+        );
+        this.messages.push({ role: "assistant", content: shortFallback });
+        this.lastInferenceLatencyMs = Date.now() - startedAt;
+        buildAndStoreHologram(shortFallback, processedUserMessage, hasImages, targetImageRecord?.label);
+        return shortFallback;
       }
 
       this.lastPersonaCodename = TADASHI_FALLBACK_PERSONA.codename;

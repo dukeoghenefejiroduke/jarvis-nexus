@@ -41,9 +41,8 @@ export const GROQ_GUARD_MODELS = [
   "openai/gpt-oss-safeguard-20b",
 ] as const;
 export const GEMINI_FLASH_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
 ] as const;
 export const OPENROUTER_FREE_MODELS = [
   "openrouter/free",
@@ -167,6 +166,12 @@ export const Config = {
       "gemini-2.0-flash",
       "gemini-2.0-pro",
       "gemini-2.0-flash-thinking",
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-3.6-flash",
+      "gemini-3.7-flash",
+      "gemini-3.8-flash",
     ]);
     if (configured && !deprecated.has(configured.toLowerCase())) {
       return configured;

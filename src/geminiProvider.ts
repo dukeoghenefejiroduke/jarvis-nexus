@@ -30,6 +30,7 @@ export class GeminiProvider implements BaseModelProvider {
   private readonly apiKey: string;
   private readonly model: string;
   private readonly models: string[];
+  private readonly timeoutMs: number;
   private readonly modelCooldowns = new Map<string, number>();
   private readonly clientOverride?: {
     models: {
@@ -48,6 +49,7 @@ export class GeminiProvider implements BaseModelProvider {
     apiKey?: string;
     model?: string;
     models?: string[];
+    timeoutMs?: number;
     client?: {
       models: {
         generateContent: (params: Record<string, unknown>) => Promise<{
@@ -63,6 +65,10 @@ export class GeminiProvider implements BaseModelProvider {
   }) {
     this.apiKey = options?.apiKey ?? Config.GEMINI_API_KEY;
     this.model = options?.model ?? Config.GEMINI_MODEL;
+    this.timeoutMs =
+      typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+        ? options.timeoutMs
+        : 6000;
     if (options?.models && options.models.length > 0) {
       this.models = [...options.models];
     } else if (options?.model) {
@@ -191,12 +197,30 @@ export class GeminiProvider implements BaseModelProvider {
     let lastErr: Error | null = null;
 
     for (const candidateModel of candidates) {
+      const attemptStart = Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const response = await ai.models.generateContent({
-          model: candidateModel,
-          contents,
-          config,
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr = new Error(
+              `Gemini request timeout after ${this.timeoutMs}ms on ${candidateModel}`
+            );
+            timeoutErr.name = "TimeoutError";
+            reject(timeoutErr);
+          }, this.timeoutMs);
         });
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model: candidateModel,
+            contents,
+            config,
+          }),
+          timeoutPromise,
+        ]);
+        const latencyMs = Date.now() - attemptStart;
+        console.log(
+          `[LLM] provider=gemini model=${candidateModel} status=200 latency_ms=${latencyMs}`
+        );
 
         const toolCalls: ToolCall[] = [];
         if (Array.isArray(response.functionCalls)) {
@@ -217,19 +241,46 @@ export class GeminiProvider implements BaseModelProvider {
           provider_mode: `Active (Google Gemini / ${candidateModel})`,
         };
       } catch (err) {
+        const latencyMs = Date.now() - attemptStart;
         const error = err instanceof Error ? err : new Error(String(err));
         lastErr = error;
+        const statusMatch = error.message.match(/\b(400|401|403|404|408|429|500|502|503|504)\b/);
+        const isTimeout =
+          error.name === "TimeoutError" || /timeout|timed out|abort/i.test(error.message);
         const isRateLimit = /429|quota|rate limit|resource_exhausted/i.test(error.message);
         const isModelNotFound = /404|not found|unsupported/i.test(error.message);
+        const isTransientOverload = /503|unavailable|overloaded|502|504/i.test(error.message);
+        const loggedStatus = isTimeout
+          ? "timeout"
+          : statusMatch
+            ? statusMatch[1]
+            : isRateLimit
+              ? "429"
+              : isModelNotFound
+                ? "404"
+                : isTransientOverload
+                  ? "503"
+                  : "error";
+        console.warn(
+          `[LLM] provider=gemini model=${candidateModel} status=${loggedStatus} latency_ms=${latencyMs}`
+        );
         if (isRateLimit) {
           this.modelCooldowns.set(candidateModel, Date.now() + 60_000);
           (error as Error & { isRateLimit?: boolean; retryAfterSeconds?: number }).isRateLimit = true;
           (error as Error & { retryAfterSeconds?: number }).retryAfterSeconds = 60;
         }
-        if ((isRateLimit || isModelNotFound) && !this.clientOverride) {
+        if (isTimeout || isTransientOverload) {
+          (error as Error & { isTimeoutOrOverload?: boolean }).isTimeoutOrOverload = true;
+        }
+        if (
+          (isRateLimit || isModelNotFound || isTransientOverload || isTimeout) &&
+          !this.clientOverride
+        ) {
           continue;
         }
         throw error;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
 

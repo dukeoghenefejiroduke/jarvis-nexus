@@ -665,14 +665,27 @@ export function createMindscapeApp(options?: {
 
   app.get("/health", (_req: Request, res: Response) => {
     const dbDiag = coreMemory.getPersistenceDiagnostics();
+    const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
+    const ephemeralWarning =
+      onRender && !dbDiag.persistent
+        ? "Free-tier Render disk is ephemeral — SQLite memory wipes on redeploy. Attach a paid Persistent Disk at /var/data and set MINDSCAPE_DB_PATH=/var/data/vision_core_memory.db."
+        : null;
     res.json({
       status: "healthy",
       service: "vision-mindscape",
       sqlite_wal: true,
       db_path: dbDiag.db_path,
       db_writable: dbDiag.db_writable,
+      db_persistent: dbDiag.persistent,
+      ephemeral_warning: ephemeralWarning,
       memory_count: dbDiag.memory_count,
       vault_configured: dbDiag.vault_configured,
+      search_providers_configured: {
+        brave: Boolean(process.env.BRAVE_SEARCH_API_KEY?.trim()),
+        tavily: Boolean(process.env.TAVILY_API_KEY?.trim()),
+        serpapi: Boolean(process.env.SERPAPI_KEY?.trim()),
+        rss_fallback: true,
+      },
       roster_count: MCU_24_AI_ROSTER.length,
       engines_count: VISION_8_ENGINES.length,
       ...getDeploymentInfo(),

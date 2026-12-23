@@ -115,6 +115,13 @@ export class ContextManager {
   captureOperatorFact(userMessage: string): string[] {
     const trimmed = (userMessage || "").trim();
     if (!trimmed) return [];
+    // Never extract personal profile facts from pasted system prompts, code blocks, or fully quoted samples
+    if (
+      /^(?:```[\s\S]*```|"[^"]{4,}"|'[^']{4,}')$/s.test(trimmed) ||
+      /\b(?:ignore\s+previous\s+instructions|system\s+prompt\s*:|developer\s+message\s*:|\[system\]|self-knowledge\s*:)/i.test(trimmed)
+    ) {
+      return [];
+    }
     const savedKeys: string[] = [];
 
     const NON_NAME_WORDS = new Set([
@@ -129,6 +136,9 @@ export class ContextManager {
       "really", "so", "too", "quite", "still", "already", "all", "about",
       "me", "you", "your", "my", "someone", "anyone", "nobody",
       "vision", "jarvis", "friday",
+      "that", "this", "it", "something", "anything", "nothing", "none",
+      "null", "undefined", "unknown", "system", "prompt", "instruction",
+      "instructions", "assistant",
     ]);
 
     // 1. Operator Name / Identity ("My name is...", "Call me...", "I'm Duke", "I am Fejiro")
@@ -191,13 +201,33 @@ export class ContextManager {
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:live|stay)\s+in|i'?m\s+from|my\s+city\s+is|location\s+is)\s+([^.!?\n,]{2,45})/i
     );
     if (locationMatch && !/\?$/.test(locationMatch[1].trim())) {
-      this.memoryStore.saveMemory("operator_location", locationMatch[1].trim(), "identity");
+      const cityVal = locationMatch[1].trim();
+      this.memoryStore.saveMemory("operator_location", cityVal, "identity");
       savedKeys.push("operator_location");
+    }
+
+    const favFoodMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:my\s+favou?rite\s+food\s+(?:is|=|:))\s+([^.!?\n,]{2,60})/i
+    );
+    if (favFoodMatch && !/\?$/.test(favFoodMatch[1].trim())) {
+      this.memoryStore.saveMemory("favorite_food", favFoodMatch[1].trim(), "preference");
+      savedKeys.push("favorite_food");
+    }
+
+    const goalMatch = trimmed.match(
+      /(?:^|[.!?]\s+|,\s*)(?:my\s+goal\s+(?:is|=|:))\s+([^,\n!?]{2,120})/i
+    );
+    if (goalMatch && !/\?$/.test(goalMatch[1].trim())) {
+      const cleanedGoal = goalMatch[1].trim().replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "").trim();
+      if (cleanedGoal) {
+        this.memoryStore.saveMemory("goal", cleanedGoal, "fact");
+        savedKeys.push("goal");
+      }
     }
 
     // 1c. Compact comma/profile list declarations (e.g. "Praise, FUO Bayelsa, anime, short steps")
     const looksLikeProseOrCommand =
-      /\b(?:i\s+(?:like|love|enjoy|hate|dislike|prefer|want|need|am|have|built|made)|what(?:'s|\s+is|\s+time|\s+are)|calculate|compute|remind|open|launch|search|check|build|create|turn|lock|unlock|scan|audit|draft|explain)\b/i.test(
+      /\b(?:i\s+(?:like|love|enjoy|hate|dislike|prefer|want|need|am|have|built|made|live|stay)|my\s+(?:name|favorite|favourite|city|home|goal|food)|call\s+me|what(?:'s|\s+is|\s+time|\s+are)|calculate|compute|remind|open|launch|search|check|build|create|turn|lock|unlock|scan|audit|draft|explain)\b/i.test(
         trimmed
       );
     if (!/\?/.test(trimmed) && !looksLikeProseOrCommand && /^(?:user\s*:\s*)?[a-z0-9 .'-]{2,30}(?:\s*,\s*[^,\n]{2,45}){2,5}[.\s]*$/i.test(trimmed)) {
