@@ -31,7 +31,7 @@ import {
   transcribeAudioWithGroq,
   type GroqFetchFn,
 } from "./src/groqProvider.js";
-import { buildSpeakText, evaluateEnvHealth } from "./src/invariants.js";
+import { buildSpeakText, evaluateEnvHealth, isValidMongoUri } from "./src/invariants.js";
 import {
   getMindscapeAgentMeta,
   MCU_24_AI_ROSTER,
@@ -48,6 +48,13 @@ import {
   type ProjectBuildRecord,
   assertSafeMongoValue,
 } from "./src/mongoPersistence.js";
+import {
+  MongoCollectionBackendAdapter,
+  type PersistentBackendAdapter,
+  PersistentPrimaryCoordinator,
+  type PersistentStateType,
+  type PersistentWriteResult,
+} from "./src/persistentPrimary.js";
 import { ProtocolEngine } from "./src/protocols.js";
 import {
   handleCulturalCompare,
@@ -210,10 +217,12 @@ export interface ServerContext {
   protocolEngine: ProtocolEngine;
   telemetryManager: TelemetryManager;
   mongoPersistence: MongoPersistenceManager;
+  persistentCoordinator: PersistentPrimaryCoordinator;
   wsHub: WizeyWebSocketBridgeHub;
   coreMemory: CoreBrainMemory;
   hardwareBridge: HardwareSyncBridge;
   systemWatchdog: SystemWatchdog;
+  initPersistence: () => Promise<void>;
   hydrateCloudState: () => ReturnType<CoreBrainMemory["hydrateFromCloudMirror"]>;
   attachWebSocketBridge: (server: HttpServer) => () => void;
 }
@@ -227,6 +236,7 @@ export function createMindscapeApp(options?: {
   visionRouter?: RouterModelProvider;
   modelProvider?: string;
   enableCron?: boolean;
+  persistentAdapter?: PersistentBackendAdapter;
 }): ServerContext {
   const rateLimiter = new RateLimiter(40, 60);
   const guestRateLimiter = new RateLimiter(20, 60);
@@ -298,6 +308,20 @@ export function createMindscapeApp(options?: {
     reminderStore
   );
   const mongoPersistence = new MongoPersistenceManager(resolvedStateDir);
+  const mongoUriConfigured = isValidMongoUri(process.env.MONGODB_URI);
+  const primaryAdapter: PersistentBackendAdapter | null =
+    options?.persistentAdapter ??
+    (mongoUriConfigured
+      ? new MongoCollectionBackendAdapter(
+          () => mongoPersistence.getDb(),
+          () => mongoPersistence.ensureMongoReady()
+        )
+      : null);
+  const persistentCoordinator = new PersistentPrimaryCoordinator(
+    resolvedStateDir,
+    primaryAdapter,
+    Boolean(options?.persistentAdapter || mongoUriConfigured)
+  );
   const sseClients = new Set<Response>();
   let wsHub!: WizeyWebSocketBridgeHub;
   let hardwareBridge!: HardwareSyncBridge;
@@ -515,7 +539,118 @@ export function createMindscapeApp(options?: {
     }
   };
 
+  const buildLocalMigrationSeed = (): Partial<
+    Record<PersistentStateType, Array<{ id: string; data: Record<string, unknown>; updated_at?: string }>>
+  > => {
+    const memories = memoryStore.exportState().map((m) => ({
+      id: m.key,
+      data: { ...m } as unknown as Record<string, unknown>,
+      updated_at: m.updated_at,
+    }));
+    const tasks = taskStore.exportState().map((t) => ({
+      id: `task_${t.id}`,
+      data: { ...t } as unknown as Record<string, unknown>,
+      updated_at: t.updated_at,
+    }));
+    const reminders = reminderStore.exportState().map((r) => ({
+      id: `rem_${r.id}`,
+      data: { ...r } as unknown as Record<string, unknown>,
+      updated_at: r.created_at,
+    }));
+    const devices = mongoPersistence.listDevices().map((d) => ({
+      id: d.device_id,
+      data: { ...d } as unknown as Record<string, unknown>,
+      updated_at: d.last_seen,
+    }));
+    return {
+      memory: memories,
+      tasks,
+      reminders,
+      device_registry: devices,
+    };
+  };
+
+  const applyPrimaryRecordsToStores = () => {
+    const primaryMemories = persistentCoordinator.readAll("memory");
+    if (primaryMemories.length > 0) {
+      const memRecords = primaryMemories
+        .map((rec, idx) => {
+          const d = rec.data as Record<string, unknown>;
+          const key = typeof d.key === "string" && d.key.trim() ? d.key : rec.id;
+          const value = typeof d.value === "string" ? d.value : "";
+          const category = typeof d.category === "string" ? d.category : "general";
+          return {
+            id: typeof d.id === "number" && Number.isFinite(d.id) ? d.id : idx + 1,
+            key,
+            value,
+            category,
+            created_at: typeof d.created_at === "string" ? d.created_at : rec.updated_at,
+            updated_at: typeof d.updated_at === "string" ? d.updated_at : rec.updated_at,
+          };
+        })
+        .filter((m) => m.key && m.value);
+      if (memRecords.length > 0) {
+        memoryStore.restoreState(memRecords, true);
+      }
+    }
+
+    const primaryTasks = persistentCoordinator.readAll("tasks");
+    if (primaryTasks.length > 0) {
+      const taskRecords = primaryTasks
+        .map((rec, idx) => {
+          const d = rec.data as Record<string, unknown>;
+          return {
+            id: typeof d.id === "number" && Number.isFinite(d.id) ? d.id : idx + 1,
+            title: String(d.title || ""),
+            description: String(d.description || ""),
+            status: String(d.status || "pending"),
+            priority: String(d.priority || "medium"),
+            created_at: String(d.created_at || rec.updated_at),
+            updated_at: String(d.updated_at || rec.updated_at),
+            due_at: typeof d.due_at === "string" ? d.due_at : null,
+            completed_at: typeof d.completed_at === "string" ? d.completed_at : null,
+          };
+        })
+        .filter((t) => t.title.trim().length > 0);
+      if (taskRecords.length > 0) {
+        taskStore.restoreState(taskRecords, true);
+      }
+    }
+
+    const primaryReminders = persistentCoordinator.readAll("reminders");
+    if (primaryReminders.length > 0) {
+      const remRecords = primaryReminders
+        .map((rec, idx) => {
+          const d = rec.data as Record<string, unknown>;
+          return {
+            id: typeof d.id === "number" && Number.isFinite(d.id) ? d.id : idx + 1,
+            title: String(d.title || ""),
+            due_at: typeof d.due_at === "string" ? d.due_at : null,
+            priority: String(d.priority || "medium"),
+            category: String(d.category || "general"),
+            status: d.status === "completed" ? ("completed" as const) : ("pending" as const),
+            created_at: String(d.created_at || rec.updated_at),
+            updated_at: String(d.updated_at || d.created_at || rec.updated_at),
+            completed_at: typeof d.completed_at === "string" ? d.completed_at : null,
+          };
+        })
+        .filter((r) => r.title.trim().length > 0);
+      if (remRecords.length > 0) {
+        reminderStore.restoreState(remRecords, true);
+      }
+    }
+  };
+
   let persistenceReadyPromise: Promise<void> | null = null;
+
+  const initPersistence = async (): Promise<void> => {
+    if (primaryAdapter) {
+      const report = await persistentCoordinator.connectAndLoad(buildLocalMigrationSeed());
+      if (report.connected) {
+        applyPrimaryRecordsToStores();
+      }
+    }
+  };
 
   const syncStoresToPersistence = async () => {
     if (isPublicDemo()) return null;
@@ -537,17 +672,20 @@ export function createMindscapeApp(options?: {
     return res;
   };
 
-  // Hydrate initial local account state (and connect to MongoDB when configured)
+  const writePrimarySafe = async (
+    type: PersistentStateType,
+    id: string,
+    data: Record<string, unknown>,
+    opts?: { validateMemory?: boolean }
+  ): Promise<PersistentWriteResult | null> => {
+    if (!primaryAdapter) return null;
+    return await persistentCoordinator.write(type, id, data, opts);
+  };
+
+  // Hydrate initial local account state (and connect to persistent primary when configured)
   hydrateStoresFromPersistence();
-  if (process.env.MONGODB_URI) {
-    persistenceReadyPromise = mongoPersistence
-      .init()
-      .then((res) => {
-        if (res.mode === "mongodb") {
-          hydrateStoresFromPersistence();
-        }
-      })
-      .catch(() => undefined);
+  if (primaryAdapter) {
+    persistenceReadyPromise = initPersistence().catch(() => undefined);
   }
 
   if (options?.seedWorkspace !== false) {
@@ -669,10 +807,10 @@ export function createMindscapeApp(options?: {
     const envHealth = evaluateEnvHealth();
     const mongoStatus = mongoPersistence.getCloudBackupStatus();
     const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
-    const ephemeralWarning =
-      onRender && !dbDiag.persistent
-        ? "Free-tier Render disk is ephemeral — SQLite memory wipes on redeploy. Attach a paid Persistent Disk at /var/data and set MINDSCAPE_DB_PATH=/var/data/vision_core_memory.db."
-        : null;
+    const pHealth = persistentCoordinator.getHealthSnapshot(dbDiag, onRender);
+    const mongoConnectedLive =
+      mongoStatus.connected ||
+      (pHealth.primary_db === "mongodb" && pHealth.persistent_connected);
     res.json({
       status: "healthy",
       service: "vision-mindscape",
@@ -680,12 +818,21 @@ export function createMindscapeApp(options?: {
       db_path: dbDiag.db_path,
       db_writable: dbDiag.db_writable,
       db_persistent: dbDiag.persistent,
-      ephemeral_warning: ephemeralWarning,
+      primary_db: pHealth.primary_db,
+      persistent_connected: pHealth.persistent_connected,
+      persistent_count: pHealth.persistent_count,
+      cache_count: pHealth.cache_count,
+      fallback_active: pHealth.fallback_active,
+      outbox_pending_count: pHealth.outbox_pending_count,
+      last_sync: pHealth.last_sync,
+      ephemeral_warning: pHealth.ephemeral_warning,
+      fallback_warning: pHealth.fallback_warning,
+      persistence_last_error: pHealth.last_error,
       memory_count: dbDiag.memory_count,
       vault_configured: dbDiag.vault_configured,
       providers_configured: envHealth.providers_configured,
       mongodb_configured: envHealth.mongodb_configured,
-      mongodb_status: mongoStatus.connected
+      mongodb_status: mongoConnectedLive
         ? "connected"
         : envHealth.mongodb_configured
           ? envHealth.mongodb_valid_format
@@ -977,9 +1124,28 @@ export function createMindscapeApp(options?: {
     const key = String(req.body?.key || "");
     const value = String(req.body?.value || "");
     const category = String(req.body?.category || "general");
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
+    const primaryRes = await writePrimarySafe("memory", key, {
+      key,
+      value,
+      category,
+      updated_at: new Date().toISOString(),
+    });
+    if (primaryRes && !primaryRes.ok) {
+      res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+        success: false,
+        persisted: false,
+        status: primaryRes.status,
+        error: primaryRes.error || primaryRes.warning || "Memory write failed.",
+        persistence: primaryRes,
+      });
+      return;
+    }
     const ok = memoryStore.saveMemory(key, value, category);
     if (ok) await syncStoresToPersistence();
-    res.json({ success: ok });
+    res.json({ success: ok, ...(primaryRes ? { persistence: primaryRes } : {}) });
   });
 
   app.delete("/api/memories", async (req: Request, res: Response) => {
@@ -991,6 +1157,26 @@ export function createMindscapeApp(options?: {
       return;
     }
     const key = String(req.query.key || "");
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
+    if (key && primaryAdapter) {
+      const delRes = await persistentCoordinator.delete("memory", key);
+      if (!delRes.ok) {
+        res.status(delRes.status === "write_failed" ? 503 : 400).json({
+          success: false,
+          persisted: false,
+          status: delRes.status,
+          error: delRes.error || delRes.warning || "Memory delete failed.",
+          persistence: delRes,
+        });
+        return;
+      }
+      const ok = memoryStore.deleteMemory(key);
+      if (ok) await syncStoresToPersistence();
+      res.json({ success: ok, persistence: delRes });
+      return;
+    }
     const ok = key ? memoryStore.deleteMemory(key) : false;
     if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
@@ -1024,9 +1210,31 @@ export function createMindscapeApp(options?: {
       return;
     }
     try {
+      if (persistenceReadyPromise) {
+        await persistenceReadyPromise.catch(() => undefined);
+      }
+      const nextPreviewId = Math.max(0, ...taskStore.listTasks().map((t) => t.id)) + 1;
+      const primaryRes = await writePrimarySafe("tasks", `task_${nextPreviewId}`, {
+        id: nextPreviewId,
+        title,
+        description,
+        priority,
+        status,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+      if (primaryRes && !primaryRes.ok) {
+        res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+          error: primaryRes.error || primaryRes.warning || "Task write failed.",
+          persisted: false,
+          status: primaryRes.status,
+          persistence: primaryRes,
+        });
+        return;
+      }
       const taskId = taskStore.createTask(title, description, priority, status);
       await syncStoresToPersistence();
-      res.json({ task_id: taskId });
+      res.json({ task_id: taskId, ...(primaryRes ? { persistence: primaryRes } : {}) });
     } catch (err) {
       res.json({ error: safeExceptionMessage(err) });
     }
@@ -1038,6 +1246,33 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.body?.id);
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
+    if (id && primaryAdapter) {
+      const existingTask = taskStore.listTasks().find((t) => t.id === id);
+      if (existingTask) {
+        const primaryRes = await writePrimarySafe("tasks", `task_${id}`, {
+          ...existingTask,
+          status: "completed",
+          completed_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        });
+        if (primaryRes && !primaryRes.ok) {
+          res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+            success: false,
+            persisted: false,
+            error: primaryRes.error || "Task completion write failed.",
+            persistence: primaryRes,
+          });
+          return;
+        }
+        const ok = taskStore.completeTask(id);
+        if (ok) await syncStoresToPersistence();
+        res.json({ success: ok, ...(primaryRes ? { persistence: primaryRes } : {}) });
+        return;
+      }
+    }
     const ok = id ? taskStore.completeTask(id) : false;
     if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
@@ -1052,6 +1287,25 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.query.id);
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
+    if (id && primaryAdapter) {
+      const delRes = await persistentCoordinator.delete("tasks", `task_${id}`);
+      if (!delRes.ok) {
+        res.status(delRes.status === "write_failed" ? 503 : 400).json({
+          success: false,
+          persisted: false,
+          error: delRes.error || "Task delete failed.",
+          persistence: delRes,
+        });
+        return;
+      }
+      const ok = taskStore.deleteTask(id);
+      if (ok) await syncStoresToPersistence();
+      res.json({ success: ok, persistence: delRes });
+      return;
+    }
     const ok = id ? taskStore.deleteTask(id) : false;
     if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
@@ -1074,14 +1328,34 @@ export function createMindscapeApp(options?: {
       return;
     }
     try {
-      const reminder = reminderStore.createReminder(
+      if (persistenceReadyPromise) {
+        await persistenceReadyPromise.catch(() => undefined);
+      }
+      const dueAt = req.body?.due_at ? String(req.body.due_at) : null;
+      const priority = req.body?.priority ? String(req.body.priority) : "medium";
+      const category = req.body?.category ? String(req.body.category) : "general";
+      const nextRemId = Math.max(0, ...reminderStore.listReminders().map((r) => r.id)) + 1;
+      const primaryRes = await writePrimarySafe("reminders", `rem_${nextRemId}`, {
+        id: nextRemId,
         title,
-        req.body?.due_at ? String(req.body.due_at) : null,
-        req.body?.priority ? String(req.body.priority) : "medium",
-        req.body?.category ? String(req.body.category) : "general"
-      );
+        due_at: dueAt,
+        priority,
+        category,
+        status: "pending",
+        created_at: new Date().toISOString(),
+      });
+      if (primaryRes && !primaryRes.ok) {
+        res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+          status: primaryRes.status,
+          persisted: false,
+          error: primaryRes.error || primaryRes.warning || "Reminder write failed.",
+          persistence: primaryRes,
+        });
+        return;
+      }
+      const reminder = reminderStore.createReminder(title, dueAt, priority, category);
       await syncStoresToPersistence();
-      res.json({ status: "success", reminder });
+      res.json({ status: "success", reminder, ...(primaryRes ? { persistence: primaryRes } : {}) });
     } catch (err) {
       res.status(400).json({ error: safeExceptionMessage(err) });
     }
@@ -1093,6 +1367,38 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.body?.id);
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
+    if (id && primaryAdapter) {
+      const existingRem = reminderStore.listReminders().find((r) => r.id === id);
+      if (existingRem) {
+        const primaryRes = await writePrimarySafe("reminders", `rem_${id}`, {
+          ...existingRem,
+          status: "completed",
+          completed_at: new Date().toISOString(),
+        });
+        if (primaryRes && !primaryRes.ok) {
+          res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+            status: primaryRes.status,
+            success: false,
+            persisted: false,
+            error: primaryRes.error || "Reminder completion write failed.",
+            persistence: primaryRes,
+          });
+          return;
+        }
+        const updated = reminderStore.completeReminder(id);
+        if (updated) await syncStoresToPersistence();
+        res.json({
+          status: updated ? "success" : "error",
+          success: Boolean(updated),
+          reminder: updated,
+          ...(primaryRes ? { persistence: primaryRes } : {}),
+        });
+        return;
+      }
+    }
     const updated = id ? reminderStore.completeReminder(id) : null;
     if (updated) await syncStoresToPersistence();
     res.json({
@@ -1111,6 +1417,25 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = Number(req.query.id);
+    if (persistenceReadyPromise) {
+      await persistenceReadyPromise.catch(() => undefined);
+    }
+    if (id && primaryAdapter) {
+      const delRes = await persistentCoordinator.delete("reminders", `rem_${id}`);
+      if (!delRes.ok) {
+        res.status(delRes.status === "write_failed" ? 503 : 400).json({
+          success: false,
+          persisted: false,
+          error: delRes.error || "Reminder delete failed.",
+          persistence: delRes,
+        });
+        return;
+      }
+      const ok = reminderStore.deleteReminder(id);
+      if (ok) await syncStoresToPersistence();
+      res.json({ success: ok, persistence: delRes });
+      return;
+    }
     const ok = id ? reminderStore.deleteReminder(id) : false;
     if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
@@ -1993,7 +2318,7 @@ export function createMindscapeApp(options?: {
     });
   });
 
-  app.post("/api/profile", (req: Request, res: Response) => {
+  app.post("/api/profile", async (req: Request, res: Response) => {
     if (!isValidMutationOrigin(req)) {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
@@ -2026,7 +2351,7 @@ export function createMindscapeApp(options?: {
           return;
         }
       }
-      const updated = coreMemory.updateUserProfile(resolved.user.user_id, {
+      const profilePatch = {
         ...(req.body?.display_name !== undefined ? { display_name: String(req.body.display_name) } : {}),
         ...(req.body?.gender !== undefined ? { gender: String(req.body.gender) } : {}),
         ...(req.body?.dob !== undefined ? { dob: req.body.dob ? String(req.body.dob) : null } : {}),
@@ -2035,8 +2360,27 @@ export function createMindscapeApp(options?: {
         ...(req.body?.preferences && typeof req.body.preferences === "object"
           ? { preferences: req.body.preferences as Record<string, unknown> }
           : {}),
+      };
+      if (persistenceReadyPromise) {
+        await persistenceReadyPromise.catch(() => undefined);
+      }
+      const primaryRes = await writePrimarySafe("profile", resolved.user.user_id, {
+        ...(existing || {}),
+        ...profilePatch,
+        user_id: resolved.user.user_id,
+        updated_at: new Date().toISOString(),
       });
-      res.json({ status: "success", profile: updated });
+      if (primaryRes && !primaryRes.ok) {
+        res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+          status: primaryRes.status,
+          persisted: false,
+          error: primaryRes.error || "Profile write failed.",
+          persistence: primaryRes,
+        });
+        return;
+      }
+      const updated = coreMemory.updateUserProfile(resolved.user.user_id, profilePatch);
+      res.json({ status: "success", profile: updated, ...(primaryRes ? { persistence: primaryRes } : {}) });
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
@@ -2381,7 +2725,10 @@ export function createMindscapeApp(options?: {
         res.status(400).json({ status: "error", message: "device_id is required." });
         return;
       }
-      const device = await mongoPersistence.registerOrUpdateDevice({
+      if (persistenceReadyPromise) {
+        await persistenceReadyPromise.catch(() => undefined);
+      }
+      const devicePayload = {
         device_id: deviceId,
         platform: req.body?.platform ? String(req.body.platform) : undefined,
         label: req.body?.label ? String(req.body.label) : undefined,
@@ -2401,7 +2748,21 @@ export function createMindscapeApp(options?: {
           req.body?.storage_free_gb !== undefined && req.body?.storage_free_gb !== null
             ? Number(req.body.storage_free_gb)
             : undefined,
+      };
+      const primaryRes = await writePrimarySafe("device_registry", deviceId, {
+        ...devicePayload,
+        updated_at: new Date().toISOString(),
       });
+      if (primaryRes && !primaryRes.ok) {
+        res.status(primaryRes.status === "write_failed" ? 503 : 400).json({
+          status: primaryRes.status,
+          persisted: false,
+          message: primaryRes.error || "Device registration write failed.",
+          persistence: primaryRes,
+        });
+        return;
+      }
+      const device = await mongoPersistence.registerOrUpdateDevice(devicePayload);
       hardwareBridge.registerBoundDevice({
         deviceId: device.device_id,
         platform: device.platform,
@@ -2413,10 +2774,42 @@ export function createMindscapeApp(options?: {
           : {}),
       });
       broadcastSync("devices_update", { device, devices: mongoPersistence.listDevices() });
-      res.json({ status: "success", device, devices: mongoPersistence.listDevices() });
+      res.json({
+        status: "success",
+        device,
+        devices: mongoPersistence.listDevices(),
+        ...(primaryRes ? { persistence: primaryRes } : {}),
+      });
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
+  });
+
+  app.get("/api/persistence/status", (_req: Request, res: Response) => {
+    const dbDiag = coreMemory.getPersistenceDiagnostics();
+    const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
+    res.json({
+      status: "success",
+      ...persistentCoordinator.getHealthSnapshot(dbDiag, onRender),
+    });
+  });
+
+  app.post("/api/persistence/reconcile", async (_req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Disabled in Public Demo mode." });
+      return;
+    }
+    const reconcile = await persistentCoordinator.reconcileOutbox(true);
+    if (reconcile.connected) {
+      applyPrimaryRecordsToStores();
+    }
+    const dbDiag = coreMemory.getPersistenceDiagnostics();
+    const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
+    res.json({
+      status: reconcile.remaining === 0 && reconcile.connected ? "synced" : "degraded",
+      reconcile,
+      health: persistentCoordinator.getHealthSnapshot(dbDiag, onRender),
+    });
   });
 
   app.post("/api/devices/command", async (req: Request, res: Response) => {
@@ -4206,10 +4599,12 @@ export function createMindscapeApp(options?: {
     protocolEngine,
     telemetryManager,
     mongoPersistence,
+    persistentCoordinator,
     wsHub,
     coreMemory,
     hardwareBridge,
     systemWatchdog,
+    initPersistence,
     hydrateCloudState: () => coreMemory.hydrateFromCloudMirror(mongoPersistence),
     attachWebSocketBridge: (server: HttpServer) =>
       attachWizeyWebSocketBridge(server, wsHub),
@@ -4221,13 +4616,26 @@ const isEntrypoint =
   path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isEntrypoint && process.env.START_SERVER !== "false") {
-  const { app, wsHub, coreMemory, hardwareBridge, systemWatchdog, hydrateCloudState } = createMindscapeApp({ enableCron: true });
+  const {
+    app,
+    wsHub,
+    coreMemory,
+    hardwareBridge,
+    persistentCoordinator,
+    systemWatchdog,
+    initPersistence,
+    hydrateCloudState,
+  } = createMindscapeApp({ enableCron: true });
   const port = Number(process.env.PORT) || 3000;
   const httpServer = http.createServer(app);
   const detachWsBridge = attachWizeyWebSocketBridge(httpServer, wsHub);
   void (async () => {
     if ((process.env.MONGODB_URI || "").trim()) {
       try {
+        await Promise.race([
+          initPersistence(),
+          new Promise((resolve) => setTimeout(resolve, 5000)),
+        ]);
         await Promise.race([
           hydrateCloudState(),
           new Promise((resolve) => setTimeout(resolve, 5000)),
@@ -4238,9 +4646,11 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
     }
     httpServer.listen(port, "0.0.0.0", () => {
       const dbDiag = coreMemory.getPersistenceDiagnostics();
+      const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
+      const pHealth = persistentCoordinator.getHealthSnapshot(dbDiag, onRender);
       console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
       console.log(
-        `[DB] path=${dbDiag.db_path} persistent=${dbDiag.persistent ? "yes" : "no"} writable=${dbDiag.db_writable ? "yes" : "no"} memory_count=${dbDiag.memory_count} vault_configured=${dbDiag.vault_configured ? "yes" : "no"}`
+        `[DB] primary=${pHealth.primary_db} persistent_connected=${pHealth.persistent_connected ? "yes" : "no"} persistent_count=${pHealth.persistent_count ?? "null"} cache_count=${pHealth.cache_count} fallback_active=${pHealth.fallback_active ? "yes" : "no"} path=${dbDiag.db_path} writable=${dbDiag.db_writable ? "yes" : "no"} vault_configured=${dbDiag.vault_configured ? "yes" : "no"}`
       );
     });
   })();

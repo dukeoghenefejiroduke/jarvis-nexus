@@ -808,6 +808,21 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
     };
   }
 
+  getDb(): Db | null {
+    return this.mongoConnected ? this.db : null;
+  }
+
+  isMongoConnected(): boolean {
+    return this.mongoConnected && Boolean(this.db);
+  }
+
+  async ensureMongoReady(): Promise<boolean> {
+    if (!isValidMongoUri(this.mongoUri)) return false;
+    if (this.mongoConnected && this.db) return true;
+    const res = await this.init();
+    return res.mode === "mongodb" && Boolean(this.db);
+  }
+
   private stripMongoId<T extends object>(doc: T & { _id?: unknown }): T {
     const { _id: _ignored, ...rest } = doc;
     return rest as T;
