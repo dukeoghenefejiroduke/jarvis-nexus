@@ -592,8 +592,11 @@ export class CoreBrainMemory {
 
   constructor(options?: { dbPath?: string; stateDir?: string }) {
     assertProductionVaultKeyConfigured();
+    const envDbPath = process.env.MINDSCAPE_DB_PATH?.trim() || "";
     if (options?.dbPath) {
       this.dbPath = options.dbPath;
+    } else if (envDbPath && !options?.stateDir) {
+      this.dbPath = envDbPath;
     } else {
       const dir = options?.stateDir || path.join(process.cwd(), "data");
       fs.mkdirSync(dir, { recursive: true });
@@ -606,6 +609,55 @@ export class CoreBrainMemory {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.initSchema();
+  }
+
+  getPersistenceDiagnostics(): {
+    db_path: string;
+    db_writable: boolean;
+    memory_count: number;
+    vault_configured: boolean;
+    persistent: boolean;
+  } {
+    let dbWritable = false;
+    try {
+      if (this.dbPath === ":memory:") {
+        dbWritable = this.db.open;
+      } else {
+        fs.accessSync(path.dirname(path.resolve(this.dbPath)), fs.constants.W_OK);
+        dbWritable = this.db.open && !this.db.readonly;
+      }
+    } catch {
+      dbWritable = false;
+    }
+    let memoryCount = 0;
+    try {
+      const rows = this.db
+        .prepare("SELECT core_memories_json FROM core_self")
+        .all() as Array<{ core_memories_json: string }>;
+      for (const row of rows) {
+        try {
+          const arr = JSON.parse(row.core_memories_json || "[]");
+          if (Array.isArray(arr)) memoryCount += arr.length;
+        } catch {
+          // ignore malformed legacy row
+        }
+      }
+    } catch {
+      memoryCount = 0;
+    }
+    const envDbPath = process.env.MINDSCAPE_DB_PATH?.trim() || "";
+    const resolved = this.dbPath === ":memory:" ? ":memory:" : path.resolve(this.dbPath);
+    const persistent =
+      this.dbPath !== ":memory:" &&
+      (Boolean(envDbPath && path.resolve(envDbPath) === resolved) ||
+        resolved.startsWith("/var/data" + path.sep));
+    return {
+      db_path: this.dbPath,
+      db_writable: dbWritable,
+      memory_count: memoryCount,
+      vault_configured: getHealthNotesVaultStatus().configured,
+      persistent,
+    };
   }
 
   getHealthNotesWarnings(): Array<{ user_id: string; warning: string }> {

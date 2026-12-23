@@ -2412,6 +2412,8 @@
                     </div>
                 </div>
 
+                <div id="voiceSttDiagBar" class="mono" style="font-size:0.68rem; color:var(--text-secondary); padding:3px 10px; margin:2px 0 4px; border:1px solid rgba(148,163,184,0.18); border-radius:6px; background:rgba(2,6,23,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Last Voice STT transcript, confidence, routed face, and latency">STT: idle | conf: — | face: — | latency: — ms</div>
+
                 <div id="mediaStrip" class="media-strip">
                     <div class="media-preview-box">
                         <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
@@ -3967,13 +3969,17 @@
                 voiceInputRecognition.onend = function() {
                     const spoken = finalTranscript.trim();
                     stopVoiceInput();
-                    if (spoken) {
-                        if (lastVoiceConfidence > 0 && lastVoiceConfidence < 0.65 && !isHandsFreeStopCommand(spoken) && !isVoicePauseCalmCommand(spoken)) {
-                            promptLowConfidenceSpeech(spoken, lastVoiceConfidence, 'voice_in');
-                            return;
-                        }
-                        handleVoiceTranscript(spoken, 'voice_in');
+                    if (!spoken) {
+                        updateVoiceSttDiag({ transcript: '', confidence: lastVoiceConfidence, rejected: true });
+                        showToast("Didn't catch that — please repeat.");
+                        return;
                     }
+                    if (lastVoiceConfidence > 0 && lastVoiceConfidence < 0.65) {
+                        updateVoiceSttDiag({ transcript: spoken, confidence: lastVoiceConfidence, rejected: true });
+                        promptLowConfidenceSpeech(spoken, lastVoiceConfidence, 'voice_in');
+                        return;
+                    }
+                    handleVoiceTranscript(spoken, 'voice_in', lastVoiceConfidence);
                 };
 
                 voiceInputRecognition.start();
@@ -4244,12 +4250,58 @@
 
         let lastVoiceTranscript = "";
         let lastVoiceTimestamp = 0;
-        async function handleVoiceTranscript(transcript, source) {
-            const clean = String(transcript || '').trim();
-            if (!clean) return;
+        const lastSttDiag = { transcript: '', confidence: null, face: '', latencyMs: null, rejected: false };
+
+        function updateVoiceSttDiag(patch) {
+            if (patch && typeof patch === 'object') {
+                if ('transcript' in patch) lastSttDiag.transcript = String(patch.transcript || '').slice(0, 80);
+                if ('confidence' in patch) lastSttDiag.confidence = typeof patch.confidence === 'number' ? patch.confidence : null;
+                if ('face' in patch) lastSttDiag.face = String(patch.face || '');
+                if ('latencyMs' in patch) lastSttDiag.latencyMs = typeof patch.latencyMs === 'number' ? Math.round(patch.latencyMs) : null;
+                if ('rejected' in patch) lastSttDiag.rejected = Boolean(patch.rejected);
+            }
+            const el = document.getElementById('voiceSttDiagBar');
+            if (!el) return;
+            const confText = typeof lastSttDiag.confidence === 'number' && lastSttDiag.confidence > 0
+                ? `${Math.round(lastSttDiag.confidence * 100)}%`
+                : (lastSttDiag.rejected && lastSttDiag.confidence === 0 ? '0%' : '—');
+            const faceText = lastSttDiag.face || '—';
+            const latText = typeof lastSttDiag.latencyMs === 'number' ? `${lastSttDiag.latencyMs} ms` : '— ms';
+            const trText = lastSttDiag.transcript ? `"${lastSttDiag.transcript}"` : (lastSttDiag.rejected ? '(empty — repeat)' : 'idle');
+            const flag = lastSttDiag.rejected ? ' [repeat]' : '';
+            el.textContent = `STT: ${trText}${flag} | conf: ${confText} | face: ${faceText} | latency: ${latText}`;
+        }
+
+        function stripHudWakeWord(text) {
+            const raw = String(text || '').trim();
+            const m = raw.match(/^(?:(?:hey|ok|okay|yo)\s+)?(vision|jarvis|friday)(?:[\s,.:;!-]+(.*))?$/i);
+            if (!m) return raw;
+            return (m[2] || '').trim();
+        }
+
+        async function handleVoiceTranscript(transcript, source, confidence) {
+            const rawClean = String(transcript || '').trim();
+            const confNum = typeof confidence === 'number' ? confidence : null;
+            if (!rawClean) {
+                updateVoiceSttDiag({ transcript: '', confidence: confNum, rejected: true });
+                showToast("Didn't catch that — please repeat.");
+                return;
+            }
+            if (confNum !== null && confNum > 0 && confNum < 0.65 && source !== 'low_conf_confirmed') {
+                updateVoiceSttDiag({ transcript: rawClean, confidence: confNum, rejected: true });
+                promptLowConfidenceSpeech(rawClean, confNum, source || 'voice_in');
+                return;
+            }
+            const clean = stripHudWakeWord(rawClean);
+            if (!clean) {
+                updateVoiceSttDiag({ transcript: rawClean, confidence: confNum, rejected: true });
+                showToast('Wake word heard — please repeat your command.');
+                return;
+            }
             const lowerClean = clean.toLowerCase();
             const isNoise = /^(?:conversation|that'?s|it'?s|the|a|an|um|uh|so|oh|hm|hmm)$/i.test(lowerClean);
             if (isNoise && !isHandsFreeStopCommand(clean)) {
+                updateVoiceSttDiag({ transcript: clean, confidence: confNum, rejected: true });
                 return;
             }
             const now = Date.now();
@@ -4258,6 +4310,7 @@
             }
             lastVoiceTranscript = clean;
             lastVoiceTimestamp = now;
+            updateVoiceSttDiag({ transcript: clean, confidence: confNum, rejected: false });
             const handled = await handleHandsFreeVoiceCommand(clean);
             if (handled) return;
             const input = document.getElementById('chatInput');
@@ -4704,11 +4757,14 @@
                         const conf = typeof last[0].confidence === 'number' ? last[0].confidence : 1;
                         if (transcript) {
                             bargeInInterrupt('speech_final');
-                            if (conf > 0 && conf < 0.65 && !isHandsFreeStopCommand(transcript) && !isVoicePauseCalmCommand(transcript)) {
+                            if (conf > 0 && conf < 0.65) {
+                                updateVoiceSttDiag({ transcript, confidence: conf, rejected: true });
                                 promptLowConfidenceSpeech(transcript, conf, 'duplex');
                                 return;
                             }
-                            handleVoiceTranscript(transcript, 'duplex');
+                            handleVoiceTranscript(transcript, 'duplex', conf);
+                        } else {
+                            updateVoiceSttDiag({ transcript: '', confidence: conf, rejected: true });
                         }
                     }
                 };
@@ -6072,6 +6128,13 @@
             const latencyLabel = typeof data.inference_latency_ms === 'number' ? `${data.inference_latency_ms} ms` : '';
             const pipelineArr = Array.isArray(data.agent_pipeline) ? data.agent_pipeline : [];
             const handoffs = Array.isArray(data.handoffs) ? data.handoffs : [];
+            if (isVoiceTurn && typeof updateVoiceSttDiag === 'function') {
+                updateVoiceSttDiag({
+                    face: codename || activeAgentId,
+                    latencyMs: typeof data.inference_latency_ms === 'number' ? data.inference_latency_ms : null,
+                    rejected: false
+                });
+            }
 
             // Dynamically morph holographic SVG core + accent theme through active agents
             animatePipelineMorph(handoffs, activeAgentId, {
@@ -12762,7 +12825,7 @@
             const pending = pendingLowConfSpeech;
             pendingLowConfSpeech = null;
             if (isYes && pending && pending.transcript) {
-                handleVoiceTranscript(pending.transcript, pending.source);
+                handleVoiceTranscript(pending.transcript, 'low_conf_confirmed', pending.confidence);
             } else if (!isYes) {
                 showToast("Cancelled. Speak or type what you meant.");
             }
@@ -12870,6 +12933,19 @@
 
         async function loadHubSnapshot() {
             await refreshSyncMirror();
+            try {
+                const statusRes = await fetch('/api/hub/status').then(r => r.json()).catch(() => null);
+                const hubEl = document.getElementById('v7HubStatusReadout');
+                if (hubEl && statusRes && statusRes.bridge) {
+                    const b = statusRes.bridge;
+                    const devNames = Array.isArray(b.devices) && b.devices.length
+                        ? b.devices.map(d => `${d.label || d.device_id} (${d.online ? 'online' : 'offline'})`).join(', ')
+                        : 'none';
+                    const pendingCount = Array.isArray(statusRes.pending_confirmations) ? statusRes.pending_confirmations.length : 0;
+                    const ackText = b.last_ack_at ? `${b.last_ack_at}${b.last_ack_device_id ? ` (${b.last_ack_device_id})` : ''}` : 'none yet';
+                    hubEl.textContent = `Bridge connected: ${b.connected ? 'yes' : 'no'} · Last ack: ${ackText} · Devices: ${devNames} · Pending confirmations: ${pendingCount} · WSS: ${b.ws_path || '/ws/hologram'} (env: ${b.auth_token_env || 'VISION_BRIDGE_TOKEN'})`;
+                }
+            } catch {}
             showToast('Connected Hub synchronized.');
         }
 

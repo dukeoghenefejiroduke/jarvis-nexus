@@ -170,6 +170,22 @@ jarvis-nexus/
 - **Cognitive Core Separation (`src/cognitiveCore.ts`, `src/agent.ts`)**: Feelings (`fear`, `joy`, `disgust`, `love`) and senses are explicitly labeled `simulated: true`, influence tone only (never safety, memory, emergency, or hardware decisions), and enforce a live bond-loop cap suggesting real human support when high bond coincides with isolation signals.
 - **Branding / IP Separation (`src/branding.ts`)**: Stable internal face IDs (`face_vision`, `face_jarvis`, etc.) decoupled from swappable theme packs (`mcu_default` and `original_neutral`).
 
+## Render Deployment (Persistent Memory)
+Free-tier Render web services use an ephemeral filesystem — **memory wipes on every redeploy**. To persist SQLite memory across deploys:
+1. Upgrade the Render web service to a **paid instance** (Persistent Disk requires a paid instance).
+2. Attach a **Persistent Disk** mounted at `/var/data`.
+3. Set environment variables:
+   - `MINDSCAPE_DB_PATH=/var/data/vision_core_memory.db`
+   - `MINDSCAPE_VAULT_KEY` (required in production; never commit the value)
+4. Verify `GET /health` returns `db_path`, `db_writable: true`, `memory_count`, and `vault_configured: true`.
+
+## Connecting Real Hardware (ESP32 / Android) to Render WSS Bridge
+1. Set `VISION_BRIDGE_TOKEN` in Render environment variables (env name only — keep the value secret).
+2. Connect your ESP32 or Android WebSocket client over TLS to `wss://<your-render-host>/ws/hologram` passing the token (header `Authorization: Bearer <token>` or query `?token=<token>`).
+3. Send a `register` JSON frame with `device_id`, `type` (`"esp32"` or `"android"`), `label`, and `capabilities`.
+4. Handle incoming `DEVICE_COMMAND` / `command` frames and respond with `{ "type": "ack", "request_id": "...", "ok": true, "message": "..." }`. Missing acks report `websocket_ack_timeout` / `unknown` (no fake success).
+5. Check live status on `GET /api/hub/status` (`bridge.connected`, `bridge.last_ack_at`, `bridge.devices`, `pending_confirmations`).
+
 ---
 
 ## License

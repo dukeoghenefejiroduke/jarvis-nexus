@@ -128,6 +128,7 @@ export class ContextManager {
       "checking", "testing", "using", "done", "finished", "just", "very",
       "really", "so", "too", "quite", "still", "already", "all", "about",
       "me", "you", "your", "my", "someone", "anyone", "nobody",
+      "vision", "jarvis", "friday",
     ]);
 
     // 1. Operator Name / Identity ("My name is...", "Call me...", "I'm Duke", "I am Fejiro")

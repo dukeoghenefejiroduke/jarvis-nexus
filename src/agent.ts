@@ -314,14 +314,29 @@ function describeRouteReason(
   return `Auto-selected ${MINDSCAPE_AGENTS[primary].codename} by intent analysis`;
 }
 
+const WAKE_WORD_TOKENS = new Set(["vision", "jarvis", "friday", "hey"]);
+
+export function stripLeadingWakeWord(text: string): { wakeWord: string | null; cleaned: string } {
+  const raw = String(text || "").trim();
+  // Preserve deterministic stop/release phrases ("vision stop", "jarvis stop") so pre-LLM stop handler fires intact.
+  if (/^(?:please\s+)?(?:vision|jarvis|friday)\s+stop(?:\s+listening|\s+everything)?[.!?\s]*$/i.test(raw)) {
+    return { wakeWord: null, cleaned: raw };
+  }
+  const match = raw.match(/^(?:(?:hey|ok|okay|yo)\s+)?(vision|jarvis|friday)(?:[\s,.:;!-]+(.*))?$/i);
+  if (!match) return { wakeWord: null, cleaned: raw };
+  const wakeWord = match[1].toLowerCase();
+  const rest = (match[2] || "").trim();
+  return { wakeWord, cleaned: rest || raw };
+}
+
 function extractProfileFactsFromChat(text: string): Record<string, string> | null {
-  const s = String(text || "").trim();
+  const s = stripLeadingWakeWord(String(text || "").trim()).cleaned;
   if (!s || s.length > 600) return null;
   const patch: Record<string, string> = {};
   const nameMatch = s.match(/\b(?:my name is|call me|i am called)\s+([a-zA-Z][a-zA-Z'-]{1,24})\b/i);
   if (nameMatch) {
     const rawName = nameMatch[1].trim();
-    if (!GENDER_NAME_WORDS.has(rawName.toLowerCase())) {
+    if (!GENDER_NAME_WORDS.has(rawName.toLowerCase()) && !WAKE_WORD_TOKENS.has(rawName.toLowerCase())) {
       patch.display_name =
         rawName.length > 0 ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : rawName;
     }
@@ -1902,7 +1917,7 @@ function buildFullOwnerProfileSummary(
     parts.push(`**Recent Builds & Projects:** ${buildItems.join("; ")}`);
   }
 
-  return `Here is what I remember from your stored database profile:\n- ${parts.join("\n- ")}`;
+  return `Here is what I remember from your stored database profile (source: MemoryStore):\n- ${parts.join("\n- ")}`;
 }
 
 function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
@@ -2500,6 +2515,7 @@ export function resolveMindscapeRoute(
   }
   if (
     !isEmotionalConversationMessage(userMessage) &&
+    !/^\s*how\s+far[.!?\s]*$/i.test(lower) &&
     /\b(?:how\s+far|abeg|wetin|pidgin|port\s+harcourt|wahala|dey\s+happen|sannu|hausa|yaya\s+dai|ina\s+kwana|nagode)\b/i.test(
       lower
     ) &&
@@ -3145,11 +3161,11 @@ export function resolveMindscapeRoute(
     return { primary: "karen", pipeline: ["karen"] };
   }
 
-  // Progressive new-user onboarding & campus mentorship -> N.A.T.A.L.I.E.
-  // Keep "hello" on Vision; support exact mindscape.test.ts:5537/5556 onboarding phrases ("Hi", "What do you know about me?").
+  // Greeting & profile recall consistency:
+  // Bare greetings (Hello/Hi/Hey/How far) and "What do you know about me?" stay on V.I.S.I.O.N.
+  // (or the current locked face). N.A.T.A.L.I.E. auto-routes ONLY on clear suit/forge/neuro-aesthetic intent or @natalie.
   const isNatalieSpecialty =
-    /^\s*(?:hi|hey)[.!?]*\s*$/i.test(lower) ||
-    /\b(?:get\s+to\s+know\s+me|onboard\s+me|ironheart\s+campus|mit\s+campus|freshman|sophomore|college\s+freshman|natalie\s+intro|what\s+do\s+you\s+(?:know|remember)\s+about\s+me)\b/i.test(
+    /\b(?:suit\s+forge|holographic\s+suit|neuro[- ]?aesthetic|ironheart\s+suit|suit\s+design|armor\s+suit|natalie\s+suit)\b/i.test(
       lower
     );
   if (isNatalieSpecialty) {
@@ -8058,6 +8074,10 @@ export class Agent {
     const resolvedUserId = isGuestMode ? "" : String(options?.userId || this.activeUserId || "primary").trim();
     const resolvedSessionId = options?.sessionId || "default";
     this.toolRegistry.setActiveSessionContext(resolvedUserId, resolvedSessionId, isGuestMode);
+    const wakeStripped = stripLeadingWakeWord(userMessage);
+    if (wakeStripped.wakeWord && wakeStripped.cleaned && wakeStripped.cleaned !== userMessage.trim()) {
+      userMessage = wakeStripped.cleaned;
+    }
     const savedNonGuestMessages = isGuestMode ? [...this.messages] : null;
     if (isGuestMode) {
       this.messages = [];

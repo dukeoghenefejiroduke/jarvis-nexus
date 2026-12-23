@@ -220,6 +220,7 @@ export interface ServerContext {
 export function createMindscapeApp(options?: {
   workspaceDir?: string;
   stateDir?: string;
+  dbPath?: string;
   seedWorkspace?: boolean;
   whisperFetchFn?: GroqFetchFn;
   visionRouter?: RouterModelProvider;
@@ -402,7 +403,13 @@ export function createMindscapeApp(options?: {
     mindscape
   );
   const telemetryManager = new TelemetryManager();
-  const coreMemory = new CoreBrainMemory({ stateDir: resolvedStateDir });
+  const resolvedCoreDbPath =
+    options?.dbPath ||
+    (!options?.stateDir ? process.env.MINDSCAPE_DB_PATH?.trim() : "") ||
+    undefined;
+  const coreMemory = new CoreBrainMemory(
+    resolvedCoreDbPath ? { dbPath: resolvedCoreDbPath } : { stateDir: resolvedStateDir }
+  );
   coreMemory.attachCloudMirror(mongoPersistence);
   hardwareBridge = new HardwareSyncBridge({
     coreMemory,
@@ -657,10 +664,15 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/health", (_req: Request, res: Response) => {
+    const dbDiag = coreMemory.getPersistenceDiagnostics();
     res.json({
       status: "healthy",
       service: "vision-mindscape",
       sqlite_wal: true,
+      db_path: dbDiag.db_path,
+      db_writable: dbDiag.db_writable,
+      memory_count: dbDiag.memory_count,
+      vault_configured: dbDiag.vault_configured,
       roster_count: MCU_24_AI_ROSTER.length,
       engines_count: VISION_8_ENGINES.length,
       ...getDeploymentInfo(),
@@ -2568,7 +2580,15 @@ export function createMindscapeApp(options?: {
 
   // ---- V7 Local Hub (Pi/Mini-PC WiFi/Zigbee/Matter) & Wearable (Earbuds + Watch) ----
   app.get("/api/hub/status", (_req: Request, res: Response) => {
-    res.json({ status: "success", hub: mongoPersistence.getHubStatus() });
+    const bridge = wsHub.getBridgeDiagnostics();
+    const pendingConfirmations = hardwareBridge.getPendingConfirmations();
+    res.json({
+      status: "success",
+      hub: mongoPersistence.getHubStatus(),
+      bridge,
+      pending_confirmations: pendingConfirmations,
+      devices: bridge.devices,
+    });
   });
 
   app.post("/api/hub/status", async (req: Request, res: Response) => {
@@ -4172,7 +4192,11 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
       }
     }
     httpServer.listen(port, "0.0.0.0", () => {
+      const dbDiag = coreMemory.getPersistenceDiagnostics();
       console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
+      console.log(
+        `[DB] path=${dbDiag.db_path} persistent=${dbDiag.persistent ? "yes" : "no"} writable=${dbDiag.db_writable ? "yes" : "no"} memory_count=${dbDiag.memory_count} vault_configured=${dbDiag.vault_configured ? "yes" : "no"}`
+      );
     });
   })();
 

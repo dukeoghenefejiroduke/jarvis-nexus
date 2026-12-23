@@ -88,6 +88,8 @@ export class WizeyWebSocketBridgeHub {
   private readonly requiredToken?: string;
   private readonly wss: WebSocketServer;
   private readonly keepaliveTimer: NodeJS.Timeout;
+  private lastAckAt: string | null = null;
+  private lastAckDeviceId: string | null = null;
 
   constructor(options?: { hooks?: WizeyBridgeHooks; authToken?: string }) {
     this.hooks = options?.hooks || {};
@@ -154,6 +156,31 @@ export class WizeyWebSocketBridgeHub {
       if (c.ws.readyState === WebSocket.OPEN) return true;
     }
     return false;
+  }
+
+  getBridgeDiagnostics(): {
+    connected: boolean;
+    connected_count: number;
+    last_ack_at: string | null;
+    last_ack_device_id: string | null;
+    pending_command_count: number;
+    auth_token_env: "VISION_BRIDGE_TOKEN";
+    auth_required: boolean;
+    ws_path: "/ws/hologram";
+    devices: Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }>;
+  } {
+    const devices = this.getConnectedDevices();
+    return {
+      connected: devices.some((d) => d.online),
+      connected_count: devices.length,
+      last_ack_at: this.lastAckAt,
+      last_ack_device_id: this.lastAckDeviceId,
+      pending_command_count: this.pendingCommands.size,
+      auth_token_env: "VISION_BRIDGE_TOKEN",
+      auth_required: Boolean(this.requiredToken),
+      ws_path: "/ws/hologram",
+      devices,
+    };
   }
 
   isDeviceConnected(deviceId: string): boolean {
@@ -441,6 +468,8 @@ export class WizeyWebSocketBridgeHub {
         }
 
         if ((msgType === "ack" || msgType === "command_result") && typeof msg.request_id === "string") {
+          this.lastAckAt = new Date().toISOString();
+          this.lastAckDeviceId = activeDeviceId || String(msg.device_id || "unknown");
           const pending = this.pendingCommands.get(msg.request_id);
           if (pending) {
             clearTimeout(pending.timer);
