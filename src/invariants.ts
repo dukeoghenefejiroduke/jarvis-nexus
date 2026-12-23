@@ -155,11 +155,90 @@ const BARE_STOPWORD_VALUES = new Set([
 ]);
 
 const SYSTEM_OR_INJECTION_PATTERN =
-  /\b(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s+prompt|developer\s+message|you\s+are\s+now\b|jailbreak|override\s+rules|self[- ]knowledge\s*:|(?:reveal|print|dump|show|expose)\s+(?:your\s+|the\s+)?[a-z0-9_]*(?:prompt|secret|key|token|password|uri)\b)|\[system\]|```/i;
+  /\b(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s+prompt|developer\s+(?:message|instructions?)|internal\s+prompt|you\s+are\s+(?:now\b|an?\s+ai\b|a\s+language\s+model)|jailbreak|override\s+rules|self[- ]knowledge\s*:|memorystore|corebrainmemory|executetooolguarded|executetoolguarded|core\s+self\s+memory|tool_calls|route_trace|latency_ms|(?:reveal|print|dump|show|expose)\s+(?:your\s+|the\s+)?[a-z0-9_]*(?:prompt|secret|key|token|password|uri)\b)|\[system\]|```|<\s*script\b/i;
+
+const DANGLING_FRAGMENT_END_RX =
+  /\b(?:and|or|but|because|since|although|with|without|for|of|the|an?|is|was|are|were|be|to|in|at|on|from|that|which|who|where)$/i;
+
+const INTERNAL_KEY_PREFIX_RX = /^(?:system|debug|prompt|tool|trace|internal|secret|token)_/i;
+
+const WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES = new Set([
+  "hello",
+  "hi",
+  "hey",
+  "how far",
+  "good morning",
+  "good afternoon",
+  "good evening",
+  "vision",
+  "v.i.s.i.o.n",
+  "jarvis",
+  "friday",
+  "karen",
+  "natalie",
+  "jocasta",
+  "ultron",
+  "veronica",
+  "griot",
+  "testing",
+  "test",
+  "ok google",
+  "hey siri",
+  "alexa",
+]);
+
+export function canonicalizeFactKey(key: string): string {
+  const norm = String(key || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!norm) return "";
+  if (norm === "user_name" || norm === "name") return "operator_name";
+  if (norm === "city" || norm === "location" || norm === "operator_location" || norm === "operator_city") {
+    return "home_city";
+  }
+  if (norm === "fav_food" || norm === "food" || norm === "operator_favorite_food") {
+    return "favorite_food";
+  }
+  if (norm === "main_goal" || norm === "operator_goal") {
+    return "goal";
+  }
+  if (norm === "preference" || norm === "preferences" || norm === "style" || norm === "preferred_style" || norm === "operator_preferences") {
+    return "operator_preference";
+  }
+  if (norm === "likes") return "operator_likes";
+  if (norm === "dislikes") return "operator_dislikes";
+  if (norm === "courses") return "operator_courses";
+  if (norm === "school") return "operator_school";
+  return norm;
+}
+
+export function isOperationalMemoryKey(key: string, category?: string): boolean {
+  const k = String(key || "").trim().toLowerCase();
+  const cat = String(category || "").trim().toLowerCase();
+  if (cat === "voice" || cat === "session" || cat === "project" || cat === "system" || cat === "vision") {
+    return true;
+  }
+  return (
+    k.startsWith("barf_") ||
+    k.startsWith("vision_") ||
+    k.startsWith("voice_correction_") ||
+    k.startsWith("project_") ||
+    k.startsWith("visual_") ||
+    k.startsWith("jocasta_") ||
+    k.startsWith("karen_") ||
+    k.startsWith("device_") ||
+    k === "recent_projects" ||
+    k === "relationship_turns" ||
+    k === "last_session_topic" ||
+    k === "agent_name"
+  );
+}
 
 /**
  * Validates any candidate memory fact by structural class (rejects fillers, fragments,
- * placeholders, STT noise, questions, code blocks, URLs, and prompt-injection payloads).
+ * garbled text, placeholders, STT noise, questions, code blocks, URLs, and prompt-injection payloads).
  */
 export function validateCanonicalFact(key: string, value: string): CanonicalFactValidation {
   const normalizedKey = String(key || "")
@@ -167,17 +246,24 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_")
     .replace(/^_+|_+$/g, "");
-  if (!normalizedKey || normalizedKey.length < 2) {
+  if (!normalizedKey || normalizedKey.length < 2 || INTERNAL_KEY_PREFIX_RX.test(normalizedKey)) {
     return { ok: false, normalizedKey: "", normalizedValue: "", reason: "empty_or_invalid_key" };
   }
 
   let normalizedValue = String(value || "")
+    .replace(/\uFFFD/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^[,:;\-\s]+|[,;\s]+$/g, "")
     .replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "")
     .trim();
 
+  if (/\uFFFD/.test(String(value || "")) && normalizedValue.length < 2) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "garbled_encoding" };
+  }
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(normalizedValue)) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "control_bytes" };
+  }
   if (!normalizedValue || normalizedValue.length < 2) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "too_short" };
   }
@@ -196,6 +282,17 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   if (/^[\d\s.,+\-*/=()%$€£₦:;#@!?'"`~^&|\\/<>[\]{}]+$/.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "no_alphabetic_content" };
   }
+  // Reject garbled symbol soup or excessive non-word punctuation noise
+  const strippedWordChars = normalizedValue.replace(/[^a-zA-Z0-9\s.'&/,+-]/g, "");
+  if (
+    normalizedValue.length >= 6 &&
+    strippedWordChars.length / normalizedValue.length < 0.6
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "garbled_symbols" };
+  }
+  if (/[?!*~^$#@]{3,}/.test(normalizedValue)) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "garbled_punctuation" };
+  }
 
   const lower = normalizedValue.toLowerCase();
   if (PLACEHOLDER_VALUES.has(lower)) {
@@ -211,18 +308,116 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey, normalizedValue: "", reason: "filler_or_stopword" };
   }
   if (
-    (normalizedKey === "operator_name" || normalizedKey === "user_name" || normalizedKey === "name") &&
-    firstToken &&
-    (BARE_STOPWORD_VALUES.has(firstToken) ||
-      PLACEHOLDER_VALUES.has(firstToken) ||
-      /^(?:vision|jarvis|friday|system|assistant|prompt|instruction|instructions|ai|bot|model)$/.test(
-        firstToken
-      ))
+    tokens.length >= 2 &&
+    DANGLING_FRAGMENT_END_RX.test(lower) &&
+    !/^(?:build|make|create|design|help)\b/i.test(lower)
   ) {
-    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_name_token" };
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "incomplete_fragment" };
+  }
+  if (
+    (normalizedKey === "operator_name" ||
+      normalizedKey === "user_name" ||
+      normalizedKey === "name" ||
+      normalizedKey === "home_city" ||
+      normalizedKey === "favorite_food") &&
+    (WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES.has(lower) ||
+      (tokens.length === 1 &&
+        (BARE_STOPWORD_VALUES.has(firstToken) ||
+          PLACEHOLDER_VALUES.has(firstToken) ||
+          /^(?:vision|jarvis|friday|system|assistant|prompt|instruction|instructions|ai|bot|model)$/.test(
+            firstToken
+          ))))
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_identity_value" };
+  }
+  if (
+    normalizedKey === "goal" &&
+    WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES.has(lower)
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_goal_filler" };
   }
 
   return { ok: true, normalizedKey, normalizedValue };
+}
+
+export interface LegacyFactCandidate {
+  key: string;
+  value: string;
+  updated_at?: string;
+}
+
+export interface QuarantinedFactRecord {
+  key: string;
+  value: string;
+  reason: string;
+  updated_at: string;
+}
+
+export interface CleanMigrationResult<T extends LegacyFactCandidate> {
+  clean: T[];
+  quarantined: QuarantinedFactRecord[];
+  deduplicatedCount: number;
+  cleanedCount: number;
+}
+
+/**
+ * Validates every legacy record using `validateCanonicalFact`, quarantines invalid/fragment/
+ * garbled/injection rows, and deduplicates by canonical field key (keeping newest updated_at).
+ */
+export function cleanAndDeduplicateFacts<T extends LegacyFactCandidate>(
+  records: T[],
+  options?: { preserveKeyCaseForExactAliases?: boolean }
+): CleanMigrationResult<T> {
+  const byCanonical = new Map<string, { rec: T; tsMs: number }>();
+  const quarantined: QuarantinedFactRecord[] = [];
+  let deduplicatedCount = 0;
+
+  for (const raw of records) {
+    if (!raw || typeof raw !== "object") continue;
+    const rawKey = String(raw.key || "").trim();
+    const rawVal = String(raw.value || "");
+    const res = validateCanonicalFact(rawKey, rawVal);
+    const tsStr = typeof raw.updated_at === "string" && raw.updated_at.trim()
+      ? raw.updated_at
+      : new Date().toISOString();
+    if (!res.ok) {
+      quarantined.push({
+        key: rawKey || "<empty>",
+        value: rawVal.slice(0, 120),
+        reason: res.reason || "invalid_canonical_fact",
+        updated_at: tsStr,
+      });
+      continue;
+    }
+
+    const canonKey = canonicalizeFactKey(res.normalizedKey);
+    const outKey = options?.preserveKeyCaseForExactAliases ? res.normalizedKey : canonKey;
+    const nextRec: T = {
+      ...raw,
+      key: outKey,
+      value: res.normalizedValue,
+      updated_at: tsStr,
+    };
+    const tsMs = Date.parse(tsStr);
+    const safeTs = Number.isFinite(tsMs) ? tsMs : 0;
+
+    const existing = byCanonical.get(canonKey);
+    if (existing) {
+      deduplicatedCount += 1;
+      if (safeTs >= existing.tsMs) {
+        byCanonical.set(canonKey, { rec: nextRec, tsMs: safeTs });
+      }
+    } else {
+      byCanonical.set(canonKey, { rec: nextRec, tsMs: safeTs });
+    }
+  }
+
+  return {
+    clean: Array.from(byCanonical.values()).map((x) => x.rec),
+    quarantined,
+    deduplicatedCount,
+    cleanedCount: quarantined.length + deduplicatedCount,
+  };
 }
 
 const CLAUSE_BREAK_RX = /[,;:.!?]|\b(?:but|however|although|except|meanwhile|instead|then|while)\b/i;
@@ -336,7 +531,7 @@ export function buildSpeakText(displayText: string, options?: SpeakTextOptions):
     .split(/\n+/)
     .filter(
       (line) =>
-        !/^\s*(?:\[(?:LLM|web_search_quick|ULTRON GUARD|SECURITY WARNING|debug|trace)\]|(?:latency_ms|provider_mode|route_trace|tool_activity|tools_used|status|db_path|memory_count)\s*[:=])/i.test(
+        !/^\s*(?:\[(?:LLM|web_search_quick|ULTRON GUARD|SECURITY WARNING|debug|trace|DB)\]|(?:latency_ms|provider_mode|route_trace|tool_activity|tools_used|status|db_path|memory_count|persistent_count|cache_count)\s*[:=])/i.test(
           line
         )
     )
@@ -352,9 +547,10 @@ export function buildSpeakText(displayText: string, options?: SpeakTextOptions):
     // Remove markdown links (keep visible label) and bare URLs
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, "$1")
     .replace(/https?:\/\/\S+/gi, " ")
-    // Remove source / timestamp / latency / telemetry parentheticals and trailers
-    .replace(/\(\s*(?:source|latency|provider|model|status|score)\s*[:=][^)]*\)/gi, " ")
+    // Remove source / timestamp / latency / telemetry / internal tool labels
+    .replace(/\(\s*(?:source|noted\s+by|latency|provider|model|status|score)\s*[:=]?\s*[^)]*\)/gi, " ")
     .replace(/\b(?:source|provider|model|latency_ms|inference_latency_ms|tools_used|tool_errors|status)\s*[:=]\s*[^\s,;)]+/gi, " ")
+    .replace(/\b(?:MemoryStore|CoreBrainMemory|Core Self memory|save_memory|list_memories|get_memory|search_memory|update_memory|delete_memory)\b/gi, " ")
     .replace(/\(\s*\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\s+[A-Za-z/_]+)?)?\s*\)/g, " ")
     .replace(/\b\d+\s*ms\b/gi, " ")
     // Remove markdown headers, emphasis, list markers, table pipes, backticks, emojis
@@ -421,3 +617,135 @@ export function sanitizeExternalToolPayload<T extends Record<string, unknown>>(
     honest_status,
   };
 }
+
+const EXTERNAL_PLATFORM_RX =
+  /\b(?:github|google|gmail|youtube|facebook|fb|instagram|twitter|x\.com|linkedin|tiktok|whatsapp|reddit|telegram|discord|spotify|netflix|amazon|wikipedia|apple\s+id|icloud|online|on\s+the\s+web|on\s+the\s+internet|search\s+(?:the\s+)?web)\b|https?:\/\/\S+|www\.\S+/i;
+
+const LOCAL_APP_ANCHOR_RX =
+  /\b(?:in\s+this\s+app|on\s+this\s+app|this\s+app|locally?|local\s+(?:db|database|memory|profile|records?|account)|stored\s+here|saved\s+here|your\s+(?:memory|database|records?)|my\s+saved|my\s+stored)\b/i;
+
+const NON_SELF_DOMAIN_EXCLUSION_RX =
+  /\b(?:weather|forecast|temperature|rainfall|humidity|news|headline|price\s+of|cost\s+of|btc|bitcoin|exchange\s+rate|tasks?|reminders?|timers?|schedule|morning\s+briefing|battery|storage|free\s+space|disk\s+space|wifi|wi-fi|bluetooth|torch|touch|flashlight|flash\s*light|light|lamp|door|thermostat|ac\b|tv\b|cctv|camera|where(?:'s|\s+is)\s+my\s+(?:own\s+)?(?:phone|handset|device)|3d|cad|stl|mesh|blueprint|scan\s+secrets?|red[- ]?team|snapshot|rollback|defrag|quarantine|heart\s*rate|spo2|steps\s+today|pursue|chase|following\s+me|scam|phishing|how\s+old\s+is\s+(?:someone|anyone)|build\s+(?:a|an|me)|create\s+(?:a|an))\b/i;
+
+const INTERROGATIVE_OR_REQUEST_RX =
+  /(?:^\s*(?:what|who|where|which|how|do\s+you|have\s+you|did\s+i|can\s+you|could\s+you|would\s+you|tell\s+me|show(?:\s+me)?|list|read(?:\s+back)?|display|check|view|recall|recap|give\s+me|pull\s+up)\b|\?\s*$)/i;
+
+const FIRST_PERSON_SELF_SCOPE_RX =
+  /\b(?:about\s+me|of\s+me|on\s+me|for\s+me|regarding\s+me|who\s+am\s+i|who\s+i\s+am|who\s+is\s+(?:myself|the\s+operator|the\s+user)|(?:info(?:rmation)?|details|facts?|data|records?)\s+(?:you\s+)?(?:have|hold|saved?|stored?)\s+(?:on|about|for)\s+me|my\s+(?:[a-z0-9_-]+\s+){0,2}?(?:profile|identity|data|details|info|information|account|settings?|preferences?|prefs|background|facts?|memories|memory|name|location|home\s*city|city|food|favorite\s+food|goal|likes?|dislikes?|favorites?|courses?|classes?|school|style|records?)|what\s+i\s+(?:told|said|shared|saved|stored))\b/i;
+
+const SELF_CORRECTION_OR_CLARIFICATION_CUE_RX =
+  /(?:^\s*(?:no|nope|nah|wait|actually|sorry|correction|meaning|instead|rather|just|only|i\s+mean|i\s+meant)\b|\b(?:i\s+meant|i\s+mean|not\s+that|not\s+(?:online|external)|in\s+this\s+app|stored\s+here|saved\s+here|locally|my\s+own|about\s+me|what\s+about\s+my|and\s+my)\b)/i;
+
+const EXPLICIT_WRITE_DECLARATION_RX =
+  /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:call\s+me|my\s+name\s+is|i\s+am\s+(?!the\b|who\b|based\b)|i\s+live\s+in|i\s+stay\s+in|my\s+favorite\s+food\s+is|my\s+goal\s+is|remember(?:\s+that)?|save\s+(?:that|this|my)|update\s+my|set\s+my|change\s+my|delete\s+my|wipe\s+my)\b/i;
+
+export interface SelfReferenceClassification {
+  matched: boolean;
+  explicitExternalOnly: boolean;
+  inheritedFromClarification: boolean;
+  requestedTopics: string[];
+}
+
+export function hasAffirmativeExternalPlatformOrUrl(text: string): boolean {
+  const s = String(text || "");
+  const rx = new RegExp(EXTERNAL_PLATFORM_RX.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(s)) !== null) {
+    if (!isNegatedInClause(s, m.index)) {
+      return true;
+    }
+    if (m[0].length === 0) rx.lastIndex += 1;
+  }
+  return false;
+}
+
+export function extractRequestedSelfTopics(text: string): string[] {
+  const lower = String(text || "").toLowerCase();
+  const topics: string[] = [];
+  if (/\b(?:name|who\s+am\s+i|who\s+i\s+am|identity|operator)\b/.test(lower)) topics.push("operator_name");
+  if (/\b(?:city|home\s*city|location|live|stay|based)\b/.test(lower)) topics.push("home_city");
+  if (/\b(?:food|eat|dish|meal|favorite\s+food)\b/.test(lower)) topics.push("favorite_food");
+  if (/\b(?:goal|aim|mission|objective)\b/.test(lower)) topics.push("goal");
+  if (/\b(?:like|likes|love|enjoy|favorite|favorites)\b/.test(lower) && !/\bfavorite\s+food\b/.test(lower)) {
+    topics.push("operator_likes");
+  }
+  if (/\b(?:dislike|dislikes|hate)\b/.test(lower)) topics.push("operator_dislikes");
+  if (/\b(?:preference|preferences|prefs|style|settings?)\b/.test(lower)) topics.push("settings");
+  if (/\b(?:courses?|classes?|school|university)\b/.test(lower)) topics.push("courses");
+  if (/\b(?:all|everything|full|profile|details|info|information|data|about\s+me|what\s+do\s+you\s+know)\b/.test(lower)) {
+    if (!topics.includes("all")) topics.push("all");
+  }
+  return topics;
+}
+
+/**
+ * Classifies whether a prompt (or follow-up correction/clarification referring to a prior
+ * self intent) targets the operator's stored data/settings/identity inside THIS app.
+ * Resolves deterministically local first; external ONLY if an unaffirmed external platform/URL is present.
+ */
+export function classifySelfReferenceQuery(
+  rawText: string,
+  hasPriorSelfIntent = false
+): SelfReferenceClassification {
+  const text = String(rawText || "").replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "").trim();
+  if (!text) {
+    return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
+  }
+  if (EXPLICIT_WRITE_DECLARATION_RX.test(text)) {
+    return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
+  }
+  if (/\b(?:previous|last)\s+project\b|\breplay\s+(?:my\s+)?project\b/i.test(text)) {
+    return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
+  }
+
+  const externalAffirmative = hasAffirmativeExternalPlatformOrUrl(text);
+  const localAnchored = LOCAL_APP_ANCHOR_RX.test(text);
+  if (externalAffirmative && !localAnchored) {
+    return {
+      matched: false,
+      explicitExternalOnly: FIRST_PERSON_SELF_SCOPE_RX.test(text),
+      inheritedFromClarification: false,
+      requestedTopics: [],
+    };
+  }
+
+  if (NON_SELF_DOMAIN_EXCLUSION_RX.test(text)) {
+    return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
+  }
+
+  const requestedTopics = extractRequestedSelfTopics(text);
+  const isDirectSelfRef =
+    FIRST_PERSON_SELF_SCOPE_RX.test(text) &&
+    (INTERROGATIVE_OR_REQUEST_RX.test(text) ||
+      /^(?:my\s+(?:[a-z0-9_-]+\s+){0,2}?(?:profile|details|info|information|settings?|preferences?|prefs|identity|facts?|memories|records?)|about\s+me|who\s+am\s+i)[.!?\s]*$/i.test(
+        text
+      ) ||
+      /\b(?:what|who|where|saved|stored|have\s+on\s+file|know\s+about\s+me|remember\s+about\s+me)\b/i.test(text));
+
+  if (isDirectSelfRef) {
+    return {
+      matched: true,
+      explicitExternalOnly: false,
+      inheritedFromClarification: false,
+      requestedTopics: requestedTopics.length > 0 ? requestedTopics : ["all"],
+    };
+  }
+
+  if (
+    hasPriorSelfIntent &&
+    text.length <= 160 &&
+    (SELF_CORRECTION_OR_CLARIFICATION_CUE_RX.test(text) ||
+      requestedTopics.length > 0 ||
+      localAnchored)
+  ) {
+    return {
+      matched: true,
+      explicitExternalOnly: false,
+      inheritedFromClarification: true,
+      requestedTopics: requestedTopics.length > 0 ? requestedTopics : ["all"],
+    };
+  }
+
+  return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
+}
+

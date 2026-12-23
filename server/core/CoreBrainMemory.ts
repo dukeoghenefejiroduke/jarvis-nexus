@@ -18,6 +18,12 @@ import {
   resolveAudienceTier,
 } from "../../src/mindscape.js";
 import {
+  canonicalizeFactKey,
+  cleanAndDeduplicateFacts,
+  type QuarantinedFactRecord,
+  validateCanonicalFact,
+} from "../../src/invariants.js";
+import {
   type AppStatePromptContext,
   buildV7SystemPromptWithProfile,
 } from "./UnrestrictedV7Prompt.js";
@@ -589,6 +595,19 @@ export class CoreBrainMemory {
   private cloudMirror: CoreBrainMirrorAdapter | null = null;
   private isHydratingFromCloud = false;
   private readonly healthNotesWarnings = new Map<string, string>();
+  private legacyCleanupStats: {
+    quarantined: number;
+    deduplicated: number;
+    cleaned_count: number;
+    quarantined_records: QuarantinedFactRecord[];
+    last_cleaned_at: string | null;
+  } = {
+    quarantined: 0,
+    deduplicated: 0,
+    cleaned_count: 0,
+    quarantined_records: [],
+    last_cleaned_at: null,
+  };
 
   constructor(options?: { dbPath?: string; stateDir?: string }) {
     assertProductionVaultKeyConfigured();
@@ -609,6 +628,16 @@ export class CoreBrainMemory {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.initSchema();
+  }
+
+  getLegacyCleanupReport() {
+    return {
+      quarantined: this.legacyCleanupStats.quarantined,
+      deduplicated: this.legacyCleanupStats.deduplicated,
+      cleaned_count: this.legacyCleanupStats.cleaned_count,
+      quarantined_records: [...this.legacyCleanupStats.quarantined_records],
+      last_cleaned_at: this.legacyCleanupStats.last_cleaned_at,
+    };
   }
 
   getPersistenceDiagnostics(): {
@@ -636,8 +665,13 @@ export class CoreBrainMemory {
         .all() as Array<{ core_memories_json: string }>;
       for (const row of rows) {
         try {
-          const arr = JSON.parse(row.core_memories_json || "[]");
-          if (Array.isArray(arr)) memoryCount += arr.length;
+          const arr = JSON.parse(row.core_memories_json || "[]") as Array<{ key?: string; value?: string; updated_at?: string }>;
+          if (Array.isArray(arr)) {
+            const validArr = arr.filter(
+              (m) => m && typeof m.key === "string" && typeof m.value === "string" && validateCanonicalFact(m.key, m.value).ok
+            );
+            memoryCount += validArr.length;
+          }
         } catch {
           // ignore malformed legacy row
         }
@@ -927,6 +961,131 @@ export class CoreBrainMemory {
       CREATE INDEX IF NOT EXISTS idx_myapps_user ON myapps_permissions (user_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_audit_user_created ON account_audit_log (user_id, id DESC);
     `);
+
+    this.migrateAndCleanLegacyMemories();
+  }
+
+  migrateAndCleanLegacyMemories(): {
+    quarantined: number;
+    deduplicated: number;
+    cleaned_count: number;
+    quarantined_records: QuarantinedFactRecord[];
+  } {
+    let totalQuarantined = 0;
+    let totalDeduplicated = 0;
+    const allQuarantined: QuarantinedFactRecord[] = [];
+    const now = new Date().toISOString();
+
+    try {
+      const rows = this.db
+        .prepare("SELECT user_id, core_memories_json FROM core_self")
+        .all() as Array<{ user_id: string; core_memories_json: string }>;
+      for (const row of rows) {
+        let parsed: CoreMemoryItem[] = [];
+        try {
+          const arr = JSON.parse(row.core_memories_json || "[]");
+          if (Array.isArray(arr)) parsed = arr;
+        } catch {
+          totalQuarantined += 1;
+          allQuarantined.push({
+            key: "corrupt_core_memories_json",
+            value: String(row.core_memories_json || "").slice(0, 120),
+            reason: "malformed_json",
+            updated_at: now,
+          });
+          this.db
+            .prepare("UPDATE core_self SET core_memories_json = '[]', updated_at = ? WHERE user_id = ?")
+            .run(now, row.user_id);
+          continue;
+        }
+
+        const result = cleanAndDeduplicateFacts(parsed);
+        if (result.cleanedCount > 0) {
+          totalQuarantined += result.quarantined.length;
+          totalDeduplicated += result.deduplicatedCount;
+          allQuarantined.push(...result.quarantined);
+          this.db
+            .prepare("UPDATE core_self SET core_memories_json = ?, updated_at = ? WHERE user_id = ?")
+            .run(JSON.stringify(result.clean.slice(-100)), now, row.user_id);
+        }
+      }
+
+      const profileRows = this.db
+        .prepare("SELECT user_id, display_name, home_city FROM user_profiles")
+        .all() as Array<{ user_id: string; display_name: string; home_city: string }>;
+      for (const pr of profileRows) {
+        let cleanName = pr.display_name || "";
+        let cleanCity = pr.home_city || "";
+        let dirty = false;
+        if (cleanName && !validateCanonicalFact("operator_name", cleanName).ok) {
+          totalQuarantined += 1;
+          allQuarantined.push({
+            key: "user_profiles.display_name",
+            value: cleanName.slice(0, 120),
+            reason: validateCanonicalFact("operator_name", cleanName).reason || "invalid_display_name",
+            updated_at: now,
+          });
+          cleanName = "";
+          dirty = true;
+        }
+        if (cleanCity && !validateCanonicalFact("home_city", cleanCity).ok) {
+          totalQuarantined += 1;
+          allQuarantined.push({
+            key: "user_profiles.home_city",
+            value: cleanCity.slice(0, 120),
+            reason: validateCanonicalFact("home_city", cleanCity).reason || "invalid_home_city",
+            updated_at: now,
+          });
+          cleanCity = "";
+          dirty = true;
+        }
+        if (dirty) {
+          this.db
+            .prepare("UPDATE user_profiles SET display_name = ?, home_city = ?, updated_at = ? WHERE user_id = ?")
+            .run(cleanName, cleanCity, now, pr.user_id);
+        }
+      }
+
+      const totalCleaned = totalQuarantined + totalDeduplicated;
+      if (totalCleaned > 0) {
+        this.legacyCleanupStats = {
+          quarantined: this.legacyCleanupStats.quarantined + totalQuarantined,
+          deduplicated: this.legacyCleanupStats.deduplicated + totalDeduplicated,
+          cleaned_count: this.legacyCleanupStats.cleaned_count + totalCleaned,
+          quarantined_records: [...this.legacyCleanupStats.quarantined_records, ...allQuarantined].slice(-200),
+          last_cleaned_at: now,
+        };
+        try {
+          this.db
+            .prepare(
+              "INSERT INTO account_audit_log (user_id, category, summary, details_json, created_at) VALUES (?, ?, ?, ?, ?)"
+            )
+            .run(
+              "system_migration",
+              "legacy_memory_cleanup",
+              `Cleaned ${totalCleaned} legacy record(s) (quarantined=${totalQuarantined}, deduplicated=${totalDeduplicated}).`,
+              JSON.stringify({
+                quarantined: totalQuarantined,
+                deduplicated: totalDeduplicated,
+                cleaned_count: totalCleaned,
+                sample: allQuarantined.slice(0, 20),
+              }),
+              now
+            );
+        } catch {
+          // non-fatal audit log
+        }
+      }
+    } catch {
+      // non-fatal during schema setup
+    }
+
+    return {
+      quarantined: totalQuarantined,
+      deduplicated: totalDeduplicated,
+      cleaned_count: totalQuarantined + totalDeduplicated,
+      quarantined_records: allQuarantined,
+    };
   }
 
   attachCloudMirror(mirror: CoreBrainMirrorAdapter | null): void {
@@ -3124,18 +3283,23 @@ export class CoreBrainMemory {
     userId: string,
     item: { key: string; value: string; source_face: string; epistemic_tag?: CoreMemoryItem["epistemic_tag"] }
   ): CoreMemoryItem {
+    const validated = validateCanonicalFact(String(item.key || ""), String(item.value || ""));
+    if (!validated.ok) {
+      throw new Error(`Rejected invalid core memory fact (${validated.reason || "invalid_canonical_fact"}).`);
+    }
     const cur = this.getCoreSelf(userId);
-    const key = String(item.key || "").trim().slice(0, 80);
-    const value = String(item.value || "").trim().slice(0, 500);
+    const canonKey = canonicalizeFactKey(validated.normalizedKey);
     const source_face = String(item.source_face || "V.I.S.I.O.N.").trim().slice(0, 60);
     const rec: CoreMemoryItem = {
-      key,
-      value,
+      key: canonKey,
+      value: validated.normalizedValue,
       source_face,
       epistemic_tag: item.epistemic_tag || "memory",
       updated_at: new Date().toISOString(),
     };
-    const filtered = cur.core_memories.filter((m) => m.key.toLowerCase() !== key.toLowerCase());
+    const filtered = cur.core_memories.filter(
+      (m) => canonicalizeFactKey(m.key) !== canonKey && validateCanonicalFact(m.key, m.value).ok
+    );
     filtered.push(rec);
     this.updateCoreSelf(userId, { core_memories: filtered.slice(-100) });
     return rec;
@@ -3143,10 +3307,17 @@ export class CoreBrainMemory {
 
   recallCoreMemories(userId: string, query?: string): CoreMemoryItem[] {
     const cur = this.getCoreSelf(userId);
+    const cleanOnly = cur.core_memories.filter(
+      (m) => m && typeof m.key === "string" && typeof m.value === "string" && validateCanonicalFact(m.key, m.value).ok
+    );
     const q = String(query || "").trim().toLowerCase();
-    if (!q) return [...cur.core_memories];
-    return cur.core_memories.filter(
-      (m) => m.key.toLowerCase().includes(q) || m.value.toLowerCase().includes(q)
+    if (!q) return [...cleanOnly];
+    const canonQ = canonicalizeFactKey(q);
+    return cleanOnly.filter(
+      (m) =>
+        m.key.toLowerCase().includes(q) ||
+        canonicalizeFactKey(m.key) === canonQ ||
+        m.value.toLowerCase().includes(q)
     );
   }
 

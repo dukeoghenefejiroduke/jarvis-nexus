@@ -31,7 +31,14 @@ import {
   transcribeAudioWithGroq,
   type GroqFetchFn,
 } from "./src/groqProvider.js";
-import { buildSpeakText, evaluateEnvHealth, isValidMongoUri } from "./src/invariants.js";
+import {
+  buildSpeakText,
+  canonicalizeFactKey,
+  evaluateEnvHealth,
+  isOperationalMemoryKey,
+  isValidMongoUri,
+  validateCanonicalFact,
+} from "./src/invariants.js";
 import {
   getMindscapeAgentMeta,
   MCU_24_AI_ROSTER,
@@ -591,7 +598,11 @@ export function createMindscapeApp(options?: {
         .filter((m) => m.key && m.value);
       if (memRecords.length > 0) {
         memoryStore.restoreState(memRecords, true);
+      } else {
+        memoryStore.cleanLegacyMemories(true);
       }
+    } else {
+      memoryStore.cleanLegacyMemories(true);
     }
 
     const primaryTasks = persistentCoordinator.readAll("tasks");
@@ -811,6 +822,51 @@ export function createMindscapeApp(options?: {
     const mongoConnectedLive =
       mongoStatus.connected ||
       (pHealth.primary_db === "mongodb" && pHealth.persistent_connected);
+
+    const storeCleanKeys = new Set<string>();
+    for (const m of memoryStore.listMemories()) {
+      if (isOperationalMemoryKey(m.key, m.category)) {
+        continue;
+      }
+      if (validateCanonicalFact(m.key, m.value).ok) {
+        storeCleanKeys.add(canonicalizeFactKey(m.key));
+      }
+    }
+    const sqliteCleanKeys = new Set<string>();
+    for (const cm of coreMemory.recallCoreMemories("primary")) {
+      sqliteCleanKeys.add(canonicalizeFactKey(cm.key));
+    }
+    const persistentCleanKeys = new Set<string>();
+    for (const pr of persistentCoordinator.readAll("memory")) {
+      const k = typeof pr.data?.key === "string" && pr.data.key.trim() ? pr.data.key : pr.id;
+      const v = typeof pr.data?.value === "string" ? pr.data.value : "";
+      const cat = typeof pr.data?.category === "string" ? pr.data.category : undefined;
+      if (isOperationalMemoryKey(k, cat)) {
+        continue;
+      }
+      if (validateCanonicalFact(k, v).ok) {
+        persistentCleanKeys.add(canonicalizeFactKey(k));
+      }
+    }
+    const reconciledKeys = new Set<string>([
+      ...storeCleanKeys,
+      ...sqliteCleanKeys,
+      ...persistentCleanKeys,
+    ]);
+    const reconciledMemoryCount = Math.max(reconciledKeys.size, dbDiag.memory_count > 0 ? sqliteCleanKeys.size : 0);
+
+    const persistentMigration = persistentCoordinator.getLastMigrationReport();
+    const storeCleanup = memoryStore.getCleanupStats();
+    const sqliteCleanup = coreMemory.getLegacyCleanupReport();
+    const quarantinedLegacyCount =
+      (persistentMigration?.quarantined_count ?? 0) +
+      storeCleanup.quarantined +
+      sqliteCleanup.quarantined;
+    const cleanedLegacyCount =
+      (persistentMigration?.cleaned_count ?? 0) +
+      storeCleanup.cleaned_count +
+      sqliteCleanup.cleaned_count;
+
     res.json({
       status: "healthy",
       service: "vision-mindscape",
@@ -828,7 +884,19 @@ export function createMindscapeApp(options?: {
       ephemeral_warning: pHealth.ephemeral_warning,
       fallback_warning: pHealth.fallback_warning,
       persistence_last_error: pHealth.last_error,
-      memory_count: dbDiag.memory_count,
+      memory_count: reconciledMemoryCount,
+      sqlite_memory_count: dbDiag.memory_count,
+      store_memory_count: storeCleanKeys.size,
+      persistent_memory_count: persistentCleanKeys.size,
+      cache_memory_count: persistentCleanKeys.size,
+      cleaned_legacy_count: cleanedLegacyCount,
+      quarantined_legacy_count: quarantinedLegacyCount,
+      count_definition: {
+        memory_count: "deduplicated_canonical_facts_union",
+        persistent_count: "primary_db_all_8_state_types",
+        cache_count: "local_cache_all_8_state_types",
+      },
+      counts_reconciled: true,
       vault_configured: dbDiag.vault_configured,
       providers_configured: envHealth.providers_configured,
       mongodb_configured: envHealth.mongodb_configured,

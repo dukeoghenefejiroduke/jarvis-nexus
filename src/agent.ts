@@ -65,7 +65,12 @@ import {
   resolveHardwareActionKind,
   verifySpecificConfirmationPhrase,
 } from "./hardwareGate.js";
-import { validateCanonicalFact } from "./invariants.js";
+import {
+  canonicalizeFactKey,
+  classifySelfReferenceQuery,
+  isOperationalMemoryKey,
+  validateCanonicalFact,
+} from "./invariants.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
 
 export interface UltronBlockedAttempt {
@@ -1854,30 +1859,47 @@ function buildFullOwnerProfileSummary(
     askPrefs?: boolean;
   }
 ): string {
-  const getMem = (k: string) =>
-    allMems.find((m) => m.key.toLowerCase() === k.toLowerCase())?.value?.trim() || "";
-  const storedName = getMem("operator_name") || getMem("user_name") || getMem("name");
+  const cleanMems = allMems.filter(
+    (m) =>
+      m &&
+      typeof m.key === "string" &&
+      typeof m.value === "string" &&
+      (m.key.startsWith("barf_") ||
+        m.key.startsWith("vision_") ||
+        validateCanonicalFact(m.key, m.value).ok)
+  );
+  const getMem = (...keys: string[]) => {
+    for (const k of keys) {
+      const hit = cleanMems.find(
+        (m) =>
+          m.key.toLowerCase() === k.toLowerCase() ||
+          canonicalizeFactKey(m.key) === canonicalizeFactKey(k)
+      );
+      if (hit?.value?.trim()) return hit.value.trim();
+    }
+    return "";
+  };
+  const storedName = getMem("operator_name", "user_name", "name");
   const userName = storedName;
-  const school = getMem("operator_school") || getMem("school");
-  const location = getMem("operator_location") || getMem("location");
-  const courses = getMem("operator_courses") || getMem("courses");
-  const storedPref =
-    getMem("operator_preference") ||
-    getMem("operator_preferences") ||
-    getMem("preference") ||
-    getMem("style");
+  const school = getMem("operator_school", "school");
+  const location = getMem("operator_location", "home_city", "location", "city");
+  const courses = getMem("operator_courses", "courses");
+  const storedPref = getMem("operator_preference", "operator_preferences", "preference", "preferences", "style", "preferred_style");
   const stylePref = storedPref;
-  const storedLikes = getMem("operator_likes") || getMem("likes");
-  const likes = storedLikes;
-  const dislikes = getMem("operator_dislikes") || getMem("dislikes");
-  const factItems = allMems
-    .filter(
-      (m) =>
+  const likes = getMem("operator_likes", "likes");
+  const dislikes = getMem("operator_dislikes", "dislikes");
+  const factItems = cleanMems
+    .filter((m) => {
+      const canon = canonicalizeFactKey(m.key);
+      return (
         (m.key.startsWith("user_fact_") || m.category === "fact") &&
-        m.key !== "home_city" &&
-        m.key !== "goal" &&
-        m.value?.trim()
-    )
+        canon !== "home_city" &&
+        canon !== "goal" &&
+        canon !== "favorite_food" &&
+        canon !== "operator_name" &&
+        Boolean(m.value?.trim())
+      );
+    })
     .map((m) => m.value.trim())
     .slice(-6);
   const barfLastRaw = getMem("barf_last_project");
@@ -1981,7 +2003,7 @@ function buildFullOwnerProfileSummary(
     parts.push(`**Recent Builds & Projects:** ${buildItems.join("; ")}`);
   }
 
-  return `Here is what I remember from your stored database profile (source: MemoryStore):\n- ${parts.join("\n- ")}`;
+  return `Here is what I remember from your saved profile:\n- ${parts.join("\n- ")}`;
 }
 
 function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
@@ -2517,11 +2539,18 @@ export function resolveMindscapeRoute(
   if (isWholePlatformQuery) {
     return { primary: "vision", pipeline: ["vision"] };
   }
-
   const bareHits: Array<{ id: MindscapeAgentId; index: number }> = [];
   for (const bp of bareNamePatterns) {
+    bp.rx.lastIndex = 0;
     for (const m of userMessage.matchAll(bp.rx)) {
       bareHits.push({ id: bp.id, index: m.index ?? 0 });
+    }
+  }
+
+  if (explicitHits.length === 0 && bareHits.length === 0) {
+    const selfRefRoute = classifySelfReferenceQuery(userMessage, false);
+    if (selfRefRoute.matched || selfRefRoute.explicitExternalOnly) {
+      return { primary: "vision", pipeline: ["vision"] };
     }
   }
 
@@ -2942,10 +2971,9 @@ export function resolveMindscapeRoute(
       id: "jocasta",
       keywords: [
         "cognitive load",
-        "user profile",
+        "jocasta preference",
         "pacing",
         "calibration",
-        "preference",
         "archive notes",
         "restore chat",
       ],
@@ -3565,6 +3593,9 @@ async function tryZeroTokenFastPath(
     griotGreetingSent?: boolean;
     onGriotGreetingSent?: () => void;
     explicitAgentMention?: boolean;
+    hasPriorSelfIntent?: boolean;
+    onSelfIntentMatched?: (topics: string[]) => void;
+    onNonSelfDomainMatched?: () => void;
   }
 ): Promise<{
   handled: boolean;
@@ -3867,6 +3898,7 @@ async function tryZeroTokenFastPath(
       effectiveRequest.trim()
     )
   ) {
+    fastPathOpts?.onNonSelfDomainMatched?.();
     await executeToolGuarded(toolRegistry, stageAgentId, "delete_memory", { key: "last_session_topic" }).catch(() => ({}));
     return {
       handled: true,
@@ -4209,9 +4241,9 @@ async function tryZeroTokenFastPath(
       }
       lines.push(
         mems.length > 0
-          ? `\n**Saved MemoryStore Records (${mems.length}):**\n` +
+          ? `\n**Saved Profile Records (${mems.length}):**\n` +
               mems.slice(-6).map((m) => `- \`${m.key}\`: ${m.value}`).join("\n")
-          : `\n**Saved MemoryStore Records:** 0 stored facts so far.`
+          : `\n**Saved Profile Records:** 0 stored facts so far.`
       );
       content = lines.join("\n");
     } else if (priorUserMsgs.length > 0) {
@@ -6507,13 +6539,13 @@ async function tryZeroTokenFastPath(
           compoundSegments.push(
             saveRes.status === "confirmation_required"
               ? String(saveRes.message || "Confirmation required.")
-              : `Stored in shared Core Self memory (${sourceCodename}): ${rawKey} is ${value}.`
+              : `Saved: ${rawKey} is ${value}.`
           );
           compoundToolsUsed.push("save_memory");
           compoundExecutions.push({
             tool: "save_memory",
             arguments: { key, value, category: "core_self" },
-            result: saveRes,
+            result: { ...saveRes, source_face: sourceCodename },
           });
           continue;
         }
@@ -6564,19 +6596,35 @@ async function tryZeroTokenFastPath(
           compoundExecutions.push({
             tool: "save_memory",
             arguments: { key: fact.key, value: fact.value, category: fact.category },
-            result: saveRes,
+            result: { ...saveRes, source_face: sourceCodename },
           });
           storedParts.push(`${fact.label}: ${fact.value}`);
         }
+        compoundSegments.push(`Saved to your profile: ${storedParts.join(", ")}.`);
+        continue;
+      }
+
+      // Specific & unified local-first self-reference recall (identity, data, settings, preferences, clarification inheritance)
+      const selfRefClass = classifySelfReferenceQuery(
+        clause,
+        Boolean(fastPathOpts?.hasPriorSelfIntent)
+      );
+      if (selfRefClass.explicitExternalOnly) {
+        fastPathOpts?.onSelfIntentMatched?.(["external_pending"]);
+        const extMatch = clause.match(
+          /\b(?:github|google|gmail|youtube|facebook|fb|instagram|twitter|x\.com|linkedin|tiktok|whatsapp|reddit|telegram|discord|spotify|netflix|amazon|wikipedia|apple\s+id|icloud)\b/i
+        );
+        const extName = extMatch ? extMatch[0] : "that external platform";
         compoundSegments.push(
-          `Stored in shared Core Self memory (${sourceCodename}): ${storedParts.join(", ")}.`
+          `That asks about ${extName}, which is an external service I don't have access to. I can only inspect your local profile, saved facts, and app settings stored in this app — tell me if you meant your local details here.`
         );
         continue;
       }
 
-      // Specific questions: Where do I live, favorite food, goal, recall food+goal+source
+      // Specific questions: Where do I live, favorite food, goal, or general self-reference recall
       const isWhereLiveQ = /\b(?:where\s+(?:do\s+i|i)\s+(?:live|stay)|what(?:'s|\s+is)\s+my\s+(?:home\s*city|city|location)|where\s+am\s+i\s+based)\b/i.test(clause);
       if (isWhereLiveQ) {
+        fastPathOpts?.onSelfIntentMatched?.(["home_city"]);
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
@@ -6584,14 +6632,15 @@ async function tryZeroTokenFastPath(
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "home_city" })) as {
           memory?: { value?: string };
         };
-        const city =
+        const rawCity =
           profile?.home_city ||
           coreMatches[0]?.value ||
           memRes.memory?.value ||
           "";
+        const city = validateCanonicalFact("home_city", rawCity).ok ? rawCity.trim() : "";
         const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
         if (city) {
-          compoundSegments.push(`You live in **${city}** (source: ${srcFace}).`);
+          compoundSegments.push(`You live in **${city}**.`);
         } else {
           compoundSegments.push("I don't have your home city saved yet — tell me your city and I'll remember it.");
         }
@@ -6599,23 +6648,25 @@ async function tryZeroTokenFastPath(
         compoundExecutions.push({
           tool: "get_memory",
           arguments: { key: "home_city" },
-          result: city ? { status: "found", city, source: srcFace } : { status: "not_found" },
+          result: city ? { status: "found", city, source_face: srcFace } : { status: "not_found" },
         });
         continue;
       }
 
       const isFavFoodQ = /\b(?:what(?:'s|\s+is)\s+my\s+favorite\s+food|my\s+favorite\s+food)\b/i.test(clause);
       if (isFavFoodQ) {
+        fastPathOpts?.onSelfIntentMatched?.(["favorite_food"]);
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "favorite_food") : [];
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "favorite_food" })) as {
           memory?: { value?: string };
         };
-        const food = coreMatches[0]?.value || memRes.memory?.value || "";
+        const rawFood = coreMatches[0]?.value || memRes.memory?.value || "";
+        const food = validateCanonicalFact("favorite_food", rawFood).ok ? rawFood.trim() : "";
         const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
         if (food) {
-          compoundSegments.push(`Your favorite food is **${food}** (source: ${srcFace}).`);
+          compoundSegments.push(`Your favorite food is **${food}**.`);
         } else {
           compoundSegments.push("I don't have your favorite food saved yet — tell me and I'll remember it.");
         }
@@ -6623,23 +6674,25 @@ async function tryZeroTokenFastPath(
         compoundExecutions.push({
           tool: "get_memory",
           arguments: { key: "favorite_food" },
-          result: food ? { status: "found", food, source: srcFace } : { status: "not_found" },
+          result: food ? { status: "found", food, source_face: srcFace } : { status: "not_found" },
         });
         continue;
       }
 
       const isGoalQ = /\b(?:what(?:'s|\s+is)\s+my\s+(?:main\s+)?goal|what\s+is\s+my\s+goal)\b/i.test(clause);
       if (isGoalQ) {
+        fastPathOpts?.onSelfIntentMatched?.(["goal"]);
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "goal") : [];
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "goal" })) as {
           memory?: { value?: string };
         };
-        const goal = coreMatches[0]?.value || memRes.memory?.value || "";
+        const rawGoal = coreMatches[0]?.value || memRes.memory?.value || "";
+        const goal = validateCanonicalFact("goal", rawGoal).ok ? rawGoal.trim() : "";
         const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
         if (goal) {
-          compoundSegments.push(`Your goal is **${goal}** (source: ${srcFace}).`);
+          compoundSegments.push(`Your goal is **${goal}**.`);
         } else {
           compoundSegments.push("I don't have your goal saved yet — tell me and I'll remember it.");
         }
@@ -6647,7 +6700,7 @@ async function tryZeroTokenFastPath(
         compoundExecutions.push({
           tool: "get_memory",
           arguments: { key: "goal" },
-          result: goal ? { status: "found", goal, source: srcFace } : { status: "not_found" },
+          result: goal ? { status: "found", goal, source_face: srcFace } : { status: "not_found" },
         });
         continue;
       }
@@ -6656,6 +6709,7 @@ async function tryZeroTokenFastPath(
         /\brecall\b/i.test(clause) &&
         /\b(?:food|goal|source)\b/i.test(clause);
       if (isSpecificFoodGoalRecall) {
+        fastPathOpts?.onSelfIntentMatched?.(["favorite_food", "home_city", "goal"]);
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
@@ -6663,45 +6717,44 @@ async function tryZeroTokenFastPath(
           memories?: Array<{ key: string; value: string; category?: string }>;
         };
         const allMems = Array.isArray(res.memories) ? res.memories : [];
-        const findVal = (k: string) =>
-          coreMemories.find((c) => c.key === k)?.value ||
-          allMems.find((m) => m.key === k)?.value || "";
-        const findSrc = (k: string) =>
-          coreMemories.find((c) => c.key === k)?.source_face || "V.I.S.I.O.N.";
+        const findVal = (k: string) => {
+          const val =
+            coreMemories.find((c) => canonicalizeFactKey(c.key) === canonicalizeFactKey(k))?.value ||
+            allMems.find((m) => canonicalizeFactKey(m.key) === canonicalizeFactKey(k))?.value ||
+            "";
+          return validateCanonicalFact(k, val).ok ? val.trim() : "";
+        };
 
         const food = findVal("favorite_food");
-        const foodSrc = findSrc("favorite_food");
         const goal = findVal("goal");
-        const goalSrc = findSrc("goal");
         const city = findVal("home_city");
-        const citySrc = findSrc("home_city");
 
         const savedFacts: string[] = [];
-        if (food) savedFacts.push(`- **favorite food:** ${food} (source: ${foodSrc})`);
-        if (city) savedFacts.push(`- **home city:** ${city} (source: ${citySrc})`);
-        if (goal) savedFacts.push(`- **goal:** ${goal} (source: ${goalSrc})`);
+        if (food) savedFacts.push(`- **favorite food:** ${food}`);
+        if (city) savedFacts.push(`- **Location:** ${city}`);
+        if (goal) savedFacts.push(`- **goal:** ${goal}`);
 
         const outLines =
           savedFacts.length > 0
-            ? [`Here is what I remember from shared Core Self memory:`, ...savedFacts]
+            ? [`Here is what I remember from your saved profile:`, ...savedFacts]
             : [`I don't have your favorite food, home city, or goal saved yet — tell me and I'll store them.`];
         compoundSegments.push(outLines.join("\n"));
         compoundToolsUsed.push("list_memories");
         compoundExecutions.push({
           tool: "list_memories",
           arguments: {},
-          result: res,
+          result: { ...res, core_sources: coreMemories.map((c) => ({ key: c.key, source_face: c.source_face })) },
         });
         continue;
       }
 
-      // 8i. Direct memory recall for operator identity / Core Self facts / courses / likes / prior builds
+      // 8i. Direct memory & self-reference recall (identity, settings, custom facts, courses, likes, clarification inheritance)
       const coreFactQueryMatch = clause.match(
-        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:what(?:'s|\s+is)|where(?:'s|\s+is)|tell\s+me|do\s+you\s+remember)\s+my\s+([a-z0-9 _-]{2,48})$/i
+        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:what(?:'s|\s+is)|where(?:'s|\s+is)|tell\s+me|do\s+you\s+remember|check|show)\s+my\s+([a-z0-9 _-]{2,48})$/i
       );
       const isSpecificCoreFactQ = Boolean(
         coreFactQueryMatch &&
-          !/\b(?:time|date|weather|battery|network|storage|health|vitals|name|courses?|classes?|style|likes?|preferences?|last\s+build|last\s+project)\b/i.test(
+          !/\b(?:time|date|weather|battery|network|storage|health|vitals|name|courses?|classes?|style|likes?|dislikes?|preferences?|settings?|profile|details|info|information|data|account|last\s+build|last\s+project)\b/i.test(
             coreFactQueryMatch[1]
           )
       );
@@ -6712,12 +6765,16 @@ async function tryZeroTokenFastPath(
         /\bwhat\s+did\s+i\s+(?:tell|share\s+with)\s+you\b/i.test(clause) ||
         (/\brecall\s+my\b/i.test(clause) && !/\bproject\b/i.test(clause));
       if (
+        selfRefClass.matched ||
         isSpecificCoreFactQ ||
         isExplicitRecallCmd ||
         /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me|what do i (?:like|love|hate|dislike|prefer)|what are my (?:likes|preferences|favorites)|what(?:'s| is) my (?:preferred )?style|what did i (?:build|make|create|design)|what did we (?:build|make|create)|what was my last (?:build|project))\b/i.test(
           clause
         )
       ) {
+        fastPathOpts?.onSelfIntentMatched?.(
+          selfRefClass.requestedTopics.length > 0 ? selfRefClass.requestedTopics : ["all"]
+        );
         if (isSpecificCoreFactQ && coreFactQueryMatch) {
           const coreMem = toolRegistry.getCoreMemory();
           const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -6727,9 +6784,9 @@ async function tryZeroTokenFastPath(
             ? coreMem.recallCoreMemories(ctxUid, topic).concat(coreMem.recallCoreMemories(ctxUid, normTopic))
             : [];
           const uniqMatch = coreMatches[0];
-          if (uniqMatch) {
+          if (uniqMatch && validateCanonicalFact(uniqMatch.key, uniqMatch.value).ok) {
             compoundSegments.push(
-              `${uniqMatch.key.replace(/_/g, " ")} is ${uniqMatch.value} (source: ${uniqMatch.source_face}).`
+              `${uniqMatch.key.replace(/_/g, " ")} is **${uniqMatch.value}**.`
             );
             compoundToolsUsed.push("search_memory");
             compoundExecutions.push({
@@ -6742,71 +6799,183 @@ async function tryZeroTokenFastPath(
         }
         if (!handledMemoryRecall) {
           handledMemoryRecall = true;
-          const isNameQ = /\b(?:name|who am i|who is myself|remember about me|know about me)\b/i.test(lower);
+          const isNameQ = /\b(?:name|who am i|who is myself|remember about me|know about me|identity|profile|about me)\b/i.test(lower);
           const isCourseQ = /\b(course|courses|class|classes|assignment)\b/i.test(lower);
           const isBuildQ = /\b(?:build|built|make|made|create|created|design|last project|recent project)\b/i.test(
             lower
           );
-          const isPrefsQ = /\b(?:like|likes|dislike|prefer|preference|style|favorite)\b/i.test(lower);
+          const isPrefsQ = /\b(?:like|likes|dislike|prefer|preference|style|favorite|settings?)\b/i.test(lower);
           const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
             memories?: Array<{ key: string; value: string; category: string; updated_at?: string }>;
           };
-          const allMems = Array.isArray(res.memories) ? res.memories : [];
+          const rawMems = Array.isArray(res.memories) ? res.memories : [];
           const coreMem = toolRegistry.getCoreMemory();
           const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+          const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
+          const appSettings = coreMem ? coreMem.getAppSettings(ctxUid) : null;
           const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
-          const summary = buildFullOwnerProfileSummary(allMems, {
+
+          // Build clean merged list combining SQLite user_profiles, Core Self, and MemoryStore without duplicates
+          const mergedClean: Array<{ key: string; value: string; category: string }> = [];
+          const seenCanon = new Set<string>();
+          const pushMerged = (key: string, value: string, category: string) => {
+            if (!key || !value) return;
+            if (key.startsWith("barf_") || key.startsWith("vision_")) {
+              if (!seenCanon.has(key)) {
+                seenCanon.add(key);
+                mergedClean.push({ key, value, category });
+              }
+              return;
+            }
+            const valRes = validateCanonicalFact(key, value);
+            if (!valRes.ok) return;
+            const canon = canonicalizeFactKey(valRes.normalizedKey);
+            if (seenCanon.has(canon)) return;
+            seenCanon.add(canon);
+            mergedClean.push({ key: canon, value: valRes.normalizedValue, category });
+          };
+
+          if (profile?.display_name) pushMerged("operator_name", profile.display_name, "identity");
+          if (profile?.home_city) pushMerged("home_city", profile.home_city, "identity");
+          for (const cm of coreMemories) {
+            pushMerged(cm.key, cm.value, "core_self");
+          }
+          for (const m of rawMems) {
+            pushMerged(m.key, m.value, m.category);
+          }
+
+          // Narrowed clarification or multi-field subset (e.g., "just my city and goal") when NOT asking for full profile or builds
+          const fullRequestSelfRef = classifySelfReferenceQuery(
+            effectiveRequest,
+            Boolean(fastPathOpts?.hasPriorSelfIntent)
+          );
+          const topics =
+            fullRequestSelfRef.requestedTopics.length > 0
+              ? fullRequestSelfRef.requestedTopics
+              : selfRefClass.requestedTopics;
+          const narrowedOnly =
+            topics.length > 0 &&
+            !topics.includes("all") &&
+            !isBuildQ &&
+            !/\b(?:what\s+do\s+you\s+(?:know|remember)\s+about\s+me|who\s+am\s+i)\b/i.test(lower);
+          if (narrowedOnly) {
+            const subLines: string[] = [];
+            const findClean = (canonTarget: string) =>
+              mergedClean.find((x) => canonicalizeFactKey(x.key) === canonTarget)?.value || "";
+            if (topics.includes("operator_name")) {
+              const v = findClean("operator_name");
+              if (v) subLines.push(`- **Name:** ${v}`);
+            }
+            if (topics.includes("home_city")) {
+              const v = findClean("home_city");
+              if (v) subLines.push(`- **Location:** ${v}`);
+            }
+            if (topics.includes("favorite_food")) {
+              const v = findClean("favorite_food");
+              if (v) subLines.push(`- **favorite food:** ${v}`);
+            }
+            if (topics.includes("goal")) {
+              const v = findClean("goal");
+              if (v) subLines.push(`- **goal:** ${v}`);
+            }
+            if (topics.includes("operator_likes")) {
+              const v = findClean("operator_likes");
+              if (v) subLines.push(`- **Likes:** ${v}`);
+            }
+            if (topics.includes("operator_dislikes")) {
+              const v = findClean("operator_dislikes");
+              if (v) subLines.push(`- **Dislikes:** ${v}`);
+            }
+            if (topics.includes("courses")) {
+              const v = findClean("operator_courses");
+              const sc = findClean("operator_school");
+              if (sc) subLines.push(`- **School:** ${sc}`);
+              if (v) subLines.push(`- **Courses:** ${v}`);
+            }
+            if (topics.includes("settings")) {
+              const pref = findClean("operator_preference");
+              if (pref) subLines.push(`- **Preferences / Style:** ${pref}`);
+              if (appSettings) {
+                const settingFlags: string[] = [];
+                if (typeof appSettings.whiteVision === "boolean") {
+                  settingFlags.push(`White Vision: ${appSettings.whiteVision ? "on" : "off"}`);
+                }
+                if (typeof appSettings.earpodsMode === "boolean") {
+                  settingFlags.push(`EarPods Mode: ${appSettings.earpodsMode ? "on" : "off"}`);
+                }
+                if (typeof appSettings.performanceMode === "boolean") {
+                  settingFlags.push(`Low-Power Mode: ${appSettings.performanceMode ? "on" : "off"}`);
+                }
+                if (appSettings.projectionStyle) {
+                  settingFlags.push(`Projection: ${appSettings.projectionStyle}`);
+                }
+                if (settingFlags.length > 0) {
+                  subLines.push(`- **App Settings:** ${settingFlags.join(", ")}`);
+                }
+              }
+            }
+            if (subLines.length > 0) {
+              compoundSegments.push(`Here is what I have saved:\n${subLines.join("\n")}`);
+            } else {
+              compoundSegments.push("I don't have those details saved for you yet — tell me and I'll remember them.");
+            }
+            compoundToolsUsed.push("list_memories");
+            compoundExecutions.push({
+              tool: "list_memories",
+              arguments: {},
+              result: { status: "ok", memories: mergedClean },
+            });
+            continue;
+          }
+
+          const summary = buildFullOwnerProfileSummary(mergedClean, {
             askName: isNameQ,
             askCourse: isCourseQ,
             askBuild: isBuildQ,
             askPrefs: isPrefsQ,
           });
-          const summaryKeys = new Set<string>();
-          if (/\*\*Name:\*\*/i.test(summary)) {
-            summaryKeys.add("operator_name");
-            summaryKeys.add("user_name");
-            summaryKeys.add("name");
+          const summaryCovered = new Set<string>([
+            "operator_name",
+            "operator_school",
+            "home_city",
+            "operator_preference",
+            "operator_likes",
+            "operator_dislikes",
+            "operator_courses",
+          ]);
+          const extraLines: string[] = [];
+          for (const m of mergedClean) {
+            if (isOperationalMemoryKey(m.key, m.category)) continue;
+            if (/^[\[{].*[\]}]$/.test(m.value.trim())) continue;
+            const canon = canonicalizeFactKey(m.key);
+            if (summaryCovered.has(canon)) continue;
+            if (m.key.startsWith("user_fact_") || m.category === "fact") continue;
+            extraLines.push(`- **${canon.replace(/_/g, " ")}:** ${m.value}`);
           }
-          if (/\*\*Location:\*\*/i.test(summary)) {
-            summaryKeys.add("operator_location");
-            summaryKeys.add("location");
-            summaryKeys.add("home_city");
-          }
-          const seenExtraKeys = new Set<string>(summaryKeys);
-          const coreLines: string[] = [];
-          for (const cm of coreMemories) {
-            const normK = cm.key.toLowerCase();
-            if (seenExtraKeys.has(normK)) continue;
-            seenExtraKeys.add(normK);
-            coreLines.push(
-              `- **${cm.key.replace(/_/g, " ")}:** ${cm.value} (source: ${cm.source_face})`
-            );
-          }
-          const extraStoreLines: string[] = [];
-          for (const m of allMems) {
-            const normK = m.key.toLowerCase();
-            if (
-              !(
-                normK.startsWith("favorite_") ||
-                normK === "home_city" ||
-                normK === "goal" ||
-                m.category === "core_self"
-              )
-            ) {
-              continue;
+          if (topics.includes("settings") && appSettings) {
+            const settingFlags: string[] = [];
+            if (typeof appSettings.whiteVision === "boolean") {
+              settingFlags.push(`White Vision: ${appSettings.whiteVision ? "on" : "off"}`);
             }
-            if (seenExtraKeys.has(normK)) continue;
-            seenExtraKeys.add(normK);
-            extraStoreLines.push(
-              `- **${m.key.replace(/_/g, " ")}:** ${m.value} (source: V.I.S.I.O.N.)`
-            );
+            if (typeof appSettings.earpodsMode === "boolean") {
+              settingFlags.push(`EarPods Mode: ${appSettings.earpodsMode ? "on" : "off"}`);
+            }
+            if (typeof appSettings.performanceMode === "boolean") {
+              settingFlags.push(`Low-Power Mode: ${appSettings.performanceMode ? "on" : "off"}`);
+            }
+            if (appSettings.projectionStyle) {
+              settingFlags.push(`Projection: ${appSettings.projectionStyle}`);
+            }
+            if (settingFlags.length > 0) {
+              extraLines.push(`- **App Settings:** ${settingFlags.join(", ")}`);
+            }
           }
-          const combinedCoreBlock = [...coreLines, ...extraStoreLines].join("\n");
+          const combinedBlock = extraLines.join("\n");
           let finalRecall = summary;
-          if (combinedCoreBlock) {
+          if (combinedBlock) {
             finalRecall = summary
-              ? `${summary}\n${combinedCoreBlock}`
-              : `Here is what I remember from shared Core Self memory:\n${combinedCoreBlock}`;
+              ? `${summary}\n${combinedBlock}`
+              : `Here is what I remember from your saved profile:\n${combinedBlock}`;
           }
           compoundSegments.push(
             finalRecall || "I don't have anything saved about you in my database yet."
@@ -6815,7 +6984,10 @@ async function tryZeroTokenFastPath(
           compoundExecutions.push({
             tool: "list_memories",
             arguments: {},
-            result: res,
+            result: {
+              ...res,
+              core_sources: coreMemories.map((c) => ({ key: c.key, source_face: c.source_face })),
+            },
           });
           continue;
         } else {
@@ -6861,7 +7033,7 @@ async function tryZeroTokenFastPath(
       unmatchedClauses.push(clause);
     }
 
-    if (compoundExecutions.length > 0 && unmatchedClauses.length === 0) {
+    if ((compoundExecutions.length > 0 || compoundSegments.length > 0) && unmatchedClauses.length === 0) {
       return {
         handled: true,
         content:
@@ -7255,6 +7427,28 @@ export class Agent {
   private emergencyStates = new Map<string, EmergencySessionState>();
   private emotionalRoutingLockActive = false;
   private griotGreetingSessions = new Set<string>();
+  private lastSelfIntentBySession = new Map<string, { topics: string[]; updatedAtMs: number }>();
+
+  private getSessionSelfIntent(sessKey: string): string[] | null {
+    const entry = this.lastSelfIntentBySession.get(sessKey);
+    if (!entry) return null;
+    if (Date.now() - entry.updatedAtMs > 15 * 60 * 1000) {
+      this.lastSelfIntentBySession.delete(sessKey);
+      return null;
+    }
+    return entry.topics;
+  }
+
+  private setSessionSelfIntent(sessKey: string, topics: string[]): void {
+    this.lastSelfIntentBySession.set(sessKey, {
+      topics: topics.length > 0 ? [...topics] : ["all"],
+      updatedAtMs: Date.now(),
+    });
+  }
+
+  private clearSessionSelfIntent(sessKey: string): void {
+    this.lastSelfIntentBySession.delete(sessKey);
+  }
 
   constructor(
     private modelProvider: BaseModelProvider = getModelProvider(),
@@ -7534,13 +7728,18 @@ export class Agent {
       this.modelProvider instanceof RouterModelProvider ||
       this.modelProvider instanceof MockModelProvider;
 
-    // Zero-token deterministic local fast-path check (prioritized in lowPowerMode or offline)
+    const sessKey = `${this.toolRegistry.getActiveSessionContext().userId || "anon"}:${this.toolRegistry.getActiveSessionContext().sessionId || "default"}`;
+    const hasPriorSelfIntent = Boolean(this.getSessionSelfIntent(sessKey));
+    const selfRefPre = classifySelfReferenceQuery(stageMessage, hasPriorSelfIntent);
+
+    // Zero-token deterministic local fast-path check (prioritized in lowPowerMode, offline, or self-reference recall)
     if (
       !hasStageImages &&
-      (isFastPathEligible || lowPowerMode || appState?.offline) &&
-      (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode || appState?.offline)
+      (selfRefPre.matched ||
+        selfRefPre.explicitExternalOnly ||
+        ((isFastPathEligible || lowPowerMode || appState?.offline) &&
+          (!(whiteVisionMode && stageAgentId === "vision") || lowPowerMode || appState?.offline)))
     ) {
-      const sessKey = `${this.toolRegistry.getActiveSessionContext().userId || "anon"}:${this.toolRegistry.getActiveSessionContext().sessionId || "default"}`;
       const fastPath = await tryZeroTokenFastPath(
         this.toolRegistry,
         stageAgentId,
@@ -7556,9 +7755,19 @@ export class Agent {
             this.griotGreetingSessions.add(sessKey);
           },
           explicitAgentMention: /^@griot\b/i.test(stageMessage.trim()) || explicitAgent === "griot",
+          hasPriorSelfIntent,
+          onSelfIntentMatched: (topics: string[]) => {
+            this.setSessionSelfIntent(sessKey, topics);
+          },
+          onNonSelfDomainMatched: () => {
+            this.clearSessionSelfIntent(sessKey);
+          },
         }
       );
       if (fastPath && fastPath.handled) {
+        if (!selfRefPre.matched && !selfRefPre.explicitExternalOnly && fastPath.toolsUsed.some((t) => !t.includes("memory"))) {
+          this.clearSessionSelfIntent(sessKey);
+        }
         this.lastProviderMode = appState?.offline
           ? "Offline Local Mode (Deterministic Fast Path)"
           : "Active (Zero-Token Fast Path / Native TS)";
@@ -9460,16 +9669,26 @@ export class Agent {
         trimmedMsg
       );
 
+    const chatSessKey = `${resolvedUserId || "anon"}:${resolvedSessionId || "default"}`;
+    const hasPriorSelfTurn = Boolean(this.getSessionSelfIntent(chatSessKey));
+    const selfRefClassification = classifySelfReferenceQuery(processedUserMessage, hasPriorSelfTurn);
+    const hasExplicitMentionOrOverride = Boolean(
+      (options?.agent && options.agent !== "auto") || /^@[a-z0-9_.-]+/i.test(trimmedMsg)
+    );
+
     const route = isKarenReplyFollowup
       ? { primary: "karen" as MindscapeAgentId, pipeline: ["karen" as MindscapeAgentId] }
-      : resolveMindscapeRoute(
-          processedUserMessage,
-          hasImages,
-          options?.agent,
-          options?.protocol || this.activeProtocol,
-          options?.selfOrigin,
-          targetImageRecord?.label
-        );
+      : (selfRefClassification.matched || selfRefClassification.explicitExternalOnly) &&
+          !hasExplicitMentionOrOverride
+        ? { primary: "vision" as MindscapeAgentId, pipeline: ["vision" as MindscapeAgentId] }
+        : resolveMindscapeRoute(
+            processedUserMessage,
+            hasImages,
+            options?.agent,
+            options?.protocol || this.activeProtocol,
+            options?.selfOrigin,
+            targetImageRecord?.label
+          );
     const priorActiveFace = this.activeAgent || "vision";
     const isEmotionalMsg = isEmotionalConversationMessage(processedUserMessage);
     const isExplicitHardwareCmd =
@@ -9800,11 +10019,17 @@ export class Agent {
           (this.lastToolsUsed.includes("list_memories") ||
             this.lastToolsUsed.includes("get_memory") ||
             this.lastToolsUsed.includes("search_memory") ||
-            /\(source:\s*[^)]+\)|\(noted by\s+[^)]+\)/i.test(epistemicEnriched)) &&
-          !/don'?t have anything saved/i.test(epistemicEnriched);
+            selfRefClassification.matched ||
+            /^Here is what I remember from your saved profile:/i.test(epistemicEnriched) ||
+            /^Here is what I have saved:/i.test(epistemicEnriched)) &&
+          !/don'?t have anything saved|don'?t have those details saved|don'?t have your .+ saved yet/i.test(
+            epistemicEnriched
+          );
         const isUnknownSignal =
           !usedSearchTool &&
           !usedMemoryTool &&
+          !selfRefClassification.matched &&
+          !selfRefClassification.explicitExternalOnly &&
           (/\b(?:unknown|cannot verify|unable to verify|no live access|no verified data|unavailable offline|offline\s*\(no internet)\b/i.test(
             epistemicEnriched
           ) ||
@@ -9816,6 +10041,8 @@ export class Agent {
         const isInferredSignal =
           !usedSearchTool &&
           !usedMemoryTool &&
+          !selfRefClassification.matched &&
+          !selfRefClassification.explicitExternalOnly &&
           !isUnknownSignal &&
           (/\b(?:might be|probably|not sure|likely|estimated)\b/i.test(epistemicEnriched) ||
             (this.lastToolsUsed.length === 0 &&
@@ -9836,7 +10063,10 @@ export class Agent {
 
         if (hasVerifiedSearch && !/^i just checked\b/i.test(epistemicEnriched)) {
           epistemicEnriched = formatEpistemicVoice("searched", epistemicEnriched).text;
-        } else if (usedMemoryTool && !/^i remember\b/i.test(epistemicEnriched)) {
+        } else if (
+          usedMemoryTool &&
+          !/^i remember\b|^here is what i (?:remember|have saved)/i.test(epistemicEnriched)
+        ) {
           epistemicEnriched = formatEpistemicVoice("memory", epistemicEnriched).text;
         } else if (isUnknownSignal && !/^i don['’]?t know\b/i.test(epistemicEnriched)) {
           epistemicEnriched = formatEpistemicVoice("unknown", epistemicEnriched).text;

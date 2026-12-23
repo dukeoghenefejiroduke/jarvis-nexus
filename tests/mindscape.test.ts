@@ -5552,13 +5552,13 @@ test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolati
     await freshAgent.chat("My preferred style is concise bullet points");
     assert.match(freshMemory.getMemory("operator_preference")?.value || "", /concise/i);
 
-    // Ask what V.I.S.I.O.N. knows -> recalls stored facts + source on V.I.S.I.O.N., not canned onboarding
+    // Ask what V.I.S.I.O.N. knows -> recalls clean canonical facts on V.I.S.I.O.N., zero source:/debug/tool leaks
     const recallReply = await freshAgent.chat("What do you know about me?");
     assert.equal(freshAgent.getActiveAgent(), "vision");
     assert.match(recallReply, /Fejiro/);
     assert.match(recallReply, /robotics/);
     assert.match(recallReply, /compiler errors/);
-    assert.match(recallReply, /source:/i);
+    assert.doesNotMatch(recallReply, /\bsource:|MemoryStore|Core Self memory|save_memory|list_memories/i);
 
     // W.I.Z.E.Y. Hardware Bridge & Telemetry checks
     // Unconfirmed storage check requires confirmation

@@ -583,10 +583,11 @@ test("PARTIAL 4 (Core Self + Pidgin Lock strictly via agent.chat): store->switch
     await h.agent.chat("@karen check my study tasks", { userId: uid, sessionId: sid });
     assert.equal(h.agent.getActiveAgent(), "karen");
 
-    // Cross-face recall still knows fact & cites J.A.R.V.I.S. source
+    // Cross-face recall knows fact cleanly (zero inline source:/tool labels) while CoreBrainMemory preserves J.A.R.V.I.S. source_face metadata
     const crossRecall = await h.agent.chat("what is my studio locker", { userId: uid, sessionId: sid });
     assert.match(crossRecall, /Locker 12/);
-    assert.match(crossRecall, /J\.A\.R\.V\.I\.S\./);
+    assert.doesNotMatch(crossRecall, /\bsource:|MemoryStore|Core Self memory|search_memory|list_memories/i);
+    assert.equal(h.coreMemory.recallCoreMemories(uid, "studio_locker")[0]?.source_face, "J.A.R.V.I.S.");
 
     // Close and reopen SQLite DB and verify recall via brand-new Agent instance
     h.coreMemory.close();
@@ -614,7 +615,8 @@ test("PARTIAL 4 (Core Self + Pidgin Lock strictly via agent.chat): store->switch
       sessionId: sid,
     });
     assert.match(postRestartRecall, /Locker 12/);
-    assert.match(postRestartRecall, /J\.A\.R\.V\.I\.S\./);
+    assert.doesNotMatch(postRestartRecall, /\bsource:|MemoryStore|Core Self memory|search_memory|list_memories/i);
+    assert.equal(reopenedDb.recallCoreMemories(uid, "studio_locker")[0]?.source_face, "J.A.R.V.I.S.");
 
     // Part B: Live Pidgin emotional lock strictly via agent.chat ONLY
     await freshAgent.chat("@karen help me plan my biology revision", { userId: uid, sessionId: sid });
@@ -683,7 +685,7 @@ test("EMERGENCY LOCK FIX (Live Sequence): Pidgin clear, face reset, structured m
     assert.match(r4, /jollof/i);
     assert.match(r4, /Ilorin/i);
     assert.match(r4, /build V\.I\.S\.I\.O\.N\./i);
-    assert.match(r4, /source:\s*V\.I\.S\.I\.O\.N\./i);
+    assert.doesNotMatch(r4, /\bsource:|MemoryStore|Core Self memory|list_memories|get_memory/i);
 
     // 2) Memory facts during active emergency are saved while emergency step replies first,
     //    AND 2 consecutive non-emergency questions trigger "Still emergency or clear am?" without ignoring the question

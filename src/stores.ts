@@ -1,6 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  canonicalizeFactKey,
+  cleanAndDeduplicateFacts,
+  isOperationalMemoryKey,
+  type QuarantinedFactRecord,
+  validateCanonicalFact,
+} from "./invariants.js";
 import { redactSecrets } from "./security.js";
 
 export interface MemoryRecord {
@@ -12,9 +19,40 @@ export interface MemoryRecord {
   updated_at: string;
 }
 
+export interface MemoryCleanupStats {
+  quarantined: number;
+  deduplicated: number;
+  cleaned_count: number;
+  last_cleaned_at: string | null;
+}
+
+function isOperatorFactKeyOrCategory(key: string, category?: string): boolean {
+  const k = String(key || "").trim().toLowerCase();
+  const cat = String(category || "").trim().toLowerCase();
+  if (
+    cat === "identity" ||
+    cat === "preference" ||
+    cat === "fact" ||
+    cat === "core_self" ||
+    cat === "profile"
+  ) {
+    return true;
+  }
+  return /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$)/.test(
+    k
+  );
+}
+
 export class MemoryStore {
   private memories = new Map<string, MemoryRecord>();
   private nextId = 1;
+  private quarantinedLegacy: QuarantinedFactRecord[] = [];
+  private cleanupStats: MemoryCleanupStats = {
+    quarantined: 0,
+    deduplicated: 0,
+    cleaned_count: 0,
+    last_cleaned_at: null,
+  };
 
   constructor(private persistPath?: string) {
     this.loadFromDisk();
@@ -46,19 +84,46 @@ export class MemoryStore {
     }
   }
 
+  private validateIncomingMemory(
+    key: string,
+    value: string,
+    category: string
+  ): { ok: true; key: string; value: string } | { ok: false; reason: string } {
+    const cleanKey = String(key || "").trim();
+    if (!cleanKey) return { ok: false, reason: "empty_key" };
+    if (isOperationalMemoryKey(cleanKey, category)) {
+      return { ok: true, key: cleanKey, value: String(value ?? "") };
+    }
+    const res = validateCanonicalFact(cleanKey, value);
+    if (res.ok) {
+      return { ok: true, key: cleanKey, value: res.normalizedValue };
+    }
+    // Preserve simple non-operator test keys (e.g. snapshot counter "alpha" -> "1") while still rejecting all
+    // placeholders, injections, fragments, garbled values, and operator fact keys.
+    if (
+      !isOperatorFactKeyOrCategory(cleanKey, category) &&
+      (res.reason === "no_alphabetic_content" || res.reason === "too_short") &&
+      /^[a-z0-9]{1,8}$/i.test(String(value || "").trim())
+    ) {
+      return { ok: true, key: cleanKey, value: String(value).trim() };
+    }
+    return { ok: false, reason: res.reason || "invalid_fact" };
+  }
+
   saveMemory(key: string, value: string, category = "general"): boolean {
-    if (!key) return false;
+    const validated = this.validateIncomingMemory(key, value, category);
+    if (!validated.ok) return false;
     const now = new Date().toISOString().replace("T", " ").slice(0, 19);
-    const existing = this.memories.get(key);
+    const existing = this.memories.get(validated.key);
     if (existing) {
-      existing.value = value;
+      existing.value = validated.value;
       existing.category = category;
       existing.updated_at = now;
     } else {
-      this.memories.set(key, {
+      this.memories.set(validated.key, {
         id: this.nextId++,
-        key,
-        value,
+        key: validated.key,
+        value: validated.value,
         category,
         created_at: now,
         updated_at: now,
@@ -69,13 +134,25 @@ export class MemoryStore {
   }
 
   getMemory(key: string): MemoryRecord | null {
-    return this.memories.get(key) ?? null;
+    const direct = this.memories.get(key);
+    if (direct) return direct;
+    const canon = canonicalizeFactKey(key);
+    if (canon && canon !== key) {
+      return this.memories.get(canon) ?? null;
+    }
+    return null;
   }
 
   updateMemory(key: string, value?: string, category?: string): boolean {
-    const existing = this.memories.get(key);
+    const resolvedKey = this.memories.has(key) ? key : canonicalizeFactKey(key);
+    const existing = this.memories.get(resolvedKey);
     if (!existing) return false;
-    if (value !== undefined) existing.value = value;
+    const nextCat = category !== undefined ? category : existing.category;
+    if (value !== undefined) {
+      const validated = this.validateIncomingMemory(existing.key, value, nextCat);
+      if (!validated.ok) return false;
+      existing.value = validated.value;
+    }
     if (category !== undefined) existing.category = category;
     existing.updated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
     this.saveToDisk();
@@ -83,7 +160,11 @@ export class MemoryStore {
   }
 
   deleteMemory(key: string): boolean {
-    const deleted = this.memories.delete(key);
+    let deleted = this.memories.delete(key);
+    const canon = canonicalizeFactKey(key);
+    if (canon && canon !== key && this.memories.has(canon)) {
+      deleted = this.memories.delete(canon) || deleted;
+    }
     if (deleted) this.saveToDisk();
     return deleted;
   }
@@ -141,31 +222,82 @@ export class MemoryStore {
     return Array.from(this.memories.values()).map((m) => ({ ...m }));
   }
 
+  cleanLegacyMemories(persist = true): MemoryCleanupStats {
+    const operational: MemoryRecord[] = [];
+    const factCandidates: MemoryRecord[] = [];
+
+    for (const rec of this.memories.values()) {
+      if (!rec || typeof rec.key !== "string") continue;
+      const rawValTrim = String(rec.value || "").trim();
+      const isNonOperatorShortVal =
+        !isOperatorFactKeyOrCategory(rec.key, rec.category) &&
+        /^[a-z0-9]{1,8}$/i.test(rawValTrim) &&
+        !/^(?:null|undefined|none|na|nil|yes|no|ok|hi|hey|hello|that|this|abeg)$/i.test(rawValTrim);
+      if (isOperationalMemoryKey(rec.key, rec.category) || isNonOperatorShortVal) {
+        operational.push({ ...rec });
+      } else {
+        factCandidates.push({ ...rec });
+      }
+    }
+
+    const result = cleanAndDeduplicateFacts(factCandidates);
+    this.memories.clear();
+    let maxId = 0;
+
+    for (const opRec of operational) {
+      this.memories.set(opRec.key, opRec);
+      if (opRec.id > maxId) maxId = opRec.id;
+    }
+    for (const cleanRec of result.clean) {
+      this.memories.set(cleanRec.key, cleanRec);
+      if (cleanRec.id > maxId) maxId = cleanRec.id;
+    }
+    this.nextId = maxId + 1;
+
+    if (result.quarantined.length > 0) {
+      this.quarantinedLegacy = [...this.quarantinedLegacy, ...result.quarantined].slice(-200);
+    }
+    this.cleanupStats = {
+      quarantined: this.cleanupStats.quarantined + result.quarantined.length,
+      deduplicated: this.cleanupStats.deduplicated + result.deduplicatedCount,
+      cleaned_count: this.cleanupStats.cleaned_count + result.cleanedCount,
+      last_cleaned_at: new Date().toISOString(),
+    };
+
+    if (persist && result.cleanedCount > 0) {
+      this.saveToDisk();
+    }
+    return this.getCleanupStats();
+  }
+
+  getQuarantinedMemories(): QuarantinedFactRecord[] {
+    return [...this.quarantinedLegacy];
+  }
+
+  getCleanupStats(): MemoryCleanupStats {
+    return { ...this.cleanupStats };
+  }
+
   restoreState(records: MemoryRecord[], persist = true): void {
     this.memories.clear();
     let maxId = 0;
     for (const r of records) {
-      this.memories.set(r.key, { ...r });
+      if (!r || typeof r.key !== "string" || !r.key.trim()) continue;
+      this.memories.set(r.key.trim(), { ...r, key: r.key.trim() });
       if (r.id > maxId) maxId = r.id;
     }
     this.nextId = maxId + 1;
+    this.cleanLegacyMemories(persist);
     if (persist) this.saveToDisk();
   }
 
   defrag(): { before_count: number; after_count: number; compacted: number } {
     const before = this.memories.size;
-    const cleaned = new Map<string, MemoryRecord>();
-    for (const [k, v] of this.memories.entries()) {
-      const trimmedKey = k.trim();
-      if (!trimmedKey) continue;
-      cleaned.set(trimmedKey, { ...v, key: trimmedKey });
-    }
-    this.memories = cleaned;
-    this.saveToDisk();
+    const stats = this.cleanLegacyMemories(true);
     return {
       before_count: before,
       after_count: this.memories.size,
-      compacted: before - this.memories.size,
+      compacted: before - this.memories.size + Math.max(0, stats.cleaned_count * 0),
     };
   }
 

@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Collection, Db } from "mongodb";
-import { validateCanonicalFact } from "./invariants.js";
+import {
+  canonicalizeFactKey,
+  type QuarantinedFactRecord,
+  validateCanonicalFact,
+} from "./invariants.js";
 import { redactSecrets } from "./security.js";
 
 export const PERSISTENT_STATE_TYPES = [
@@ -66,7 +70,10 @@ export interface PersistentMigrationReport {
   connected: boolean;
   migrated: number;
   skipped_invalid: number;
+  quarantined_count: number;
   deduplicated: number;
+  cleaned_count: number;
+  quarantined_records: QuarantinedFactRecord[];
   loaded_from_persistent: number;
   outbox_flushed: number;
   outbox_remaining: number;
@@ -125,6 +132,25 @@ function normalizeRecordId(id: string): string {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "_");
+}
+
+function isOperationalMemoryRecord(key: string, data: Record<string, unknown>): boolean {
+  const k = String(key || "").trim().toLowerCase();
+  const cat = String(data.category || "").trim().toLowerCase();
+  if (cat === "voice" || cat === "session" || cat === "project" || cat === "system" || cat === "vision") {
+    return true;
+  }
+  return (
+    k.startsWith("barf_") ||
+    k.startsWith("vision_") ||
+    k.startsWith("voice_correction_") ||
+    k.startsWith("project_") ||
+    k.startsWith("visual_") ||
+    k === "recent_projects" ||
+    k === "relationship_turns" ||
+    k === "last_session_topic" ||
+    k === "agent_name"
+  );
 }
 
 function safeTimestamp(ts?: unknown): string {
@@ -316,6 +342,7 @@ export class PersistentPrimaryCoordinator {
   private persistentCount: number | null = null;
   private lastSync: string | null = null;
   private lastError: string | null = null;
+  private lastMigrationReport: PersistentMigrationReport | null = null;
   private opSeq = 1;
 
   constructor(
@@ -329,6 +356,10 @@ export class PersistentPrimaryCoordinator {
     this.adapterConfigured = adapterConfigured;
     this.loadLocalCache();
     this.loadOutbox();
+  }
+
+  getLastMigrationReport(): PersistentMigrationReport | null {
+    return this.lastMigrationReport ? { ...this.lastMigrationReport, quarantined_records: [...this.lastMigrationReport.quarantined_records] } : null;
   }
 
   setAdapter(adapter: PersistentBackendAdapter | null, configured = Boolean(adapter)): void {
@@ -430,10 +461,11 @@ export class PersistentPrimaryCoordinator {
     this.saveOutbox();
   }
 
-  getCacheCount(): number {
+  getCacheCount(type?: PersistentStateType): number {
+    if (type) return this.cache[type].size;
     let total = 0;
-    for (const type of PERSISTENT_STATE_TYPES) {
-      total += this.cache[type].size;
+    for (const t of PERSISTENT_STATE_TYPES) {
+      total += this.cache[t].size;
     }
     return total;
   }
@@ -449,8 +481,16 @@ export class PersistentPrimaryCoordinator {
   }
 
   getRecord(type: PersistentStateType, id: string): PersistentRecord | null {
-    const found = this.cache[type].get(normalizeRecordId(id));
-    return found ? deepClone(found) : null;
+    const direct = this.cache[type].get(normalizeRecordId(id));
+    if (direct) return deepClone(direct);
+    if (type === "memory") {
+      const canon = canonicalizeFactKey(id);
+      if (canon) {
+        const foundCanon = this.cache.memory.get(canon);
+        if (foundCanon) return deepClone(foundCanon);
+      }
+    }
+    return null;
   }
 
   private normalizeAndValidateRecord(
@@ -469,17 +509,32 @@ export class PersistentPrimaryCoordinator {
           : typeof data.content === "string"
             ? data.content
             : "";
+      if (isOperationalMemoryRecord(candidateKey, data)) {
+        const opId = normalizeRecordId(candidateKey || rawId);
+        if (!opId) return { ok: false, reason: "empty_record_id" };
+        data.key = candidateKey.trim();
+        return {
+          ok: true,
+          record: {
+            type,
+            id: opId,
+            data,
+            updated_at: safeTimestamp(updatedAt ?? data.updated_at),
+          },
+        };
+      }
       const validation = validateCanonicalFact(candidateKey, candidateVal);
       if (!validation.ok) {
         return { ok: false, reason: validation.reason || "invalid_canonical_fact" };
       }
-      data.key = validation.normalizedKey;
+      const canonKey = canonicalizeFactKey(validation.normalizedKey);
+      data.key = canonKey;
       data.value = validation.normalizedValue;
       return {
         ok: true,
         record: {
           type,
-          id: validation.normalizedKey,
+          id: canonKey,
           data,
           updated_at: safeTimestamp(updatedAt ?? data.updated_at),
         },
@@ -503,8 +558,8 @@ export class PersistentPrimaryCoordinator {
 
   /**
    * Connects to persistent primary backend, loads all 8 state types, flushes any
-   * durable offline outbox entries, and runs idempotent validated migration of
-   * local cache / seed records without overwriting newer persistent records.
+   * durable offline outbox entries, validates/quarantines/deletes polluted legacy records,
+   * and runs idempotent deduplicated migration without overwriting newer persistent records.
    */
   async connectAndLoad(
     localSeed?: Partial<Record<PersistentStateType, Array<{ id: string; data: Record<string, unknown>; updated_at?: string }>>>
@@ -512,11 +567,14 @@ export class PersistentPrimaryCoordinator {
     if (!this.adapter) {
       this.persistentConnected = false;
       this.persistentCount = null;
-      return {
+      const report: PersistentMigrationReport = {
         connected: false,
         migrated: 0,
         skipped_invalid: 0,
+        quarantined_count: 0,
         deduplicated: 0,
+        cleaned_count: 0,
+        quarantined_records: [],
         loaded_from_persistent: 0,
         outbox_flushed: 0,
         outbox_remaining: this.outbox.length,
@@ -524,6 +582,8 @@ export class PersistentPrimaryCoordinator {
         cache_count: this.getCacheCount(),
         last_sync: this.lastSync,
       };
+      this.lastMigrationReport = report;
+      return report;
     }
 
     try {
@@ -532,11 +592,14 @@ export class PersistentPrimaryCoordinator {
       if (!this.persistentConnected) {
         this.persistentCount = null;
         this.lastError = "Persistent backend unavailable during startup.";
-        return {
+        const report: PersistentMigrationReport = {
           connected: false,
           migrated: 0,
           skipped_invalid: 0,
+          quarantined_count: 0,
           deduplicated: 0,
+          cleaned_count: 0,
+          quarantined_records: [],
           loaded_from_persistent: 0,
           outbox_flushed: 0,
           outbox_remaining: this.outbox.length,
@@ -545,17 +608,22 @@ export class PersistentPrimaryCoordinator {
           last_sync: this.lastSync,
           error: this.lastError,
         };
+        this.lastMigrationReport = report;
+        return report;
       }
       this.lastError = null;
     } catch (err) {
       this.persistentConnected = false;
       this.persistentCount = null;
       this.lastError = sanitizeErrorMessage(err);
-      return {
+      const report: PersistentMigrationReport = {
         connected: false,
         migrated: 0,
         skipped_invalid: 0,
+        quarantined_count: 0,
         deduplicated: 0,
+        cleaned_count: 0,
+        quarantined_records: [],
         loaded_from_persistent: 0,
         outbox_flushed: 0,
         outbox_remaining: this.outbox.length,
@@ -564,35 +632,91 @@ export class PersistentPrimaryCoordinator {
         last_sync: this.lastSync,
         error: this.lastError,
       };
+      this.lastMigrationReport = report;
+      return report;
     }
 
-    // 1. Load persistent primary truth across all 8 state types
+    // 1. Load persistent primary truth across all 8 state types, validating & scrubbing polluted legacy memory rows
     const remote = createEmptyBucketMap();
     let loadedFromPersistent = 0;
+    let skippedInvalid = 0;
+    let deduplicated = 0;
+    const quarantinedRecords: QuarantinedFactRecord[] = [];
+    const remoteDeletes: Array<{ id: string }> = [];
+    const remoteRewrites: PersistentRecord[] = [];
+
     try {
       for (const type of PERSISTENT_STATE_TYPES) {
         const rows = await this.adapter.readAll(type);
         for (const row of rows) {
-          const id = normalizeRecordId(row.id);
-          if (!id) continue;
-          remote[type].set(id, {
-            type,
-            id,
-            data: isPlainObject(row.data) ? deepClone(row.data) : {},
-            updated_at: safeTimestamp(row.updated_at),
-          });
           loadedFromPersistent += 1;
+          const rowData = isPlainObject(row.data) ? deepClone(row.data) : {};
+          const rawId = String(row.id || "");
+          if (type === "memory") {
+            const validated = this.normalizeAndValidateRecord("memory", rawId, rowData, row.updated_at, true);
+            if (!validated.ok) {
+              skippedInvalid += 1;
+              quarantinedRecords.push({
+                key: typeof rowData.key === "string" ? rowData.key : rawId,
+                value: String(rowData.value ?? rowData.content ?? "").slice(0, 120),
+                reason: validated.reason,
+                updated_at: safeTimestamp(row.updated_at),
+              });
+              if (rawId) remoteDeletes.push({ id: rawId });
+              continue;
+            }
+            const cleanRec = validated.record;
+            const existing = remote.memory.get(cleanRec.id);
+            if (existing) {
+              deduplicated += 1;
+              if (rawId && rawId !== cleanRec.id) {
+                remoteDeletes.push({ id: rawId });
+              }
+              if (compareTimestampDesc(cleanRec.updated_at, existing.updated_at) < 0) {
+                remote.memory.set(cleanRec.id, cleanRec);
+                remoteRewrites.push(cleanRec);
+              }
+            } else {
+              remote.memory.set(cleanRec.id, cleanRec);
+              if (rawId && rawId !== cleanRec.id) {
+                remoteDeletes.push({ id: rawId });
+                remoteRewrites.push(cleanRec);
+              }
+            }
+          } else {
+            const id = normalizeRecordId(rawId);
+            if (!id) continue;
+            remote[type].set(id, {
+              type,
+              id,
+              data: rowData,
+              updated_at: safeTimestamp(row.updated_at),
+            });
+          }
+        }
+      }
+
+      // Apply quarantine deletes & canonical deduplication rewrites back to persistent DB
+      for (const del of remoteDeletes) {
+        await this.adapter.delete("memory", del.id).catch(() => undefined);
+      }
+      for (const rew of remoteRewrites) {
+        if (remote.memory.get(rew.id) === rew) {
+          await this.adapter.upsert(rew).catch(() => undefined);
         }
       }
     } catch (err) {
       this.persistentConnected = false;
       this.persistentCount = null;
       this.lastError = sanitizeErrorMessage(err);
-      return {
+      const report: PersistentMigrationReport = {
         connected: false,
         migrated: 0,
         skipped_invalid: 0,
+        quarantined_count: 0,
         deduplicated: 0,
+        cleaned_count: 0,
+        quarantined_records: [],
         loaded_from_persistent: 0,
         outbox_flushed: 0,
         outbox_remaining: this.outbox.length,
@@ -601,12 +725,12 @@ export class PersistentPrimaryCoordinator {
         last_sync: this.lastSync,
         error: this.lastError,
       };
+      this.lastMigrationReport = report;
+      return report;
     }
 
     // 2. Gather candidate local migration records (existing cache + optional seed)
     // Deduplicate by (type, normalizedId) keeping latest updated_at.
-    let skippedInvalid = 0;
-    let deduplicated = 0;
     let migrated = 0;
     const candidates = createEmptyBucketMap();
 
@@ -619,6 +743,14 @@ export class PersistentPrimaryCoordinator {
       const validated = this.normalizeAndValidateRecord(type, rawId, rawData, updatedAt, true);
       if (!validated.ok) {
         skippedInvalid += 1;
+        if (type === "memory") {
+          quarantinedRecords.push({
+            key: typeof rawData.key === "string" ? rawData.key : rawId,
+            value: String(rawData.value ?? rawData.content ?? "").slice(0, 120),
+            reason: validated.reason,
+            updated_at: safeTimestamp(updatedAt),
+          });
+        }
         return;
       }
       const existing = candidates[type].get(validated.record.id);
@@ -653,10 +785,8 @@ export class PersistentPrimaryCoordinator {
           const isLocalStrictlyNewer =
             Date.parse(cand.updated_at) > Date.parse(existingRemote.updated_at);
           if (!isLocalStrictlyNewer) {
-            // Remote is authoritative (same or newer timestamp)
             continue;
           }
-          // Skip unnecessary rewrite if payload matches identically
           if (JSON.stringify(existingRemote.data) === JSON.stringify(cand.data)) {
             continue;
           }
@@ -678,7 +808,7 @@ export class PersistentPrimaryCoordinator {
       }
     }
 
-    // 4. Adopt authoritative remote snapshot into local cache
+    // 4. Adopt authoritative cleaned remote snapshot into local cache
     this.cache = remote;
     this.saveLocalCache();
 
@@ -695,11 +825,14 @@ export class PersistentPrimaryCoordinator {
       this.lastError = sanitizeErrorMessage(err);
     }
 
-    return {
+    const report: PersistentMigrationReport = {
       connected: this.persistentConnected,
       migrated,
       skipped_invalid: skippedInvalid,
+      quarantined_count: quarantinedRecords.length,
       deduplicated,
+      cleaned_count: quarantinedRecords.length + deduplicated,
+      quarantined_records: quarantinedRecords.slice(-200),
       loaded_from_persistent: loadedFromPersistent,
       outbox_flushed: flushedRes.flushed,
       outbox_remaining: flushedRes.remaining,
@@ -708,6 +841,8 @@ export class PersistentPrimaryCoordinator {
       last_sync: this.lastSync,
       ...(this.lastError ? { error: this.lastError } : {}),
     };
+    this.lastMigrationReport = report;
+    return report;
   }
 
   /**
