@@ -1,4 +1,5 @@
 import type { UserProfilePromptContext } from "../server/core/UnrestrictedV7Prompt.js";
+import { hasAffirmativeMatch, resolveLocaleConfig } from "./invariants.js";
 
 export type PersonRole = "operator" | "patient" | "friend" | "stranger" | "relative";
 
@@ -367,12 +368,7 @@ export function isNigerianContext(state?: EmergencySessionState | null): boolean
 }
 
 export function getPrimaryEmergencyNumber(state?: EmergencySessionState | null): string {
-  const c = (state?.location || "").toLowerCase();
-  if (/\b(?:uk|united\s+kingdom|london|manchester|scotland)\b/.test(c)) return "999";
-  if (/\b(?:u\.s\.a?\.?|usa|united\s+states|new\s+york|california|texas|canada|toronto)\b/.test(c)) {
-    return "your local emergency number";
-  }
-  return "112";
+  return resolveLocaleConfig(state?.locationExplicit ? state.location : null).emergencyNumber;
 }
 
 function addUnique(list: string[], value: string): void {
@@ -670,34 +666,39 @@ export function updateEmergencyState(
     addUnique(patient.vulnerableReasons, "intoxicated");
   }
 
-  // What was already tried
-  if (/\b(?:rins(?:ed|ing)|wash(?:ed|ing)|flush(?:ed|ing)|poured\s+clean\s+water|used\s+water|running\s+water)\b/i.test(lower)) {
+  // What was already tried (clause-local negation-aware so "haven't rinsed" never sets alreadyTried)
+  if (hasAffirmativeMatch(lower, /\b(?:rins(?:ed|ing)|wash(?:ed|ing)|flush(?:ed|ing)|poured\s+clean\s+water|used\s+water|running\s+water)\b/i)) {
     addUnique(state.alreadyTried, "rinsing with clean water");
     isNewUpdate = true;
   }
-  if (/\b(?:removed\s+clothes?|took\s+off\s+(?:her|his|the)\s+clothes?|cut\s+off\s+clothes?)\b/i.test(lower)) {
+  if (hasAffirmativeMatch(lower, /\b(?:removed\s+clothes?|took\s+off\s+(?:her|his|the)\s+clothes?|cut\s+off\s+clothes?)\b/i)) {
     addUnique(state.alreadyTried, "removed contaminated clothes");
     isNewUpdate = true;
   }
-  if (/\b(?:covered\s+(?:her|him|with)|towel|wrapper|sheet|cloth)\b/i.test(lower)) {
+  if (hasAffirmativeMatch(lower, /\b(?:covered\s+(?:her|him|with)|towel|wrapper|sheet|cloth)\b/i)) {
     addUnique(state.alreadyTried, "covered body with clean cloth");
-    if (/\b(?:towel|wrapper|sheet|cloth)\b/i.test(lower)) addUnique(state.resourcesAvailable, "clean cloth/wrapper");
+    if (hasAffirmativeMatch(lower, /\b(?:towel|wrapper|sheet|cloth)\b/i)) addUnique(state.resourcesAvailable, "clean cloth/wrapper");
     isNewUpdate = true;
   }
   if (/\b(?:cream|oil|vaseline|palm\s+oil|toothpaste|ointment|powder|soap|urine|herbal)\b/i.test(lower) && /\b(?:put|applied|rubbed|used|try|should\s+i)\b/i.test(lower)) {
-    if (/\b(?:put|applied|rubbed|used)\b/i.test(lower)) {
+    if (hasAffirmativeMatch(lower, /\b(?:put|applied|rubbed|used)\b/i)) {
       addUnique(state.alreadyTried, "applied topical substance");
       isNewUpdate = true;
     }
   }
 
-  // Help called & delays
-  if (/\b(?:called\s+(?:112|emergency|ambulance|doctor|nurse|hospital|clinic|police|neighbor|neighbour)|already\s+called|phoned|dialed)\b/i.test(lower)) {
-    if (/\b112\b/.test(lower)) addUnique(state.helpCalled, "112");
-    if (/\bambulance\b/.test(lower)) addUnique(state.helpCalled, "ambulance");
-    if (/\bneighbor|neighbour\b/.test(lower)) addUnique(state.helpCalled, "neighbor");
-    if (/\bhospital|clinic|doctor|nurse\b/.test(lower)) addUnique(state.helpCalled, "clinic/doctor");
-    if (/\bpolice\b/.test(lower)) addUnique(state.helpCalled, "police");
+  // Help called & delays (negation-aware so "didn't call 112" or "never called" never marks helpCalled)
+  if (
+    hasAffirmativeMatch(
+      lower,
+      /\b(?:(?:called|don\s+call)\s+(?:112|999|emergency|ambulance|doctor|nurse|hospital|clinic|police|neighbor|neighbour)|already\s+called|phoned|dialed)\b/i
+    )
+  ) {
+    if (hasAffirmativeMatch(lower, /\b(?:112|999)\b/)) addUnique(state.helpCalled, "112");
+    if (hasAffirmativeMatch(lower, /\bambulance\b/i)) addUnique(state.helpCalled, "ambulance");
+    if (hasAffirmativeMatch(lower, /\bneighbor|neighbour\b/i)) addUnique(state.helpCalled, "neighbor");
+    if (hasAffirmativeMatch(lower, /\bhospital|clinic|doctor|nurse\b/i)) addUnique(state.helpCalled, "clinic/doctor");
+    if (hasAffirmativeMatch(lower, /\bpolice\b/i)) addUnique(state.helpCalled, "police");
     if (state.helpCalled.length === 0) addUnique(state.helpCalled, "emergency help");
     isNewUpdate = true;
   }
@@ -711,7 +712,7 @@ export function updateEmergencyState(
     isNewUpdate = true;
   }
 
-  // Available resources
+  // Available resources (negation-aware so "no clean water" / "no car" never registers available resources)
   for (const [rx, label] of [
     [/\b(?:clean\s+water|tap|borehole|sachet\s+water|pure\s+water|bucket\s+of\s+water|water\s+here)\b/i, "clean water"],
     [/\b(?:keke|tricycle|marwa|napep)\b/i, "keke"],
@@ -720,9 +721,9 @@ export function updateEmergencyState(
     [/\b(?:neighbor|neighbour|sister|brother|friend|roommate|security\s+man|gateman|landlord)\s+(?:is\s+here|nearby|outside|came)\b/i, "nearby helper"],
     [/\b(?:bottle|container|label|chemical\s+can|spray\s+can|tin\s+can|jerry\s*can|pack)\b/i, "chemical container"],
   ] as Array<[RegExp, string]>) {
-    if (rx.test(lower)) {
+    if (hasAffirmativeMatch(lower, rx)) {
       addUnique(state.resourcesAvailable, label);
-      if (label === "chemical container" && /\b(?:have|got|holding|kept|found|with\s+me)\b/i.test(lower)) {
+      if (label === "chemical container" && hasAffirmativeMatch(lower, /\b(?:have|got|holding|kept|found|with\s+me)\b/i)) {
         state.containerSecured = true;
       }
       isNewUpdate = true;

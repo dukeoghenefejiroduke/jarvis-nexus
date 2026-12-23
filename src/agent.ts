@@ -65,6 +65,7 @@ import {
   resolveHardwareActionKind,
   verifySpecificConfirmationPhrase,
 } from "./hardwareGate.js";
+import { validateCanonicalFact } from "./invariants.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
 
 export interface UltronBlockedAttempt {
@@ -435,14 +436,10 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     "system", "prompt", "assistant", "me", "you", "your", "my",
   ]);
   const pushFact = (fact: StructuredMemoryFact) => {
-    const val = fact.value
-      .trim()
-      .replace(/^[,:\-\s]+|[,;\s]+$/g, "")
-      .replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "")
-      .trim();
-    if (!fact.key || !val || seenKeys.has(fact.key)) return;
-    seenKeys.add(fact.key);
-    facts.push({ ...fact, value: val });
+    const check = validateCanonicalFact(fact.key, fact.value);
+    if (!check.ok || seenKeys.has(check.normalizedKey)) return;
+    seenKeys.add(check.normalizedKey);
+    facts.push({ ...fact, key: check.normalizedKey, value: check.normalizedValue });
   };
   for (const clause of clauses) {
     if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show)\b/i.test(clause) || clause.endsWith("?")) {

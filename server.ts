@@ -31,6 +31,7 @@ import {
   transcribeAudioWithGroq,
   type GroqFetchFn,
 } from "./src/groqProvider.js";
+import { buildSpeakText, evaluateEnvHealth } from "./src/invariants.js";
 import {
   getMindscapeAgentMeta,
   MCU_24_AI_ROSTER,
@@ -665,6 +666,8 @@ export function createMindscapeApp(options?: {
 
   app.get("/health", (_req: Request, res: Response) => {
     const dbDiag = coreMemory.getPersistenceDiagnostics();
+    const envHealth = evaluateEnvHealth();
+    const mongoStatus = mongoPersistence.getCloudBackupStatus();
     const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
     const ephemeralWarning =
       onRender && !dbDiag.persistent
@@ -680,6 +683,19 @@ export function createMindscapeApp(options?: {
       ephemeral_warning: ephemeralWarning,
       memory_count: dbDiag.memory_count,
       vault_configured: dbDiag.vault_configured,
+      providers_configured: envHealth.providers_configured,
+      mongodb_configured: envHealth.mongodb_configured,
+      mongodb_status: mongoStatus.connected
+        ? "connected"
+        : envHealth.mongodb_configured
+          ? envHealth.mongodb_valid_format
+            ? "configured_disconnected"
+            : "invalid_uri"
+          : "not_configured",
+      provider_status: envHealth.provider_status,
+      active_providers: envHealth.active_providers,
+      fallback_reason: envHealth.fallback_reason,
+      env_warnings: envHealth.env_warnings,
       search_providers_configured: {
         brave: Boolean(process.env.BRAVE_SEARCH_API_KEY?.trim()),
         tavily: Boolean(process.env.TAVILY_API_KEY?.trim()),
@@ -3143,8 +3159,24 @@ export function createMindscapeApp(options?: {
         ? coreMemory.getSessionState(activeChatUserId, coreSessionId)
         : null;
 
+    const speechReqText = String(combinedMsg || msg || "");
+    const speakBundle = buildSpeakText(responseText, {
+      allowDetail: /\b(?:detail(?:ed|s)?|explain\s+in\s+full|full\s+(?:guide|breakdown|list)|step\s+by\s+step)\b/i.test(
+        speechReqText
+      ),
+      slowMode: /\b(?:slow(?:ly)?|calm(?:ly)?|speak\s+slower)\b/i.test(speechReqText),
+      emergency: Boolean(
+        (!isGuestChat && activeSessionState?.safety_closure_lock) ||
+          /\b(?:Emergency Protocol|Safety Closure Lock)\b/i.test(String(turnProviderMode || ""))
+      ),
+    });
+
     res.json({
       response: responseText,
+      displayText: responseText,
+      speakText: speakBundle.speakText,
+      voice_rate_recommended: speakBundle.rate,
+      voice_pitch_recommended: speakBundle.pitch,
       guest_mode: isGuestChat,
       tool_activity: toolActivity,
       voice_mode: voiceMode,

@@ -6233,15 +6233,17 @@
                 return;
             }
 
-            speakText(data.response || 'No response', {
-                voicePitch: data.voice_pitch,
-                voiceRate: data.voice_rate,
+            speakText(data.speakText || data.response || 'No response', {
+                voicePitch: data.voice_pitch_recommended || 1.0,
+                voiceRate: data.voice_rate_recommended || 1.08,
                 voiceHint: data.voice_hint || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceHint),
                 voiceTimbre: data.voice_timbre || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceTimbre)
             }, {
-                messageEl: renderedMsgEl,
+                messageEl: data.speakText ? null : renderedMsgEl,
                 codename,
                 has3dCad: generated3dEntries.length > 0,
+                recommendedRate: data.voice_rate_recommended,
+                recommendedPitch: data.voice_pitch_recommended,
                 onComplete: () => {
                     if (duplexActive && !duplexStoppingAfterSpeech) {
                         resumeDuplexRecognitionAfterSpeech(260);
@@ -10492,7 +10494,11 @@
                 .replace(/\bS\.U\.P\.R\.E\.M\.E\.?\s*I\.?N\.?T\.?E\.?L\.?L\.?I\.?G\.?E\.?N\.?C\.?E\.?/g, 'Supreme Intelligence')
                 .replace(/\bOFFLINE MODE ACTIVE\b/g, 'Offline mode active.')
                 .replace(/\b(?:As an AI(?: language model)?|I am an AI(?: assistant)?|I don't have feelings or consciousness)[,.:\s]*/gi, '')
-                // Remove raw stack traces or Node internal errors
+                // Remove raw stack traces, telemetry/debug tags, source labels & timestamps
+                .replace(/\(\s*(?:source|latency|provider|model|status|score)\s*[:=][^)]*\)/gi, ' ')
+                .replace(/\b(?:source|provider|model|latency_ms|inference_latency_ms|tools_used|tool_errors|status)\s*[:=]\s*[^\s,;)]+/gi, ' ')
+                .replace(/\(\s*\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\s+[A-Za-z/_]+)?)?\s*\)/g, ' ')
+                .replace(/\b\d+\s*ms\b/gi, ' ')
                 .replace(/\bat\s+[a-zA-Z0-9_$.<>-]+\s+\([^)]+\)/g, ' ')
                 .replace(/\b(?:node:internal|file:\/\/|TransformError|AssertionError)\S*/gi, ' ')
                 // Strip headings, list prefixes, inline code backticks, emphasis, LaTeX delimiters & bracket noise
@@ -10861,8 +10867,8 @@
                     : voiceProfile;
                 const utterance = new SpeechSynthesisUtterance(item.text);
                 if (preferredVoice) utterance.voice = preferredVoice;
-                utterance.rate = Number(effectiveProfile?.voiceRate) || Number(voiceProfile?.voiceRate) || 1.02;
-                utterance.pitch = Number(effectiveProfile?.voicePitch) || Number(voiceProfile?.voicePitch) || 1.0;
+                utterance.rate = Number(opts.recommendedRate) || Number(voiceProfile?.voiceRate) || 1.08;
+                utterance.pitch = Number(opts.recommendedPitch) || Number(voiceProfile?.voicePitch) || 1.0;
 
                 let settled = false;
                 const advance = () => {

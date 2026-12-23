@@ -1,4 +1,5 @@
 import { FileManager, WorkspaceFileInfo } from "./fileManager.js";
+import { validateCanonicalFact } from "./invariants.js";
 import {
   MemoryRecord,
   MemoryStore,
@@ -182,47 +183,43 @@ export class ContextManager {
     }
 
     // 1b. School / University & City/State Location
+    const saveValidated = (key: string, value: string, category: string): boolean => {
+      const check = validateCanonicalFact(key, value);
+      if (!check.ok) return false;
+      this.memoryStore.saveMemory(check.normalizedKey, check.normalizedValue, category);
+      savedKeys.push(check.normalizedKey);
+      return true;
+    };
+
     const explicitSchoolMatch = trimmed.match(
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:attend|go\s+to|study\s+at)|my\s+(?:school|university|college|uni)\s+(?:is|'s))\s+([^.!?\n,]{2,60})/i
     );
     const fuoMatch = trimmed.match(/\b(FUO\s+Bayelsa|Federal\s+University\s+Otuoke(?:\s*,?\s*Bayelsa)?)\b/i);
     if (explicitSchoolMatch) {
-      const sch = explicitSchoolMatch[1].trim();
-      if (sch && !/\?$/.test(sch)) {
-        this.memoryStore.saveMemory("operator_school", sch, "identity");
-        savedKeys.push("operator_school");
-      }
+      saveValidated("operator_school", explicitSchoolMatch[1], "identity");
     } else if (fuoMatch) {
-      this.memoryStore.saveMemory("operator_school", fuoMatch[1].trim(), "identity");
-      savedKeys.push("operator_school");
+      saveValidated("operator_school", fuoMatch[1], "identity");
     }
 
     const locationMatch = trimmed.match(
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:live|stay)\s+in|i'?m\s+from|my\s+city\s+is|location\s+is)\s+([^.!?\n,]{2,45})/i
     );
-    if (locationMatch && !/\?$/.test(locationMatch[1].trim())) {
-      const cityVal = locationMatch[1].trim();
-      this.memoryStore.saveMemory("operator_location", cityVal, "identity");
-      savedKeys.push("operator_location");
+    if (locationMatch) {
+      saveValidated("operator_location", locationMatch[1], "identity");
     }
 
     const favFoodMatch = trimmed.match(
       /(?:^|[.!?]\s+|,\s*)(?:my\s+favou?rite\s+food\s+(?:is|=|:))\s+([^.!?\n,]{2,60})/i
     );
-    if (favFoodMatch && !/\?$/.test(favFoodMatch[1].trim())) {
-      this.memoryStore.saveMemory("favorite_food", favFoodMatch[1].trim(), "preference");
-      savedKeys.push("favorite_food");
+    if (favFoodMatch) {
+      saveValidated("favorite_food", favFoodMatch[1], "preference");
     }
 
     const goalMatch = trimmed.match(
       /(?:^|[.!?]\s+|,\s*)(?:my\s+goal\s+(?:is|=|:))\s+([^,\n!?]{2,120})/i
     );
-    if (goalMatch && !/\?$/.test(goalMatch[1].trim())) {
-      const cleanedGoal = goalMatch[1].trim().replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "").trim();
-      if (cleanedGoal) {
-        this.memoryStore.saveMemory("goal", cleanedGoal, "fact");
-        savedKeys.push("goal");
-      }
+    if (goalMatch) {
+      saveValidated("goal", goalMatch[1], "fact");
     }
 
     // 1c. Compact comma/profile list declarations (e.g. "Praise, FUO Bayelsa, anime, short steps")
