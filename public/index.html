@@ -1802,6 +1802,66 @@
             border-color: var(--accent-border);
         }
 
+        .btn:focus-visible,
+        button:focus-visible,
+        a.btn:focus-visible,
+        input:focus-visible,
+        select:focus-visible,
+        summary:focus-visible {
+            outline: none;
+            box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent);
+        }
+
+        html, body, .hud-layout, .chat-stage, .messages, .hud-card, .topbar {
+            max-width: 100%;
+        }
+
+        html, body {
+            overflow-x: hidden;
+        }
+
+        .voice-caption-bar {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 10px;
+            margin: 4px 0;
+            border-radius: 8px;
+            border: 1px solid var(--accent-border);
+            background: rgba(15, 23, 42, 0.72);
+            color: var(--text-primary);
+            font-size: 0.78rem;
+            line-height: 1.35;
+        }
+
+        .voice-caption-bar.active {
+            display: flex;
+        }
+
+        .msg-audio-controls {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            margin-left: auto;
+        }
+
+        .msg-audio-btn {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            border-radius: 4px;
+            padding: 2px 6px;
+            font-size: 0.68rem;
+            font-family: var(--font-mono);
+            cursor: pointer;
+        }
+
+        .msg-audio-btn:hover {
+            color: var(--text-primary);
+            border-color: var(--accent-border);
+        }
+
         /* Buttons */
         .btn {
             background: var(--accent);
@@ -2281,7 +2341,7 @@
             </aside>
 
             <!-- Right Conversation & Multimodal Stage -->
-            <main class="chat-stage">
+            <main class="chat-stage" role="main" aria-label="Conversation Stage">
                 <section id="liveCoreVisualizer" class="live-core-hud" data-state="idle" role="region" aria-label="Living Holographic Core Visualizer" style="--audio-level: 0;">
                     <div class="live-core-left">
                         <button type="button" id="liveCoreOrbBtn" class="live-core-orb-btn" onclick="handleLiveCoreOrbTap()" title="Tap orb to toggle Duplex Voice or summon Wake Standby" aria-label="Toggle live voice orb">
@@ -2412,7 +2472,15 @@
                     </div>
                 </div>
 
-                <div id="voiceSttDiagBar" class="mono" style="font-size:0.68rem; color:var(--text-secondary); padding:3px 10px; margin:2px 0 4px; border:1px solid rgba(148,163,184,0.18); border-radius:6px; background:rgba(2,6,23,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Last Voice STT transcript, confidence, routed face, and latency">STT: idle | conf: — | face: — | latency: — ms</div>
+                <details class="stt-diag-details" style="margin:2px 0 4px 0;">
+                    <summary style="cursor:pointer; font-size:0.68rem; color:var(--text-secondary); user-select:none;">Voice STT Diagnostics</summary>
+                    <div id="voiceSttDiagBar" class="mono" style="font-size:0.68rem; color:var(--text-secondary); padding:4px 10px; margin-top:4px; border:1px solid rgba(148,163,184,0.18); border-radius:6px; background:rgba(2,6,23,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Last Voice STT transcript, confidence, routed face, and latency">STT: idle | conf: — | face: — | latency: — ms</div>
+                </details>
+
+                <div id="voiceCaptionBar" class="voice-caption-bar" role="status" aria-live="polite" aria-label="Live Voice Captions">
+                    <span id="voiceCaptionText" style="min-width:0; flex:1; word-break:break-word;"></span>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')" aria-label="Stop spoken audio">Stop Audio</button>
+                </div>
 
                 <div id="mediaStrip" class="media-strip">
                     <div class="media-preview-box">
@@ -2424,6 +2492,7 @@
                         <span id="mediaStatusText" style="font-size:0.76rem; color:var(--text-secondary);">Visual feed ready</span>
                         <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Capture Frame</button>
                         <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Scan &amp; Analyze</button>
+                        <button id="downloadFrameBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="downloadAttachedImage()" aria-label="Download attached image">Download</button>
                         <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Clear</button>
                     </div>
                 </div>
@@ -2491,9 +2560,9 @@
                                 <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startScreenShare()">Screen Share</button>
                             </div>
                         </div>
-                        <input type="text" id="chatInput" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
-                        <button id="sendBtn" class="btn">Send</button>
-                        <button id="clearBtn" class="btn btn-secondary">Clear</button>
+                        <input type="text" id="chatInput" aria-label="Chat message input" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
+                        <button id="sendBtn" class="btn" aria-label="Send message">Send</button>
+                        <button id="clearBtn" class="btn btn-secondary" aria-label="Clear chat messages">Clear</button>
                     </div>
                 </div>
             </main>
@@ -4326,12 +4395,38 @@
             });
         }
 
+        function setVoiceCaptionBar(text) {
+            const bar = document.getElementById('voiceCaptionBar');
+            const label = document.getElementById('voiceCaptionText');
+            if (!bar || !label) return;
+            const clean = String(text || '').trim();
+            if (!clean) {
+                label.textContent = '';
+                bar.classList.remove('active');
+                return;
+            }
+            label.textContent = clean;
+            bar.classList.add('active');
+        }
+
+        function replayMessageAudio(speechId) {
+            const store = window.__hudSpeechStore || {};
+            const entry = store[speechId];
+            if (!entry) return;
+            speakText(entry.text, entry.voiceProfile || {}, {
+                codename: entry.codename,
+                recommendedRate: entry.recommendedRate,
+                recommendedPitch: entry.recommendedPitch
+            });
+        }
+
         function bargeInInterrupt(reason) {
             cancelScheduledChatScroll();
             activeSpeechSessionId++;
             duplexSpeakingNow = false;
             stopSyntheticAudioPulse();
             clearSpeechHighlights();
+            setVoiceCaptionBar('');
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
             }
@@ -5063,12 +5158,26 @@
             if (event.target) event.target.value = '';
         }
 
+        function downloadAttachedImage() {
+            if (!attachedImageData) return;
+            const a = document.createElement('a');
+            a.href = attachedImageData;
+            const safeName = String(attachedImageLabel || 'vision_frame').replace(/[^a-zA-Z0-9._-]+/g, '_');
+            a.download = safeName.endsWith('.png') || safeName.endsWith('.jpg') || safeName.endsWith('.webp')
+                ? safeName
+                : `${safeName}.jpg`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        }
+
         function setAttachedImage(dataUrl, label) {
             attachedImageData = dataUrl;
             attachedImageLabel = label || 'hud_capture';
             const img = document.getElementById('capturedImagePreview');
             const strip = document.getElementById('mediaStrip');
             const inspectBtn = document.getElementById('analyzeFrameBtn');
+            const dlBtn = document.getElementById('downloadFrameBtn');
             const calloutsEl = document.getElementById('visionOverlayCallouts');
             if (calloutsEl) {
                 calloutsEl.innerHTML = '';
@@ -5079,6 +5188,7 @@
                 img.style.display = 'block';
                 strip.classList.add('visible');
                 if (inspectBtn) inspectBtn.style.display = 'inline-block';
+                if (dlBtn) dlBtn.style.display = 'inline-block';
                 document.getElementById('mediaStatusText').textContent = label + ' ready — type a prompt & click Send, or Scan & Analyze.';
             }
             upsertRetainedImageLocal(dataUrl, label);
@@ -5149,6 +5259,8 @@
             }
             const inspectBtn = document.getElementById('analyzeFrameBtn');
             if (inspectBtn) inspectBtn.style.display = 'none';
+            const dlBtn = document.getElementById('downloadFrameBtn');
+            if (dlBtn) dlBtn.style.display = 'none';
             const strip = document.getElementById('mediaStrip');
             if (strip) strip.classList.remove('visible');
             const input = document.getElementById('chatInput');
@@ -6163,6 +6275,21 @@
 
             const activeTier = data.audienceTier || data.audience_tier || mindscapeAgents[activeAgentId]?.audienceTier || '';
             const voiceTag = data.voice_tag || mindscapeAgents[activeAgentId]?.voiceTag || '';
+            window.__hudSpeechStore = window.__hudSpeechStore || {};
+            const speechId = 'sp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+            window.__hudSpeechStore[speechId] = {
+                text: String(data.speakText || data.response || 'No response'),
+                codename,
+                recommendedRate: data.voice_rate_recommended || 1.08,
+                recommendedPitch: data.voice_pitch_recommended || 1.0,
+                voiceProfile: {
+                    voicePitch: data.voice_pitch_recommended || 1.0,
+                    voiceRate: data.voice_rate_recommended || 1.08,
+                    voiceHint: data.voice_hint || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceHint),
+                    voiceTimbre: data.voice_timbre || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceTimbre)
+                }
+            };
+
             const metaParts = [
                 `<span class="meta-codename">${escapeHtml(codename)}</span>`,
                 designation ? `<span>${escapeHtml(designation)}</span>` : '',
@@ -6172,7 +6299,9 @@
                 latencyLabel ? `<span>${escapeHtml(latencyLabel)}</span>` : ''
             ].filter(Boolean).join('<span class="meta-sep">&middot;</span>');
 
-            let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}</div>`;
+            const audioBtnsHtml = `<span class="msg-audio-controls"><button type="button" class="msg-audio-btn" onclick="replayMessageAudio('${speechId}')" aria-label="Replay spoken response">Replay</button><button type="button" class="msg-audio-btn" onclick="bargeInInterrupt('manual_stop')" aria-label="Stop spoken response">Stop</button></span>`;
+
+            let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}${audioBtnsHtml}</div>`;
             
             // Multi-Agent Pipeline Stepper
             html += renderPipelineStepper(data);
@@ -10784,15 +10913,20 @@
                     return;
                 }
                 const chunks = naturalFull.match(/[^.!?]+(?:[.!?]+|$)/g) || [naturalFull];
-                for (const chunk of chunks) {
-                    const clean = chunk.trim();
-                    if (clean) queueItems.push({ el: null, text: clean });
+                const cleanChunks = chunks.map(c => c.trim()).filter(Boolean);
+                if (cleanChunks.length <= 3 && naturalFull.length <= 360) {
+                    queueItems.push({ el: null, text: cleanChunks.join(' ') });
+                } else {
+                    for (const clean of cleanChunks) {
+                        queueItems.push({ el: null, text: clean });
+                    }
                 }
             }
 
             if (queueItems.length === 0) {
                 duplexSpeakingNow = false;
                 stopSyntheticAudioPulse();
+                setVoiceCaptionBar('');
                 syncIdleOrStandbyCoreState();
                 if (onComplete) onComplete();
                 return;
@@ -10819,6 +10953,7 @@
                 clearSpeechTimers();
                 if (sessionId !== activeSpeechSessionId) return;
                 clearSpeechHighlights();
+                setVoiceCaptionBar('');
                 duplexSpeakingNow = false;
                 lastSpeechEndedAt = Date.now();
                 stopSyntheticAudioPulse();
@@ -10854,6 +10989,7 @@
                 const activateSegment = () => {
                     if (sessionId !== activeSpeechSessionId) return;
                     setHudAudioLevel(0.62 + Math.random() * 0.32);
+                    setVoiceCaptionBar(`${opts.codename || 'V.I.S.I.O.N.'}: ${item.text}`);
                     clearSpeechHighlights();
                     if (item.el) {
                         item.el.classList.add('speech-active');

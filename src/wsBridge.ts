@@ -91,6 +91,9 @@ export class WizeyWebSocketBridgeHub {
   private lastAckAt: string | null = null;
   private lastAckDeviceId: string | null = null;
   private duplicateAcksIgnored = 0;
+  private replayedNoncesRejected = 0;
+  private readonly seenNonces = new Map<string, number>();
+  private readonly completedAckRequestIds = new Set<string>();
 
   constructor(options?: { hooks?: WizeyBridgeHooks; authToken?: string }) {
     this.hooks = options?.hooks || {};
@@ -166,6 +169,7 @@ export class WizeyWebSocketBridgeHub {
     last_ack_device_id: string | null;
     pending_command_count: number;
     duplicate_acks_ignored: number;
+    replayed_nonces_rejected: number;
     auth_token_env: "VISION_BRIDGE_TOKEN";
     auth_required: boolean;
     ws_path: "/ws/hologram";
@@ -179,6 +183,7 @@ export class WizeyWebSocketBridgeHub {
       last_ack_device_id: this.lastAckDeviceId,
       pending_command_count: this.pendingCommands.size,
       duplicate_acks_ignored: this.duplicateAcksIgnored,
+      replayed_nonces_rejected: this.replayedNoncesRejected,
       auth_token_env: "VISION_BRIDGE_TOKEN",
       auth_required: Boolean(this.requiredToken),
       ws_path: "/ws/hologram",
@@ -407,6 +412,44 @@ export class WizeyWebSocketBridgeHub {
         const msg = JSON.parse(text) as Record<string, unknown>;
         const msgType = String(msg.type || "").toLowerCase();
 
+        // Replay protection for nonce-bearing or signed hub messages
+        const nowMs = Date.now();
+        if (typeof msg.nonce === "string" && msg.nonce.trim()) {
+          const nonceKey = msg.nonce.trim();
+          for (const [k, exp] of this.seenNonces.entries()) {
+            if (exp <= nowMs) this.seenNonces.delete(k);
+          }
+          if (this.seenNonces.has(nonceKey)) {
+            this.replayedNoncesRejected += 1;
+            sendWsJson(ws, {
+              type: "error",
+              code: "REPLAY_DETECTED",
+              message: "Duplicate WS frame nonce rejected (replay protection).",
+            });
+            return;
+          }
+          if (msg.timestamp !== undefined) {
+            const tsMs =
+              typeof msg.timestamp === "number"
+                ? msg.timestamp
+                : Date.parse(String(msg.timestamp));
+            if (!Number.isFinite(tsMs) || Math.abs(nowMs - tsMs) > 5 * 60 * 1000) {
+              this.replayedNoncesRejected += 1;
+              sendWsJson(ws, {
+                type: "error",
+                code: "STALE_TIMESTAMP",
+                message: "Stale or invalid timestamp rejected (replay protection).",
+              });
+              return;
+            }
+          }
+          this.seenNonces.set(nonceKey, nowMs + 5 * 60 * 1000);
+          if (this.seenNonces.size > 1000) {
+            const firstKey = this.seenNonces.keys().next().value;
+            if (firstKey) this.seenNonces.delete(firstKey);
+          }
+        }
+
         if (msgType === "register" && typeof msg.device_id === "string") {
           const devType =
             typeof msg.platform === "string"
@@ -470,7 +513,16 @@ export class WizeyWebSocketBridgeHub {
           return;
         }
 
-        if ((msgType === "ack" || msgType === "command_result") && typeof msg.request_id === "string") {
+        if ((msgType === "ack" || msgType === "command_ack" || msgType === "command_result") && typeof msg.request_id === "string") {
+          if (this.completedAckRequestIds.has(msg.request_id)) {
+            this.duplicateAcksIgnored += 1;
+            return;
+          }
+          this.completedAckRequestIds.add(msg.request_id);
+          if (this.completedAckRequestIds.size > 500) {
+            const oldest = this.completedAckRequestIds.values().next().value;
+            if (oldest) this.completedAckRequestIds.delete(oldest);
+          }
           this.lastAckAt = new Date().toISOString();
           this.lastAckDeviceId = activeDeviceId || String(msg.device_id || "unknown");
           const pending = this.pendingCommands.get(msg.request_id);

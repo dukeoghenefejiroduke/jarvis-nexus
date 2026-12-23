@@ -250,7 +250,12 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey: "", normalizedValue: "", reason: "empty_or_invalid_key" };
   }
 
-  let normalizedValue = String(value || "")
+  const rawStr = String(value || "").trim();
+  if (/(\.\.\.|…)\s*$/.test(rawStr)) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "truncated_ellipsis" };
+  }
+
+  let normalizedValue = rawStr
     .replace(/\uFFFD/g, "")
     .replace(/\s+/g, " ")
     .trim()
@@ -258,7 +263,7 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     .replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "")
     .trim();
 
-  if (/\uFFFD/.test(String(value || "")) && normalizedValue.length < 2) {
+  if (/\uFFFD/.test(rawStr) && normalizedValue.length < 2) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "garbled_encoding" };
   }
   if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(normalizedValue)) {
@@ -269,6 +274,24 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   }
   if (normalizedValue.length > 240) {
     normalizedValue = normalizedValue.slice(0, 240).trim();
+  }
+  // Reject standalone or embedded encoded blobs: hex tokens, JWTs, or single-token base64 payloads
+  if (
+    /\b[0-9a-f]{24,}\b/i.test(normalizedValue) ||
+    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/.test(normalizedValue) ||
+    /^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}$/.test(normalizedValue) ||
+    (/^[A-Za-z0-9+/]{24,}={0,2}$/.test(normalizedValue) &&
+      (/[+/=]/.test(normalizedValue) || (/[A-Z]/.test(normalizedValue) && /[a-z]/.test(normalizedValue) && /\d/.test(normalizedValue))))
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "encoded_blob" };
+  }
+  // Reject assistant/system suggestion or UI directive phrases accidentally captured as user facts
+  if (
+    /^(?:you\s+(?:should|can|could|may|might)\b|try\s+(?:asking|saying|telling)\b|remember\s+to\s+\S+|i\s+can\s+(?:remember|save|help|track)\b|tell\s+me\s+(?:your|about)\b|please\s+(?:provide|confirm|tell|set)\b|confirm\s+(?:send|action|to)\b|click\s+here\b|tap\s+to\b|(?:note|tip|suggestion)\s*:)/i.test(
+      normalizedValue
+    )
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "system_suggestion_not_fact" };
   }
   if (SYSTEM_OR_INJECTION_PATTERN.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "system_or_injection_text" };
@@ -304,7 +327,10 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey, normalizedValue: "", reason: "empty_tokens" };
   }
   const firstToken = tokens[0] ?? "";
-  if (tokens.length === 1 && BARE_STOPWORD_VALUES.has(firstToken)) {
+  if (
+    BARE_STOPWORD_VALUES.has(firstToken) &&
+    tokens.slice(1).every((t) => /^\d+$/.test(t))
+  ) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "filler_or_stopword" };
   }
   if (
@@ -531,7 +557,7 @@ export function buildSpeakText(displayText: string, options?: SpeakTextOptions):
     .split(/\n+/)
     .filter(
       (line) =>
-        !/^\s*(?:\[(?:LLM|web_search_quick|ULTRON GUARD|SECURITY WARNING|debug|trace|DB)\]|(?:latency_ms|provider_mode|route_trace|tool_activity|tools_used|status|db_path|memory_count|persistent_count|cache_count)\s*[:=])/i.test(
+        !/^\s*(?:\[(?:LLM|web_search_quick|ULTRON GUARD|SECURITY WARNING|debug|trace|DB)\]|(?:\*{0,2}(?:source|provider|model|latency_ms|inference_latency_ms|provider_mode|route_trace|tool_activity|tools_used|tool_errors|status|db_path|memory_count|persistent_count|cache_count)\*{0,2}\s*[:=]))/i.test(
           line
         )
     )
@@ -549,7 +575,7 @@ export function buildSpeakText(displayText: string, options?: SpeakTextOptions):
     .replace(/https?:\/\/\S+/gi, " ")
     // Remove source / timestamp / latency / telemetry / internal tool labels
     .replace(/\(\s*(?:source|noted\s+by|latency|provider|model|status|score)\s*[:=]?\s*[^)]*\)/gi, " ")
-    .replace(/\b(?:source|provider|model|latency_ms|inference_latency_ms|tools_used|tool_errors|status)\s*[:=]\s*[^\s,;)]+/gi, " ")
+    .replace(/\*{0,2}(?:source|provider|model|latency_ms|inference_latency_ms|tools_used|tool_errors|status)\*{0,2}\s*[:=]\*{0,2}\s*[^\s,;)]+/gi, " ")
     .replace(/\b(?:MemoryStore|CoreBrainMemory|Core Self memory|save_memory|list_memories|get_memory|search_memory|update_memory|delete_memory)\b/gi, " ")
     .replace(/\(\s*\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\s+[A-Za-z/_]+)?)?\s*\)/g, " ")
     .replace(/\b\d+\s*ms\b/gi, " ")

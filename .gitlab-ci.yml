@@ -38,7 +38,7 @@ security:
         --exclude='*.log' \
         --exclude='*.pem' \
         --exclude='*.key' \
-        -E '(^|[^A-Za-z])(gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})' .; then
+        -E '(^|[^A-Za-z])(gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|mongodb(\+srv)?://[^:\s]+:[^@\s]+@|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)' .; then
         echo "Potential credential detected."
         exit 1
       fi

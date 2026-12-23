@@ -34,11 +34,13 @@ import {
 import {
   buildSpeakText,
   canonicalizeFactKey,
+  cleanAndDeduplicateFacts,
   evaluateEnvHealth,
   isOperationalMemoryKey,
   isValidMongoUri,
   validateCanonicalFact,
 } from "./src/invariants.js";
+import { ObservabilityTracker } from "./src/observability.js";
 import {
   getMindscapeAgentMeta,
   MCU_24_AI_ROSTER,
@@ -72,7 +74,12 @@ import {
   handleCulturalRecommend,
   handleCulturalTrending,
 } from "./src/qloo.js";
-import { isPublicDemo, redactSecrets, safeExceptionMessage } from "./src/security.js";
+import {
+  isPublicDemo,
+  parseAllowedOrigins,
+  redactSecrets,
+  safeExceptionMessage,
+} from "./src/security.js";
 import {
   AuditManager,
   MemoryStore,
@@ -136,7 +143,13 @@ function validCommitSha(val?: string): string | null {
   return null;
 }
 
-function getDeploymentInfo(): Record<string, unknown> {
+function getDeploymentInfo(): {
+  version: string;
+  commit_sha: string;
+  commit_source: string;
+  deployment_platform: "render" | "local";
+  deployment_identity_available: boolean;
+} {
   const version = (process.env.APP_VERSION || "").trim() || "unknown";
   const onRender =
     (process.env.RENDER || "").trim().toLowerCase() === "true" ||
@@ -245,8 +258,12 @@ export function createMindscapeApp(options?: {
   enableCron?: boolean;
   persistentAdapter?: PersistentBackendAdapter;
 }): ServerContext {
-  const rateLimiter = new RateLimiter(40, 60);
+  const generalRateMax = Number(process.env.RATE_LIMIT_MAX_PER_MIN || 360) || 360;
+  const rateLimiter = new RateLimiter(isPublicDemo() ? 40 : generalRateMax, 60);
   const guestRateLimiter = new RateLimiter(20, 60);
+  const authRateLimiter = new RateLimiter(12, 60);
+  const observability = new ObservabilityTracker();
+  const allowedCorsOrigins = parseAllowedOrigins();
 
   function getClientIp(req: Request): string {
     let ip = req.socket.remoteAddress || "unknown";
@@ -753,13 +770,40 @@ export function createMindscapeApp(options?: {
   }
 
   app.use((req: Request, res: Response, next: NextFunction) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    const reqOrigin = String(req.headers.origin || "").trim();
+    if (allowedCorsOrigins.length > 0) {
+      res.setHeader("Vary", "Origin");
+      if (reqOrigin && allowedCorsOrigins.includes(reqOrigin)) {
+        res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+      } else if (reqOrigin) {
+        const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").trim();
+        let sameHost = false;
+        try {
+          sameHost = Boolean(host && new URL(reqOrigin).host.toLowerCase() === host.toLowerCase());
+        } catch {
+          sameHost = false;
+        }
+        if (sameHost) {
+          res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+        } else if (req.method !== "GET" && req.method !== "HEAD") {
+          res.status(403).json({ status: "error", error: "CORS origin not allowed." });
+          return;
+        }
+      }
+    } else {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Operator-Token, X-Device-Signature, X-Device-Id"
+    );
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self)");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("X-DNS-Prefetch-Control", "off");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -772,12 +816,91 @@ export function createMindscapeApp(options?: {
 
   app.use(express.json({ limit: "8mb" }));
 
+  const isStrictOperatorAuthEnabled = (): boolean =>
+    Boolean((process.env.OPERATOR_API_TOKEN || process.env.VISION_OPERATOR_TOKEN || "").trim()) ||
+    String(process.env.VISION_REQUIRE_OPERATOR_AUTH || "").trim().toLowerCase() === "true";
+
+  const constantTimeEqual = (a: string, b: string): boolean => {
+    const ba = Buffer.from(a, "utf8");
+    const bb = Buffer.from(b, "utf8");
+    if (ba.length !== bb.length || ba.length === 0) return false;
+    return crypto.timingSafeEqual(ba, bb);
+  };
+
+  const hasOperatorBearerOrHeader = (req: Request): boolean => {
+    const configuredToken = (
+      process.env.OPERATOR_API_TOKEN ||
+      process.env.VISION_OPERATOR_TOKEN ||
+      ""
+    ).trim();
+    const authHeader = String(req.headers.authorization || "");
+    const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const headerToken = String(req.headers["x-operator-token"] || "").trim();
+    if (configuredToken) {
+      if (bearer && constantTimeEqual(bearer, configuredToken)) return true;
+      if (headerToken && constantTimeEqual(headerToken, configuredToken)) return true;
+    }
+    if (bearer && mongoPersistence.verifySessionToken(bearer)) return true;
+    return false;
+  };
+
+  const isSensitiveAuthPath = (p: string): boolean =>
+    p === "/api/account/login" ||
+    p === "/api/account/link-device" ||
+    p === "/api/account/pin" ||
+    p === "/api/account/wipe-data" ||
+    p === "/api/account/restore";
+
+  const isStrictProtectedPath = (p: string): boolean =>
+    p.startsWith("/api/memories") ||
+    p === "/api/profile" ||
+    p.startsWith("/api/mindscape/profile") ||
+    p.startsWith("/api/tasks") ||
+    p.startsWith("/api/reminders") ||
+    p.startsWith("/api/devices") ||
+    p.startsWith("/api/mindscape/wizey") ||
+    p.startsWith("/api/hub") ||
+    p.startsWith("/api/watchdog") ||
+    p.startsWith("/api/persistence") ||
+    p.startsWith("/api/debug") ||
+    p.startsWith("/api/mindscape/watchdog") ||
+    p.startsWith("/api/mindscape/secrets");
+
   app.use("/api", (req: Request, res: Response, next: NextFunction) => {
-    if (isPublicDemo() && !rateLimiter.isAllowed(getClientIp(req))) {
+    const startMs = Date.now();
+    const reqPath = String(req.path ? `/api${req.path}` : req.originalUrl || "/api");
+    res.on("finish", () => {
+      observability.recordHttpRequest(req.method, reqPath, res.statusCode, Date.now() - startMs);
+    });
+
+    const ip = getClientIp(req);
+    if (isSensitiveAuthPath(reqPath) && !authRateLimiter.isAllowed(`auth:${ip}`)) {
       res.status(429).json({
-        error: "Rate limit exceeded (max 40 requests per minute). Please try again later.",
+        status: "error",
+        code: "AUTH_RATE_LIMITED",
+        error: "Too many sensitive auth/recovery attempts. Please wait a minute and retry.",
       });
       return;
+    }
+    if (!rateLimiter.isAllowed(ip)) {
+      res.status(429).json({
+        error: isPublicDemo()
+          ? "Rate limit exceeded (max 40 requests per minute). Please try again later."
+          : "Rate limit exceeded. Please try again shortly.",
+      });
+      return;
+    }
+    if (isStrictOperatorAuthEnabled() && isStrictProtectedPath(reqPath)) {
+      const resolved = resolveActiveUserForRequest(req);
+      const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+      if (!authed) {
+        res.status(401).json({
+          status: "error",
+          code: "OPERATOR_AUTH_REQUIRED",
+          error: "Operator authentication required for protected endpoint.",
+        });
+        return;
+      }
     }
     next();
   });
@@ -813,7 +936,7 @@ export function createMindscapeApp(options?: {
     });
   });
 
-  app.get("/health", (_req: Request, res: Response) => {
+  const buildHealthPayload = () => {
     const dbDiag = coreMemory.getPersistenceDiagnostics();
     const envHealth = evaluateEnvHealth();
     const mongoStatus = mongoPersistence.getCloudBackupStatus();
@@ -867,7 +990,7 @@ export function createMindscapeApp(options?: {
       storeCleanup.cleaned_count +
       sqliteCleanup.cleaned_count;
 
-    res.json({
+    return {
       status: "healthy",
       service: "vision-mindscape",
       sqlite_wal: true,
@@ -919,6 +1042,73 @@ export function createMindscapeApp(options?: {
       },
       roster_count: MCU_24_AI_ROSTER.length,
       engines_count: VISION_8_ENGINES.length,
+      ...getDeploymentInfo(),
+    };
+  };
+
+  app.get("/health", (_req: Request, res: Response) => {
+    const full = buildHealthPayload();
+    const minimalMode =
+      isStrictOperatorAuthEnabled() ||
+      String(process.env.VISION_MINIMAL_PUBLIC_HEALTH || "").trim().toLowerCase() === "true";
+    if (minimalMode) {
+      res.json({
+        status: full.status,
+        service: full.service,
+        version: full.version,
+        commit_sha: full.commit_sha,
+        db_writable: full.db_writable,
+        vault_configured: full.vault_configured,
+        primary_db: full.primary_db,
+        persistent_connected: full.persistent_connected,
+        fallback_active: full.fallback_active,
+        provider_status: full.provider_status,
+        operator_auth_required: true,
+      });
+      return;
+    }
+    res.json(full);
+  });
+
+  app.get("/api/version", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      service: "vision-mindscape",
+      ...getDeploymentInfo(),
+    });
+  });
+
+  app.get("/api/health/detail", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({
+        status: "error",
+        code: "OPERATOR_AUTH_REQUIRED",
+        error: "Operator or linked-device authentication required for detailed health diagnostics.",
+      });
+      return;
+    }
+    res.json({
+      ...buildHealthPayload(),
+      observability: observability.getMetricsSnapshot(),
+    });
+  });
+
+  app.get("/api/metrics", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({
+        status: "error",
+        code: "OPERATOR_AUTH_REQUIRED",
+        error: "Operator or linked-device authentication required for metrics.",
+      });
+      return;
+    }
+    res.json({
+      status: "success",
+      ...observability.getMetricsSnapshot(),
       ...getDeploymentInfo(),
     });
   });
@@ -1222,6 +1412,29 @@ export function createMindscapeApp(options?: {
         success: false,
         error: "State modification is disabled in Public Demo mode.",
       });
+      return;
+    }
+    const allFlag = String(req.query.all || req.body?.all || "").toLowerCase() === "true";
+    if (allFlag) {
+      const confirmed =
+        req.body?.confirm === true ||
+        String(req.query.confirm || "").toLowerCase() === "true";
+      if (!confirmed) {
+        res.status(400).json({
+          success: false,
+          status: "confirmation_required",
+          error: "Explicit confirm=true is required to delete all memories.",
+        });
+        return;
+      }
+      const deletedCount = memoryStore.listMemories().length;
+      memoryStore.clearAll();
+      await syncStoresToPersistence();
+      auditManager.recordEvent("security_governance", "memory_bulk_delete", {
+        cleared: deletedCount,
+        confirmed: true,
+      });
+      res.json({ success: true, cleared: deletedCount });
       return;
     }
     const key = String(req.query.key || "");
@@ -2510,15 +2723,20 @@ export function createMindscapeApp(options?: {
 
   app.get("/api/account/export", (req: Request, res: Response) => {
     const resolved = resolveActiveUserForRequest(req);
-    if (!resolved.user || !isFullyAuthenticatedSession(resolved)) {
+    const hasOpToken = hasOperatorBearerOrHeader(req);
+    if (!hasOpToken && (!resolved.user || !isFullyAuthenticatedSession(resolved))) {
       res.status(401).json({ status: "error", message: "Authenticate your linked device to export data." });
       return;
     }
-    const coreBundle = coreMemory.exportUserBundle(resolved.user.user_id);
+    const targetUserId = resolved.user?.user_id || coreMemory.getPrimaryUser()?.user_id || "";
+    const coreBundle = targetUserId ? coreMemory.exportUserBundle(targetUserId) : null;
     if (!coreBundle) {
       res.status(404).json({ status: "error", message: "User archive not found." });
       return;
     }
+    auditManager.recordEvent("security_governance", "account_export", {
+      memories: memoryStore.listMemories().length,
+    });
     res.json({
       status: "success",
       ...coreBundle,
@@ -2529,6 +2747,100 @@ export function createMindscapeApp(options?: {
         timers: timerStore.listTimers(),
       },
     });
+  });
+
+  app.post("/api/account/restore", async (req: Request, res: Response) => {
+    if (!isValidMutationOrigin(req)) {
+      res.status(403).json({ status: "error", error: "Origin mismatch." });
+      return;
+    }
+    const resolved = resolveActiveUserForRequest(req);
+    const hasOpToken = hasOperatorBearerOrHeader(req);
+    if (!hasOpToken && (!resolved.user || !isFullyAuthenticatedSession(resolved))) {
+      res.status(401).json({
+        status: "error",
+        code: "OPERATOR_AUTH_REQUIRED",
+        message: "Authenticate your linked device or supply operator token to restore backup.",
+      });
+      return;
+    }
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        status: "confirmation_required",
+        message: "Explicit confirm=true is required to restore an account archive.",
+      });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const archive = (req.body?.archive && typeof req.body.archive === "object"
+        ? req.body.archive
+        : req.body) as Record<string, unknown>;
+      const targetUserId = resolved.user?.user_id || coreMemory.getPrimaryUser()?.user_id || "primary";
+
+      const localStores = (archive.local_stores && typeof archive.local_stores === "object"
+        ? archive.local_stores
+        : archive) as Record<string, unknown>;
+      const rawMemories = Array.isArray(localStores.memories) ? localStores.memories : [];
+      const cleaned = cleanAndDeduplicateFacts(
+        rawMemories.map((m) => {
+          const rec = (m || {}) as Record<string, unknown>;
+          return {
+            key: String(rec.key || ""),
+            value: String(rec.value || ""),
+            category: typeof rec.category === "string" ? rec.category : "general",
+            updated_at: typeof rec.updated_at === "string" ? rec.updated_at : new Date().toISOString(),
+            created_at: typeof rec.created_at === "string" ? rec.created_at : new Date().toISOString(),
+          };
+        })
+      );
+
+      let restoredMemories = 0;
+      for (const item of cleaned.clean) {
+        if (memoryStore.saveMemory(item.key, item.value, item.category || "general")) {
+          restoredMemories += 1;
+        }
+      }
+
+      if (archive.profile && typeof archive.profile === "object" && resolved.user) {
+        const p = archive.profile as Record<string, unknown>;
+        const patch: Record<string, unknown> = {};
+        if (typeof p.display_name === "string" && p.display_name.trim()) {
+          patch.display_name = p.display_name.trim();
+        }
+        if (typeof p.home_city === "string" && p.home_city.trim()) {
+          patch.home_city = p.home_city.trim();
+        }
+        if (typeof p.health_notes === "string" && p.health_notes.trim()) {
+          patch.health_notes = p.health_notes.trim();
+        }
+        if (Object.keys(patch).length > 0) {
+          coreMemory.updateUserProfile(targetUserId, patch);
+        }
+      }
+
+      if (resolved.user) {
+        coreMemory.recordAccountAudit({
+          userId: targetUserId,
+          category: "data_restore",
+          summary: `Restored ${restoredMemories} validated memory facts (quarantined ${cleaned.quarantined.length} invalid records).`,
+        });
+      }
+      auditManager.recordEvent("security_governance", "account_restore", {
+        restored_memories: restoredMemories,
+        quarantined_rejected: cleaned.quarantined.length,
+      });
+      await syncStoresToPersistence();
+      res.json({
+        status: "success",
+        restored_memories: restoredMemories,
+        quarantined_rejected: cleaned.quarantined.length,
+        quarantined_details: cleaned.quarantined,
+        message: "Archive restored with semantic validation.",
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
   });
 
   app.post("/api/account/wipe-data", async (req: Request, res: Response) => {
@@ -3616,8 +3928,8 @@ export function createMindscapeApp(options?: {
     }
 
     const activeSessionState =
-      !isGuestChat && activeChatUserId
-        ? coreMemory.getSessionState(activeChatUserId, coreSessionId)
+      !isGuestChat
+        ? coreMemory.getSessionState(activeChatUserId || "primary", coreSessionId)
         : null;
 
     const speechReqText = String(combinedMsg || msg || "");
@@ -3964,7 +4276,14 @@ export function createMindscapeApp(options?: {
       return;
     }
     const id = String(req.body?.snapshot_id || "");
-    res.json(mindscape.rollbackSnapshot(id));
+    const out = mindscape.rollbackSnapshot(id);
+    auditManager.recordEvent(
+      "snapshot_governance",
+      "rollback_snapshot",
+      { snapshot_id: id },
+      (out as { status?: string })?.status === "error" ? "error" : "success"
+    );
+    res.json(out);
   });
 
   app.get("/api/mindscape/quarantine", (_req: Request, res: Response) => {
@@ -4495,9 +4814,12 @@ export function createMindscapeApp(options?: {
   app.post("/api/watchdog/backup", async (_req: Request, res: Response) => {
     try {
       const result = systemWatchdog.performBackupAndWalCheckpoint();
+      auditManager.recordEvent("persistence_backup", "watchdog_backup", {
+        backup_path: result.backupPath || "ok",
+      });
       res.json({ status: "success", ...result });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(500).json({ error: safeExceptionMessage(err) });
     }
   });
 

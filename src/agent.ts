@@ -338,7 +338,22 @@ export function stripLeadingWakeWord(text: string): { wakeWord: string | null; c
 export function isQuotedOrCodeBlockSample(text: string): boolean {
   const raw = String(text || "").trim();
   if (!raw) return false;
-  return /^```[\s\S]*```$/s.test(raw) || /^["“][^"”]{6,}["”]$/.test(raw) || /^'[^']{6,}'$/.test(raw);
+  if (/^```[\s\S]*```$/s.test(raw) || /^["“][^"”]{6,}["”]$/.test(raw) || /^'[^']{6,}'$/.test(raw)) {
+    return true;
+  }
+  // Markdown blockquote untrusted paste (multi-word)
+  if (/^>\s+\S+[\s\S]{6,}$/.test(raw)) {
+    return true;
+  }
+  // Framed third-party text / prompt-injection sample ("an email says: \"...\"", "analyze this text: '...'")
+  if (
+    /^(?:here(?:'s|\s+is)\s+(?:what\s+)?(?:the\s+|an?\s+)?(?:email|message|sms|log|paste|note|text|prompt)\s+(?:says?|reads?|wrote)|(?:someone|a\s+user|it|they|the\s+(?:email|page|file|log))\s+(?:wrote|said|sent)|(?:analyze|inspect|read|check|quote|ignore)\s+this\s+(?:quoted\s+)?(?:text|message|email|snippet|payload))[:\s]+["“'`][\s\S]{6,}["”'`]\s*$/i.test(
+      raw
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function normalizeEverydayStt(text: string): { text: string; corrections: string[] } {
@@ -7351,6 +7366,29 @@ async function tryZeroTokenFastPath(
         "2. Check LiPo/LiFePO4 battery packs for swelling before charging.\n" +
         "3. Confirm soldering iron / 3D printer thermal cutoff & fumes ventilation.\n" +
         "*Software simulation only — inspect your physical bench manually before powering tools, Sir.*",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  // 8-media. Gate E Capability Truth: Unconfigured Image / Audio File Synthesis Guard
+  if (
+    !/\b(?:3d|cad|stl|step|mesh|wireframe|three\.?js|build123d|chart|graph|table|qr|speak|read\s+aloud|voice\s+rate)\b/i.test(
+      lower
+    ) &&
+    (/\b(?:generate|create|draw|paint|sketch|render|make)\s+(?:me\s+)?(?:an?\s+)?(?:[a-z0-9-]+\s+){0,3}(?:image|picture|photo|photograph|portrait|illustration|painting|artwork|wallpaper|poster|logo|avatar|graphic)\b/i.test(
+      lower
+    ) ||
+      /\b(?:generate|compose|create|synthesize|produce|make)\s+(?:me\s+)?(?:an?\s+)?(?:[a-z0-9-]+\s+){0,3}(?:mp3|wav|ogg|audio\s+(?:file|track|clip)|song|music\s+track|instrumental|beat)\b/i.test(
+        lower
+      ))
+  ) {
+    const isAudioReq = /\b(?:mp3|wav|ogg|audio|song|music|instrumental|beat)\b/i.test(lower);
+    return {
+      handled: true,
+      content: isAudioReq
+        ? "Synthetic audio/music file generation is unavailable because no music or audio-file synthesis backend is configured in this runtime. Browser speech output (`Voice Out`), message Replay/Captions, and uploading/playing your own audio files are supported."
+        : "Generative image creation is unavailable because no raster image-generation backend is configured in this runtime (and I won't substitute unrelated web links or fake files). I can still inspect/analyze uploaded images or generate interactive downloadable 3D CAD scenes.",
       toolsUsed: [],
       toolExecutions: [],
     };
