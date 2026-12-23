@@ -429,6 +429,8 @@ test("TTS-E2E-1: separate caption bar removed; mock speechSynthesis verifies exa
         activeCount = Math.max(0, activeCount - 1);
         mockSynth.speaking = false;
         if (currentIdx === failOnceOnIndex) {
+          spokenUtterances.pop();
+          failOnceOnIndex = -1;
           u.onerror?.({ error: "synthesis-transient" });
         } else {
           u.onend?.();

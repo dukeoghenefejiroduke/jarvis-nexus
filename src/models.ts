@@ -2658,8 +2658,8 @@ export class MockModelProvider implements BaseModelProvider {
     if (isEmotionalConversationMessage(userContent)) {
       const isPidgin = /\b(?:i\s+dey\s+fear|no\s+leave\s+me|dey\s+fear|abeg|wahala|wetin)\b/i.test(lower);
       const empatheticText = isPidgin
-        ? "I dey right here with you, I no dey leave you anywhere. Take a calm breath, you dey safe. Wetin dey happen? Talk to me."
-        : "I am right here with you and I'm not going anywhere. Take a calm breath. What's happening? Tell me what's going on.";
+        ? "I dey right here with you, I no dey leave you. Take a slow breath. Wetin dey happen right now?"
+        : "I'm right here with you and not going anywhere. Take a slow breath. What's happening right now?";
       return {
         content: empatheticText,
         tool_calls: [],

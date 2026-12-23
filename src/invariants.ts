@@ -1011,3 +1011,213 @@ export function classifySelfReferenceQuery(
   return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
 }
 
+/**
+ * Strips leading/trailing temporal modifiers, conversational fillers, and correction preambles
+ * from canonical profile fact values without truncating legitimate multi-word values.
+ */
+export function stripTemporalAndFillerFromFactValue(raw: string): string {
+  let out = String(raw || "").replace(/\s+/g, " ").trim();
+  out = out.replace(
+    /^(?:actually|honestly|basically|well|oh|uh|um|correction|sorry|i\s+mean|i\s+meant|to\s+be\s+honest|for\s+now|right\s+now|currently|now|today|presently|still|just|simply|please|abeg|sha)\s*[,:-]?\s+/i,
+    ""
+  );
+  for (let i = 0; i < 3; i++) {
+    const next = out
+      .replace(
+        /\s*(?:[,;]|\s)+\s*(?:remember(?:\s+(?:that|this|it))?|please|thanks|thank\s+you|abeg|sha|for\s+now|right\s+now|nowadays|at\s+the\s+moment|currently|these\s+days|today|tonight|now|actually|anymore|instead|okay|ok|update\s+it|save\s+(?:that|it|this))\.?$/i,
+        ""
+      )
+      .replace(/\s+\b(?:and\s+(?:my|i)\s+.+)$/i, "")
+      .trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out.replace(/^[,:;\-\s]+|[,;:\s]+$/g, "").trim();
+}
+
+/**
+ * Strictly separates schedule/task/reminder/pending items from human profile identity/details.
+ * Schedule phrases MUST route to TaskStore/ReminderStore — NEVER into MemoryStore profile facts.
+ */
+export function isScheduleOrTaskPhrase(text: string): boolean {
+  const s = String(text || "").trim().toLowerCase();
+  if (!s) return false;
+  return (
+    /\b(?:meeting|appointment|deadline|class|exam|flight|call\s+with|interview|standup|dentist|doctor\s+visit|pickup|drop[- ]?off|errand|todo|to[- ]do|chore|remind\s+me|reminder|alarm|timer|schedule)\b/.test(
+      s
+    ) ||
+    /\b(?:tomorrow|tonight|this\s+(?:morning|afternoon|evening)|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|by\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|in\s+\d+\s*(?:sec(?:ond)?|min(?:ute)?|hr|hour|day)s?|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2}))\b/.test(
+      s
+    )
+  );
+}
+
+/**
+ * Detects explicit fictional, metaphorical, or idiomatic phrases so launch/search tools
+ * are NOT falsely triggered on non-tool speech (e.g., "open my heart", "start a story",
+ * "launch a dream", "search my soul", "look up to my dad").
+ */
+export function isFictionalOrIdiomaticPhrase(clause: string): boolean {
+  const s = String(clause || "").trim().toLowerCase();
+  if (!s) return false;
+  return (
+    /\b(?:open\s+(?:my|your|his|her|their|our)\s+(?:heart|mind|eyes|ears|soul|arms|feelings|world|chapter|wings)|launch\s+(?:a|an|my|our)?\s*(?:dream|story|rocket\s+in\s+(?:my|a)\s+story|fantasy|journey|quest|war|campaign\s+in\s+dnd|spell|attack\s+in)|start\s+(?:a|an|my|the)?\s*(?:story|poem|song|joke|chapter|conversation|life|dream|journey|new\s+life|fire\s+in\s+my\s+heart)|search\s+(?:my|your|his|her|their)\s+(?:soul|heart|mind|feelings|conscience|memory\s+lane|past)|look\s+up\s+to\s+(?:my|your|his|her|their|a|an)\b|find\s+(?:my\s+way|inner\s+peace|love|meaning|myself|hope|peace\s+of\s+mind))\b/.test(
+      s
+    ) ||
+    /\b(?:in\s+(?:my|a|the)\s+(?:story|novel|poem|dream|movie|game|fiction|fantasy)|once\s+upon\s+a\s+time|pretend\s+to|imagine\s+(?:if|that|a)|hypothetically)\b/.test(
+      s
+    )
+  );
+}
+
+export interface ParsedReminderInput {
+  title: string;
+  dueAtIso: string | null;
+  dueDisplay: string | null;
+  isPastDate: boolean;
+  hasExplicitDate: boolean;
+}
+
+/**
+ * Parses a natural reminder phrase into a clean canonical title + normalized timestamp + validity flags.
+ */
+export function parseNaturalReminderInput(rawBody: string, now = new Date()): ParsedReminderInput {
+  const cleaned = String(rawBody || "").replace(/[.!?]+$/, "").trim();
+  if (!cleaned) {
+    return { title: "", dueAtIso: null, dueDisplay: null, isPastDate: false, hasExplicitDate: false };
+  }
+
+  const relMatch = cleaned.match(/\bin\s+(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?|hrs?|hours?|days?)\b/i);
+  if (relMatch) {
+    const amount = Number(relMatch[1]);
+    const unit = relMatch[2].toLowerCase();
+    const mult = unit.startsWith("day")
+      ? 86400_000
+      : unit.startsWith("hr") || unit.startsWith("hour")
+        ? 3600_000
+        : unit.startsWith("min")
+          ? 60_000
+          : 1000;
+    const target = new Date(now.getTime() + amount * mult);
+    const title = cleaned
+      .replace(relMatch[0], "")
+      .replace(/^(?:to|about|for)\s+/i, "")
+      .replace(/\s+(?:to|about|for)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      title: title || "Scheduled reminder",
+      dueAtIso: target.toISOString(),
+      dueDisplay: target.toISOString().replace("T", " ").slice(0, 16),
+      isPastDate: false,
+      hasExplicitDate: true,
+    };
+  }
+
+  const isoMatch = cleaned.match(/\b(?:on|by|at|for)?\s*(\d{4}-\d{2}-\d{2})(?:[T\s]+(\d{1,2}):(\d{2}))?\b/i);
+  if (isoMatch) {
+    const dateStr = isoMatch[1];
+    const hh = isoMatch[2] ? isoMatch[2].padStart(2, "0") : "09";
+    const mm = isoMatch[3] ? isoMatch[3].padStart(2, "0") : "00";
+    const candidate = new Date(`${dateStr}T${hh}:${mm}:00Z`);
+    const valid = !Number.isNaN(candidate.getTime());
+    const title = cleaned
+      .replace(isoMatch[0], "")
+      .replace(/^(?:to|about|for)\s+/i, "")
+      .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      title: title || "Scheduled reminder",
+      dueAtIso: valid ? candidate.toISOString() : null,
+      dueDisplay: valid ? `${dateStr} ${hh}:${mm}` : null,
+      isPastDate: valid ? candidate.getTime() < now.getTime() : false,
+      hasExplicitDate: valid,
+    };
+  }
+
+  const timeMatch =
+    cleaned.match(/\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i) ||
+    cleaned.match(/\bat\s+(\d{1,2}):(\d{2})\b/i);
+  const hasTomorrow = /\btomorrow\b/i.test(cleaned);
+  const hasTonight = /\btonight\b/i.test(cleaned);
+  if (hasTomorrow || hasTonight || timeMatch) {
+    const target = new Date(now.getTime());
+    if (hasTomorrow) target.setDate(target.getDate() + 1);
+    let hour = hasTonight ? 20 : 9;
+    let minute = 0;
+    if (timeMatch) {
+      hour = Number(timeMatch[1]);
+      minute = Number(timeMatch[2] || 0);
+      const meridiem = (timeMatch[3] || "").toLowerCase();
+      if (meridiem === "pm" && hour < 12) hour += 12;
+      if (meridiem === "am" && hour === 12) hour = 0;
+    }
+    target.setHours(Math.min(23, Math.max(0, hour)), Math.min(59, Math.max(0, minute)), 0, 0);
+    const passedToday = !hasTomorrow && !hasTonight && target.getTime() < now.getTime();
+    if (passedToday) target.setDate(target.getDate() + 1);
+    let stripped = cleaned;
+    if (timeMatch) stripped = stripped.replace(timeMatch[0], "");
+    stripped = stripped
+      .replace(/\b(?:tomorrow|tonight|this\s+evening|this\s+afternoon|this\s+morning)\b/gi, "")
+      .replace(/^(?:to|about|for)\s+/i, "")
+      .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      title: stripped || "Scheduled reminder",
+      dueAtIso: target.toISOString(),
+      dueDisplay: target.toISOString().replace("T", " ").slice(0, 16),
+      isPastDate: false,
+      hasExplicitDate: true,
+    };
+  }
+
+  return {
+    title: cleaned.replace(/^(?:to|about|for)\s+/i, "").trim(),
+    dueAtIso: null,
+    dueDisplay: null,
+    isPastDate: false,
+    hasExplicitDate: false,
+  };
+}
+
+/**
+ * Deduplicates news/search items by normalized URL or headline/title so cards never repeat.
+ */
+export function dedupeSearchResults<T extends { title?: string; url?: string }>(items: T[]): T[] {
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const normUrl = String(item.url || "")
+      .trim()
+      .toLowerCase()
+      .replace(/#.*$/, "")
+      .replace(/\/+$/, "");
+    const normTitle = String(item.title || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+    if (normUrl && seenUrls.has(normUrl)) continue;
+    if (normTitle && normTitle.length >= 6 && seenTitles.has(normTitle)) continue;
+    if (normUrl) seenUrls.add(normUrl);
+    if (normTitle && normTitle.length >= 6) seenTitles.add(normTitle);
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Checks whether a single line contains internal debug/tool/face/tier/voice/latency metadata
+ * that must stay collapsed internally and never leak into chat bubbles or spoken output.
+ */
+export function isInternalDebugMetaLine(line: string): boolean {
+  return /^\s*(?:\*{0,2}(?:tool_calls|tool_errors|tool_activity|tools_used|route_trace|latency_ms|inference_latency_ms|provider_mode|voice_rate|voice_pitch|engine_tier|source_face|core_sources|db_path|memory_count|persistent_count|cache_count)\*{0,2}\s*[:=]|\[(?:DEBUG|TRACE|LLM|TIER|ROUTE|LATENCY)\])/i.test(
+    String(line || "")
+  );
+}
+
+

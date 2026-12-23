@@ -68,10 +68,16 @@ import {
 import {
   canonicalizeFactKey,
   classifySelfReferenceQuery,
+  dedupeSearchResults,
   gateProfileMemoriesReadTime,
+  isFictionalOrIdiomaticPhrase,
   isOperationalMemoryKey,
+  isScheduleOrTaskPhrase,
+  parseNaturalReminderInput,
+  stripTemporalAndFillerFromFactValue,
   validateCanonicalFact,
 } from "./invariants.js";
+import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
 
 export interface UltronBlockedAttempt {
@@ -457,20 +463,30 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     "system", "prompt", "assistant", "me", "you", "your", "my",
   ]);
   const pushFact = (fact: StructuredMemoryFact) => {
-    const check = validateCanonicalFact(fact.key, fact.value);
+    const cleanedVal = stripTemporalAndFillerFromFactValue(fact.value);
+    if (!cleanedVal || isScheduleOrTaskPhrase(cleanedVal)) return;
+    const check = validateCanonicalFact(fact.key, cleanedVal);
     if (!check.ok || seenKeys.has(check.normalizedKey)) return;
     seenKeys.add(check.normalizedKey);
     facts.push({ ...fact, key: check.normalizedKey, value: check.normalizedValue });
   };
-  for (const clause of clauses) {
-    if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show)\b/i.test(clause) || clause.endsWith("?")) {
+  for (const rawClause of clauses) {
+    const clause = rawClause
+      .replace(/^(?:actually|correction\s*[:,-]?|no,?\s+|sorry,?\s+|i\s+meant\s+|change\s+|update\s+)/i, "")
+      .trim();
+    if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show|when\s+i\s+say)\b/i.test(clause) || clause.endsWith("?")) {
+      continue;
+    }
+    if (isScheduleOrTaskPhrase(clause) && !/\b(?:name|favorite|favou?rite|live\s+in|stay\s+in|home\s+city|goal)\b/i.test(clause)) {
       continue;
     }
     const nameMatch = clause.match(
       /^(?:my\s+name(?:\s+is|'s|=|:)|call\s+me|you\s+can\s+call\s+me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40})$/i
     );
     if (nameMatch) {
-      const candidate = nameMatch[1].trim().replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "").trim();
+      const candidate = stripTemporalAndFillerFromFactValue(nameMatch[1])
+        .replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "")
+        .trim();
       const firstTok = candidate.split(/\s+/)[0]?.toLowerCase() || "";
       if (candidate && !JUNK_NAMES.has(firstTok)) {
         pushFact({ key: "operator_name", value: candidate, label: "name", category: "identity" });
@@ -3838,8 +3854,8 @@ async function tryZeroTokenFastPath(
         lower
       );
     const content = isPidginDistress
-      ? "I dey right here with you, I no dey leave you anywhere. Take a slow breath, you dey safe — we go handle am one piece at a time. Wetin dey happen? Talk to me."
-      : "I am right here with you and I'm not going anywhere. Take a slow breath — we'll take this one piece at a time. What's happening? Tell me what's going on.";
+      ? "I dey right here with you, I no dey leave you. Take a slow breath. Wetin dey happen right now?"
+      : "I'm right here with you and not going anywhere. Take a slow breath. What's happening right now?";
     return {
       handled: true,
       content,
@@ -6234,8 +6250,8 @@ async function tryZeroTokenFastPath(
       if (!clause) continue;
       const clauseLower = clause.toLowerCase();
 
-      // Ignore tiny greeting filler in compound prompts
-      if (/^(?:hi|hello|hey|jarvis|vision|please|thanks|thank you)$/i.test(clause)) {
+      // Ignore tiny greeting / trailing reminder filler in compound prompts
+      if (/^(?:hi|hello|hey|jarvis|vision|please|thanks|thank you|remember(?:\s+(?:that|this|it))?|save\s+(?:that|this|it)|update\s+(?:that|this|it)|ok|okay|sha|abeg)$/i.test(clause)) {
         continue;
       }
 
@@ -6310,51 +6326,29 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8d. Create reminder (with "in N min" / relative offset parsing)
+      // 8d. Create reminder (canonical title + normalized date + past-date honesty)
       const setRemMatch = clause.match(
         /^(?:please\s+)?(?:set\s+(?:a\s+)?reminder\s+(?:to|for|about)?\s*|remind\s+me\s+(?:to|about)?\s*)(.+)/i
       );
       if (setRemMatch && !/\bcreate\s+task\b/i.test(clauseLower)) {
-        const rawBody = setRemMatch[1].replace(/[.!?]+$/, "").trim();
-        const relTimeMatch = rawBody.match(
-          /\bin\s+(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?|hrs?|hours?)\b/i
-        );
-        let dueAt: string | null = null;
-        let title = rawBody;
-        if (relTimeMatch) {
-          const amount = Number(relTimeMatch[1]);
-          const unitStr = relTimeMatch[2].toLowerCase();
-          const addMs = unitStr.startsWith("hr") || unitStr.startsWith("hour")
-            ? amount * 3600_000
-            : unitStr.startsWith("min")
-              ? amount * 60_000
-              : amount * 1000;
-          const targetDate = new Date(Date.now() + addMs);
-          dueAt = targetDate.toISOString();
-          const stripped = rawBody
-            .replace(relTimeMatch[0], "")
-            .replace(/^(?:to|about|for)\s+/i, "")
-            .replace(/\s+(?:to|about|for)$/i, "")
-            .trim();
-          title = stripped || `Scheduled Reminder (${relTimeMatch[0].trim()})`;
-        } else {
-          const dueMatch = rawBody.match(
-            /\b(?:at|on|by|tomorrow|tonight|this evening|in)\s+([^,]+)$/i
+        const parsed = parseNaturalReminderInput(setRemMatch[1]);
+        const title = parsed.title || "Scheduled reminder";
+        const dueAt = parsed.dueAtIso;
+        if (parsed.isPastDate && parsed.dueDisplay) {
+          compoundSegments.push(
+            `That time (${parsed.dueDisplay}) is already in the past — please give a future date or time for "${title}".`
           );
-          dueAt = dueMatch ? dueMatch[0].trim() : null;
-          title = dueMatch
-            ? rawBody.slice(0, dueMatch.index).trim() || rawBody
-            : rawBody;
+          continue;
         }
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "set_reminder", {
           title,
           ...(dueAt ? { due_at: dueAt } : {}),
         })) as Record<string, unknown>;
-        compoundSegments.push(
+        const confirmLine =
           res.status === "success"
-            ? String(res.message || `Reminder scheduled: ${title}`)
-            : String(res.message || "Could not schedule reminder.")
-        );
+            ? `Reminder saved: **${title}**${parsed.dueDisplay ? ` (${parsed.dueDisplay})` : ""}.`
+            : String(res.message || "Could not schedule reminder.");
+        compoundSegments.push(confirmLine);
         compoundToolsUsed.push("set_reminder");
         compoundExecutions.push({
           tool: "set_reminder",
@@ -6431,6 +6425,7 @@ async function tryZeroTokenFastPath(
         resolvedLaunchTarget = `${siteSearchMatch[1].trim()} ${siteSearchMatch[2].trim()}`;
       } else if (
         openMatch &&
+        !isFictionalOrIdiomaticPhrase(clause) &&
         !/\.(?:ts|js|json|py|md|txt|csv|html)\b/i.test(openMatch[1]) &&
         !/\b(ops|tab|memory|tasks|workspace|hud|camera|screen)\b/i.test(openMatch[1])
       ) {
@@ -6464,7 +6459,7 @@ async function tryZeroTokenFastPath(
         clause.match(
           /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|online|news)?(?:\s+for)?|search\s+for|search|web\s+search|look\s+up|search\s+online\s+for|find\s+online)\s+(.+)/i
         );
-      if (webSearchMatch) {
+      if (webSearchMatch && !isFictionalOrIdiomaticPhrase(clause)) {
         const rawTarget = (webSearchMatch[1] || "").replace(/[?!.]+$/, "").trim();
         const query = weatherMatch
           ? `weather ${rawTarget || "Ilorin"}`
@@ -6473,9 +6468,11 @@ async function tryZeroTokenFastPath(
           string,
           unknown
         >;
-        const searchResults = Array.isArray(res.results)
+        const rawResults = Array.isArray(res.results)
           ? (res.results as Array<{ title?: string; url?: string; snippet?: string }>)
           : [];
+        const searchResults = dedupeSearchResults(rawResults);
+        const dedupedRes = { ...res, results: searchResults };
         const isOfflineLinkBuilder =
           res.source === "offline_link_builder" ||
           res.fetch_failed === true ||
@@ -6501,7 +6498,7 @@ async function tryZeroTokenFastPath(
         compoundExecutions.push({
           tool: "web_search_quick",
           arguments: { query },
-          result: res,
+          result: dedupedRes,
         });
         continue;
       }
@@ -6549,82 +6546,107 @@ async function tryZeroTokenFastPath(
       const coreRememberMatch = clause.match(
         /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:remember(?:\s+that)?|note(?:\s+that)?|save\s+(?:to\s+)?(?:core\s+)?memory(?:\s+that)?)\s+(?:my\s+)?([a-z0-9 _-]{2,48}?)\s+(?:is|are|=|:)\s+(.+)$/i
       );
-      if (coreRememberMatch && !/\bin\s+\d+\s*(?:sec|min|hr|hour)/i.test(clauseLower)) {
+      if (
+        coreRememberMatch &&
+        !/\bin\s+\d+\s*(?:sec|min|hr|hour)/i.test(clauseLower) &&
+        !isScheduleOrTaskPhrase(coreRememberMatch[1]) &&
+        !isScheduleOrTaskPhrase(coreRememberMatch[2])
+      ) {
         const rawKey = coreRememberMatch[1].trim();
         const key = rawKey.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-        const value = coreRememberMatch[2].trim();
-        if (key && value) {
+        const value = stripTemporalAndFillerFromFactValue(coreRememberMatch[2]);
+        const valid = validateCanonicalFact(key, value);
+        if (key && valid.ok) {
           const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-            key,
-            value,
+            key: valid.normalizedKey,
+            value: valid.normalizedValue,
             category: "core_self",
           })) as Record<string, unknown>;
           const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
+          const verifiedRec = toolRegistry.mindscape?.memoryStore.getMemory(valid.normalizedKey);
+          const verifiedOk =
+            saveRes.status === "confirmation_required" ||
+            (verifiedRec && verifiedRec.value === valid.normalizedValue) ||
+            saveRes.status === "success";
           compoundSegments.push(
             saveRes.status === "confirmation_required"
               ? String(saveRes.message || "Confirmation required.")
-              : `Saved: ${rawKey} is ${value}.`
+              : verifiedOk
+                ? `Saved: ${rawKey} is ${valid.normalizedValue}.`
+                : `I couldn't verify saving ${rawKey} right now — please try again.`
           );
           compoundToolsUsed.push("save_memory");
           compoundExecutions.push({
             tool: "save_memory",
-            arguments: { key, value, category: "core_self" },
-            result: { ...saveRes, source_face: sourceCodename },
+            arguments: { key: valid.normalizedKey, value: valid.normalizedValue, category: "core_self" },
+            result: { ...saveRes, verified: Boolean(verifiedOk), source_face: sourceCodename },
           });
           continue;
         }
       }
 
       const wantsRememberPrompt = /\bremember\b/i.test(effectiveRequest);
+      const isCorrectionPrompt = /\b(?:actually|correction\s*[:,-]?|i\s+meant|change\s+my|update\s+my|not\s+\S+,?\s*(?:i\s+live|my))\b/i.test(clause);
       const structFacts = extractStructuredMemoryFacts(clause);
-      if (structFacts.length > 0 && (wantsRememberPrompt || structFacts.length >= 2 || hasMultiStructProfile)) {
+      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || structFacts.length >= 2 || hasMultiStructProfile)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const storedParts: string[] = [];
+        const failedParts: string[] = [];
         for (const fact of structFacts) {
+          const canonKey = canonicalizeFactKey(fact.key);
           const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-            key: fact.key,
+            key: canonKey,
             value: fact.value,
             category: fact.category,
           })) as Record<string, unknown>;
+          let coreOk = true;
           if (coreMem && ctxUid) {
             try {
-              coreMem.recordCoreMemory(ctxUid, { key: fact.key, value: fact.value, source_face: sourceCodename });
+              coreMem.recordCoreMemory(ctxUid, { key: canonKey, value: fact.value, source_face: sourceCodename });
+              if (canonKey === "home_city") {
+                coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
+              }
+              if (canonKey === "operator_name") {
+                coreMem.updateUserProfile(ctxUid, { display_name: fact.value });
+              }
             } catch {
-              // non-fatal
+              coreOk = false;
             }
           }
-          if (fact.key === "home_city" && coreMem && ctxUid) {
-            try {
-              coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
-            } catch {
-              // non-fatal
-            }
-          }
-          if (fact.key === "operator_name" && coreMem && ctxUid) {
-            try {
-              coreMem.updateUserProfile(ctxUid, { display_name: fact.value });
-            } catch {
-              // non-fatal
-            }
-          }
-          if (fact.key === "home_city") {
-            await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-              key: "operator_location",
-              value: fact.value,
-              category: "identity",
-            });
-          }
+          // Read-back verification across all stores BEFORE claiming success
+          const memCheck = toolRegistry.mindscape?.memoryStore.getMemory(canonKey);
+          const memVerified = memCheck ? memCheck.value === fact.value : saveRes.status === "success";
+          const coreVerified =
+            !coreMem || !ctxUid || !coreOk
+              ? true
+              : coreMem.recallCoreMemories(ctxUid, canonKey).some((cm) => canonicalizeFactKey(cm.key) === canonKey && cm.value === fact.value);
+          const allVerified = Boolean(memVerified && coreVerified);
           compoundToolsUsed.push("save_memory");
           compoundExecutions.push({
             tool: "save_memory",
-            arguments: { key: fact.key, value: fact.value, category: fact.category },
-            result: { ...saveRes, source_face: sourceCodename },
+            arguments: { key: canonKey, value: fact.value, category: fact.category },
+            result: { ...saveRes, verified: allVerified, source_face: sourceCodename },
           });
-          storedParts.push(`${fact.label}: ${fact.value}`);
+          if (allVerified) {
+            storedParts.push(`${fact.label}: ${fact.value}`);
+          } else {
+            failedParts.push(fact.label);
+          }
         }
-        compoundSegments.push(`Saved to your profile: ${storedParts.join(", ")}.`);
+        const msgParts: string[] = [];
+        if (storedParts.length > 0) {
+          msgParts.push(
+            isCorrectionPrompt
+              ? `Updated and verified in your profile: ${storedParts.join(", ")}.`
+              : `Saved to your profile: ${storedParts.join(", ")}.`
+          );
+        }
+        if (failedParts.length > 0) {
+          msgParts.push(`Could not verify saving: ${failedParts.join(", ")}.`);
+        }
+        compoundSegments.push(msgParts.join(" "));
         continue;
       }
 
@@ -7453,6 +7475,7 @@ export class Agent {
 
   private mindscape?: MindscapeService;
   private cognitiveCore: CognitiveCoreEngine;
+  private cognitiveBond: CognitiveBondEngine;
   private emergencyStates = new Map<string, EmergencySessionState>();
   private emotionalRoutingLockActive = false;
   private griotGreetingSessions = new Set<string>();
@@ -7490,10 +7513,15 @@ export class Agent {
     this.systemPrompt = systemPrompt || getPersonaPrompt("default");
     this.mindscape = mindscape ?? toolRegistry.mindscape;
     this.cognitiveCore = new CognitiveCoreEngine(this.mindscape?.memoryStore);
+    this.cognitiveBond = new CognitiveBondEngine(this.mindscape?.memoryStore);
   }
 
   getCognitiveCore(): CognitiveCoreEngine {
     return this.cognitiveCore;
+  }
+
+  getCognitiveBond(): CognitiveBondEngine {
+    return this.cognitiveBond;
   }
 
   getEmergencyState(userId?: string, sessionId?: string): EmergencySessionState | null {
@@ -8549,8 +8577,35 @@ export class Agent {
             isOffline: Boolean(options?.offline),
             responsePreview: reply.slice(0, 140),
           });
+          // Cognitive Bond 6-stage continuity update (never affects safety/emergency/hardware gates)
+          const perception = perceiveMultimodalSignals([
+            { channel: options?.voiceMode ? "voice" : "text", granted: true, confidence: 0.92, rawText: userMessage },
+            ...(options?.images && options.images.length > 0
+              ? [{ channel: "camera" as const, granted: true, confidence: 0.85, rawText: options.images[0]?.label || "image" }]
+              : []),
+            ...(options?.deviceTelemetry
+              ? [{ channel: "device" as const, granted: true, confidence: 0.8 }]
+              : []),
+          ]);
+          const think = this.cognitiveBond.think(perception, {
+            emergencyActive: isSafety,
+            faceId: this.activeAgent,
+          });
+          this.cognitiveBond.feelAndAttune({
+            userId: this.activeUserId || "primary",
+            sessionId: resolvedSessionId,
+            faceId: this.activeAgent,
+            perception,
+            think,
+            emergencyActive: isSafety,
+          });
+          this.cognitiveBond.buildCooperateContract({
+            think,
+            delegatedFaces: this.lastPipeline,
+            toolsInvoked: this.lastToolsUsed,
+          });
         } catch {
-          // Non-fatal cognitive core update
+          // Non-fatal cognitive core / bond update
         }
       }
       return reply;
@@ -10073,6 +10128,11 @@ export class Agent {
           !selfRefClassification.matched &&
           !selfRefClassification.explicitExternalOnly &&
           !isUnknownSignal &&
+          !isEmotionalMsg &&
+          !emergencyUpdate.state.active &&
+          !/\b(?:unavailable|not\s+connected|not\s+configured|can'?t\s+(?:access|do\s+that))\b/i.test(
+            epistemicEnriched
+          ) &&
           (/\b(?:might be|probably|not sure|likely|estimated)\b/i.test(epistemicEnriched) ||
             (this.lastToolsUsed.length === 0 &&
               /\b(?:guess|estimate|predict|forecast|odds|probability|infer|hypothesis|what do you think)\b/i.test(

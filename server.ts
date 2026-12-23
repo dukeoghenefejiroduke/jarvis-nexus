@@ -4619,6 +4619,98 @@ export function createMindscapeApp(options?: {
     });
   });
 
+  app.get("/api/mindscape/cognitive-bond", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({ status: "error", code: "OPERATOR_AUTH_REQUIRED" });
+      return;
+    }
+    const uid = resolved.user?.user_id || String(req.query.userId || "primary");
+    const bond = agent.getCognitiveBond();
+    const envHealth = evaluateEnvHealth();
+    const dbDiag = coreMemory.getPersistenceDiagnostics();
+    res.json({
+      status: "success",
+      ...bond.inspectUserKnowledge(uid),
+      diagnostics: bond.getMeasuredDiagnostics({
+        providerStatus: envHealth.provider_status,
+        dbWritable: dbDiag.db_writable,
+        batteryPercent: null,
+        latencyMs: null,
+        networkReachable: null,
+      }),
+    });
+  });
+
+  app.post("/api/mindscape/cognitive-bond/correct", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({ status: "error", code: "OPERATOR_AUTH_REQUIRED" });
+      return;
+    }
+    const uid = resolved.user?.user_id || "primary";
+    const key = String(req.body?.key || "").trim();
+    const value = String(req.body?.value || "").trim();
+    const out = agent.getCognitiveBond().correctMemory(uid, key, value);
+    if (!out.ok) {
+      res.status(400).json({ status: "error", reason: out.reason || "invalid_value" });
+      return;
+    }
+    res.json({ status: "success", entry: out.entry });
+  });
+
+  app.delete("/api/mindscape/cognitive-bond/memory/:key", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({ status: "error", code: "OPERATOR_AUTH_REQUIRED" });
+      return;
+    }
+    const uid = resolved.user?.user_id || "primary";
+    const deleted = agent.getCognitiveBond().deleteMemory(uid, String(req.params.key || ""));
+    res.json({ status: "success", deleted });
+  });
+
+  app.post("/api/mindscape/cognitive-bond/consent", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({ status: "error", code: "OPERATOR_AUTH_REQUIRED" });
+      return;
+    }
+    const uid = resolved.user?.user_id || "primary";
+    const attunement = agent.getCognitiveBond().updateProactiveConsent(
+      uid,
+      Boolean(req.body?.consent),
+      typeof req.body?.maxPerDay === "number" ? req.body.maxPerDay : 2
+    );
+    res.json({ status: "success", attunement });
+  });
+
+  app.post("/api/mindscape/cognitive-bond/feedback", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
+    if (!authed) {
+      res.status(401).json({ status: "error", code: "OPERATOR_AUTH_REQUIRED" });
+      return;
+    }
+    const uid = resolved.user?.user_id || "primary";
+    const sentiment =
+      req.body?.sentiment === "positive" || req.body?.sentiment === "negative" || req.body?.sentiment === "correction"
+        ? req.body.sentiment
+        : "positive";
+    const record = agent.getCognitiveBond().recordOutcomeFeedback({
+      userId: uid,
+      sessionId: String(req.body?.sessionId || "default"),
+      faceId: String(req.body?.faceId || "vision"),
+      sentiment,
+      note: String(req.body?.note || ""),
+    });
+    res.json({ status: "success", feedback: record });
+  });
+
   app.get("/api/mindscape/emergency/audit", (req: Request, res: Response) => {
     const userId = req.query.userId ? String(req.query.userId) : undefined;
     const sessionId = req.query.sessionId ? String(req.query.sessionId) : undefined;

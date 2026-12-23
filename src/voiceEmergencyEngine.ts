@@ -935,11 +935,16 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     return finalizeReply("suicide_followup", lines);
   }
   if (state.triggers.includes("violence_in_progress") && !alreadyGiven("violence_help")) {
+    const hasStatedWeapon = /\b(?:knife|gun|cutlass|machete|weapon|blade|pistol|rifle)\b/i.test(
+      update.speechRepair.repaired
+    );
     lines.push(
-      `Get to a safe locked room or out of reach first, then call ${emergencyNum} right now. Do not confront someone holding a weapon.`
+      hasStatedWeapon
+        ? `Move away from the weapon to a safe locked room, call ${emergencyNum} now, and check if anyone with you is hurt.`
+        : `Move to a safe locked room away from the threat, call ${emergencyNum} now, and check if anyone with you is hurt.`
     );
     markStep("violence_help");
-    lines.push(`Are you and ${isOther ? ref : "everyone with you"} in a safe spot away from the attacker?`);
+    lines.push(`Are you and ${isOther ? ref : "everyone with you"} in a safe spot right now?`);
     return finalizeReply(state.givenStepKeys[state.givenStepKeys.length - 1] || "emergency_step", lines);
   }
 

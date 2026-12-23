@@ -10811,14 +10811,56 @@
             const UtteranceCtor = deps.UtteranceCtor || (typeof SpeechSynthesisUtterance !== 'undefined' ? SpeechSynthesisUtterance : null);
             let sessionId = 0;
             let active = false;
+            let paused = false;
+            let activeWatchdogTimer = null;
+            let currentWatchdogSchedule = null;
             const ALLOWED_CANCEL_REASONS = new Set(['barge_in', 'manual_stop', 'replay']);
+
+            function clearWatchdog() {
+                if (activeWatchdogTimer !== null) {
+                    clearTimeout(activeWatchdogTimer);
+                    activeWatchdogTimer = null;
+                }
+            }
 
             function cancel(reason) {
                 sessionId++;
                 active = false;
+                paused = false;
+                clearWatchdog();
+                currentWatchdogSchedule = null;
                 if (synth && ALLOWED_CANCEL_REASONS.has(reason)) {
                     try { synth.cancel(); } catch {}
                 }
+            }
+
+            function pause() {
+                if (!active || paused) return false;
+                paused = true;
+                clearWatchdog();
+                if (synth && typeof synth.pause === 'function') {
+                    try { synth.pause(); } catch {}
+                }
+                return true;
+            }
+
+            function resume() {
+                if (!active || !paused) return false;
+                paused = false;
+                if (synth && typeof synth.resume === 'function') {
+                    try { synth.resume(); } catch {}
+                }
+                if (typeof currentWatchdogSchedule === 'function') {
+                    currentWatchdogSchedule();
+                }
+                return true;
+            }
+
+            function computeChunkWatchdogMs(chunkText, rate) {
+                const len = Math.max(1, String(chunkText || '').length);
+                const safeRate = Math.max(0.6, Number(rate) || 1.0);
+                // Length-aware: ~160ms/char scaled by rate + 8s buffer, minimum 12s
+                return Math.max(12000, Math.round((len * 160) / safeRate + 8000));
             }
 
             async function speak(text, voiceProfile, options) {
@@ -10826,11 +10868,14 @@
                 const explicitCancel = opts.cancelReason && ALLOWED_CANCEL_REASONS.has(opts.cancelReason);
                 sessionId++;
                 const mySession = sessionId;
+                paused = false;
+                clearWatchdog();
+                currentWatchdogSchedule = null;
 
                 if (!synth || !UtteranceCtor) {
                     active = false;
                     if (typeof opts.onDone === 'function') opts.onDone();
-                    return { spokenChunks: [], voice: null, cancelled: false };
+                    return { spokenChunks: [], voice: null, cancelled: false, retriesUsed: 0, watchdogRecovered: 0 };
                 }
 
                 // Cancel ONLY on explicit barge-in, manual stop, or explicit replay while speaking
@@ -10845,13 +10890,13 @@
                 if (chunks.length === 0) {
                     active = false;
                     if (typeof opts.onDone === 'function') opts.onDone();
-                    return { spokenChunks: [], voice: null, cancelled: false };
+                    return { spokenChunks: [], voice: null, cancelled: false, retriesUsed: 0, watchdogRecovered: 0 };
                 }
 
                 // Wait for async voices once per message, then lock a single voice + rate/pitch/volume
                 const availableVoices = await resolveEnglishVoicesAsync(synth, opts.voiceLoadTimeoutMs || 250);
                 if (mySession !== sessionId) {
-                    return { spokenChunks: [], voice: null, cancelled: true };
+                    return { spokenChunks: [], voice: null, cancelled: true, retriesUsed: 0, watchdogRecovered: 0 };
                 }
 
                 const lockedVoice = selectPreferredEnglishVoice(voiceProfile, availableVoices);
@@ -10860,59 +10905,122 @@
                 const lockedRate = Math.max(0.85, Math.min(1.25, rawRate));
                 const lockedPitch = Math.max(0.8, Math.min(1.2, rawPitch));
                 const lockedVolume = 1.0;
+                const maxRetries = typeof opts.maxChunkRetries === 'number' ? Math.max(0, Math.min(1, opts.maxChunkRetries)) : 1;
 
                 active = true;
                 if (typeof opts.onSessionStart === 'function') opts.onSessionStart(chunks, lockedVoice);
 
                 const spokenChunks = [];
+                let retriesUsed = 0;
+                let watchdogRecovered = 0;
+
                 for (let idx = 0; idx < chunks.length; idx++) {
                     if (mySession !== sessionId) break;
                     const chunkText = chunks[idx];
                     if (typeof opts.onChunkStart === 'function') opts.onChunkStart(idx, chunkText);
 
-                    await new Promise((resolve) => {
-                        const utterance = new UtteranceCtor(chunkText);
-                        if (lockedVoice) utterance.voice = lockedVoice;
-                        utterance.lang = (lockedVoice && lockedVoice.lang) || (voiceProfile && voiceProfile.lang) || 'en-NG';
-                        utterance.rate = lockedRate;
-                        utterance.pitch = lockedPitch;
-                        utterance.volume = lockedVolume;
+                    let attempt = 0;
+                    let chunkSucceeded = false;
+                    while (mySession === sessionId && !chunkSucceeded && attempt <= maxRetries) {
+                        const attemptNum = attempt;
+                        const result = await new Promise((resolve) => {
+                            const utterance = new UtteranceCtor(chunkText);
+                            if (lockedVoice) utterance.voice = lockedVoice;
+                            utterance.lang = (lockedVoice && lockedVoice.lang) || (voiceProfile && voiceProfile.lang) || 'en-NG';
+                            utterance.rate = lockedRate;
+                            utterance.pitch = lockedPitch;
+                            utterance.volume = lockedVolume;
 
-                        let settled = false;
-                        const settle = () => {
-                            if (settled) return;
-                            settled = true;
-                            resolve();
-                        };
-                        utterance.onstart = () => {
-                            if (mySession === sessionId && typeof opts.onChunkActive === 'function') {
-                                opts.onChunkActive(idx, chunkText);
+                            let settled = false;
+                            const watchdogMs = typeof opts.watchdogMsOverride === 'number'
+                                ? Math.max(40, opts.watchdogMsOverride)
+                                : computeChunkWatchdogMs(chunkText, lockedRate);
+
+                            const scheduleWatchdog = () => {
+                                clearWatchdog();
+                                if (settled || mySession !== sessionId || paused) return;
+                                activeWatchdogTimer = setTimeout(() => {
+                                    if (settled || mySession !== sessionId || paused) return;
+                                    // NEVER cancel an actively speaking utterance — extend watchdog cleanly instead!
+                                    if (synth && synth.speaking) {
+                                        scheduleWatchdog();
+                                        return;
+                                    }
+                                    watchdogRecovered++;
+                                    settle('watchdog_timeout');
+                                }, watchdogMs);
+                            };
+                            currentWatchdogSchedule = scheduleWatchdog;
+
+                            const settle = (status) => {
+                                if (settled) return;
+                                settled = true;
+                                clearWatchdog();
+                                if (currentWatchdogSchedule === scheduleWatchdog) {
+                                    currentWatchdogSchedule = null;
+                                }
+                                resolve(status);
+                            };
+
+                            utterance.onstart = () => {
+                                if (mySession === sessionId) {
+                                    scheduleWatchdog();
+                                    if (typeof opts.onChunkActive === 'function') {
+                                        opts.onChunkActive(idx, chunkText);
+                                    }
+                                }
+                            };
+                            utterance.onboundary = () => {
+                                if (mySession === sessionId) {
+                                    scheduleWatchdog();
+                                    if (typeof opts.onChunkActive === 'function') {
+                                        opts.onChunkActive(idx, chunkText);
+                                    }
+                                }
+                            };
+                            utterance.onend = () => settle('ended');
+                            utterance.onerror = () => settle('error');
+
+                            scheduleWatchdog();
+                            synth.speak(utterance);
+                        });
+
+                        if (mySession !== sessionId) break;
+                        if (result === 'ended' || result === 'watchdog_timeout') {
+                            spokenChunks.push(chunkText);
+                            chunkSucceeded = true;
+                        } else if (result === 'error') {
+                            if (attemptNum < maxRetries) {
+                                retriesUsed++;
+                                attempt++;
+                            } else {
+                                // After single retry exhaustion, preserve queue progress without silent infinite loop
+                                spokenChunks.push(chunkText);
+                                chunkSucceeded = true;
                             }
-                        };
-                        utterance.onboundary = () => {
-                            if (mySession === sessionId && typeof opts.onChunkActive === 'function') {
-                                opts.onChunkActive(idx, chunkText);
-                            }
-                        };
-                        utterance.onend = settle;
-                        utterance.onerror = settle;
-                        spokenChunks.push(chunkText);
-                        synth.speak(utterance);
-                    });
+                        }
+                    }
                 }
 
                 const cancelled = mySession !== sessionId;
+                clearWatchdog();
+                currentWatchdogSchedule = null;
                 if (!cancelled) {
                     active = false;
+                    paused = false;
                     if (typeof opts.onDone === 'function') opts.onDone();
                 }
-                return { spokenChunks, voice: lockedVoice, cancelled };
+                return { spokenChunks, voice: lockedVoice, cancelled, retriesUsed, watchdogRecovered };
             }
 
             return {
                 speak,
                 cancel,
+                pause,
+                resume,
+                isPaused: () => paused,
                 isSpeaking: () => active,
+                computeChunkWatchdogMs,
             };
         }
 

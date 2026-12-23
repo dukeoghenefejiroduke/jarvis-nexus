@@ -785,6 +785,101 @@ export class ReminderStore {
     };
   }
 
+  /**
+   * Returns a unified, deduplicated view of pending tasks + reminders with clean titles
+   * and structured overdue flags (never mutating underlying titles).
+   */
+  getUnifiedScheduleSnapshot(taskStore?: TaskStore): {
+    items: Array<{
+      kind: "task" | "reminder";
+      id: number;
+      title: string;
+      due_at: string | null;
+      priority: string;
+      status: string;
+      is_overdue: boolean;
+    }>;
+    overdue: Array<{
+      kind: "task" | "reminder";
+      id: number;
+      title: string;
+      due_at: string | null;
+      priority: string;
+      status: string;
+      is_overdue: true;
+    }>;
+    upcoming: Array<{
+      kind: "task" | "reminder";
+      id: number;
+      title: string;
+      due_at: string | null;
+      priority: string;
+      status: string;
+      is_overdue: false;
+    }>;
+    duplicatesSuppressed: number;
+  } {
+    const stripTag = (t: string) =>
+      String(t || "")
+        .replace(/\s*\[OVERDUE\s*\/\s*EXPIRED\]\s*/gi, "")
+        .replace(/\s*\[EXPIRED\]\s*/gi, "")
+        .trim();
+    const seen = new Set<string>();
+    let duplicatesSuppressed = 0;
+    const items: Array<{
+      kind: "task" | "reminder";
+      id: number;
+      title: string;
+      due_at: string | null;
+      priority: string;
+      status: string;
+      is_overdue: boolean;
+    }> = [];
+
+    for (const r of this.reminders.values()) {
+      if (r.status !== "pending") continue;
+      const cleanTitle = stripTag(r.title);
+      const normKey = `${cleanTitle.toLowerCase().replace(/\s+/g, " ")}|${(r.due_at || "").slice(0, 16)}`;
+      if (seen.has(normKey)) {
+        duplicatesSuppressed++;
+        continue;
+      }
+      seen.add(normKey);
+      items.push({
+        kind: "reminder",
+        id: r.id,
+        title: cleanTitle,
+        due_at: r.due_at,
+        priority: r.priority,
+        status: r.status,
+        is_overdue: isReminderExpired(r.due_at),
+      });
+    }
+    if (taskStore) {
+      for (const t of taskStore.listTasks("pending")) {
+        const cleanTitle = stripTag(t.title);
+        const normKey = `${cleanTitle.toLowerCase().replace(/\s+/g, " ")}|${(t.due_at || "").slice(0, 16)}`;
+        if (seen.has(normKey)) {
+          duplicatesSuppressed++;
+          continue;
+        }
+        seen.add(normKey);
+        items.push({
+          kind: "task",
+          id: t.id,
+          title: cleanTitle,
+          due_at: t.due_at,
+          priority: t.priority,
+          status: t.status,
+          is_overdue: isReminderExpired(t.due_at),
+        });
+      }
+    }
+    const overdue = items.filter((i): i is typeof i & { is_overdue: true } => i.is_overdue);
+    const upcoming = items.filter((i): i is typeof i & { is_overdue: false } => !i.is_overdue);
+    return { items, overdue, upcoming, duplicatesSuppressed };
+  }
+
   clearAll(): void {
     this.reminders.clear();
     this.saveToDisk();
