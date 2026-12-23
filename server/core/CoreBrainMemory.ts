@@ -2770,9 +2770,14 @@ export class CoreBrainMemory {
       candidateName !== undefined && !isGenderWord && candidateName.length > 0
         ? validateCanonicalFact("operator_name", candidateName)
         : null;
-    const displayName = nameValid?.ok
-      ? nameValid.normalizedValue
-      : existing?.display_name || "";
+    const displayName =
+      candidateName === undefined
+        ? existing?.display_name || ""
+        : candidateName === ""
+          ? ""
+          : nameValid?.ok
+            ? nameValid.normalizedValue
+            : existing?.display_name || "";
     const candidateGender =
       patch.gender !== undefined ? String(patch.gender).trim().slice(0, 32) : undefined;
     const genderValid =
@@ -3400,6 +3405,17 @@ export class CoreBrainMemory {
     filtered.push(rec);
     this.updateCoreSelf(userId, { core_memories: filtered.slice(-100) });
     return rec;
+  }
+
+  deleteCoreMemory(userId: string, key: string): boolean {
+    const cur = this.getCoreSelf(userId);
+    const targetCanon = canonicalizeFactKey(key);
+    const next = cur.core_memories.filter(
+      (m) => m && canonicalizeFactKey(m.key) !== targetCanon && m.key.toLowerCase() !== key.trim().toLowerCase()
+    );
+    if (next.length === cur.core_memories.length) return false;
+    this.updateCoreSelf(userId, { core_memories: next });
+    return true;
   }
 
   recallCoreMemories(userId: string, query?: string): CoreMemoryItem[] {

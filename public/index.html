@@ -8743,6 +8743,11 @@
                 return `calc:${String(res?.expression || args?.expression || '')}`;
             }
             if (name === 'web_search_quick') return 'web_search_quick';
+            if (name === 'list_tasks') return `list_tasks:${String((res && res.filter) || (args && args.status) || 'pending')}`;
+            if (name === 'wizie_smart_home') return `wizie_smart_home:${String((args && args.action) || 'list')}`;
+            if (name === 'hardware_actuate_device') return `hardware_actuate_device:${String((res && res.target_device) || (args && args.target_device) || '')}:${String((args && args.action) || '')}`;
+            if (name === 'delete_memory') return `delete_memory:${String((args && args.key) || '')}`;
+            if (name === 'save_memory') return `save_memory:${String((args && args.key) || '')}`;
             if (name === 'open_app_or_url') return `open_app_or_url:${String(res?.url || args?.target || '')}`;
             if (name === 'set_reminder' || name === 'complete_reminder') {
                 return `${name}:${String(res?.reminder?.id || args?.id || args?.title || '')}`;

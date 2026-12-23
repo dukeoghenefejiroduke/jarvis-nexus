@@ -1061,7 +1061,7 @@ export function isFictionalOrIdiomaticPhrase(clause: string): boolean {
   const s = String(clause || "").trim().toLowerCase();
   if (!s) return false;
   return (
-    /\b(?:open\s+(?:my|your|his|her|their|our)\s+(?:heart|mind|eyes|ears|soul|arms|feelings|world|chapter|wings)|launch\s+(?:a|an|my|our)?\s*(?:dream|story|rocket\s+in\s+(?:my|a)\s+story|fantasy|journey|quest|war|campaign\s+in\s+dnd|spell|attack\s+in)|start\s+(?:a|an|my|the)?\s*(?:story|poem|song|joke|chapter|conversation|life|dream|journey|new\s+life|fire\s+in\s+my\s+heart)|search\s+(?:my|your|his|her|their)\s+(?:soul|heart|mind|feelings|conscience|memory\s+lane|past)|look\s+up\s+to\s+(?:my|your|his|her|their|a|an)\b|find\s+(?:my\s+way|inner\s+peace|love|meaning|myself|hope|peace\s+of\s+mind))\b/.test(
+    /\b(?:open\s+(?:my|your|his|her|their|our)\s+(?:heart|mind|eyes|ears|soul|arms|feelings|world|chapter|wings)|launch\s+(?:a|an|my|our)?\s*(?:dream|story|rocket\s+in\s+(?:my|a)\s+story|fantasy|journey|quest|war|campaign\s+in\s+dnd|spell|attack\s+in|thousand\s+ships)|start\s+(?:a|an|my|the)?\s*(?:story|poem|song|joke|chapter|conversation|life|dream|journey|new\s+life|fire\s+in\s+my\s+heart)|search\s+(?:every\s+(?:corner|inch|part)\s+of\s+|deep\s+(?:inside|in|within)\s+|all\s+over\s+)?(?:my|your|his|her|their)\s+(?:soul|heart|mind|feelings|conscience|memory\s+lane|past|thoughts)|look\s+up\s+to\s+(?:my|your|his|her|their|a|an)\b|find\s+(?:my\s+way|inner\s+peace|love|meaning|myself|hope|peace\s+of\s+mind))\b/.test(
       s
     ) ||
     /\b(?:in\s+(?:my|a|the)\s+(?:story|novel|poem|dream|movie|game|fiction|fantasy)|once\s+upon\s+a\s+time|pretend\s+to|imagine\s+(?:if|that|a)|hypothetically)\b/.test(

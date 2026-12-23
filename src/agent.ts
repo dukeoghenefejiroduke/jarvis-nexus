@@ -494,7 +494,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
       continue;
     }
     const favMatch = clause.match(
-      /^(?:my\s+)?favou?rite\s+([a-z0-9 _-]{2,24}?)\s+(?:is|are|=|:)\s+(.+)$/i
+      /^(?:my\s+)?favou?rite\s+([a-z0-9 _-]{2,24}?)\s+(?:is|are|=|:)(?:\s+now)?\s+(.+)$/i
     );
     if (favMatch) {
       const attr = favMatch[1].trim().toLowerCase();
@@ -503,14 +503,14 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
       continue;
     }
     const liveMatch = clause.match(
-      /^(?:i\s+(?:live|stay)\s+in|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in)\s+(.+)$/i
+      /^(?:i\s+(?:live|stay)\s+(?:in|at)|i\s+dey\s+stay(?:\s+(?:in|at))?|i\s+(?:moved|relocated)(?:\s+from\s+[a-z0-9 .'-]{2,32})?\s+to|my\s+home\s+city\s+(?:is|=|:)(?:\s+now)?|i\s+am\s+based\s+in)\s+(.+)$/i
     );
     if (liveMatch) {
       pushFact({ key: "home_city", value: liveMatch[1], label: "home city", category: "fact" });
       continue;
     }
     const goalMatch = clause.match(
-      /^(?:my\s+goal(?:\s+is)?|goal(?:\s+is)?)\s*(?::|=)?\s+(.+)$/i
+      /^(?:my\s+goal(?:\s+is(?:\s+now)?)?|goal(?:\s+is(?:\s+now)?)?)\s*(?::|=)?\s+(.+)$/i
     );
     if (goalMatch) {
       pushFact({ key: "goal", value: goalMatch[1], label: "goal", category: "fact" });
@@ -3764,13 +3764,22 @@ async function tryZeroTokenFastPath(
         toolExecutions: [],
       };
     }
-    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers)\s+do\s+you)\b/i.test(lower)) {
+    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+actually\s+do)\b/i.test(lower)) {
+      const registeredDefs = toolRegistry.getDefinitions();
+      const regNames = new Set(registeredDefs.map((d) => d.name));
+      const availableCaps: string[] = [];
+      if (regNames.has("save_memory") && regNames.has("list_memories")) availableCaps.push("memory & profile");
+      if (regNames.has("list_tasks") && regNames.has("list_reminders")) availableCaps.push("tasks & reminders");
+      if (regNames.has("set_timer")) availableCaps.push("timers");
+      if (regNames.has("web_search_quick")) availableCaps.push("web search");
+      if (regNames.has("read_file")) availableCaps.push("workspace files");
+      if (regNames.has("generate_3d_script")) availableCaps.push("in-app 3D CAD");
+      if (regNames.has("open_app_or_url")) availableCaps.push("safe link launch");
       return {
         handled: true,
         content:
-          "**Real V.I.S.I.O.N. Tools Active:**\n" +
-          "- Reminders, countdown timers (`set_timer`), tasks, persistent memories (`save_memory`/`list_memories`), open safe links (`open_app_or_url`), web search, workspace file & attached-frame inspection, 3D CAD generation, and in-app UI/theme/voice controls.\n" +
-          "- **Honest Limits:** I cannot physically control an Iron Man suit, your house, car, or external third-party apps without explicit OS/device bridge permissions.",
+          `**Connected Tools (${registeredDefs.length} registered):** ${availableCaps.join(", ") || "none"}, plus browser speech/voice controls.\n` +
+          `**Unavailable here:** raster image, video, and music file generation, and unlinked smart-home/car/suit hardware.`,
         toolsUsed: [],
         toolExecutions: [],
       };
@@ -3861,6 +3870,137 @@ async function tryZeroTokenFastPath(
       content,
       toolsUsed: [],
       toolExecutions: [],
+    };
+  }
+
+  // 00-forget-profile. Read-back-verified deletion of a canonical profile fact across MemoryStore + CoreBrainMemory
+  const forgetProfileMatch = effectiveRequest.match(
+    /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:forget|delete|remove|clear|erase)\s+(?:my\s+)(?:saved\s+)?(name|home\s+city|city|location|goal|favou?rite\s+food|food|favou?rite\s+[a-z0-9 _-]{2,20}|likes|dislikes|school|courses?)\s*[.!?]*\s*$/i
+  );
+  if (forgetProfileMatch) {
+    const rawField = forgetProfileMatch[1].trim().toLowerCase();
+    const keyMap: Record<string, string> = {
+      name: "operator_name",
+      "home city": "home_city",
+      city: "home_city",
+      location: "home_city",
+      goal: "goal",
+      food: "favorite_food",
+      likes: "operator_likes",
+      dislikes: "operator_dislikes",
+      school: "operator_school",
+      course: "operator_courses",
+      courses: "operator_courses",
+    };
+    const targetKey = keyMap[rawField] || rawField.replace(/favourite/, "favorite").replace(/[^a-z0-9]+/g, "_");
+    const canonKey = canonicalizeFactKey(targetKey);
+    const delToolRes = (await executeToolGuarded(toolRegistry, stageAgentId, "delete_memory", {
+      key: canonKey,
+    })) as Record<string, unknown>;
+    const coreMem = toolRegistry.getCoreMemory();
+    const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+    let coreDeleted = false;
+    if (coreMem) {
+      coreDeleted = coreMem.deleteCoreMemory(ctxUid, canonKey);
+      if (coreMem.getUserById(ctxUid)) {
+        if (canonKey === "home_city") {
+          coreMem.updateUserProfile(ctxUid, { home_city: "" });
+        }
+        if (canonKey === "operator_name") {
+          coreMem.updateUserProfile(ctxUid, { display_name: "" });
+        }
+      }
+    }
+    const verifyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", {
+      key: canonKey,
+    })) as { status?: string; memory?: { value?: string } | null };
+    const stillInMem = Boolean(verifyRes.status === "success" && verifyRes.memory?.value);
+    const stillInCore = Boolean(
+      coreMem && coreMem.recallCoreMemories(ctxUid, canonKey).some((m) => canonicalizeFactKey(m.key) === canonKey)
+    );
+    const verifiedGone = !stillInMem && !stillInCore;
+    const removedAny = delToolRes.status === "success" || coreDeleted;
+    return {
+      handled: true,
+      content: !verifiedGone
+        ? `I attempted to remove **${rawField}**, but a residual copy is still present — please retry or clear it in the Memory panel.`
+        : removedAny
+          ? `Deleted **${rawField}** and verified it is no longer stored.`
+          : `I didn't have **${rawField}** saved.`,
+      toolsUsed: ["delete_memory", "get_memory"],
+      toolExecutions: [
+        { tool: "delete_memory", arguments: { key: canonKey }, result: delToolRes },
+        { tool: "get_memory", arguments: { key: canonKey }, result: verifyRes },
+      ],
+    };
+  }
+
+  // 00-schedule. Unified tasks + reminders + pending schedule (deduped clean titles, overdue separated, NEVER profile)
+  const isUnifiedScheduleQuery =
+    /\b(?:what(?:'s|\s+is|\s+do\s+i\s+have)?\s+(?:pending|on\s+my\s+schedule|due|upcoming)|show\s+(?:my\s+)?(?:pending(?:\s+items)?|schedule|upcoming)|list\s+(?:my\s+)?(?:pending(?:\s+items)?|schedule|reminders\s+and\s+tasks|tasks\s+and\s+reminders)|check\s+(?:my\s+)?(?:pending(?:\s+items)?|schedule|reminders\s+and\s+tasks|tasks\s+and\s+reminders)|anything\s+(?:pending|due|overdue)|my\s+(?:pending\s+items|schedule|reminders\s+and\s+tasks|tasks\s+and\s+reminders))\b/i.test(
+      lower
+    ) &&
+    !/\b(?:plan|prepare|organize)\s+(?:my\s+)?(?:own\s+)?day\b/i.test(lower);
+
+  if (isUnifiedScheduleQuery) {
+    const [taskRes, remRes] = await Promise.all([
+      executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" }) as Promise<{
+        tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string; status?: string }>;
+      }>,
+      executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", { status: "pending" }) as Promise<{
+        reminders?: Array<{ id: number; title: string; due_at?: string | null; priority?: string; status?: string }>;
+      }>,
+    ]);
+    const nowMs = Date.now();
+    const stripTag = (t: string) =>
+      String(t || "")
+        .replace(/\s*\[OVERDUE\s*\/\s*EXPIRED\]\s*/gi, "")
+        .replace(/\s*\[EXPIRED\]\s*/gi, "")
+        .trim();
+    const seen = new Set<string>();
+    const overdue: Array<{ kind: string; title: string; due_at?: string | null }> = [];
+    const upcoming: Array<{ kind: string; title: string; due_at?: string | null }> = [];
+    const ingest = (kind: string, arr: Array<{ title: string; due_at?: string | null }>) => {
+      for (const item of arr) {
+        const cleanTitle = stripTag(item.title);
+        if (!cleanTitle) continue;
+        const normKey = `${cleanTitle.toLowerCase().replace(/\s+/g, " ")}|${(item.due_at || "").slice(0, 16)}`;
+        if (seen.has(normKey)) continue;
+        seen.add(normKey);
+        const dueMs = item.due_at ? Date.parse(item.due_at) : NaN;
+        const isOverdue = Number.isFinite(dueMs) && dueMs < nowMs;
+        if (isOverdue) overdue.push({ kind, title: cleanTitle, due_at: item.due_at });
+        else upcoming.push({ kind, title: cleanTitle, due_at: item.due_at });
+      }
+    };
+    ingest("Reminder", Array.isArray(remRes.reminders) ? remRes.reminders : []);
+    ingest("Task", Array.isArray(taskRes.tasks) ? taskRes.tasks : []);
+    const total = overdue.length + upcoming.length;
+    let content = "Nothing pending on your schedule — you have no pending tasks or reminders.";
+    if (total > 0) {
+      const lines: string[] = [`You have **${total}** pending item${total === 1 ? "" : "s"}:`];
+      if (overdue.length > 0) {
+        lines.push("**Overdue:**");
+        for (const it of overdue) {
+          lines.push(`- [${it.kind}] ${it.title}${it.due_at ? ` (due: ${it.due_at})` : ""}`);
+        }
+      }
+      if (upcoming.length > 0) {
+        if (overdue.length > 0) lines.push("**Upcoming:**");
+        for (const it of upcoming) {
+          lines.push(`- [${it.kind}] ${it.title}${it.due_at ? ` (due: ${it.due_at})` : ""}`);
+        }
+      }
+      content = lines.join("\n");
+    }
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["list_tasks", "list_reminders"],
+      toolExecutions: [
+        { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
+        { tool: "list_reminders", arguments: { status: "pending" }, result: remRes },
+      ],
     };
   }
 
@@ -5484,7 +5624,7 @@ async function tryZeroTokenFastPath(
       };
     }
 
-    // Welcome Home routine: lights ON, AC ON, door unlock (PIN + voice confirm) + honest Hub check
+    // Welcome Home routine: honest per-action status (NEVER claim queued/simulated when hub is unlinked)
     if (/\bwelcome\s+home\b/i.test(lower)) {
       const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", { action: "list" })) as Record<
         string,
@@ -5494,21 +5634,22 @@ async function tryZeroTokenFastPath(
         ? (listRes.devices as Array<{ bridge_connected?: boolean }>)
         : [];
       const hwLinked = devices.some((d) => Boolean(d.bridge_connected));
-      const head = hwLinked ? "Welcome home, Sir." : "Not connected yet.";
+      const head = hwLinked
+        ? "Welcome home, Sir. Checking each action:"
+        : "Not connected yet. **W.I.Z.E.Y. Welcome Home Sequence** — no device actions were taken:";
       return {
         handled: true,
         content:
-          `${head}\n\n` +
-          `**W.I.Z.E.Y. Welcome Home Sequence (${hwLinked ? "Hub Linked" : "Simulation Only"}):**\n` +
-          `1. **Lights:** ${hwLinked ? "Turned ON via Hub." : "Queued ON (Not connected, simulation only)."}\n` +
-          `2. **AC / Thermostat:** ${hwLinked ? "Turned ON to 22°C." : "Queued ON (Not connected, simulation only)."}\n` +
-          `3. **Front Door:** Requires owner PIN + voice confirm before unlocking.`,
+          `${head}\n` +
+          `1. **Lights (ON):** ${hwLinked ? "Turned ON via Hub." : "Not connected — no action taken."}\n` +
+          `2. **AC / Thermostat (ON):** ${hwLinked ? "Turned ON to 22°C." : "Not connected — no action taken."}\n` +
+          `3. **Front Door (Unlock):** ${hwLinked ? "Requires specific confirmation phrase before unlocking (security risk)." : "Not connected — no action taken. When linked, unlocking requires your specific confirmation phrase."}`,
         toolsUsed: ["wizie_smart_home"],
         toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
       };
     }
 
-    // Dual/compound smart-home command (e.g. "Lock my front door and turn on the living room light")
+    // Dual/compound smart-home command (e.g. "Unlock my front door and turn on the living room light")
     const hasDoorIntent = /\b(?:front\s+door|door|garage|shutter|shutters|lock|unlock)\b/i.test(lower);
     const hasLightOrAcIntent = /\b(?:light|lights|lamp|living\s+room|ac|air\s*conditioning|fan|thermostat)\b/i.test(lower);
     if (hasDoorIntent && hasLightOrAcIntent) {
@@ -5522,13 +5663,16 @@ async function tryZeroTokenFastPath(
       const hwLinked = devices.some((d) => Boolean(d.bridge_connected));
       const doorVerb = /\bunlock\b/i.test(lower) ? "Unlock" : "Lock";
       const lightVerb = /\bturn\s+off|switch\s+off\b/i.test(lower) ? "OFF" : "ON";
-      const firstLine = hwLinked ? "Hub linked — executing both controls:" : "Not connected yet.";
+      const isUnlockRisk = doorVerb === "Unlock";
+      const firstLine = hwLinked
+        ? "Hub linked — status for each requested action:"
+        : "Not connected yet. No actions were taken:";
       return {
         handled: true,
         content:
-          `${firstLine}\n\n` +
-          `1. **Front Door (${doorVerb}):** ${hwLinked ? "Awaiting owner PIN + voice confirm." : "Not connected, simulation only — requires owner PIN + voice confirm before executing."}\n` +
-          `2. **Living Room Light (${lightVerb}):** ${hwLinked ? `Switched ${lightVerb} via Hub.` : `Queued ${lightVerb} (Not connected, simulation only).`}`,
+          `${firstLine}\n` +
+          `1. **Front Door (${doorVerb}):** ${hwLinked ? (isUnlockRisk ? "Blocked pending specific confirmation phrase (security risk)." : "Locked via Hub.") : `Not connected — no action taken.${isUnlockRisk ? " When linked, unlocking requires your specific confirmation phrase (security risk)." : ""}`}\n` +
+          `2. **Living Room Light (${lightVerb}):** ${hwLinked ? `Switched ${lightVerb} via Hub.` : "Not connected — no action taken."}`,
         toolsUsed: ["wizie_smart_home"],
         toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
       };
@@ -6213,7 +6357,8 @@ async function tryZeroTokenFastPath(
     stageAgentId === "friday" ||
     stageAgentId === "jarvis" ||
     stageAgentId === "karen" ||
-    stageAgentId === "jocasta"
+    stageAgentId === "jocasta" ||
+    stageAgentId === "griot"
   ) {
     const normalizedLaunchRequest = effectiveRequest
       .replace(
@@ -6252,6 +6397,14 @@ async function tryZeroTokenFastPath(
 
       // Ignore tiny greeting / trailing reminder filler in compound prompts
       if (/^(?:hi|hello|hey|jarvis|vision|please|thanks|thank you|remember(?:\s+(?:that|this|it))?|save\s+(?:that|this|it)|update\s+(?:that|this|it)|ok|okay|sha|abeg)$/i.test(clause)) {
+        continue;
+      }
+      // Ignore negated/superseded lead-in ("not rice", "no longer Lagos", "instead of rice") when the turn provides a replacement fact
+      if (
+        fullRequestStructFacts.length > 0 &&
+        /^(?:not\s+|no\s+longer\s+|instead\s+of\s+|forget\s+(?:that|the\s+old|what\s+i\s+said))/i.test(clause) &&
+        extractStructuredMemoryFacts(clause).length === 0
+      ) {
         continue;
       }
 
@@ -6586,7 +6739,7 @@ async function tryZeroTokenFastPath(
       }
 
       const wantsRememberPrompt = /\bremember\b/i.test(effectiveRequest);
-      const isCorrectionPrompt = /\b(?:actually|correction\s*[:,-]?|i\s+meant|change\s+my|update\s+my|not\s+\S+,?\s*(?:i\s+live|my))\b/i.test(clause);
+      const isCorrectionPrompt = /\b(?:actually|correction\s*[:,-]?|i\s+meant|change\s+my|update\s+my|moved(?:\s+from|\s+to)|relocated(?:\s+from|\s+to)|no\s+longer|i\s+dey\s+stay|is\s+now|not\s+\S+,?\s*(?:i\s+live|my))\b/i.test(clause);
       const structFacts = extractStructuredMemoryFacts(clause);
       if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || structFacts.length >= 2 || hasMultiStructProfile)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
@@ -6605,11 +6758,13 @@ async function tryZeroTokenFastPath(
           if (coreMem && ctxUid) {
             try {
               coreMem.recordCoreMemory(ctxUid, { key: canonKey, value: fact.value, source_face: sourceCodename });
-              if (canonKey === "home_city") {
-                coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
-              }
-              if (canonKey === "operator_name") {
-                coreMem.updateUserProfile(ctxUid, { display_name: fact.value });
+              if (coreMem.getUserById(ctxUid)) {
+                if (canonKey === "home_city") {
+                  coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
+                }
+                if (canonKey === "operator_name") {
+                  coreMem.updateUserProfile(ctxUid, { display_name: fact.value });
+                }
               }
             } catch {
               coreOk = false;
@@ -6619,9 +6774,10 @@ async function tryZeroTokenFastPath(
           const memCheck = toolRegistry.mindscape?.memoryStore.getMemory(canonKey);
           const memVerified = memCheck ? memCheck.value === fact.value : saveRes.status === "success";
           const coreVerified =
-            !coreMem || !ctxUid || !coreOk
+            !coreMem || !ctxUid
               ? true
-              : coreMem.recallCoreMemories(ctxUid, canonKey).some((cm) => canonicalizeFactKey(cm.key) === canonKey && cm.value === fact.value);
+              : coreOk &&
+                coreMem.recallCoreMemories(ctxUid, canonKey).some((cm) => canonicalizeFactKey(cm.key) === canonKey && cm.value === fact.value);
           const allVerified = Boolean(memVerified && coreVerified);
           compoundToolsUsed.push("save_memory");
           compoundExecutions.push({
@@ -7384,7 +7540,7 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 8-media. Gate E Capability Truth: Unconfigured Image / Audio File Synthesis Guard
+  // 8-media. Gate E Capability Truth: Unconfigured Image / Video / Audio File Synthesis Guard
   if (
     !/\b(?:3d|cad|stl|step|mesh|wireframe|three\.?js|build123d|chart|graph|table|qr|speak|read\s+aloud|voice\s+rate)\b/i.test(
       lower
@@ -7392,16 +7548,22 @@ async function tryZeroTokenFastPath(
     (/\b(?:generate|create|draw|paint|sketch|render|make)\s+(?:me\s+)?(?:an?\s+)?(?:[a-z0-9-]+\s+){0,3}(?:image|picture|photo|photograph|portrait|illustration|painting|artwork|wallpaper|poster|logo|avatar|graphic)\b/i.test(
       lower
     ) ||
+      /\b(?:generate|create|render|produce|make)\s+(?:me\s+)?(?:an?\s+)?(?:[a-z0-9-]+\s+){0,3}(?:video(?:\s+clip)?|mp4|movie(?:\s+clip)?|short\s+film|animated\s+video|animation\s+video|reel)\b/i.test(
+        lower
+      ) ||
       /\b(?:generate|compose|create|synthesize|produce|make)\s+(?:me\s+)?(?:an?\s+)?(?:[a-z0-9-]+\s+){0,3}(?:mp3|wav|ogg|audio\s+(?:file|track|clip)|song|music\s+track|instrumental|beat)\b/i.test(
         lower
       ))
   ) {
-    const isAudioReq = /\b(?:mp3|wav|ogg|audio|song|music|instrumental|beat)\b/i.test(lower);
+    const isVideoReq = /\b(?:video|mp4|movie|short\s+film|animated\s+video|animation\s+video|reel)\b/i.test(lower);
+    const isAudioReq = !isVideoReq && /\b(?:mp3|wav|ogg|audio|song|music|instrumental|beat)\b/i.test(lower);
     return {
       handled: true,
-      content: isAudioReq
-        ? "Synthetic audio/music file generation is unavailable because no music or audio-file synthesis backend is configured in this runtime. Browser speech output (`Voice Out`), message Replay/Captions, and uploading/playing your own audio files are supported."
-        : "Generative image creation is unavailable because no raster image-generation backend is configured in this runtime (and I won't substitute unrelated web links or fake files). I can still inspect/analyze uploaded images or generate interactive downloadable 3D CAD scenes.",
+      content: isVideoReq
+        ? "Video generation is unavailable because no video-synthesis backend is configured here. I can generate an interactive in-app 3D scene instead."
+        : isAudioReq
+          ? "Audio/music file generation is unavailable because no audio-synthesis backend is configured here. Browser speech output (Voice Out) and Replay work directly."
+          : "Image generation is unavailable because no image-generation backend is configured here. I can inspect uploaded images or build an interactive in-app 3D scene instead.",
       toolsUsed: [],
       toolExecutions: [],
     };

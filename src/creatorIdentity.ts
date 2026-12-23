@@ -210,11 +210,33 @@ export function answerCreatorOrSystemMetaQuestion(
   if (asksCreator) {
     return {
       matched: true,
+      answer: `I am **${CREATOR_IDENTITY.systemName} ${CREATOR_IDENTITY.version}**, created by **${CREATOR_IDENTITY.creatorName}** (Duke/Fejiro), ${CREATOR_IDENTITY.academicRole} at **${CREATOR_IDENTITY.university}** and Team Lead of **${CREATOR_IDENTITY.teamName}**.`,
+    };
+  }
+
+  const asksPurpose =
+    /\b(?:what(?:'s|\s+is)\s+your\s+(?:purpose|mission|goal|job|role)|why\s+(?:were\s+you|are\s+you)\s+(?:built|created|made)|what\s+are\s+you\s+for)\b/i.test(
+      lower
+    );
+
+  if (asksPurpose) {
+    return {
+      matched: true,
       answer:
-        `I am **${CREATOR_IDENTITY.systemName} ${CREATOR_IDENTITY.version}**, created by **${CREATOR_IDENTITY.creatorName}** (also known as **Duke** or **Fejiro**).\n\n` +
-        `- **Background:** ${CREATOR_IDENTITY.academicRole} at **${CREATOR_IDENTITY.university}** (${CREATOR_IDENTITY.location}), ${CREATOR_IDENTITY.engineeringRole}, and Team Lead of **${CREATOR_IDENTITY.teamName}**.\n` +
-        `- **Platforms & Stack:** Built across **${CREATOR_IDENTITY.platforms.join(", ")}** using ${CREATOR_IDENTITY.techStack.slice(0, 6).join(", ")}, and **MongoDB** persistence (with automatic local fallback).\n` +
-        `- **Design Philosophy:** Automatic routing across 22+ specialized cores with strict operator consent, transparent offline honesty, and zero silent surveillance.`,
+        "My purpose is to act as your local-first, consent-gated personal assistant for memory, tasks, reminders, engineering, research, and safety triage — staying honest about what I know and what is connected.",
+    };
+  }
+
+  const asksProtocol =
+    /\b(?:what\s+(?:protocols?)\s+(?:do\s+you\s+support|are\s+available|do\s+you\s+run|do\s+you\s+have)|list\s+(?:your\s+)?protocols?|what(?:'s|\s+is)\s+your\s+(?:core\s+)?protocol|explain\s+your\s+protocol)\b/i.test(
+      lower
+    );
+
+  if (asksProtocol) {
+    return {
+      matched: true,
+      answer:
+        "My core protocols are honesty first (never invent data or claim unlinked actions ran), strict consent before sensitive or hardware actions, safety-first triage in emergencies, and single-source memory verification.",
     };
   }
 
@@ -227,11 +249,7 @@ export function answerCreatorOrSystemMetaQuestion(
     return {
       matched: true,
       answer:
-        `**${CREATOR_IDENTITY.systemName} ${CREATOR_IDENTITY.version}** (engineered by **${CREATOR_IDENTITY.creatorName}**, Team Lead of **${CREATOR_IDENTITY.teamName}**):\n\n` +
-        `- **Core Stack:** ${CREATOR_IDENTITY.techStack.join("; ")}.\n` +
-        `- **Cross-Platform Targets:** ${CREATOR_IDENTITY.platforms.join(", ")}.\n` +
-        `- **Persistence:** ${CREATOR_IDENTITY.persistenceSummary}\n` +
-        `- **Privacy Guardrail:** ${CREATOR_IDENTITY.ethicalBoundaries}`,
+        `**${CREATOR_IDENTITY.systemName} ${CREATOR_IDENTITY.version}** (by **${CREATOR_IDENTITY.creatorName}**, **${CREATOR_IDENTITY.teamName}**): ${CREATOR_IDENTITY.techStack.slice(0, 5).join(", ")}, with local-first persistence and optional MongoDB sync.`,
     };
   }
 
