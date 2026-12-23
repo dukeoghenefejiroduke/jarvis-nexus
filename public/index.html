@@ -1820,23 +1820,8 @@
             overflow-x: hidden;
         }
 
-        .voice-caption-bar {
-            display: none;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            padding: 6px 10px;
-            margin: 4px 0;
-            border-radius: 8px;
-            border: 1px solid var(--accent-border);
-            background: rgba(15, 23, 42, 0.72);
-            color: var(--text-primary);
-            font-size: 0.78rem;
-            line-height: 1.35;
-        }
-
-        .voice-caption-bar.active {
-            display: flex;
+        .message.assistant.speech-caption-active {
+            box-shadow: 0 0 0 1px var(--accent-border), 0 0 18px rgba(56, 189, 248, 0.14);
         }
 
         .msg-audio-controls {
@@ -2477,10 +2462,7 @@
                     <div id="voiceSttDiagBar" class="mono" style="font-size:0.68rem; color:var(--text-secondary); padding:4px 10px; margin-top:4px; border:1px solid rgba(148,163,184,0.18); border-radius:6px; background:rgba(2,6,23,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Last Voice STT transcript, confidence, routed face, and latency">STT: idle | conf: — | face: — | latency: — ms</div>
                 </details>
 
-                <div id="voiceCaptionBar" class="voice-caption-bar" role="status" aria-live="polite" aria-label="Live Voice Captions">
-                    <span id="voiceCaptionText" style="min-width:0; flex:1; word-break:break-word;"></span>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')" aria-label="Stop spoken audio">Stop Audio</button>
-                </div>
+                <!-- Separate caption bar removed: assistant chat bubble itself serves as the live caption with Replay/Stop controls only -->
 
                 <div id="mediaStrip" class="media-strip">
                     <div class="media-preview-box">
@@ -2507,7 +2489,7 @@
 
                 <div id="parallelSubAgentsBar" style="display:none; align-items:center; gap:6px; flex-wrap:wrap; padding:6px 10px; margin:4px 0; border-radius:8px; border:1px solid var(--border); background:rgba(15,23,42,0.55); font-size:0.74rem;" role="status" aria-live="polite" aria-label="Background Parallel Sub-Agents"></div>
 
-                <div id="messages" class="messages">
+                <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation and live captions">
                     <div class="message assistant" style="--msg-accent: #eab308;">
                         <div class="meta">
                             <span class="meta-codename">V.I.S.I.O.N.</span>
@@ -4393,30 +4375,23 @@
             document.querySelectorAll('.speech-segment.speech-active').forEach(el => {
                 el.classList.remove('speech-active');
             });
-        }
-
-        function setVoiceCaptionBar(text) {
-            const bar = document.getElementById('voiceCaptionBar');
-            const label = document.getElementById('voiceCaptionText');
-            if (!bar || !label) return;
-            const clean = String(text || '').trim();
-            if (!clean) {
-                label.textContent = '';
-                bar.classList.remove('active');
-                return;
-            }
-            label.textContent = clean;
-            bar.classList.add('active');
+            document.querySelectorAll('.message.assistant.speech-caption-active').forEach(el => {
+                el.classList.remove('speech-caption-active');
+            });
         }
 
         function replayMessageAudio(speechId) {
             const store = window.__hudSpeechStore || {};
             const entry = store[speechId];
             if (!entry) return;
+            const bubbleEl = document.querySelector(`[data-speech-id="${speechId}"]`);
             speakText(entry.text, entry.voiceProfile || {}, {
                 codename: entry.codename,
                 recommendedRate: entry.recommendedRate,
-                recommendedPitch: entry.recommendedPitch
+                recommendedPitch: entry.recommendedPitch,
+                messageEl: bubbleEl || null,
+                isPreSerializedSpeakText: Boolean(entry.isPreSerializedSpeakText),
+                cancelReason: 'replay'
             });
         }
 
@@ -4426,8 +4401,9 @@
             duplexSpeakingNow = false;
             stopSyntheticAudioPulse();
             clearSpeechHighlights();
-            setVoiceCaptionBar('');
-            if ('speechSynthesis' in window) {
+            if (window.__ttsQueueController) {
+                window.__ttsQueueController.cancel(reason === 'manual_stop' ? 'manual_stop' : 'barge_in');
+            } else if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
             }
             if (reason === 'manual_stop') {
@@ -6279,6 +6255,7 @@
             const speechId = 'sp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
             window.__hudSpeechStore[speechId] = {
                 text: String(data.speakText || data.response || 'No response'),
+                isPreSerializedSpeakText: Boolean(data.speakText),
                 codename,
                 recommendedRate: data.voice_rate_recommended || 1.08,
                 recommendedPitch: data.voice_pitch_recommended || 1.0,
@@ -6301,7 +6278,7 @@
 
             const audioBtnsHtml = `<span class="msg-audio-controls"><button type="button" class="msg-audio-btn" onclick="replayMessageAudio('${speechId}')" aria-label="Replay spoken response">Replay</button><button type="button" class="msg-audio-btn" onclick="bargeInInterrupt('manual_stop')" aria-label="Stop spoken response">Stop</button></span>`;
 
-            let html = `<div class="message assistant" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}${audioBtnsHtml}</div>`;
+            let html = `<div class="message assistant" data-speech-id="${speechId}" style="--msg-accent: ${escapeHtml(msgAccent)};"><div class="meta">${metaParts}${audioBtnsHtml}</div>`;
             
             // Multi-Agent Pipeline Stepper
             html += renderPipelineStepper(data);
@@ -6368,7 +6345,8 @@
                 voiceHint: data.voice_hint || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceHint),
                 voiceTimbre: data.voice_timbre || (mindscapeAgents[activeAgentId] && mindscapeAgents[activeAgentId].voiceTimbre)
             }, {
-                messageEl: data.speakText ? null : renderedMsgEl,
+                messageEl: renderedMsgEl,
+                isPreSerializedSpeakText: Boolean(data.speakText),
                 codename,
                 has3dCad: generated3dEntries.length > 0,
                 recommendedRate: data.voice_rate_recommended,
@@ -10655,6 +10633,86 @@
         let activeSpeechSessionId = 0;
         let cachedEnglishVoices = [];
 
+        function normalizeSpeechPunctuation(rawText) {
+            return String(rawText || '')
+                .replace(/\r?\n+/g, ' ')
+                .replace(/\s*[-–—]{2,}\s*/g, ', ')
+                .replace(/\s+[–—]\s+/g, ', ')
+                .replace(/([,;:])\1+/g, '$1')
+                .replace(/\.{4,}/g, '...')
+                .replace(/\s+/g, ' ')
+                .replace(/\s+([,.;:!?])/g, '$1')
+                .trim();
+        }
+
+        function splitSpeechIntoNaturalChunks(rawText, maxChunkChars) {
+            const limit = Math.max(60, Number(maxChunkChars) || 190);
+            const normalized = normalizeSpeechPunctuation(rawText);
+            if (!normalized) return [];
+            if (normalized.length <= limit) return [normalized];
+
+            const tokens = normalized.split(' ').filter(Boolean);
+            const abbrevRx = /^(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|no|gen|col|sgt|capt|dept|fig)\.$/i;
+            const sentences = [];
+            let current = [];
+            for (let i = 0; i < tokens.length; i++) {
+                const tok = tokens[i];
+                current.push(tok);
+                const endsSentence = /[.!?]["')\]]*$/.test(tok) && !abbrevRx.test(tok) && !/^\d+\.\d+$/.test(tok);
+                if (endsSentence) {
+                    sentences.push(current.join(' '));
+                    current = [];
+                }
+            }
+            if (current.length > 0) {
+                sentences.push(current.join(' '));
+            }
+
+            const chunks = [];
+            const pushLongSegment = (segment) => {
+                if (segment.length <= limit) {
+                    chunks.push(segment);
+                    return;
+                }
+                const words = segment.split(' ').filter(Boolean);
+                let buf = [];
+                let bufLen = 0;
+                for (let i = 0; i < words.length; i++) {
+                    const w = words[i];
+                    const nextLen = bufLen === 0 ? w.length : bufLen + 1 + w.length;
+                    if (buf.length > 0 && nextLen > limit) {
+                        // Prefer splitting at last natural clause punctuation inside current buffer
+                        let splitAt = -1;
+                        for (let j = buf.length - 1; j >= Math.floor(buf.length / 2); j--) {
+                            if (/[,;:]$/.test(buf[j])) {
+                                splitAt = j + 1;
+                                break;
+                            }
+                        }
+                        if (splitAt > 0 && splitAt < buf.length) {
+                            chunks.push(buf.slice(0, splitAt).join(' '));
+                            buf = buf.slice(splitAt);
+                            bufLen = buf.join(' ').length;
+                        } else {
+                            chunks.push(buf.join(' '));
+                            buf = [];
+                            bufLen = 0;
+                        }
+                    }
+                    buf.push(w);
+                    bufLen = buf.join(' ').length;
+                }
+                if (buf.length > 0) {
+                    chunks.push(buf.join(' '));
+                }
+            };
+
+            for (const s of sentences) {
+                pushLongSegment(s);
+            }
+            return chunks.filter(Boolean);
+        }
+
         function refreshEnglishVoiceCache() {
             if (!('speechSynthesis' in window) || typeof window.speechSynthesis.getVoices !== 'function') return [];
             try {
@@ -10666,6 +10724,55 @@
             }
         }
 
+        function resolveEnglishVoicesAsync(synth, timeoutMs) {
+            if (!synth || typeof synth.getVoices !== 'function') return Promise.resolve([]);
+            const readEn = () => {
+                try {
+                    const all = synth.getVoices() || [];
+                    const en = all.filter(v => v && String(v.lang || '').toLowerCase().startsWith('en'));
+                    return en.length > 0 ? en : all;
+                } catch {
+                    return [];
+                }
+            };
+            const immediate = readEn();
+            if (immediate.length > 0) {
+                cachedEnglishVoices = immediate.filter(v => v && String(v.lang || '').toLowerCase().startsWith('en'));
+                return Promise.resolve(immediate);
+            }
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = () => {
+                    if (settled) return;
+                    settled = true;
+                    if (timer) clearTimeout(timer);
+                    try {
+                        if (typeof synth.removeEventListener === 'function') {
+                            synth.removeEventListener('voiceschanged', onChanged);
+                        }
+                    } catch {}
+                    const resolved = readEn();
+                    cachedEnglishVoices = resolved.filter(v => v && String(v.lang || '').toLowerCase().startsWith('en'));
+                    resolve(resolved);
+                };
+                const onChanged = () => finish();
+                try {
+                    if (typeof synth.addEventListener === 'function') {
+                        synth.addEventListener('voiceschanged', onChanged, { once: true });
+                    } else if ('onvoiceschanged' in synth) {
+                        const prev = synth.onvoiceschanged;
+                        synth.onvoiceschanged = function () {
+                            if (typeof prev === 'function') {
+                                try { prev.call(this); } catch {}
+                            }
+                            finish();
+                        };
+                    }
+                } catch {}
+                const timer = setTimeout(finish, Math.max(20, Number(timeoutMs) || 250));
+            });
+        }
+
         if ('speechSynthesis' in window) {
             refreshEnglishVoiceCache();
             if ('onvoiceschanged' in window.speechSynthesis) {
@@ -10673,9 +10780,12 @@
             }
         }
 
-        function selectPreferredEnglishVoice(voiceProfile) {
-            const voices = cachedEnglishVoices.length ? cachedEnglishVoices : refreshEnglishVoiceCache();
-            if (!voices || voices.length === 0) return null;
+        function selectPreferredEnglishVoice(voiceProfile, overrideVoices) {
+            const pool = Array.isArray(overrideVoices) && overrideVoices.length
+                ? overrideVoices
+                : (cachedEnglishVoices.length ? cachedEnglishVoices : refreshEnglishVoiceCache());
+            const voices = pool.filter(Boolean);
+            if (voices.length === 0) return null;
             const hintStr = String((voiceProfile && voiceProfile.voiceHint) || '').toLowerCase();
             if (hintStr) {
                 const tokens = hintStr.split(',').map(s => s.trim()).filter(Boolean);
@@ -10687,7 +10797,123 @@
                     if (match) return match;
                 }
             }
-            return voices.find(v => v.default) || voices[0];
+            const langPref = String((voiceProfile && voiceProfile.lang) || 'en').toLowerCase();
+            return (
+                voices.find(v => v.default && String(v.lang || '').toLowerCase().startsWith(langPref)) ||
+                voices.find(v => String(v.lang || '').toLowerCase().startsWith(langPref)) ||
+                voices.find(v => v.default) ||
+                voices[0]
+            );
+        }
+
+        function createSpeechQueueController(deps) {
+            const synth = deps.synth;
+            const UtteranceCtor = deps.UtteranceCtor || (typeof SpeechSynthesisUtterance !== 'undefined' ? SpeechSynthesisUtterance : null);
+            let sessionId = 0;
+            let active = false;
+            const ALLOWED_CANCEL_REASONS = new Set(['barge_in', 'manual_stop', 'replay']);
+
+            function cancel(reason) {
+                sessionId++;
+                active = false;
+                if (synth && ALLOWED_CANCEL_REASONS.has(reason)) {
+                    try { synth.cancel(); } catch {}
+                }
+            }
+
+            async function speak(text, voiceProfile, options) {
+                const opts = options || {};
+                const explicitCancel = opts.cancelReason && ALLOWED_CANCEL_REASONS.has(opts.cancelReason);
+                sessionId++;
+                const mySession = sessionId;
+
+                if (!synth || !UtteranceCtor) {
+                    active = false;
+                    if (typeof opts.onDone === 'function') opts.onDone();
+                    return { spokenChunks: [], voice: null, cancelled: false };
+                }
+
+                // Cancel ONLY on explicit barge-in, manual stop, or explicit replay while speaking
+                if (explicitCancel && (active || synth.speaking || synth.pending)) {
+                    try { synth.cancel(); } catch {}
+                }
+
+                const cleanText = opts.isPreSerializedSpeakText
+                    ? normalizeSpeechPunctuation(text)
+                    : (typeof deps.formatSpeech === 'function' ? deps.formatSpeech(text) : normalizeSpeechPunctuation(text));
+                const chunks = splitSpeechIntoNaturalChunks(cleanText, opts.maxChunkChars || 190);
+                if (chunks.length === 0) {
+                    active = false;
+                    if (typeof opts.onDone === 'function') opts.onDone();
+                    return { spokenChunks: [], voice: null, cancelled: false };
+                }
+
+                // Wait for async voices once per message, then lock a single voice + rate/pitch/volume
+                const availableVoices = await resolveEnglishVoicesAsync(synth, opts.voiceLoadTimeoutMs || 250);
+                if (mySession !== sessionId) {
+                    return { spokenChunks: [], voice: null, cancelled: true };
+                }
+
+                const lockedVoice = selectPreferredEnglishVoice(voiceProfile, availableVoices);
+                const rawRate = Number(opts.recommendedRate) || Number(voiceProfile && voiceProfile.voiceRate) || 1.02;
+                const rawPitch = Number(opts.recommendedPitch) || Number(voiceProfile && voiceProfile.voicePitch) || 1.0;
+                const lockedRate = Math.max(0.85, Math.min(1.25, rawRate));
+                const lockedPitch = Math.max(0.8, Math.min(1.2, rawPitch));
+                const lockedVolume = 1.0;
+
+                active = true;
+                if (typeof opts.onSessionStart === 'function') opts.onSessionStart(chunks, lockedVoice);
+
+                const spokenChunks = [];
+                for (let idx = 0; idx < chunks.length; idx++) {
+                    if (mySession !== sessionId) break;
+                    const chunkText = chunks[idx];
+                    if (typeof opts.onChunkStart === 'function') opts.onChunkStart(idx, chunkText);
+
+                    await new Promise((resolve) => {
+                        const utterance = new UtteranceCtor(chunkText);
+                        if (lockedVoice) utterance.voice = lockedVoice;
+                        utterance.lang = (lockedVoice && lockedVoice.lang) || (voiceProfile && voiceProfile.lang) || 'en-NG';
+                        utterance.rate = lockedRate;
+                        utterance.pitch = lockedPitch;
+                        utterance.volume = lockedVolume;
+
+                        let settled = false;
+                        const settle = () => {
+                            if (settled) return;
+                            settled = true;
+                            resolve();
+                        };
+                        utterance.onstart = () => {
+                            if (mySession === sessionId && typeof opts.onChunkActive === 'function') {
+                                opts.onChunkActive(idx, chunkText);
+                            }
+                        };
+                        utterance.onboundary = () => {
+                            if (mySession === sessionId && typeof opts.onChunkActive === 'function') {
+                                opts.onChunkActive(idx, chunkText);
+                            }
+                        };
+                        utterance.onend = settle;
+                        utterance.onerror = settle;
+                        spokenChunks.push(chunkText);
+                        synth.speak(utterance);
+                    });
+                }
+
+                const cancelled = mySession !== sessionId;
+                if (!cancelled) {
+                    active = false;
+                    if (typeof opts.onDone === 'function') opts.onDone();
+                }
+                return { spokenChunks, voice: lockedVoice, cancelled };
+            }
+
+            return {
+                speak,
+                cancel,
+                isSpeaking: () => active,
+            };
         }
 
         window.mindscapeHardwareBridge = window.mindscapeHardwareBridge || {
@@ -10875,97 +11101,45 @@
                 return;
             }
 
+            if (!window.__ttsQueueController) {
+                window.__ttsQueueController = createSpeechQueueController({
+                    synth: window.speechSynthesis,
+                    formatSpeech: formatSpeechNaturally,
+                });
+            }
+
             activeSpeechSessionId++;
             const sessionId = activeSpeechSessionId;
             clearSpeechHighlights();
-            window.speechSynthesis.cancel();
-
-            fetch('/api/tts', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    text: String(text || '').slice(0, 600),
-                    agentId: opts.codename || lastActiveAgentId || 'vision'
-                })
-            }).catch(() => {});
 
             const domSegments = opts.messageEl
                 ? Array.from(opts.messageEl.querySelectorAll('[data-speech-index]'))
                 : [];
 
-            const queueItems = [];
-            if (domSegments.length > 0) {
-                for (const segEl of domSegments) {
-                    const spoken = formatSpeechNaturally(segEl.textContent || '');
-                    if (spoken) {
-                        queueItems.push({ el: segEl, text: spoken });
-                    }
-                }
+            if (speechKeepAliveTimer) {
+                clearInterval(speechKeepAliveTimer);
+                speechKeepAliveTimer = null;
+            }
+            if (speechWatchdogTimer) {
+                clearTimeout(speechWatchdogTimer);
+                speechWatchdogTimer = null;
             }
 
-            if (queueItems.length === 0) {
-                const naturalFull = formatSpeechNaturally(text, { maxChars: 680 });
-                if (!naturalFull) {
-                    duplexSpeakingNow = false;
-                    stopSyntheticAudioPulse();
-                    syncIdleOrStandbyCoreState();
-                    if (onComplete) onComplete();
-                    return;
-                }
-                const chunks = naturalFull.match(/[^.!?]+(?:[.!?]+|$)/g) || [naturalFull];
-                const cleanChunks = chunks.map(c => c.trim()).filter(Boolean);
-                if (cleanChunks.length <= 3 && naturalFull.length <= 360) {
-                    queueItems.push({ el: null, text: cleanChunks.join(' ') });
-                } else {
-                    for (const clean of cleanChunks) {
-                        queueItems.push({ el: null, text: clean });
-                    }
-                }
-            }
-
-            if (queueItems.length === 0) {
-                duplexSpeakingNow = false;
-                stopSyntheticAudioPulse();
-                setVoiceCaptionBar('');
-                syncIdleOrStandbyCoreState();
-                if (onComplete) onComplete();
-                return;
-            }
-
+            const wasSpeaking = duplexSpeakingNow;
             duplexSpeakingNow = true;
             pauseDuplexRecognitionForSpeech();
             const speakerLabel = opts.codename ? `${opts.codename} speaking...` : 'Voice cadence active...';
             setHudCoreState('speaking', speakerLabel);
             startSyntheticAudioPulse('speaking');
 
-            const clearSpeechTimers = () => {
-                if (speechWatchdogTimer) {
-                    clearTimeout(speechWatchdogTimer);
-                    speechWatchdogTimer = null;
-                }
-                if (speechKeepAliveTimer) {
-                    clearInterval(speechKeepAliveTimer);
-                    speechKeepAliveTimer = null;
-                }
-            };
+            if (opts.messageEl && opts.messageEl.classList) {
+                opts.messageEl.classList.add('speech-caption-active');
+            }
 
-            const finishSession = () => {
-                clearSpeechTimers();
-                if (sessionId !== activeSpeechSessionId) return;
-                clearSpeechHighlights();
-                setVoiceCaptionBar('');
-                duplexSpeakingNow = false;
-                lastSpeechEndedAt = Date.now();
-                stopSyntheticAudioPulse();
-                syncIdleOrStandbyCoreState();
-                if (onComplete) onComplete();
-            };
-
-            const preferredVoice = selectPreferredEnglishVoice(voiceProfile);
-            clearSpeechTimers();
             speechKeepAliveTimer = setInterval(() => {
                 if (sessionId !== activeSpeechSessionId) {
-                    clearSpeechTimers();
+                    clearInterval(speechKeepAliveTimer);
+                    speechKeepAliveTimer = null;
                     return;
                 }
                 try {
@@ -10975,63 +11149,56 @@
                 } catch {}
             }, 3500);
 
-            const speakNext = (idx) => {
-                if (speechWatchdogTimer) {
-                    clearTimeout(speechWatchdogTimer);
-                    speechWatchdogTimer = null;
-                }
+            const highlightChunkInBubble = (chunkIdx, chunkText) => {
                 if (sessionId !== activeSpeechSessionId) return;
-                if (idx >= queueItems.length) {
-                    finishSession();
-                    return;
+                setHudAudioLevel(0.62 + Math.random() * 0.32);
+                document.querySelectorAll('.speech-segment.speech-active').forEach(el => {
+                    el.classList.remove('speech-active');
+                });
+                if (opts.messageEl && opts.messageEl.classList) {
+                    opts.messageEl.classList.add('speech-caption-active');
                 }
-                const item = queueItems[idx];
-                const activateSegment = () => {
-                    if (sessionId !== activeSpeechSessionId) return;
-                    setHudAudioLevel(0.62 + Math.random() * 0.32);
-                    setVoiceCaptionBar(`${opts.codename || 'V.I.S.I.O.N.'}: ${item.text}`);
-                    clearSpeechHighlights();
-                    if (item.el) {
-                        item.el.classList.add('speech-active');
-                        scrollSpeechSegmentToCenter(item.el);
+                if (domSegments.length > 0) {
+                    const needle = String(chunkText || '').toLowerCase().slice(0, 28).trim();
+                    let targetEl = domSegments[chunkIdx] || null;
+                    if (needle) {
+                        const matched = domSegments.find(seg =>
+                            String(seg.textContent || '').toLowerCase().includes(needle)
+                        );
+                        if (matched) targetEl = matched;
                     }
-                };
-                activateSegment();
-
-                const effectiveProfile = (activeHudFace && activeHudFace !== 'vision' && mindscapeAgents[activeHudFace])
-                    ? mindscapeAgents[activeHudFace]
-                    : voiceProfile;
-                const utterance = new SpeechSynthesisUtterance(item.text);
-                if (preferredVoice) utterance.voice = preferredVoice;
-                utterance.rate = Number(opts.recommendedRate) || Number(voiceProfile?.voiceRate) || 1.08;
-                utterance.pitch = Number(opts.recommendedPitch) || Number(voiceProfile?.voicePitch) || 1.0;
-
-                let settled = false;
-                const advance = () => {
-                    if (settled || sessionId !== activeSpeechSessionId) return;
-                    settled = true;
-                    if (speechWatchdogTimer) {
-                        clearTimeout(speechWatchdogTimer);
-                        speechWatchdogTimer = null;
+                    if (targetEl) {
+                        targetEl.classList.add('speech-active');
+                        scrollSpeechSegmentToCenter(targetEl);
                     }
-                    if (item.el) item.el.classList.remove('speech-active');
-                    speakNext(idx + 1);
-                };
-
-                const maxChunkMs = Math.max(7000, Math.min(28000, item.text.length * 115));
-                speechWatchdogTimer = setTimeout(() => {
-                    try { window.speechSynthesis.cancel(); } catch {}
-                    advance();
-                }, maxChunkMs);
-
-                utterance.onstart = activateSegment;
-                utterance.onboundary = activateSegment;
-                utterance.onend = advance;
-                utterance.onerror = advance;
-                window.speechSynthesis.speak(utterance);
+                }
             };
 
-            speakNext(0);
+            window.__ttsQueueController.speak(text, voiceProfile, {
+                isPreSerializedSpeakText: Boolean(opts.isPreSerializedSpeakText),
+                cancelReason: opts.cancelReason || (wasSpeaking ? 'replay' : null),
+                recommendedRate: opts.recommendedRate,
+                recommendedPitch: opts.recommendedPitch,
+                maxChunkChars: opts.maxChunkChars || 190,
+                onChunkStart: (chunkIdx, chunkText) => {
+                    const activateSegment = () => highlightChunkInBubble(chunkIdx, chunkText);
+                    activateSegment();
+                },
+                onChunkActive: highlightChunkInBubble,
+                onDone: () => {
+                    if (speechKeepAliveTimer) {
+                        clearInterval(speechKeepAliveTimer);
+                        speechKeepAliveTimer = null;
+                    }
+                    if (sessionId !== activeSpeechSessionId) return;
+                    clearSpeechHighlights();
+                    duplexSpeakingNow = false;
+                    lastSpeechEndedAt = Date.now();
+                    stopSyntheticAudioPulse();
+                    syncIdleOrStandbyCoreState();
+                    if (onComplete) onComplete();
+                }
+            });
         }
 
         function findDuplicate3dEntry(fullCode, mdOptions) {

@@ -68,6 +68,7 @@ import {
 import {
   canonicalizeFactKey,
   classifySelfReferenceQuery,
+  gateProfileMemoriesReadTime,
   isOperationalMemoryKey,
   validateCanonicalFact,
 } from "./invariants.js";
@@ -1866,7 +1867,7 @@ function formatCanonicalBuildItem(p: {
 }
 
 function buildFullOwnerProfileSummary(
-  allMems: Array<{ key: string; value: string; category?: string }>,
+  allMems: Array<{ key: string; value: string; category?: string; updated_at?: string }>,
   options?: {
     askName?: boolean;
     askCourse?: boolean;
@@ -1874,51 +1875,42 @@ function buildFullOwnerProfileSummary(
     askPrefs?: boolean;
   }
 ): string {
-  const cleanMems = allMems.filter(
-    (m) =>
-      m &&
-      typeof m.key === "string" &&
-      typeof m.value === "string" &&
-      (m.key.startsWith("barf_") ||
-        m.key.startsWith("vision_") ||
-        validateCanonicalFact(m.key, m.value).ok)
-  );
-  const getMem = (...keys: string[]) => {
-    for (const k of keys) {
-      const hit = cleanMems.find(
-        (m) =>
-          m.key.toLowerCase() === k.toLowerCase() ||
-          canonicalizeFactKey(m.key) === canonicalizeFactKey(k)
-      );
-      if (hit?.value?.trim()) return hit.value.trim();
+  const gated = gateProfileMemoriesReadTime(allMems);
+  const profileMap = new Map<string, string>();
+  for (const m of gated.profile) {
+    if (m.value?.trim()) {
+      profileMap.set(m.key, m.value.trim());
     }
-    return "";
-  };
-  const storedName = getMem("operator_name", "user_name", "name");
-  const userName = storedName;
-  const school = getMem("operator_school", "school");
-  const location = getMem("operator_location", "home_city", "location", "city");
-  const courses = getMem("operator_courses", "courses");
-  const storedPref = getMem("operator_preference", "operator_preferences", "preference", "preferences", "style", "preferred_style");
-  const stylePref = storedPref;
-  const likes = getMem("operator_likes", "likes");
-  const dislikes = getMem("operator_dislikes", "dislikes");
-  const factItems = cleanMems
-    .filter((m) => {
-      const canon = canonicalizeFactKey(m.key);
-      return (
-        (m.key.startsWith("user_fact_") || m.category === "fact") &&
-        canon !== "home_city" &&
-        canon !== "goal" &&
-        canon !== "favorite_food" &&
-        canon !== "operator_name" &&
-        Boolean(m.value?.trim())
-      );
-    })
-    .map((m) => m.value.trim())
-    .slice(-6);
-  const barfLastRaw = getMem("barf_last_project");
-  const barfHistRaw = getMem("barf_project_history");
+  }
+  const getProfileField = (key: string) => profileMap.get(key) || "";
+  const userName = getProfileField("operator_name");
+  const school = getProfileField("operator_school");
+  const location = getProfileField("home_city");
+  const favoriteFood = getProfileField("favorite_food");
+  const goal = getProfileField("goal");
+  const courses = getProfileField("operator_courses");
+  const stylePref = getProfileField("operator_preference");
+  const likes = getProfileField("operator_likes");
+  const dislikes = getProfileField("operator_dislikes");
+  const gender = getProfileField("operator_gender");
+  const dob = getProfileField("operator_dob");
+
+  const factItems: string[] = [];
+  const seenFactValues = new Set<string>();
+  for (const m of gated.customFacts) {
+    const val = m.value?.trim();
+    if (!val) continue;
+    const normVal = val.toLowerCase();
+    if (seenFactValues.has(normVal)) continue;
+    seenFactValues.add(normVal);
+    factItems.push(val);
+  }
+
+  // Operational build/project registry kept strictly separated from human profile scalars
+  const getOp = (k: string) =>
+    gated.operational.find((m) => m.key.toLowerCase() === k.toLowerCase())?.value?.trim() || "";
+  const barfLastRaw = getOp("barf_last_project");
+  const barfHistRaw = getOp("barf_project_history");
 
   const buildItems: string[] = [];
   const seenBuildTypes = new Map<string, string>(); // base object type -> latest formatted item
@@ -1987,10 +1979,14 @@ function buildFullOwnerProfileSummary(
     Boolean(userName) ||
     Boolean(school) ||
     Boolean(location) ||
+    Boolean(favoriteFood) ||
+    Boolean(goal) ||
     Boolean(courses) ||
     Boolean(stylePref) ||
     Boolean(likes) ||
     Boolean(dislikes) ||
+    Boolean(gender) ||
+    Boolean(dob) ||
     factItems.length > 0 ||
     buildItems.length > 0;
 
@@ -2001,14 +1997,27 @@ function buildFullOwnerProfileSummary(
   // Keep terse single-subject recall while combining full profile whenever multiple fields exist.
   const onlyCourseAsked =
     options?.askCourse && !options?.askName && !options?.askBuild && !options?.askPrefs && Boolean(courses);
-  if (onlyCourseAsked && !likes && !stylePref && !school && buildItems.length === 0 && factItems.length === 0) {
+  if (
+    onlyCourseAsked &&
+    !likes &&
+    !stylePref &&
+    !school &&
+    !favoriteFood &&
+    !goal &&
+    buildItems.length === 0 &&
+    factItems.length === 0
+  ) {
     return `You're taking **${courses}**.`;
   }
 
   const parts: string[] = [];
   if (userName) parts.push(`**Name:** ${userName}`);
+  if (gender) parts.push(`**Gender:** ${gender}`);
+  if (dob) parts.push(`**Date of Birth:** ${dob}`);
   if (school) parts.push(`**School:** ${school}`);
   if (location) parts.push(`**Location:** ${location}`);
+  if (favoriteFood) parts.push(`**Favorite Food:** ${favoriteFood}`);
+  if (goal) parts.push(`**Goal:** ${goal}`);
   if (stylePref) parts.push(`**Preferences / Style:** ${stylePref}`);
   if (likes) parts.push(`**Likes:** ${likes}`);
   if (dislikes) parts.push(`**Dislikes:** ${dislikes}`);
@@ -6830,34 +6839,33 @@ async function tryZeroTokenFastPath(
           const appSettings = coreMem ? coreMem.getAppSettings(ctxUid) : null;
           const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
 
-          // Build clean merged list combining SQLite user_profiles, Core Self, and MemoryStore without duplicates
-          const mergedClean: Array<{ key: string; value: string; category: string }> = [];
-          const seenCanon = new Set<string>();
-          const pushMerged = (key: string, value: string, category: string) => {
-            if (!key || !value) return;
-            if (key.startsWith("barf_") || key.startsWith("vision_")) {
-              if (!seenCanon.has(key)) {
-                seenCanon.add(key);
-                mergedClean.push({ key, value, category });
-              }
-              return;
-            }
-            const valRes = validateCanonicalFact(key, value);
-            if (!valRes.ok) return;
-            const canon = canonicalizeFactKey(valRes.normalizedKey);
-            if (seenCanon.has(canon)) return;
-            seenCanon.add(canon);
-            mergedClean.push({ key: canon, value: valRes.normalizedValue, category });
-          };
-
-          if (profile?.display_name) pushMerged("operator_name", profile.display_name, "identity");
-          if (profile?.home_city) pushMerged("home_city", profile.home_city, "identity");
+          // Build clean merged list combining SQLite user_profiles, Core Self, and MemoryStore
+          // through the single canonical read-time gate (profile scalars strictly separated from operational registry).
+          const combinedCandidates: Array<{ key: string; value: string; category?: string; updated_at?: string }> = [];
+          if (profile?.display_name) {
+            combinedCandidates.push({ key: "operator_name", value: profile.display_name, category: "profile", updated_at: profile.updated_at });
+          }
+          if (profile?.home_city) {
+            combinedCandidates.push({ key: "home_city", value: profile.home_city, category: "profile", updated_at: profile.updated_at });
+          }
+          if (profile?.gender) {
+            combinedCandidates.push({ key: "operator_gender", value: profile.gender, category: "profile", updated_at: profile.updated_at });
+          }
+          if (profile?.dob) {
+            combinedCandidates.push({ key: "operator_dob", value: profile.dob, category: "profile", updated_at: profile.updated_at });
+          }
           for (const cm of coreMemories) {
-            pushMerged(cm.key, cm.value, "core_self");
+            combinedCandidates.push({ key: cm.key, value: cm.value, category: "core_self", updated_at: cm.updated_at });
           }
           for (const m of rawMems) {
-            pushMerged(m.key, m.value, m.category);
+            combinedCandidates.push({ key: m.key, value: m.value, category: m.category, updated_at: m.updated_at });
           }
+          const gatedMerged = gateProfileMemoriesReadTime(combinedCandidates);
+          const mergedClean: Array<{ key: string; value: string; category: string; updated_at?: string }> = [
+            ...gatedMerged.profile.map((x) => ({ key: x.key, value: x.value, category: x.category || "profile", updated_at: x.updated_at })),
+            ...gatedMerged.customFacts.map((x) => ({ key: x.key, value: x.value, category: x.category || "fact", updated_at: x.updated_at })),
+            ...gatedMerged.operational.map((x) => ({ key: x.key, value: x.value, category: x.category || "operational", updated_at: x.updated_at })),
+          ];
 
           // Narrowed clarification or multi-field subset (e.g., "just my city and goal") when NOT asking for full profile or builds
           const fullRequestSelfRef = classifySelfReferenceQuery(
@@ -6949,24 +6957,7 @@ async function tryZeroTokenFastPath(
             askBuild: isBuildQ,
             askPrefs: isPrefsQ,
           });
-          const summaryCovered = new Set<string>([
-            "operator_name",
-            "operator_school",
-            "home_city",
-            "operator_preference",
-            "operator_likes",
-            "operator_dislikes",
-            "operator_courses",
-          ]);
           const extraLines: string[] = [];
-          for (const m of mergedClean) {
-            if (isOperationalMemoryKey(m.key, m.category)) continue;
-            if (/^[\[{].*[\]}]$/.test(m.value.trim())) continue;
-            const canon = canonicalizeFactKey(m.key);
-            if (summaryCovered.has(canon)) continue;
-            if (m.key.startsWith("user_fact_") || m.category === "fact") continue;
-            extraLines.push(`- **${canon.replace(/_/g, " ")}:** ${m.value}`);
-          }
           if (topics.includes("settings") && appSettings) {
             const settingFlags: string[] = [];
             if (typeof appSettings.whiteVision === "boolean") {

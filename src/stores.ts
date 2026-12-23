@@ -4,6 +4,8 @@ import path from "node:path";
 import {
   canonicalizeFactKey,
   cleanAndDeduplicateFacts,
+  gateProfileMemoriesReadTime,
+  isHumanProfileKey,
   isOperationalMemoryKey,
   type QuarantinedFactRecord,
   validateCanonicalFact,
@@ -38,8 +40,18 @@ function isOperatorFactKeyOrCategory(key: string, category?: string): boolean {
   ) {
     return true;
   }
-  return /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$)/.test(
+  return /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$)/.test(
     k
+  );
+}
+
+function isShortCounterTestEntry(rec: { key: string; value: unknown; category?: string }): boolean {
+  if (isOperatorFactKeyOrCategory(rec.key, rec.category)) return false;
+  if (typeof rec.value !== "string") return false;
+  const rawValTrim = rec.value.trim();
+  return (
+    /^[a-z0-9]{1,8}$/i.test(rawValTrim) &&
+    !/^(?:null|undefined|none|na|nil|yes|no|ok|hi|hey|hello|that|this|abeg)$/i.test(rawValTrim)
   );
 }
 
@@ -96,16 +108,18 @@ export class MemoryStore {
     }
     const res = validateCanonicalFact(cleanKey, value);
     if (res.ok) {
-      return { ok: true, key: cleanKey, value: res.normalizedValue };
+      const targetKey = isHumanProfileKey(cleanKey) ? canonicalizeFactKey(res.normalizedKey) : cleanKey;
+      return { ok: true, key: targetKey, value: res.normalizedValue };
     }
     // Preserve simple non-operator test keys (e.g. snapshot counter "alpha" -> "1") while still rejecting all
-    // placeholders, injections, fragments, garbled values, and operator fact keys.
+    // placeholders, injections, fragments, garbled values, structured blobs, and operator fact keys.
     if (
       !isOperatorFactKeyOrCategory(cleanKey, category) &&
       (res.reason === "no_alphabetic_content" || res.reason === "too_short") &&
-      /^[a-z0-9]{1,8}$/i.test(String(value || "").trim())
+      typeof value === "string" &&
+      /^[a-z0-9]{1,8}$/i.test(value.trim())
     ) {
-      return { ok: true, key: cleanKey, value: String(value).trim() };
+      return { ok: true, key: cleanKey, value: value.trim() };
     }
     return { ok: false, reason: res.reason || "invalid_fact" };
   }
@@ -114,6 +128,14 @@ export class MemoryStore {
     const validated = this.validateIncomingMemory(key, value, category);
     if (!validated.ok) return false;
     const now = new Date().toISOString().replace("T", " ").slice(0, 19);
+    // Remove stale alias entries when storing a canonical human profile scalar
+    if (!isOperationalMemoryKey(validated.key, category) && isHumanProfileKey(validated.key)) {
+      for (const existingKey of Array.from(this.memories.keys())) {
+        if (existingKey !== validated.key && canonicalizeFactKey(existingKey) === validated.key) {
+          this.memories.delete(existingKey);
+        }
+      }
+    }
     const existing = this.memories.get(validated.key);
     if (existing) {
       existing.value = validated.value;
@@ -133,12 +155,31 @@ export class MemoryStore {
     return true;
   }
 
+  private passesReadGate(rec: MemoryRecord): boolean {
+    if (!rec || typeof rec.key !== "string") return false;
+    if (isOperationalMemoryKey(rec.key, rec.category) || isShortCounterTestEntry(rec)) return true;
+    return validateCanonicalFact(rec.key, rec.value).ok;
+  }
+
   getMemory(key: string): MemoryRecord | null {
     const direct = this.memories.get(key);
-    if (direct) return direct;
+    if (direct && this.passesReadGate(direct)) return { ...direct };
     const canon = canonicalizeFactKey(key);
     if (canon && canon !== key) {
-      return this.memories.get(canon) ?? null;
+      const hit = this.memories.get(canon);
+      if (hit && this.passesReadGate(hit)) return { ...hit };
+    }
+    // Check if an un-canonicalized alias exists in memory map (e.g., externally mutated)
+    if (canon && !isOperationalMemoryKey(key)) {
+      let newest: MemoryRecord | null = null;
+      for (const rec of this.memories.values()) {
+        if (canonicalizeFactKey(rec.key) === canon && this.passesReadGate(rec)) {
+          if (!newest || rec.updated_at >= newest.updated_at) {
+            newest = rec;
+          }
+        }
+      }
+      if (newest) return { ...newest };
     }
     return null;
   }
@@ -212,9 +253,24 @@ export class MemoryStore {
   }
 
   listMemories(category?: string): MemoryRecord[] {
-    const items = Array.from(this.memories.values()).filter((m) =>
+    const rawItems = Array.from(this.memories.values()).filter((m) =>
       category ? m.category === category : true
     );
+    const operationalOrCounter: MemoryRecord[] = [];
+    const factCandidates: MemoryRecord[] = [];
+    for (const rec of rawItems) {
+      if (isOperationalMemoryKey(rec.key, rec.category) || isShortCounterTestEntry(rec)) {
+        operationalOrCounter.push({ ...rec });
+      } else {
+        factCandidates.push({ ...rec });
+      }
+    }
+    const gated = gateProfileMemoriesReadTime(factCandidates);
+    const items = [
+      ...operationalOrCounter,
+      ...gated.profile,
+      ...gated.customFacts,
+    ];
     return items.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }
 
@@ -228,12 +284,7 @@ export class MemoryStore {
 
     for (const rec of this.memories.values()) {
       if (!rec || typeof rec.key !== "string") continue;
-      const rawValTrim = String(rec.value || "").trim();
-      const isNonOperatorShortVal =
-        !isOperatorFactKeyOrCategory(rec.key, rec.category) &&
-        /^[a-z0-9]{1,8}$/i.test(rawValTrim) &&
-        !/^(?:null|undefined|none|na|nil|yes|no|ok|hi|hey|hello|that|this|abeg)$/i.test(rawValTrim);
-      if (isOperationalMemoryKey(rec.key, rec.category) || isNonOperatorShortVal) {
+      if (isOperationalMemoryKey(rec.key, rec.category) || isShortCounterTestEntry(rec)) {
         operational.push({ ...rec });
       } else {
         factCandidates.push({ ...rec });
@@ -293,11 +344,11 @@ export class MemoryStore {
 
   defrag(): { before_count: number; after_count: number; compacted: number } {
     const before = this.memories.size;
-    const stats = this.cleanLegacyMemories(true);
+    this.cleanLegacyMemories(true);
     return {
       before_count: before,
       after_count: this.memories.size,
-      compacted: before - this.memories.size + Math.max(0, stats.cleaned_count * 0),
+      compacted: Math.max(0, before - this.memories.size),
     };
   }
 

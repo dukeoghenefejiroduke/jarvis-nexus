@@ -20,8 +20,11 @@ import {
 import {
   canonicalizeFactKey,
   cleanAndDeduplicateFacts,
+  gateProfileMemoriesReadTime,
+  isRegistryOrOperationalKey,
   type QuarantinedFactRecord,
   validateCanonicalFact,
+  validateProfileScalar,
 } from "../../src/invariants.js";
 import {
   type AppStatePromptContext,
@@ -1212,12 +1215,18 @@ export class CoreBrainMemory {
         `);
         for (const p of snapshot.user_profiles || []) {
           if (!p?.user_id || !this.getUserById(p.user_id)) continue;
+          const rawName = String(p.display_name || "");
+          const rawCity = String(p.home_city || "");
+          const rawGender = String(p.gender || "");
+          const nameCheck = rawName ? validateCanonicalFact("operator_name", rawName) : null;
+          const cityCheck = rawCity ? validateCanonicalFact("home_city", rawCity) : null;
+          const genderCheck = rawGender ? validateCanonicalFact("operator_gender", rawGender) : null;
           insertProfile.run(
             String(p.user_id),
-            String(p.display_name || ""),
-            String(p.gender || ""),
+            nameCheck?.ok ? nameCheck.normalizedValue : "",
+            genderCheck?.ok ? genderCheck.normalizedValue : "",
             p.dob ?? null,
-            String(p.home_city || ""),
+            cityCheck?.ok ? cityCheck.normalizedValue : "",
             encryptHealthNotesAtRest(String(p.health_notes || ""), this.dbPath),
             typeof p.preferences_json === "string" ? p.preferences_json : "{}",
             p.updated_at || new Date().toISOString()
@@ -1381,6 +1390,7 @@ export class CoreBrainMemory {
         }
       });
       tx();
+      this.migrateAndCleanLegacyMemories();
     } finally {
       this.isHydratingFromCloud = false;
     }
@@ -2712,13 +2722,19 @@ export class CoreBrainMemory {
         }
       }
     }
+    const rawDisplayName = String(row.display_name || "");
+    const rawGender = String(row.gender || "");
+    const rawHomeCity = String(row.home_city || "");
+    const nameGate = rawDisplayName ? validateCanonicalFact("operator_name", rawDisplayName) : null;
+    const genderGate = rawGender ? validateCanonicalFact("operator_gender", rawGender) : null;
+    const cityGate = rawHomeCity ? validateCanonicalFact("home_city", rawHomeCity) : null;
     return {
       user_id: row.user_id,
-      display_name: row.display_name,
-      gender: row.gender,
+      display_name: nameGate?.ok ? nameGate.normalizedValue : "",
+      gender: genderGate?.ok ? genderGate.normalizedValue : "",
       dob: row.dob,
       age: CoreBrainMemory.computeExactAge(row.dob),
-      home_city: row.home_city,
+      home_city: cityGate?.ok ? cityGate.normalizedValue : "",
       health_notes: resolvedHealthNotes,
       ...(healthNotesWarning ? { health_notes_error: healthNotesWarning } : {}),
       preferences: prefs,
@@ -2750,24 +2766,47 @@ export class CoreBrainMemory {
     const isGenderWord =
       candidateName !== undefined &&
       /^(?:male|female|man|woman|boy|girl|non[- ]?binary|other|unspecified)$/i.test(candidateName);
-    const displayName =
+    const nameValid =
       candidateName !== undefined && !isGenderWord && candidateName.length > 0
-        ? candidateName
-        : existing?.display_name || "";
+        ? validateCanonicalFact("operator_name", candidateName)
+        : null;
+    const displayName = nameValid?.ok
+      ? nameValid.normalizedValue
+      : existing?.display_name || "";
+    const candidateGender =
+      patch.gender !== undefined ? String(patch.gender).trim().slice(0, 32) : undefined;
+    const genderValid =
+      candidateGender !== undefined && candidateGender.length > 0
+        ? validateCanonicalFact("operator_gender", candidateGender)
+        : null;
     const gender =
-      patch.gender !== undefined
-        ? String(patch.gender).trim().slice(0, 32)
-        : existing?.gender || "";
+      candidateGender === undefined
+        ? existing?.gender || ""
+        : candidateGender === ""
+          ? ""
+          : genderValid?.ok
+            ? genderValid.normalizedValue
+            : existing?.gender || "";
     const dob =
       patch.dob !== undefined
         ? patch.dob && /^\d{4}-\d{2}-\d{2}$/.test(String(patch.dob).trim())
           ? String(patch.dob).trim()
           : null
         : existing?.dob || null;
+    const candidateCity =
+      patch.home_city !== undefined ? String(patch.home_city).trim().slice(0, 80) : undefined;
+    const cityValid =
+      candidateCity !== undefined && candidateCity.length > 0
+        ? validateCanonicalFact("home_city", candidateCity)
+        : null;
     const homeCity =
-      patch.home_city !== undefined
-        ? String(patch.home_city).trim().slice(0, 80)
-        : existing?.home_city || "";
+      candidateCity === undefined
+        ? existing?.home_city || ""
+        : candidateCity === ""
+          ? ""
+          : cityValid?.ok
+            ? cityValid.normalizedValue
+            : existing?.home_city || "";
     const rawExistingRow = this.db
       .prepare("SELECT health_notes FROM user_profiles WHERE user_id = ?")
       .get(cleanId) as { health_notes: string } | undefined;
@@ -3229,7 +3268,18 @@ export class CoreBrainMemory {
     }
     try {
       const parsed = JSON.parse(row.core_memories_json);
-      if (Array.isArray(parsed)) memories = parsed;
+      if (Array.isArray(parsed)) {
+        const gated = gateProfileMemoriesReadTime(parsed);
+        const scalarProjectExtras = parsed.filter(
+          (m) =>
+            m &&
+            typeof m.key === "string" &&
+            m.key.toLowerCase().startsWith("project_") &&
+            !CoreBrainMemory.isDisallowedCoreRegistryKey(m.key) &&
+            validateCanonicalFact(m.key, m.value).ok
+        );
+        memories = [...gated.profile, ...gated.customFacts, ...scalarProjectExtras];
+      }
     } catch {
       memories = [];
     }
@@ -3249,11 +3299,22 @@ export class CoreBrainMemory {
   ): CoreSelfIdentity {
     const cur = this.getCoreSelf(userId);
     const now = new Date().toISOString();
+    const rawMemories = patch.core_memories ?? cur.core_memories;
+    const gatedMemories = gateProfileMemoriesReadTime(rawMemories);
+    const scalarProjectExtras = rawMemories.filter(
+      (m) =>
+        m &&
+        typeof m.key === "string" &&
+        m.key.toLowerCase().startsWith("project_") &&
+        !CoreBrainMemory.isDisallowedCoreRegistryKey(m.key) &&
+        validateCanonicalFact(m.key, m.value).ok
+    );
+    const cleanMemories = [...gatedMemories.profile, ...gatedMemories.customFacts, ...scalarProjectExtras];
     const next: CoreSelfIdentity = {
       user_id: cur.user_id,
       core_name: "V.I.S.I.O.N. Mindscape",
       core_values: patch.core_values ?? cur.core_values,
-      core_memories: patch.core_memories ?? cur.core_memories,
+      core_memories: cleanMemories,
       operator_relationship: patch.operator_relationship ?? cur.operator_relationship,
       updated_at: now,
     };
@@ -3279,11 +3340,43 @@ export class CoreBrainMemory {
     return next;
   }
 
+  private static isDisallowedCoreRegistryKey(rawKey: string): boolean {
+    const k = String(rawKey || "").trim().toLowerCase();
+    return (
+      k.startsWith("barf_") ||
+      k.startsWith("vision_") ||
+      k.startsWith("voice_correction_") ||
+      k.startsWith("device_") ||
+      k.startsWith("session_") ||
+      k.startsWith("hardware_") ||
+      k.startsWith("telemetry_") ||
+      k.startsWith("debug_") ||
+      k.startsWith("trace_") ||
+      k.startsWith("audit_") ||
+      k.startsWith("system_") ||
+      k.startsWith("prompt_") ||
+      k.startsWith("tool_") ||
+      k.startsWith("internal_") ||
+      k.startsWith("secret_") ||
+      k.startsWith("token_") ||
+      k === "recent_projects" ||
+      k === "relationship_turns" ||
+      k === "last_session_topic" ||
+      k === "agent_name"
+    );
+  }
+
   recordCoreMemory(
     userId: string,
     item: { key: string; value: string; source_face: string; epistemic_tag?: CoreMemoryItem["epistemic_tag"] }
   ): CoreMemoryItem {
-    const validated = validateCanonicalFact(String(item.key || ""), String(item.value || ""));
+    const rawKey = String(item.key || "");
+    if (CoreBrainMemory.isDisallowedCoreRegistryKey(rawKey)) {
+      throw new Error("Rejected operational/registry key from core profile memory.");
+    }
+    const validated = isRegistryOrOperationalKey(rawKey)
+      ? validateCanonicalFact(rawKey, String(item.value ?? ""))
+      : validateProfileScalar(rawKey, item.value, { allowCustomFactKey: true });
     if (!validated.ok) {
       throw new Error(`Rejected invalid core memory fact (${validated.reason || "invalid_canonical_fact"}).`);
     }
@@ -3298,7 +3391,11 @@ export class CoreBrainMemory {
       updated_at: new Date().toISOString(),
     };
     const filtered = cur.core_memories.filter(
-      (m) => canonicalizeFactKey(m.key) !== canonKey && validateCanonicalFact(m.key, m.value).ok
+      (m) =>
+        m &&
+        !CoreBrainMemory.isDisallowedCoreRegistryKey(m.key) &&
+        canonicalizeFactKey(m.key) !== canonKey &&
+        validateCanonicalFact(m.key, m.value).ok
     );
     filtered.push(rec);
     this.updateCoreSelf(userId, { core_memories: filtered.slice(-100) });
@@ -3307,9 +3404,16 @@ export class CoreBrainMemory {
 
   recallCoreMemories(userId: string, query?: string): CoreMemoryItem[] {
     const cur = this.getCoreSelf(userId);
-    const cleanOnly = cur.core_memories.filter(
-      (m) => m && typeof m.key === "string" && typeof m.value === "string" && validateCanonicalFact(m.key, m.value).ok
+    const gated = gateProfileMemoriesReadTime(cur.core_memories);
+    const scalarProjectExtras = cur.core_memories.filter(
+      (m) =>
+        m &&
+        typeof m.key === "string" &&
+        m.key.toLowerCase().startsWith("project_") &&
+        !CoreBrainMemory.isDisallowedCoreRegistryKey(m.key) &&
+        validateCanonicalFact(m.key, m.value).ok
     );
+    const cleanOnly = [...gated.profile, ...gated.customFacts, ...scalarProjectExtras];
     const q = String(query || "").trim().toLowerCase();
     if (!q) return [...cleanOnly];
     const canonQ = canonicalizeFactKey(q);

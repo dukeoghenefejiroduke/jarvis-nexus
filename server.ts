@@ -36,6 +36,7 @@ import {
   canonicalizeFactKey,
   cleanAndDeduplicateFacts,
   evaluateEnvHealth,
+  gateProfileMemoriesReadTime,
   isOperationalMemoryKey,
   isValidMongoUri,
   validateCanonicalFact,
@@ -946,31 +947,41 @@ export function createMindscapeApp(options?: {
       mongoStatus.connected ||
       (pHealth.primary_db === "mongodb" && pHealth.persistent_connected);
 
-    const storeCleanKeys = new Set<string>();
-    for (const m of memoryStore.listMemories()) {
-      if (isOperationalMemoryKey(m.key, m.category)) {
-        continue;
-      }
-      if (validateCanonicalFact(m.key, m.value).ok) {
-        storeCleanKeys.add(canonicalizeFactKey(m.key));
-      }
-    }
-    const sqliteCleanKeys = new Set<string>();
-    for (const cm of coreMemory.recallCoreMemories("primary")) {
-      sqliteCleanKeys.add(canonicalizeFactKey(cm.key));
-    }
-    const persistentCleanKeys = new Set<string>();
-    for (const pr of persistentCoordinator.readAll("memory")) {
-      const k = typeof pr.data?.key === "string" && pr.data.key.trim() ? pr.data.key : pr.id;
-      const v = typeof pr.data?.value === "string" ? pr.data.value : "";
-      const cat = typeof pr.data?.category === "string" ? pr.data.category : undefined;
-      if (isOperationalMemoryKey(k, cat)) {
-        continue;
-      }
-      if (validateCanonicalFact(k, v).ok) {
-        persistentCleanKeys.add(canonicalizeFactKey(k));
-      }
-    }
+    const storeGated = gateProfileMemoriesReadTime(
+      memoryStore.listMemories().map((m) => ({
+        key: m.key,
+        value: m.value,
+        category: m.category,
+        updated_at: m.updated_at,
+      }))
+    );
+    const storeCleanKeys = new Set<string>([
+      ...storeGated.profile.map((m) => canonicalizeFactKey(m.key)),
+      ...storeGated.customFacts.map((m) => canonicalizeFactKey(m.key)),
+    ]);
+    const sqliteGated = gateProfileMemoriesReadTime(
+      coreMemory.recallCoreMemories("primary").map((cm) => ({
+        key: cm.key,
+        value: cm.value,
+        updated_at: cm.updated_at,
+      }))
+    );
+    const sqliteCleanKeys = new Set<string>([
+      ...sqliteGated.profile.map((cm) => canonicalizeFactKey(cm.key)),
+      ...sqliteGated.customFacts.map((cm) => canonicalizeFactKey(cm.key)),
+    ]);
+    const persistentGated = gateProfileMemoriesReadTime(
+      persistentCoordinator.readAll("memory").map((pr) => ({
+        key: typeof pr.data?.key === "string" && pr.data.key.trim() ? pr.data.key : pr.id,
+        value: (pr.data?.value ?? pr.data?.content) as string,
+        category: typeof pr.data?.category === "string" ? pr.data.category : undefined,
+        updated_at: pr.updated_at,
+      }))
+    );
+    const persistentCleanKeys = new Set<string>([
+      ...persistentGated.profile.map((p) => canonicalizeFactKey(p.key)),
+      ...persistentGated.customFacts.map((p) => canonicalizeFactKey(p.key)),
+    ]);
     const reconciledKeys = new Set<string>([
       ...storeCleanKeys,
       ...sqliteCleanKeys,

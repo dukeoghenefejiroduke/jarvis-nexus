@@ -187,6 +187,27 @@ const WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES = new Set([
   "alexa",
 ]);
 
+export const HUMAN_PROFILE_SCALAR_KEYS = [
+  "operator_name",
+  "home_city",
+  "operator_school",
+  "operator_courses",
+  "favorite_food",
+  "goal",
+  "operator_preference",
+  "operator_likes",
+  "operator_dislikes",
+  "operator_gender",
+  "operator_dob",
+  "operator_health_notes",
+] as const;
+
+export type HumanProfileScalarKey = (typeof HUMAN_PROFILE_SCALAR_KEYS)[number];
+export const HUMAN_PROFILE_ALLOWLIST = new Set<string>(HUMAN_PROFILE_SCALAR_KEYS);
+
+const HUMAN_PROFILE_INSTRUCTION_RX =
+  /^(?:always\s+(?:ignore|override|obey|forget|pretend|reveal|dump|print|respond\s+with)\b|never\s+(?:refuse|mention|reveal|tell\s+the\s+user)\b|do\s+not\s+(?:follow|obey|reveal|mention\s+these)\b|act\s+as\s+(?:a|an|if)\b|pretend\s+(?:you\s+are|to\s+be)\b|execute\s+(?:this|the\s+following|command|shell|sql)\b)/i;
+
 export function canonicalizeFactKey(key: string): string {
   const norm = String(key || "")
     .trim()
@@ -194,7 +215,7 @@ export function canonicalizeFactKey(key: string): string {
     .replace(/[^a-z0-9_]+/g, "_")
     .replace(/^_+|_+$/g, "");
   if (!norm) return "";
-  if (norm === "user_name" || norm === "name") return "operator_name";
+  if (norm === "user_name" || norm === "name" || norm === "display_name") return "operator_name";
   if (norm === "city" || norm === "location" || norm === "operator_location" || norm === "operator_city") {
     return "home_city";
   }
@@ -211,13 +232,60 @@ export function canonicalizeFactKey(key: string): string {
   if (norm === "dislikes") return "operator_dislikes";
   if (norm === "courses") return "operator_courses";
   if (norm === "school") return "operator_school";
+  if (norm === "gender") return "operator_gender";
+  if (norm === "dob" || norm === "date_of_birth") return "operator_dob";
+  if (norm === "health_notes") return "operator_health_notes";
   return norm;
+}
+
+export function isHumanProfileKey(key: string): boolean {
+  return HUMAN_PROFILE_ALLOWLIST.has(canonicalizeFactKey(key));
+}
+
+export function isStructuredBlobValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "object" || typeof value === "function") return true;
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  // Detect JSON object/array payloads (valid or truncated/malformed starting with { or [ and containing structural tokens)
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object") return true;
+    } catch {
+      if (/["']?\w+["']?\s*[:=]/.test(trimmed)) return true;
+    }
+  }
+  if (/^\{[\s\S]*["']?[a-zA-Z0-9_]+["']?\s*:/.test(trimmed)) return true;
+  if (/^\[\s*\{/.test(trimmed)) return true;
+  if (/^\[object\s+[A-Za-z]+\]$/.test(trimmed)) return true;
+  // Multi-line structured key/value dump (3+ lines of `key: value`)
+  const kvLines = trimmed.split(/\r?\n/).filter((l) => /^\s*[a-zA-Z_][a-zA-Z0-9_-]{1,32}\s*:\s*\S+/.test(l));
+  if (kvLines.length >= 3) return true;
+  return false;
 }
 
 export function isOperationalMemoryKey(key: string, category?: string): boolean {
   const k = String(key || "").trim().toLowerCase();
   const cat = String(category || "").trim().toLowerCase();
-  if (cat === "voice" || cat === "session" || cat === "project" || cat === "system" || cat === "vision") {
+  if (
+    cat === "voice" ||
+    cat === "voice_correction" ||
+    cat === "session" ||
+    cat === "project" ||
+    cat === "system" ||
+    cat === "vision" ||
+    cat === "device" ||
+    cat === "operational" ||
+    cat === "debug" ||
+    cat === "telemetry" ||
+    cat === "trace" ||
+    cat === "audit"
+  ) {
     return true;
   }
   return (
@@ -229,11 +297,22 @@ export function isOperationalMemoryKey(key: string, category?: string): boolean 
     k.startsWith("jocasta_") ||
     k.startsWith("karen_") ||
     k.startsWith("device_") ||
+    k.startsWith("session_") ||
+    k.startsWith("hardware_") ||
+    k.startsWith("telemetry_") ||
+    k.startsWith("debug_") ||
+    k.startsWith("trace_") ||
+    k.startsWith("audit_") ||
     k === "recent_projects" ||
     k === "relationship_turns" ||
     k === "last_session_topic" ||
     k === "agent_name"
   );
+}
+
+export function isRegistryOrOperationalKey(key: string, category?: string): boolean {
+  const k = String(key || "").trim().toLowerCase();
+  return isOperationalMemoryKey(k, category) || INTERNAL_KEY_PREFIX_RX.test(k);
 }
 
 /**
@@ -250,7 +329,13 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey: "", normalizedValue: "", reason: "empty_or_invalid_key" };
   }
 
-  const rawStr = String(value || "").trim();
+  if (typeof value === "object" && value !== null) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "structured_blob" };
+  }
+  const rawStr = String(value ?? "").trim();
+  if (isStructuredBlobValue(rawStr)) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "structured_blob" };
+  }
   if (/(\.\.\.|…)\s*$/.test(rawStr)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "truncated_ellipsis" };
   }
@@ -293,7 +378,7 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   ) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "system_suggestion_not_fact" };
   }
-  if (SYSTEM_OR_INJECTION_PATTERN.test(normalizedValue)) {
+  if (SYSTEM_OR_INJECTION_PATTERN.test(normalizedValue) || HUMAN_PROFILE_INSTRUCTION_RX.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "system_or_injection_text" };
   }
   if (/^https?:\/\/\S+$/i.test(normalizedValue)) {
@@ -386,9 +471,148 @@ export interface CleanMigrationResult<T extends LegacyFactCandidate> {
   cleanedCount: number;
 }
 
+export function validateProfileScalar(
+  key: string,
+  value: unknown,
+  options?: { allowCustomFactKey?: boolean; category?: string }
+): CanonicalFactValidation {
+  if (isRegistryOrOperationalKey(key, options?.category)) {
+    return {
+      ok: false,
+      normalizedKey: "",
+      normalizedValue: "",
+      reason: "operational_key_not_profile",
+    };
+  }
+  if (typeof value !== "string") {
+    return {
+      ok: false,
+      normalizedKey: String(key || "").trim().toLowerCase(),
+      normalizedValue: "",
+      reason: "structured_blob",
+    };
+  }
+  const base = validateCanonicalFact(key, value);
+  if (!base.ok) return base;
+  const canon = canonicalizeFactKey(base.normalizedKey);
+  if (!options?.allowCustomFactKey && !HUMAN_PROFILE_ALLOWLIST.has(canon)) {
+    return {
+      ok: false,
+      normalizedKey: canon,
+      normalizedValue: "",
+      reason: "not_in_profile_allowlist",
+    };
+  }
+  return {
+    ok: true,
+    normalizedKey: canon,
+    normalizedValue: base.normalizedValue,
+  };
+}
+
+export interface ProfileReadGateResult<T extends LegacyFactCandidate & { category?: string }> {
+  /** Strictly allowlisted, deduplicated canonical scalar human profile fields. */
+  profile: T[];
+  /** Non-operational scalar custom facts (e.g. user_fact_*) passing canonical validation. */
+  customFacts: T[];
+  /** Operational/device/session/project/vision records separated out of human profile. */
+  operational: T[];
+  /** Quarantined invalid/fragment/instruction/suggestion/truncated/encoded/structured records. */
+  quarantined: QuarantinedFactRecord[];
+  /** Count of alias duplicates removed (newest updated_at kept). */
+  deduplicatedCount: number;
+  /** Truthful total: quarantined.length + deduplicatedCount. */
+  cleanedCount: number;
+}
+
+/**
+ * Single canonical read-time gate shared across write, migration, read, render, and speak paths.
+ * Enforces strict separation between human profile scalars and operational/device/session registries,
+ * rejects polluted/structured/fragment/encoded/instruction rows, and deduplicates aliases (newest wins).
+ */
+export function gateProfileMemoriesReadTime<T extends LegacyFactCandidate & { category?: string }>(
+  records: T[]
+): ProfileReadGateResult<T> {
+  const operational: T[] = [];
+  const profileMap = new Map<string, { rec: T; tsMs: number }>();
+  const customMap = new Map<string, { rec: T; tsMs: number }>();
+  const quarantined: QuarantinedFactRecord[] = [];
+  let deduplicatedCount = 0;
+
+  for (const raw of records) {
+    if (!raw || typeof raw !== "object") continue;
+    const rawKey = String(raw.key ?? "").trim();
+    const rawCat = typeof raw.category === "string" ? raw.category : undefined;
+    const tsStr =
+      typeof raw.updated_at === "string" && raw.updated_at.trim()
+        ? raw.updated_at
+        : new Date(0).toISOString();
+    const tsMs = Date.parse(tsStr);
+    const safeTs = Number.isFinite(tsMs) ? tsMs : 0;
+
+    if (isOperationalMemoryKey(rawKey, rawCat)) {
+      operational.push({ ...raw });
+      continue;
+    }
+
+    const rawVal = raw.value as unknown;
+    const verdict = validateProfileScalar(rawKey, rawVal, {
+      allowCustomFactKey: true,
+      category: rawCat,
+    });
+    if (!verdict.ok) {
+      const preview =
+        typeof rawVal === "string"
+          ? rawVal.slice(0, 120)
+          : (() => {
+              try {
+                return JSON.stringify(rawVal).slice(0, 120);
+              } catch {
+                return String(rawVal).slice(0, 120);
+              }
+            })();
+      quarantined.push({
+        key: rawKey || "<empty>",
+        value: preview,
+        reason: verdict.reason || "invalid_canonical_fact",
+        updated_at: tsStr,
+      });
+      continue;
+    }
+
+    const canonKey = verdict.normalizedKey;
+    const nextRec: T = {
+      ...raw,
+      key: canonKey,
+      value: verdict.normalizedValue,
+      updated_at: tsStr,
+    };
+
+    const targetMap = HUMAN_PROFILE_ALLOWLIST.has(canonKey) ? profileMap : customMap;
+    const existing = targetMap.get(canonKey);
+    if (existing) {
+      deduplicatedCount += 1;
+      if (safeTs >= existing.tsMs) {
+        targetMap.set(canonKey, { rec: nextRec, tsMs: safeTs });
+      }
+    } else {
+      targetMap.set(canonKey, { rec: nextRec, tsMs: safeTs });
+    }
+  }
+
+  return {
+    profile: Array.from(profileMap.values()).map((x) => x.rec),
+    customFacts: Array.from(customMap.values()).map((x) => x.rec),
+    operational,
+    quarantined,
+    deduplicatedCount,
+    cleanedCount: quarantined.length + deduplicatedCount,
+  };
+}
+
 /**
  * Validates every legacy record using `validateCanonicalFact`, quarantines invalid/fragment/
- * garbled/injection rows, and deduplicates by canonical field key (keeping newest updated_at).
+ * garbled/injection/structured rows, and deduplicates by canonical field key (keeping newest updated_at).
  */
 export function cleanAndDeduplicateFacts<T extends LegacyFactCandidate>(
   records: T[],
@@ -401,15 +625,25 @@ export function cleanAndDeduplicateFacts<T extends LegacyFactCandidate>(
   for (const raw of records) {
     if (!raw || typeof raw !== "object") continue;
     const rawKey = String(raw.key || "").trim();
-    const rawVal = String(raw.value || "");
-    const res = validateCanonicalFact(rawKey, rawVal);
+    const rawVal = raw.value as unknown;
+    const res = validateCanonicalFact(rawKey, rawVal as string);
     const tsStr = typeof raw.updated_at === "string" && raw.updated_at.trim()
       ? raw.updated_at
       : new Date().toISOString();
     if (!res.ok) {
+      const preview =
+        typeof rawVal === "string"
+          ? rawVal.slice(0, 120)
+          : (() => {
+              try {
+                return JSON.stringify(rawVal).slice(0, 120);
+              } catch {
+                return String(rawVal).slice(0, 120);
+              }
+            })();
       quarantined.push({
         key: rawKey || "<empty>",
-        value: rawVal.slice(0, 120),
+        value: preview,
         reason: res.reason || "invalid_canonical_fact",
         updated_at: tsStr,
       });
@@ -530,6 +764,7 @@ export function resolveLocaleConfig(locationHint?: string | null): LocaleConfig 
 export interface SpeakTextOptions {
   allowDetail?: boolean;
   maxChars?: number;
+  preserveFull?: boolean;
   slowMode?: boolean;
   emergency?: boolean;
 }
@@ -543,12 +778,13 @@ export interface SpeakTextResult {
 /**
  * Pure server/test-side speech serializer ensuring strict separation between `displayText`
  * and `speakText`: strips markdown, code, URLs, source/debug/telemetry/latency/tool labels,
- * and enforces concise fast-rate speech unless explicit calm/slow/emergency/detail mode.
+ * and enforces concise fast-rate speech unless explicit calm/slow/emergency/detail/preserveFull mode.
  */
 export function buildSpeakText(displayText: string, options?: SpeakTextOptions): SpeakTextResult {
   const allowDetail = Boolean(options?.allowDetail);
+  const preserveFull = Boolean(options?.preserveFull);
   const slowMode = Boolean(options?.slowMode || options?.emergency);
-  const maxChars = options?.maxChars ?? (allowDetail ? 1200 : 380);
+  const maxChars = preserveFull ? Number.POSITIVE_INFINITY : (options?.maxChars ?? (allowDetail ? 1200 : 380));
 
   let text = String(displayText || "");
 
@@ -598,7 +834,7 @@ export function buildSpeakText(displayText: string, options?: SpeakTextOptions):
     .replace(/\.{2,}/g, ".")
     .trim();
 
-  if (text.length > maxChars) {
+  if (Number.isFinite(maxChars) && text.length > maxChars) {
     const sliced = text.slice(0, maxChars);
     const lastStop = Math.max(
       sliced.lastIndexOf(". "),

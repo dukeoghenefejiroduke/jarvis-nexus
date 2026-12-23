@@ -543,17 +543,22 @@ test("Gate F E2E (Real Headless Chromium): desktop & mobile layout, zero overflo
         overflowPx: number;
         sttCollapsed: boolean;
         hasAriaInput: boolean;
-        hasCaptionRole: string | null;
+        hasSeparateCaptionBar: boolean;
+        messagesRole: string | null;
+        messagesAriaLive: string | null;
       }>(`(() => {
         const sttDetails = document.querySelector('.stt-diag-details');
         const input = document.getElementById('chatInput');
         const cap = document.getElementById('voiceCaptionBar');
+        const msgs = document.getElementById('messages');
         return {
           title: document.title,
           overflowPx: document.documentElement.scrollWidth - window.innerWidth,
           sttCollapsed: sttDetails ? !sttDetails.hasAttribute('open') : false,
           hasAriaInput: Boolean(input && input.getAttribute('aria-label')),
-          hasCaptionRole: cap ? cap.getAttribute('role') : null,
+          hasSeparateCaptionBar: Boolean(cap),
+          messagesRole: msgs ? msgs.getAttribute('role') : null,
+          messagesAriaLive: msgs ? msgs.getAttribute('aria-live') : null,
         };
       })()`);
 
@@ -561,7 +566,9 @@ test("Gate F E2E (Real Headless Chromium): desktop & mobile layout, zero overflo
       assert.ok(desktopAudit.overflowPx <= 1, `Desktop horizontal overflow: ${desktopAudit.overflowPx}px`);
       assert.equal(desktopAudit.sttCollapsed, true, "STT diagnostics must start collapsed");
       assert.equal(desktopAudit.hasAriaInput, true, "Chat input must have aria-label");
-      assert.equal(desktopAudit.hasCaptionRole, "status", "Voice captions bar must expose ARIA status");
+      assert.equal(desktopAudit.hasSeparateCaptionBar, false, "Separate voiceCaptionBar must be removed (bubble is caption)");
+      assert.equal(desktopAudit.messagesRole, "log", "Chat messages container must expose role=log as live caption");
+      assert.equal(desktopAudit.messagesAriaLive, "polite", "Chat messages container must expose aria-live=polite");
 
       // Send a dimensioned 3D generation prompt via the actual UI and verify single 3D card + Replay/Stop controls + collapsed pipeline debug
       await evalJs(`(() => {

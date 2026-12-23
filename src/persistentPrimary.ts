@@ -3,6 +3,8 @@ import path from "node:path";
 import type { Collection, Db } from "mongodb";
 import {
   canonicalizeFactKey,
+  gateProfileMemoriesReadTime,
+  isRegistryOrOperationalKey,
   type QuarantinedFactRecord,
   validateCanonicalFact,
 } from "./invariants.js";
@@ -475,20 +477,46 @@ export class PersistentPrimaryCoordinator {
   }
 
   readAll(type: PersistentStateType): PersistentRecord[] {
-    return Array.from(this.cache[type].values())
+    const raw = Array.from(this.cache[type].values())
       .map((r) => deepClone(r))
       .sort((a, b) => compareTimestampDesc(a.updated_at, b.updated_at));
+    if (type !== "memory") return raw;
+    const candidates = raw.map((r) => {
+      const k = typeof r.data?.key === "string" && r.data.key.trim() ? r.data.key : r.id;
+      const v = r.data?.value ?? r.data?.content;
+      const cat = typeof r.data?.category === "string" ? r.data.category : undefined;
+      return { key: k, value: v as string, category: cat, updated_at: r.updated_at, __rec: r };
+    });
+    const gated = gateProfileMemoriesReadTime(candidates);
+    return [
+      ...gated.operational.map((x) => x.__rec),
+      ...gated.profile.map((x) => x.__rec),
+      ...gated.customFacts.map((x) => x.__rec),
+    ].sort((a, b) => compareTimestampDesc(a.updated_at, b.updated_at));
   }
 
   getRecord(type: PersistentStateType, id: string): PersistentRecord | null {
     const direct = this.cache[type].get(normalizeRecordId(id));
-    if (direct) return deepClone(direct);
-    if (type === "memory") {
-      const canon = canonicalizeFactKey(id);
-      if (canon) {
-        const foundCanon = this.cache.memory.get(canon);
-        if (foundCanon) return deepClone(foundCanon);
+    if (type !== "memory") {
+      return direct ? deepClone(direct) : null;
+    }
+    const validateOne = (rec: PersistentRecord | undefined): PersistentRecord | null => {
+      if (!rec) return null;
+      const k = typeof rec.data?.key === "string" && rec.data.key.trim() ? rec.data.key : rec.id;
+      const v = rec.data?.value ?? rec.data?.content;
+      const cat = typeof rec.data?.category === "string" ? rec.data.category : undefined;
+      if (isOperationalMemoryRecord(k, rec.data) || isRegistryOrOperationalKey(k, cat)) {
+        return deepClone(rec);
       }
+      if (typeof v !== "string") return null;
+      return validateCanonicalFact(k, v).ok ? deepClone(rec) : null;
+    };
+    const directValid = validateOne(direct);
+    if (directValid) return directValid;
+    const canon = canonicalizeFactKey(id);
+    if (canon) {
+      const foundCanon = validateOne(this.cache.memory.get(canon));
+      if (foundCanon) return foundCanon;
     }
     return null;
   }
@@ -503,12 +531,7 @@ export class PersistentPrimaryCoordinator {
     const data = isPlainObject(rawData) ? deepClone(rawData) : {};
     if (type === "memory" && validateMemory) {
       const candidateKey = typeof data.key === "string" && data.key.trim() ? data.key : rawId;
-      const candidateVal =
-        typeof data.value === "string"
-          ? data.value
-          : typeof data.content === "string"
-            ? data.content
-            : "";
+      const rawVal = data.value !== undefined ? data.value : data.content;
       if (isOperationalMemoryRecord(candidateKey, data)) {
         const opId = normalizeRecordId(candidateKey || rawId);
         if (!opId) return { ok: false, reason: "empty_record_id" };
@@ -523,6 +546,10 @@ export class PersistentPrimaryCoordinator {
           },
         };
       }
+      if (rawVal !== undefined && typeof rawVal !== "string") {
+        return { ok: false, reason: "structured_blob" };
+      }
+      const candidateVal = typeof rawVal === "string" ? rawVal : "";
       const validation = validateCanonicalFact(candidateKey, candidateVal);
       if (!validation.ok) {
         return { ok: false, reason: validation.reason || "invalid_canonical_fact" };
@@ -1116,14 +1143,20 @@ export class PersistentPrimaryCoordinator {
       }
       try {
         if (entry.op === "upsert") {
-          const rec: PersistentRecord = {
-            type: entry.type,
-            id: entry.id,
-            data: isPlainObject(entry.data) ? deepClone(entry.data) : {},
-            updated_at: safeTimestamp(entry.updated_at),
-          };
+          const validated = this.normalizeAndValidateRecord(
+            entry.type,
+            entry.id,
+            isPlainObject(entry.data) ? entry.data : {},
+            entry.updated_at,
+            true
+          );
+          if (!validated.ok) {
+            // Drop polluted outbox entry instead of replaying invalid data to primary DB
+            continue;
+          }
+          const rec = validated.record;
           await this.adapter.upsert(rec);
-          this.cache[entry.type].set(entry.id, rec);
+          this.cache[entry.type].set(rec.id, rec);
         } else {
           await this.adapter.delete(entry.type, entry.id);
           this.cache[entry.type].delete(entry.id);
