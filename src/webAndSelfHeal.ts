@@ -3470,12 +3470,18 @@ export function normalizeWebSearchQuery(rawQuery: string): string {
 
 const SEARCH_TIMEOUT_MS = 4000;
 const WEATHER_TIMEOUT_MS = 6000;
-const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
+const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
+const WEATHER_429_COOLDOWN_MS = 10 * 60 * 1000;
+const MET_NORWAY_USER_AGENT = "VISION-Mindscape/1.0 (contact: operator)";
 
 const weatherCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+const weather429Cooldown = new Map<string, number>();
+let openMeteoHostCooldownUntil = 0;
 
 export function clearWeatherCache(): void {
   weatherCache.clear();
+  weather429Cooldown.clear();
+  openMeteoHostCooldownUntil = 0;
 }
 
 interface SearchDiagEntry {
@@ -3693,6 +3699,288 @@ function extractWeatherCity(query: string): string {
   return cleaned || "Ilorin";
 }
 
+function formatMetSymbol(symbolCode: string): string {
+  const clean = String(symbolCode || "")
+    .replace(/_(?:day|night|polartwilight)$/i, "")
+    .replace(/_/g, " ")
+    .trim();
+  if (!clean) return "Unknown condition";
+  return clean[0].toUpperCase() + clean.slice(1);
+}
+
+async function fetchMetNorwayWeather(
+  query: string,
+  coords: { name: string; lat: number; lon: number; timezone: string },
+  fetchFn: typeof fetch
+): Promise<{ payload: Record<string, unknown> | null; diag: SearchDiagEntry | null }> {
+  const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${coords.lat.toFixed(4)}&lon=${coords.lon.toFixed(4)}`;
+  const t0 = Date.now();
+  try {
+    validateSafePublicUrl(url);
+    const res = await fetchFn(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": MET_NORWAY_USER_AGENT,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      const diag: SearchDiagEntry = {
+        provider: "met_norway",
+        step: "forecast",
+        attempt: 1,
+        host: "api.met.no",
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: WEATHER_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: res.status === 429 ? "rate_limited" : "met_http_error",
+      };
+      logSearchDiag(diag);
+      return { payload: null, diag };
+    }
+    const data = (await res.json()) as {
+      properties?: {
+        timeseries?: Array<{
+          time?: string;
+          data?: {
+            instant?: {
+              details?: {
+                air_temperature?: number;
+                relative_humidity?: number;
+                wind_speed?: number;
+              };
+            };
+            next_1_hours?: { summary?: { symbol_code?: string } };
+            next_6_hours?: { summary?: { symbol_code?: string } };
+          };
+        }>;
+      };
+    };
+    const ts = data.properties?.timeseries?.[0];
+    const details = ts?.data?.instant?.details;
+    if (details && typeof details.air_temperature === "number") {
+      const rawTime = String(ts?.time || new Date().toISOString());
+      const obsDate = rawTime.replace("T", " ").replace(/:\d{2}Z$/i, " UTC").replace(/Z$/i, " UTC").slice(0, 20).trim();
+      const symbolRaw =
+        ts?.data?.next_1_hours?.summary?.symbol_code ||
+        ts?.data?.next_6_hours?.summary?.symbol_code ||
+        "";
+      const condition = formatMetSymbol(symbolRaw);
+      const windKmh =
+        typeof details.wind_speed === "number"
+          ? Math.round(details.wind_speed * 3.6 * 10) / 10
+          : undefined;
+      const parts: string[] = [
+        `Weather in ${coords.name} (${obsDate}): ${details.air_temperature}°C`,
+        condition,
+      ];
+      if (typeof details.relative_humidity === "number") {
+        parts.push(`Humidity ${details.relative_humidity}%`);
+      }
+      if (typeof windKmh === "number") {
+        parts.push(`Wind ${windKmh} km/h`);
+      }
+      const summary = `${parts.join(", ")}. Source: MET Norway (${obsDate}).`;
+      const payload = attachSearchMetadata(
+        {
+          status: "success",
+          query,
+          provider: "met_norway",
+          source: "met_norway",
+          date: obsDate,
+          latency_ms: latencyMs,
+          cached: false,
+          summary,
+          weather: {
+            city: coords.name,
+            latitude: coords.lat,
+            longitude: coords.lon,
+            timezone: "UTC",
+            observed_at: obsDate,
+            temperature_c: details.air_temperature,
+            humidity_pct: details.relative_humidity,
+            wind_kmh: windKmh,
+            condition,
+            symbol_code: symbolRaw || undefined,
+          },
+          results: [
+            {
+              title: `MET Norway Weather — ${coords.name}`,
+              snippet: summary,
+              url: "https://api.met.no/",
+              source: "MET Norway",
+              date: obsDate,
+            },
+          ],
+          search_url: "https://api.met.no/",
+        },
+        "met_norway",
+        obsDate
+      );
+      return { payload, diag: null };
+    }
+    const diag: SearchDiagEntry = {
+      provider: "met_norway",
+      step: "forecast",
+      attempt: 1,
+      host: "api.met.no",
+      status: res.status,
+      error_name: "EmptyWeatherPayload",
+      timeout_ms: WEATHER_TIMEOUT_MS,
+      latency_ms: latencyMs,
+      reason: "missing_air_temperature",
+    };
+    logSearchDiag(diag);
+    return { payload: null, diag };
+  } catch (err) {
+    const info = classifyFetchError(err);
+    const diag: SearchDiagEntry = {
+      provider: "met_norway",
+      step: "forecast",
+      attempt: 1,
+      host: "api.met.no",
+      status: null,
+      error_name: info.name,
+      timeout_ms: WEATHER_TIMEOUT_MS,
+      latency_ms: Date.now() - t0,
+      reason: info.reason,
+    };
+    logSearchDiag(diag);
+    return { payload: null, diag };
+  }
+}
+
+async function fetchWttrInWeather(
+  query: string,
+  coords: { name: string; lat: number; lon: number; timezone: string },
+  fetchFn: typeof fetch
+): Promise<{ payload: Record<string, unknown> | null; diag: SearchDiagEntry | null }> {
+  const url = `https://wttr.in/${encodeURIComponent(coords.name)}?format=j1`;
+  const t0 = Date.now();
+  try {
+    validateSafePublicUrl(url);
+    const res = await fetchFn(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": MET_NORWAY_USER_AGENT,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) {
+      const diag: SearchDiagEntry = {
+        provider: "wttr_in",
+        step: "forecast",
+        attempt: 1,
+        host: "wttr.in",
+        status: res.status,
+        error_name: `HTTP_${res.status}`,
+        timeout_ms: WEATHER_TIMEOUT_MS,
+        latency_ms: latencyMs,
+        reason: res.status === 429 ? "rate_limited" : "wttr_http_error",
+      };
+      logSearchDiag(diag);
+      return { payload: null, diag };
+    }
+    const data = (await res.json()) as {
+      current_condition?: Array<{
+        temp_C?: string;
+        FeelsLikeC?: string;
+        humidity?: string;
+        windspeedKmph?: string;
+        localObsDateTime?: string;
+        observation_time?: string;
+        weatherDesc?: Array<{ value?: string }>;
+      }>;
+    };
+    const cur = data.current_condition?.[0];
+    const tempC = cur?.temp_C !== undefined ? Number(cur.temp_C) : NaN;
+    if (cur && Number.isFinite(tempC)) {
+      const obsDate = String(cur.localObsDateTime || cur.observation_time || new Date().toISOString().slice(0, 10)).trim();
+      const condition = String(cur.weatherDesc?.[0]?.value || "Unknown condition").trim();
+      const feelsC = cur.FeelsLikeC !== undefined ? Number(cur.FeelsLikeC) : NaN;
+      const humidity = cur.humidity !== undefined ? Number(cur.humidity) : NaN;
+      const windKmh = cur.windspeedKmph !== undefined ? Number(cur.windspeedKmph) : NaN;
+      const parts: string[] = [
+        `Weather in ${coords.name} (${obsDate}): ${tempC}°C${Number.isFinite(feelsC) ? ` (feels like ${feelsC}°C)` : ""}`,
+        condition,
+      ];
+      if (Number.isFinite(humidity)) parts.push(`Humidity ${humidity}%`);
+      if (Number.isFinite(windKmh)) parts.push(`Wind ${windKmh} km/h`);
+      const summary = `${parts.join(", ")}. Source: wttr.in (${obsDate}).`;
+      const payload = attachSearchMetadata(
+        {
+          status: "success",
+          query,
+          provider: "wttr_in",
+          source: "wttr_in",
+          date: obsDate,
+          latency_ms: latencyMs,
+          cached: false,
+          summary,
+          weather: {
+            city: coords.name,
+            latitude: coords.lat,
+            longitude: coords.lon,
+            timezone: coords.timezone,
+            observed_at: obsDate,
+            temperature_c: tempC,
+            apparent_temperature_c: Number.isFinite(feelsC) ? feelsC : undefined,
+            humidity_pct: Number.isFinite(humidity) ? humidity : undefined,
+            wind_kmh: Number.isFinite(windKmh) ? windKmh : undefined,
+            condition,
+          },
+          results: [
+            {
+              title: `wttr.in Weather — ${coords.name}`,
+              snippet: summary,
+              url: `https://wttr.in/${encodeURIComponent(coords.name)}`,
+              source: "wttr.in",
+              date: obsDate,
+            },
+          ],
+          search_url: `https://wttr.in/${encodeURIComponent(coords.name)}`,
+        },
+        "wttr_in",
+        obsDate
+      );
+      return { payload, diag: null };
+    }
+    const diag: SearchDiagEntry = {
+      provider: "wttr_in",
+      step: "forecast",
+      attempt: 1,
+      host: "wttr.in",
+      status: res.status,
+      error_name: "EmptyWeatherPayload",
+      timeout_ms: WEATHER_TIMEOUT_MS,
+      latency_ms: latencyMs,
+      reason: "missing_current_condition",
+    };
+    logSearchDiag(diag);
+    return { payload: null, diag };
+  } catch (err) {
+    const info = classifyFetchError(err);
+    const diag: SearchDiagEntry = {
+      provider: "wttr_in",
+      step: "forecast",
+      attempt: 1,
+      host: "wttr.in",
+      status: null,
+      error_name: info.name,
+      timeout_ms: WEATHER_TIMEOUT_MS,
+      latency_ms: Date.now() - t0,
+      reason: info.reason,
+    };
+    logSearchDiag(diag);
+    return { payload: null, diag };
+  }
+}
+
 async function fetchOpenMeteoWeather(
   query: string,
   fetchFn: typeof fetch
@@ -3725,7 +4013,7 @@ async function fetchOpenMeteoWeather(
         validateSafePublicUrl(geoUrl);
         const geoRes = await fetchFn(geoUrl, {
           method: "GET",
-          headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
+          headers: { "User-Agent": MET_NORWAY_USER_AGENT, Accept: "application/json" },
           signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
         });
         const geoLatency = Date.now() - geoStart;
@@ -3766,9 +4054,13 @@ async function fetchOpenMeteoWeather(
             error_name: `HTTP_${geoRes.status}`,
             timeout_ms: WEATHER_TIMEOUT_MS,
             latency_ms: geoLatency,
-            reason: "geocoding_http_error",
+            reason: geoRes.status === 429 ? "rate_limited" : "geocoding_http_error",
           };
           logSearchDiag(lastDiag);
+          if (geoRes.status === 429) {
+            if (useCache) openMeteoHostCooldownUntil = Date.now() + WEATHER_429_COOLDOWN_MS;
+            break; // Never retry immediately on 429
+          }
         }
       } catch (err) {
         const info = classifyFetchError(err);
@@ -3806,165 +4098,206 @@ async function fetchOpenMeteoWeather(
     );
   }
 
-  const forecastUrl =
-    `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(coords.lat))}` +
-    `&longitude=${encodeURIComponent(String(coords.lon))}` +
-    `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m` +
-    `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
-    `&timezone=${encodeURIComponent(coords.timezone)}&forecast_days=1`;
+  // Provider 1: Open-Meteo (skipped when in 10-min 429 cooldown; zero immediate retry on 429)
+  const inOpenMeteoCooldown =
+    useCache &&
+    (Date.now() < openMeteoHostCooldownUntil ||
+      (weather429Cooldown.get(cityKey) || 0) > Date.now());
 
-  // 6s timeout, retry once on failure/timeout
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const t0 = Date.now();
-    try {
-      validateSafePublicUrl(forecastUrl);
-      const res = await fetchFn(forecastUrl, {
-        method: "GET",
-        headers: { "User-Agent": "VISION-Mindscape-Weather/1.0", Accept: "application/json" },
-        signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
-      });
-      const latencyMs = Date.now() - t0;
+  if (!inOpenMeteoCooldown) {
+    const forecastUrl =
+      `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(coords.lat))}` +
+      `&longitude=${encodeURIComponent(String(coords.lon))}` +
+      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m` +
+      `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+      `&timezone=${encodeURIComponent(coords.timezone)}&forecast_days=1`;
 
-      if (!res.ok) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const t0 = Date.now();
+      try {
+        validateSafePublicUrl(forecastUrl);
+        const res = await fetchFn(forecastUrl, {
+          method: "GET",
+          headers: { "User-Agent": MET_NORWAY_USER_AGENT, Accept: "application/json" },
+          signal: AbortSignal.timeout(WEATHER_TIMEOUT_MS),
+        });
+        const latencyMs = Date.now() - t0;
+
+        if (!res.ok) {
+          lastDiag = {
+            provider: "open_meteo",
+            step: "forecast",
+            attempt,
+            host: safeHost(forecastUrl),
+            status: res.status,
+            error_name: `HTTP_${res.status}`,
+            timeout_ms: WEATHER_TIMEOUT_MS,
+            latency_ms: latencyMs,
+            reason: res.status === 429 ? "rate_limited" : "forecast_http_error",
+          };
+          logSearchDiag(lastDiag);
+          if (res.status === 429) {
+            if (useCache) {
+              const until = Date.now() + WEATHER_429_COOLDOWN_MS;
+              weather429Cooldown.set(cityKey, until);
+              openMeteoHostCooldownUntil = until;
+            }
+            break; // Never retry immediately on 429 — fall back straight to MET Norway
+          }
+          continue;
+        }
+
+        const data = (await res.json()) as {
+          timezone?: string;
+          current?: {
+            time?: string;
+            temperature_2m?: number;
+            relative_humidity_2m?: number;
+            apparent_temperature?: number;
+            precipitation?: number;
+            weather_code?: number;
+            wind_speed_10m?: number;
+          };
+          daily?: {
+            temperature_2m_max?: number[];
+            temperature_2m_min?: number[];
+            precipitation_probability_max?: number[];
+          };
+        };
+        const cur = data.current;
+        if (cur && typeof cur.temperature_2m === "number") {
+          const obsDate = String(cur.time || new Date().toISOString().slice(0, 10)).replace("T", " ");
+          const condition =
+            typeof cur.weather_code === "number"
+              ? WMO_WEATHER_CODES[cur.weather_code] || `Weather code ${cur.weather_code}`
+              : "Unknown condition";
+          const tzLabel = data.timezone || coords.timezone;
+          const maxT = data.daily?.temperature_2m_max?.[0];
+          const minT = data.daily?.temperature_2m_min?.[0];
+          const rainProb = data.daily?.precipitation_probability_max?.[0];
+          const parts: string[] = [
+            `Weather in ${coords.name} (${obsDate} ${tzLabel}): ${cur.temperature_2m}°C`,
+          ];
+          if (typeof cur.apparent_temperature === "number") {
+            parts[0] += ` (feels like ${cur.apparent_temperature}°C)`;
+          }
+          parts.push(condition);
+          if (typeof cur.relative_humidity_2m === "number") {
+            parts.push(`Humidity ${cur.relative_humidity_2m}%`);
+          }
+          if (typeof cur.wind_speed_10m === "number") {
+            parts.push(`Wind ${cur.wind_speed_10m} km/h`);
+          }
+          const dailyNote =
+            typeof minT === "number" && typeof maxT === "number"
+              ? ` Today's range: ${minT}°C–${maxT}°C${typeof rainProb === "number" ? `, rain chance ${rainProb}%` : ""}.`
+              : "";
+          const summary = `${parts.join(", ")}.${dailyNote} Source: Open-Meteo (${obsDate}).`;
+          const payload = attachSearchMetadata(
+            {
+              status: "success",
+              query,
+              provider: "open_meteo",
+              source: "open_meteo",
+              date: obsDate,
+              latency_ms: latencyMs,
+              cached: false,
+              summary,
+              weather: {
+                city: coords.name,
+                latitude: coords.lat,
+                longitude: coords.lon,
+                timezone: tzLabel,
+                observed_at: obsDate,
+                temperature_c: cur.temperature_2m,
+                apparent_temperature_c: cur.apparent_temperature,
+                humidity_pct: cur.relative_humidity_2m,
+                wind_kmh: cur.wind_speed_10m,
+                precipitation_mm: cur.precipitation,
+                weather_code: cur.weather_code,
+                condition,
+                daily_min_c: minT,
+                daily_max_c: maxT,
+                rain_probability_pct: rainProb,
+              },
+              results: [
+                {
+                  title: `Open-Meteo Weather — ${coords.name}`,
+                  snippet: summary,
+                  url: "https://open-meteo.com/",
+                  source: "Open-Meteo",
+                  date: obsDate,
+                },
+              ],
+              search_url: "https://open-meteo.com/",
+            },
+            "open_meteo",
+            obsDate
+          );
+          if (useCache) {
+            weatherCache.set(cityKey, {
+              expiresAt: Date.now() + WEATHER_CACHE_TTL_MS,
+              payload,
+            });
+          }
+          return payload;
+        }
+
         lastDiag = {
           provider: "open_meteo",
           step: "forecast",
           attempt,
           host: safeHost(forecastUrl),
           status: res.status,
-          error_name: `HTTP_${res.status}`,
+          error_name: "EmptyWeatherPayload",
           timeout_ms: WEATHER_TIMEOUT_MS,
           latency_ms: latencyMs,
-          reason: "forecast_http_error",
+          reason: "missing_current_temperature",
         };
         logSearchDiag(lastDiag);
-        continue;
-      }
-
-      const data = (await res.json()) as {
-        timezone?: string;
-        current?: {
-          time?: string;
-          temperature_2m?: number;
-          relative_humidity_2m?: number;
-          apparent_temperature?: number;
-          precipitation?: number;
-          weather_code?: number;
-          wind_speed_10m?: number;
+      } catch (err) {
+        const info = classifyFetchError(err);
+        lastDiag = {
+          provider: "open_meteo",
+          step: "forecast",
+          attempt,
+          host: safeHost(forecastUrl),
+          status: null,
+          error_name: info.name,
+          timeout_ms: WEATHER_TIMEOUT_MS,
+          latency_ms: Date.now() - t0,
+          reason: info.reason,
         };
-        daily?: {
-          temperature_2m_max?: number[];
-          temperature_2m_min?: number[];
-          precipitation_probability_max?: number[];
-        };
-      };
-      const cur = data.current;
-      if (cur && typeof cur.temperature_2m === "number") {
-        const obsDate = String(cur.time || new Date().toISOString().slice(0, 10)).replace("T", " ");
-        const condition =
-          typeof cur.weather_code === "number"
-            ? WMO_WEATHER_CODES[cur.weather_code] || `Weather code ${cur.weather_code}`
-            : "Unknown condition";
-        const tzLabel = data.timezone || coords.timezone;
-        const maxT = data.daily?.temperature_2m_max?.[0];
-        const minT = data.daily?.temperature_2m_min?.[0];
-        const rainProb = data.daily?.precipitation_probability_max?.[0];
-        const parts: string[] = [
-          `Weather in ${coords.name} (${obsDate} ${tzLabel}): ${cur.temperature_2m}°C`,
-        ];
-        if (typeof cur.apparent_temperature === "number") {
-          parts[0] += ` (feels like ${cur.apparent_temperature}°C)`;
-        }
-        parts.push(condition);
-        if (typeof cur.relative_humidity_2m === "number") {
-          parts.push(`Humidity ${cur.relative_humidity_2m}%`);
-        }
-        if (typeof cur.wind_speed_10m === "number") {
-          parts.push(`Wind ${cur.wind_speed_10m} km/h`);
-        }
-        const dailyNote =
-          typeof minT === "number" && typeof maxT === "number"
-            ? ` Today's range: ${minT}°C–${maxT}°C${typeof rainProb === "number" ? `, rain chance ${rainProb}%` : ""}.`
-            : "";
-        const summary = `${parts.join(", ")}.${dailyNote} Source: Open-Meteo (${obsDate}).`;
-        const payload = attachSearchMetadata(
-          {
-            status: "success",
-            query,
-            provider: "open_meteo",
-            source: "open_meteo",
-            date: obsDate,
-            latency_ms: latencyMs,
-            cached: false,
-            summary,
-            weather: {
-              city: coords.name,
-              latitude: coords.lat,
-              longitude: coords.lon,
-              timezone: tzLabel,
-              observed_at: obsDate,
-              temperature_c: cur.temperature_2m,
-              apparent_temperature_c: cur.apparent_temperature,
-              humidity_pct: cur.relative_humidity_2m,
-              wind_kmh: cur.wind_speed_10m,
-              precipitation_mm: cur.precipitation,
-              weather_code: cur.weather_code,
-              condition,
-              daily_min_c: minT,
-              daily_max_c: maxT,
-              rain_probability_pct: rainProb,
-            },
-            results: [
-              {
-                title: `Open-Meteo Weather — ${coords.name}`,
-                snippet: summary,
-                url: "https://open-meteo.com/",
-                source: "Open-Meteo",
-                date: obsDate,
-              },
-            ],
-            search_url: "https://open-meteo.com/",
-          },
-          "open_meteo",
-          obsDate
-        );
-        if (useCache) {
-          weatherCache.set(cityKey, {
-            expiresAt: Date.now() + WEATHER_CACHE_TTL_MS,
-            payload,
-          });
-        }
-        return payload;
+        logSearchDiag(lastDiag);
       }
-
-      lastDiag = {
-        provider: "open_meteo",
-        step: "forecast",
-        attempt,
-        host: safeHost(forecastUrl),
-        status: res.status,
-        error_name: "EmptyWeatherPayload",
-        timeout_ms: WEATHER_TIMEOUT_MS,
-        latency_ms: latencyMs,
-        reason: "missing_current_temperature",
-      };
-      logSearchDiag(lastDiag);
-    } catch (err) {
-      const info = classifyFetchError(err);
-      lastDiag = {
-        provider: "open_meteo",
-        step: "forecast",
-        attempt,
-        host: safeHost(forecastUrl),
-        status: null,
-        error_name: info.name,
-        timeout_ms: WEATHER_TIMEOUT_MS,
-        latency_ms: Date.now() - t0,
-        reason: info.reason,
-      };
-      logSearchDiag(lastDiag);
     }
   }
+
+  // Provider 2 fallback: MET Norway (reuses hardcoded coordinates)
+  const metRes = await fetchMetNorwayWeather(query, coords, fetchFn);
+  if (metRes.payload) {
+    if (useCache) {
+      weatherCache.set(cityKey, {
+        expiresAt: Date.now() + WEATHER_CACHE_TTL_MS,
+        payload: metRes.payload,
+      });
+    }
+    return metRes.payload;
+  }
+  if (metRes.diag) lastDiag = metRes.diag;
+
+  // Provider 3 fallback: wttr.in JSON
+  const wttrRes = await fetchWttrInWeather(query, coords, fetchFn);
+  if (wttrRes.payload) {
+    if (useCache) {
+      weatherCache.set(cityKey, {
+        expiresAt: Date.now() + WEATHER_CACHE_TTL_MS,
+        payload: wttrRes.payload,
+      });
+    }
+    return wttrRes.payload;
+  }
+  if (wttrRes.diag) lastDiag = wttrRes.diag;
 
   return attachSearchMetadata(
     {
@@ -3974,9 +4307,9 @@ async function fetchOpenMeteoWeather(
       source: "offline_link_builder",
       fetch_failed: true,
       date: new Date().toISOString().slice(0, 10),
-      summary: `I couldn't fetch live weather for "${coords.name}" from Open-Meteo.`,
+      summary: `I couldn't fetch live weather for "${coords.name}" from Open-Meteo, MET Norway, or wttr.in.`,
       results: [],
-      search_url: "https://open-meteo.com/",
+      search_url: "https://api.met.no/",
       diagnostic: lastDiag,
     },
     "offline_link_builder"

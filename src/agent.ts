@@ -5022,13 +5022,18 @@ async function tryZeroTokenFastPath(
     ).slice(0, 3);
     const alreadyFormatted =
       searchData.provider === "open_meteo" ||
+      searchData.provider === "met_norway" ||
+      searchData.provider === "wttr_in" ||
       searchData.provider === "rss_public" ||
       searchData.provider === "brave_search" ||
       searchData.provider === "tavily_search" ||
       searchData.provider === "serpapi";
     const content = !hasRealResult
       ? String(
-          searchData.summary && searchData.provider === "open_meteo"
+          searchData.summary &&
+            (searchData.provider === "open_meteo" ||
+              searchData.provider === "met_norway" ||
+              searchData.provider === "wttr_in")
             ? searchData.summary
             : `I couldn't fetch live result for "${searchQuery}". Try again when the network is reachable.`
         )

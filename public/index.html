@@ -8728,7 +8728,7 @@
                     cards.push(`<div class="hud-card">
                         <div class="hud-card-header">
                             <div class="hud-card-title">
-                                <span class="hud-badge hud-badge-info">${res.provider === 'open_meteo' ? 'WEATHER' : 'SOURCES'}</span>
+                                <span class="hud-badge hud-badge-info">${(res.provider === 'open_meteo' || res.provider === 'met_norway' || res.provider === 'wttr_in') ? 'WEATHER' : 'SOURCES'}</span>
                                 <span>${escapeHtml(srcMeta || res.query || args.query || '')}</span>
                             </div>
                         </div>

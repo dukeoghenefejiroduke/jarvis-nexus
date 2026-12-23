@@ -233,3 +233,105 @@ test("Unknown city geocoding failure logs step=geocoding with 6s timeout", async
   }
 });
 
+test("Open-Meteo 429 skips retry and falls back directly to MET Norway with proper User-Agent", async () => {
+  const seenCalls: Array<{ host: string; ua: string }> = [];
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => warns.push(args.join(" "));
+  try {
+    const res = await webSearchQuick("weather in Ilorin", async (input, init) => {
+      const url = new URL(String(input));
+      const ua = String((init?.headers as Record<string, string>)?.["User-Agent"] || "");
+      seenCalls.push({ host: url.hostname, ua });
+      if (url.hostname === "api.open-meteo.com") {
+        return new Response("Too Many Requests", { status: 429 });
+      }
+      if (url.hostname === "api.met.no") {
+        return new Response(
+          JSON.stringify({
+            properties: {
+              timeseries: [
+                {
+                  time: "2026-12-23T08:00:00Z",
+                  data: {
+                    instant: {
+                      details: {
+                        air_temperature: 25.4,
+                        relative_humidity: 44.2,
+                        wind_speed: 3.0,
+                      },
+                    },
+                    next_1_hours: { summary: { symbol_code: "partlycloudy_day" } },
+                  },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Unexpected", { status: 500 });
+    });
+
+    assert.deepEqual(
+      seenCalls.map((c) => c.host),
+      ["api.open-meteo.com", "api.met.no"]
+    );
+    assert.equal(seenCalls[1].ua, "VISION-Mindscape/1.0 (contact: operator)");
+    assert.equal(res.provider, "met_norway");
+    assert.equal(res.source, "met_norway");
+    assert.match(String(res.summary), /Weather in Ilorin/);
+    assert.match(String(res.summary), /25\.4°C/);
+    assert.match(String(res.summary), /Partlycloudy/);
+    assert.match(String(res.summary), /Humidity 44\.2%/);
+    assert.match(String(res.summary), /Wind 10\.8 km\/h/);
+    assert.match(String(res.summary), /Source: MET Norway \(2026-12-23 08:00 UTC\)/);
+    assert.ok(warns.some((w) => w.includes('"status":429') && w.includes('"reason":"rate_limited"')));
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("Weather falls back to wttr.in when Open-Meteo returns 429 and MET Norway fails", async () => {
+  const seenHosts: string[] = [];
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => warns.push(args.join(" "));
+  try {
+    const res = await webSearchQuick("weather for Yenagoa", async (input) => {
+      const url = new URL(String(input));
+      seenHosts.push(url.hostname);
+      if (url.hostname === "api.open-meteo.com") return new Response("Rate Limited", { status: 429 });
+      if (url.hostname === "api.met.no") return new Response("Server Error", { status: 503 });
+      if (url.hostname === "wttr.in") {
+        return new Response(
+          JSON.stringify({
+            current_condition: [
+              {
+                temp_C: "28",
+                FeelsLikeC: "31",
+                humidity: "78",
+                windspeedKmph: "11",
+                localObsDateTime: "2026-12-23 09:00 AM",
+                weatherDesc: [{ value: "Partly cloudy" }],
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Unexpected", { status: 500 });
+    });
+
+    assert.deepEqual(seenHosts, ["api.open-meteo.com", "api.met.no", "wttr.in"]);
+    assert.equal(res.provider, "wttr_in");
+    assert.equal(res.source, "wttr_in");
+    assert.match(String(res.summary), /Weather in Yenagoa/);
+    assert.match(String(res.summary), /28°C/);
+    assert.match(String(res.summary), /Source: wttr\.in \(2026-12-23 09:00 AM\)/);
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+
