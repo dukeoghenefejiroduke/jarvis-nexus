@@ -69,14 +69,18 @@ import {
   canonicalizeFactKey,
   classifySelfReferenceQuery,
   dedupeSearchResults,
+  detectCorrectionSemantics,
   gateProfileMemoriesReadTime,
+  getCanonicalFactLabel,
   isFictionalOrIdiomaticPhrase,
   isOperationalMemoryKey,
   isScheduleOrTaskPhrase,
   parseNaturalReminderInput,
+  resolveCorrectionTargetKey,
   stripTemporalAndFillerFromFactValue,
   validateCanonicalFact,
   validateFinalResponse,
+  type StoredFactSnapshot,
 } from "./invariants.js";
 import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
@@ -4091,7 +4095,219 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 00-voice. Rule #1: Save & learn user voice/accent correction ("when I say X I mean Y", "I meant X not Y", "I said X not Y")
+  // 00-correction. HIGHEST PRIORITY: Canonical Memory Correction Engine
+  // Runs BEFORE aux voice/accent learning and BEFORE LLM calls.
+  // Never lets aux voice learning substitute for or block a canonical fact update.
+  const collectStoredProfileSnapshots = (): StoredFactSnapshot[] => {
+    const out: StoredFactSnapshot[] = [];
+    const ms = toolRegistry.mindscape?.memoryStore;
+    if (ms) {
+      for (const m of ms.listMemories()) {
+        if (!isOperationalMemoryKey(m.key, m.category)) {
+          out.push({ key: m.key, value: m.value, category: m.category, updated_at: m.updated_at });
+        }
+      }
+    }
+    const coreMemLocal = toolRegistry.getCoreMemory();
+    const uidLocal = toolRegistry.getActiveSessionContext().userId || "primary";
+    if (coreMemLocal && uidLocal) {
+      try {
+        for (const cm of coreMemLocal.recallCoreMemories(uidLocal)) {
+          if (!isOperationalMemoryKey(cm.key)) {
+            out.push({ key: cm.key, value: cm.value, category: "core_self", updated_at: cm.updated_at });
+          }
+        }
+      } catch {
+        // non-fatal snapshot read
+      }
+    }
+    return out;
+  };
+
+  const commitCanonicalFactCorrection = async (params: {
+    key: string;
+    value: string;
+    category: string;
+    label: string;
+  }): Promise<{
+    verified: boolean;
+    canonKey: string;
+    label: string;
+    newValue: string;
+    saveRes: Record<string, unknown>;
+    sourceCodename: string;
+  }> => {
+    const canonKey = canonicalizeFactKey(params.key);
+    const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
+    const ms = toolRegistry.mindscape?.memoryStore;
+    const coreMemLocal = toolRegistry.getCoreMemory();
+    const uidLocal = toolRegistry.getActiveSessionContext().userId || "primary";
+
+    const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
+      key: canonKey,
+      value: params.value,
+      category: params.category,
+    })) as Record<string, unknown>;
+
+    // Ensure ALL stale aliases in MemoryStore are removed
+    if (ms) {
+      for (const m of ms.listMemories()) {
+        if (
+          !isOperationalMemoryKey(m.key, m.category) &&
+          m.key !== canonKey &&
+          canonicalizeFactKey(m.key) === canonKey
+        ) {
+          ms.deleteMemory(m.key);
+        }
+      }
+    }
+
+    let coreOk = true;
+    if (coreMemLocal && uidLocal) {
+      try {
+        coreMemLocal.recordCoreMemory(uidLocal, {
+          key: canonKey,
+          value: params.value,
+          source_face: sourceCodename,
+        });
+        if (coreMemLocal.getUserById(uidLocal)) {
+          if (canonKey === "home_city") {
+            coreMemLocal.updateUserProfile(uidLocal, { home_city: params.value });
+          }
+          if (canonKey === "operator_name") {
+            coreMemLocal.updateUserProfile(uidLocal, { display_name: params.value });
+          }
+        }
+      } catch {
+        coreOk = false;
+      }
+    }
+
+    // Strict read-back verification across ALL stores BEFORE claiming success
+    const memCheck = ms ? ms.getMemory(canonKey) : null;
+    const memNoStaleAlias = ms
+      ? !ms
+          .listMemories()
+          .some(
+            (m) =>
+              !isOperationalMemoryKey(m.key, m.category) &&
+              canonicalizeFactKey(m.key) === canonKey &&
+              (m.key !== canonKey || m.value !== params.value)
+          )
+      : true;
+    const memVerified = ms
+      ? Boolean(memCheck && memCheck.value === params.value && memNoStaleAlias)
+      : saveRes.status === "success";
+    const coreVerified =
+      !coreMemLocal || !uidLocal
+        ? true
+        : coreOk &&
+          coreMemLocal
+            .recallCoreMemories(uidLocal, canonKey)
+            .some((cm) => canonicalizeFactKey(cm.key) === canonKey && cm.value === params.value) &&
+          !coreMemLocal
+            .recallCoreMemories(uidLocal)
+            .some((cm) => canonicalizeFactKey(cm.key) === canonKey && cm.value !== params.value);
+    const verified = Boolean(memVerified && coreVerified);
+
+    if (verified && ms) {
+      ms.saveMemory("ops_last_fact_key", canonKey, "operational");
+      ms.deleteMemory("ops_pending_correction_key");
+      ms.deleteMemory("ops_pending_correction_value");
+    }
+
+    return {
+      verified,
+      canonKey,
+      label: params.label,
+      newValue: params.value,
+      saveRes,
+      sourceCodename,
+    };
+  };
+
+  const looksEmergencyOrSafety = /\b(?:patient|injured|bleeding|chemical|burn|poison|suicid|attack|emergency|112|ambulance|police|hurt|knife|gun|cutlass|machete|unconscious|breathe)\b/i.test(
+    lower
+  );
+  const looksCompoundWithTaskOrRecall =
+    /(?:;|\n|\?)/.test(effectiveRequest) ||
+    /\b(?:and|then|also)\s+(?:what|where|who|when|check|list|show|recall|search|remind|set|turn|lock|unlock|open|launch|tell|weather|news|tasks?|reminders?|profile|pending)\b/i.test(
+      effectiveRequest
+    );
+  const msRef = toolRegistry.mindscape?.memoryStore;
+  const pendingCorrKey = msRef?.getMemory("ops_pending_correction_key")?.value || null;
+  const pendingCorrVal = msRef?.getMemory("ops_pending_correction_value")?.value || null;
+  const lastFactKey = msRef?.getMemory("ops_last_fact_key")?.value || null;
+
+  // Handle direct follow-up reply to an ambiguous correction clarification
+  if (
+    !looksEmergencyOrSafety &&
+    !looksCompoundWithTaskOrRecall &&
+    (pendingCorrKey || pendingCorrVal) &&
+    !/^(?:cancel|nevermind|never mind|stop|forget it|skip)$/i.test(effectiveRequest.trim())
+  ) {
+    const snapshots = collectStoredProfileSnapshots();
+    const parsedFollow = detectCorrectionSemantics(effectiveRequest);
+    const cleanReply = stripTemporalAndFillerFromFactValue(effectiveRequest);
+    if (pendingCorrKey && !parsedFollow.explicitKey) {
+      const checkVal = validateCanonicalFact(pendingCorrKey, cleanReply);
+      if (checkVal.ok && !isScheduleOrTaskPhrase(cleanReply) && !/\b(?:wrong|incorrect|no|cancel)\b/i.test(lower)) {
+        const tx = await commitCanonicalFactCorrection({
+          key: canonicalizeFactKey(pendingCorrKey),
+          value: checkVal.normalizedValue,
+          category: pendingCorrKey === "operator_name" ? "identity" : pendingCorrKey.startsWith("favorite_") ? "preference" : "fact",
+          label: getCanonicalFactLabel(pendingCorrKey),
+        });
+        return {
+          handled: true,
+          content: tx.verified
+            ? `Updated and verified your **${tx.label}**: **${tx.newValue}**.`
+            : `I couldn't verify updating your ${tx.label} right now — nothing was confirmed.`,
+          toolsUsed: ["save_memory"],
+          toolExecutions: [
+            {
+              tool: "save_memory",
+              arguments: { key: tx.canonKey, value: tx.newValue },
+              result: { ...tx.saveRes, verified: tx.verified, source_face: tx.sourceCodename },
+            },
+          ],
+        };
+      }
+    } else if (pendingCorrVal) {
+      const resolvedField = detectCorrectionSemantics(`change my ${effectiveRequest}`);
+      const keyTarget = resolvedField.explicitKey;
+      if (keyTarget) {
+        const checkVal = validateCanonicalFact(keyTarget, pendingCorrVal);
+        if (checkVal.ok) {
+          const tx = await commitCanonicalFactCorrection({
+            key: canonicalizeFactKey(keyTarget),
+            value: checkVal.normalizedValue,
+            category: keyTarget === "operator_name" ? "identity" : keyTarget.startsWith("favorite_") ? "preference" : "fact",
+            label: getCanonicalFactLabel(keyTarget),
+          });
+          return {
+            handled: true,
+            content: tx.verified
+              ? `Updated and verified your **${tx.label}**: **${tx.newValue}**.`
+              : `I couldn't verify updating your ${tx.label} right now — nothing was confirmed.`,
+            toolsUsed: ["save_memory"],
+            toolExecutions: [
+              {
+                tool: "save_memory",
+                arguments: { key: tx.canonKey, value: tx.newValue },
+                result: { ...tx.saveRes, verified: tx.verified, source_face: tx.sourceCodename },
+              },
+            ],
+          };
+        }
+      }
+    }
+    // If user didn't answer clarification with a valid value/key, clear stale pending state
+    msRef?.deleteMemory("ops_pending_correction_key");
+    msRef?.deleteMemory("ops_pending_correction_value");
+  }
+
+  // 00-voice. Rule #1: Check canonical fact correction FIRST before saving aux voice/accent correction!
   const voiceFixMatch = effectiveRequest
     .trim()
     .match(
@@ -4100,6 +4316,40 @@ async function tryZeroTokenFastPath(
   if (voiceFixMatch) {
     const heard = (voiceFixMatch[1] || voiceFixMatch[4] || "").trim();
     const intended = (voiceFixMatch[2] || voiceFixMatch[3] || "").trim();
+    // Prioritize canonical memory correction when the negated/replaced phrase matches a stored profile fact
+    if (!looksEmergencyOrSafety && heard && intended && voiceFixMatch[3] && voiceFixMatch[4]) {
+      const corrParsed = detectCorrectionSemantics(effectiveRequest);
+      const corrRes = resolveCorrectionTargetKey(corrParsed, collectStoredProfileSnapshots(), {
+        pendingKey: pendingCorrKey,
+        pendingValue: pendingCorrVal,
+        lastFactKey,
+      });
+      const heardMatchesStored = collectStoredProfileSnapshots().some(
+        (f) => f.value.toLowerCase() === heard.toLowerCase()
+      );
+      if (corrRes.status === "resolved" && corrRes.key && corrRes.newValue && (heardMatchesStored || Boolean(corrParsed.explicitKey))) {
+        const tx = await commitCanonicalFactCorrection({
+          key: corrRes.key,
+          value: corrRes.newValue,
+          category: corrRes.category || "fact",
+          label: corrRes.label || getCanonicalFactLabel(corrRes.key),
+        });
+        return {
+          handled: true,
+          content: tx.verified
+            ? `Updated and verified your **${tx.label}**: **${tx.newValue}**.`
+            : `I couldn't verify updating your ${tx.label} right now — nothing was confirmed.`,
+          toolsUsed: ["save_memory"],
+          toolExecutions: [
+            {
+              tool: "save_memory",
+              arguments: { key: tx.canonKey, value: tx.newValue, category: corrRes.category || "fact" },
+              result: { ...tx.saveRes, verified: tx.verified, source_face: tx.sourceCodename },
+            },
+          ],
+        };
+      }
+    }
     if (heard && intended) {
       const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
       const key = `voice_correction_${slug}`;
@@ -4115,6 +4365,92 @@ async function tryZeroTokenFastPath(
         toolsUsed: ["save_memory"],
         toolExecutions: [{ tool: "save_memory", arguments: { key, value, category: "voice" }, result: saveRes }],
       };
+    }
+  }
+
+  // Single-turn high-priority canonical correction (non-compound, non-emergency, non-command)
+  if (
+    !looksEmergencyOrSafety &&
+    !looksCompoundWithTaskOrRecall &&
+    !isAuthorizedCadSelfRepairPrompt(lower) &&
+    !/\b(?:password|secret|api\s*key|token|delete|forget|remove|clear|reset|erase|override|hack|smart\s*home|light|door|lock|unlock|torch|battery|weather|news|search|3d|cad|blender|three\.?js|blueprint)\b/i.test(
+      lower
+    ) &&
+    extractStructuredMemoryFacts(effectiveRequest).length <= 1
+  ) {
+    const singleCorr = detectCorrectionSemantics(effectiveRequest);
+    if (singleCorr.isCorrection) {
+      const snapshots = collectStoredProfileSnapshots();
+      const singleRes = resolveCorrectionTargetKey(singleCorr, snapshots, {
+        pendingKey: pendingCorrKey,
+        pendingValue: pendingCorrVal,
+        lastFactKey,
+      });
+      if (singleRes.status === "resolved" && singleRes.key && singleRes.newValue) {
+        // Avoid false-positive interception of casual "actually" on unrelated conversational statements with no key match & no prior context
+        const isStrongCorrection =
+          Boolean(singleCorr.explicitKey) ||
+          Boolean(singleCorr.negatedValue) ||
+          singleCorr.kinds.some((k) => k !== "actuality_marker");
+        const hasContextEvidence = Boolean(singleRes.oldValue || singleCorr.explicitKey || pendingCorrKey);
+        if (isStrongCorrection || hasContextEvidence) {
+          const tx = await commitCanonicalFactCorrection({
+            key: singleRes.key,
+            value: singleRes.newValue,
+            category: singleRes.category || "fact",
+            label: singleRes.label || getCanonicalFactLabel(singleRes.key),
+          });
+          return {
+            handled: true,
+            content: tx.verified
+              ? `Updated and verified your **${tx.label}**: **${tx.newValue}**.`
+              : `I couldn't verify updating your ${tx.label} right now — nothing was confirmed.`,
+            toolsUsed: ["save_memory"],
+            toolExecutions: [
+              {
+                tool: "save_memory",
+                arguments: { key: tx.canonKey, value: tx.newValue, category: singleRes.category || "fact" },
+                result: { ...tx.saveRes, verified: tx.verified, source_face: tx.sourceCodename },
+              },
+            ],
+          };
+        }
+      } else if (
+        singleRes.status === "ambiguous" &&
+        (singleCorr.kinds.includes("prior_value_wrong") ||
+          Boolean(singleCorr.explicitKey) ||
+          (singleCorr.kinds.includes("explicit_correction") && /\bcorrection\b/i.test(lower)) ||
+          singleCorr.kinds.includes("negated_prior")) &&
+        // Do not intercept unrelated chat sentences like "not sure, maybe later"
+        !(
+          singleRes.reason === "missing_key" &&
+          !singleRes.newValue &&
+          !/\b(?:wrong|incorrect|outdated|old|correction)\b/i.test(lower)
+        ) &&
+        !(singleRes.reason === "missing_key" && /\b(?:it|that|this)\s+is\s+(?:not\s+right|wrong)\b/i.test(lower) && snapshots.length === 0)
+      ) {
+        if (singleRes.key && msRef) {
+          msRef.saveMemory("ops_pending_correction_key", singleRes.key, "operational");
+        } else if (singleRes.newValue && msRef) {
+          msRef.saveMemory("ops_pending_correction_value", singleRes.newValue, "operational");
+        }
+        const clarifMsg =
+          singleRes.reason === "missing_value" && singleRes.label
+            ? `What should I update your **${singleRes.label}** to?`
+            : singleRes.reason === "invalid_value" && singleRes.label
+              ? `I didn't update your **${singleRes.label}** — please give a clear new value.`
+              : singleRes.reason === "multiple_matching_keys"
+                ? "That matches more than one saved detail — which field should I update (e.g., city, favorite food, name, or goal)?"
+                : singleRes.newValue
+                  ? `Which saved detail should I update to **${singleRes.newValue}** (e.g., home city, favorite food, name, or goal)?`
+                  : "Which saved detail should I correct, and what is the new value?";
+        return {
+          handled: true,
+          content: clarifMsg,
+          toolsUsed: [],
+          toolExecutions: [],
+        };
+      }
     }
   }
 
@@ -6419,7 +6755,98 @@ async function tryZeroTokenFastPath(
 
     const fullRequestStructFacts = extractStructuredMemoryFacts(effectiveRequest);
     const hasMultiStructProfile = fullRequestStructFacts.length >= 2;
-    for (const rawClause of clauseParts) {
+    const consumedCorrectionClauses = new Set<number>();
+
+    // Sequential Queue Pre-Pass: commit ALL unambiguous canonical corrections FIRST
+    // so subsequent recall/weather/profile/task clauses in the SAME turn see the NEW verified value.
+    if (!looksEmergencyOrSafety) {
+      for (let ci = 0; ci < clauseParts.length; ci++) {
+        const rawC = clauseParts[ci];
+        const cClean = rawC.replace(/(?<![A-Za-z]\.[A-Za-z])[.]+$|[!?]+$/g, "").trim();
+        if (!cClean) continue;
+        // Handle split two-clause negation pair: ["not rice", "swallow"] or ["no be Lagos", "na Ilorin"]
+        const isBareNegLead = /^(?:no\s*,?\s+|actually\s*,?\s+|correction\s*[:,-]?\s*)?(?:not|no\s+be|instead\s+of|rather\s+than|no\s+longer)\s+([^,;]+)$/i.test(
+          cClean
+        );
+        if (isBareNegLead && ci + 1 < clauseParts.length) {
+          const nextClean = clauseParts[ci + 1].replace(/(?<![A-Za-z]\.[A-Za-z])[.]+$|[!?]+$/g, "").trim();
+          const mergedPair = `${cClean}, ${nextClean}`;
+          const pairParsed = detectCorrectionSemantics(mergedPair);
+          const pairRes = resolveCorrectionTargetKey(pairParsed, collectStoredProfileSnapshots(), {
+            pendingKey: pendingCorrKey,
+            pendingValue: pendingCorrVal,
+            lastFactKey: toolRegistry.mindscape?.memoryStore.getMemory("ops_last_fact_key")?.value || lastFactKey,
+          });
+          if (pairRes.status === "resolved" && pairRes.key && pairRes.newValue) {
+            const tx = await commitCanonicalFactCorrection({
+              key: pairRes.key,
+              value: pairRes.newValue,
+              category: pairRes.category || "fact",
+              label: pairRes.label || getCanonicalFactLabel(pairRes.key),
+            });
+            compoundSegments.push(
+              tx.verified
+                ? `Updated and verified your **${tx.label}**: **${tx.newValue}**.`
+                : `I couldn't verify updating your ${tx.label} right now — nothing was confirmed.`
+            );
+            compoundToolsUsed.push("save_memory");
+            compoundExecutions.push({
+              tool: "save_memory",
+              arguments: { key: tx.canonKey, value: tx.newValue, category: pairRes.category || "fact" },
+              result: { ...tx.saveRes, verified: tx.verified, source_face: tx.sourceCodename },
+            });
+            consumedCorrectionClauses.add(ci);
+            consumedCorrectionClauses.add(ci + 1);
+            ci += 1;
+            continue;
+          }
+        }
+        if (
+          /\b(?:what|where|who|when|why|how|recall|list|show|check|weather|news|search|remind|tasks?|turn|lock|unlock|open|launch)\b/i.test(
+            cClean
+          ) &&
+          extractStructuredMemoryFacts(cClean).length === 0
+        ) {
+          continue;
+        }
+        const cParsed = detectCorrectionSemantics(cClean);
+        if (!cParsed.isCorrection) continue;
+        const cRes = resolveCorrectionTargetKey(cParsed, collectStoredProfileSnapshots(), {
+          pendingKey: pendingCorrKey,
+          pendingValue: pendingCorrVal,
+          lastFactKey: toolRegistry.mindscape?.memoryStore.getMemory("ops_last_fact_key")?.value || lastFactKey,
+        });
+        if (
+          cRes.status === "resolved" &&
+          cRes.key &&
+          cRes.newValue &&
+          (cParsed.explicitKey || cParsed.negatedValue || cRes.oldValue)
+        ) {
+          const tx = await commitCanonicalFactCorrection({
+            key: cRes.key,
+            value: cRes.newValue,
+            category: cRes.category || "fact",
+            label: cRes.label || getCanonicalFactLabel(cRes.key),
+          });
+          compoundSegments.push(
+            tx.verified
+              ? `Updated and verified your **${tx.label}**: **${tx.newValue}**.`
+              : `I couldn't verify updating your ${tx.label} right now — nothing was confirmed.`
+          );
+          compoundToolsUsed.push("save_memory");
+          compoundExecutions.push({
+            tool: "save_memory",
+            arguments: { key: tx.canonKey, value: tx.newValue, category: cRes.category || "fact" },
+            result: { ...tx.saveRes, verified: tx.verified, source_face: tx.sourceCodename },
+          });
+          consumedCorrectionClauses.add(ci);
+        }
+      }
+    }
+
+    for (let clauseIdx = 0; clauseIdx < clauseParts.length; clauseIdx++) {
+      if (consumedCorrectionClauses.has(clauseIdx)) continue;
+      const rawClause = clauseParts[clauseIdx];
       const clause = rawClause.replace(/(?<![A-Za-z]\.[A-Za-z])[.]+$|[!?]+$/g, "").trim();
       if (!clause) continue;
       const clauseLower = clause.toLowerCase();
@@ -6430,7 +6857,7 @@ async function tryZeroTokenFastPath(
       }
       // Ignore negated/superseded lead-in ("not rice", "no longer Lagos", "instead of rice") when the turn provides a replacement fact
       if (
-        fullRequestStructFacts.length > 0 &&
+        (fullRequestStructFacts.length > 0 || consumedCorrectionClauses.size > 0) &&
         /^(?:not\s+|no\s+longer\s+|instead\s+of\s+|forget\s+(?:that|the\s+old|what\s+i\s+said))/i.test(clause) &&
         extractStructuredMemoryFacts(clause).length === 0
       ) {
@@ -6820,6 +7247,7 @@ async function tryZeroTokenFastPath(
             result: { ...saveRes, verified: allVerified, source_face: sourceCodename },
           });
           if (allVerified) {
+            toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", canonKey, "operational");
             storedParts.push(`${fact.label}: ${fact.value}`);
           } else {
             failedParts.push(fact.label);
@@ -6861,6 +7289,7 @@ async function tryZeroTokenFastPath(
       const isWhereLiveQ = /\b(?:where\s+(?:do\s+i|i)\s+(?:live|stay)|what(?:'s|\s+is)\s+my\s+(?:home\s*city|city|location)|where\s+am\s+i\s+based)\b/i.test(clause);
       if (isWhereLiveQ) {
         fastPathOpts?.onSelfIntentMatched?.(["home_city"]);
+        toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", "home_city", "operational");
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
@@ -6892,6 +7321,7 @@ async function tryZeroTokenFastPath(
       const isFavFoodQ = /\b(?:what(?:'s|\s+is)\s+my\s+favorite\s+food|my\s+favorite\s+food)\b/i.test(clause);
       if (isFavFoodQ) {
         fastPathOpts?.onSelfIntentMatched?.(["favorite_food"]);
+        toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", "favorite_food", "operational");
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "favorite_food") : [];
@@ -6918,6 +7348,7 @@ async function tryZeroTokenFastPath(
       const isGoalQ = /\b(?:what(?:'s|\s+is)\s+my\s+(?:main\s+)?goal|what\s+is\s+my\s+goal)\b/i.test(clause);
       if (isGoalQ) {
         fastPathOpts?.onSelfIntentMatched?.(["goal"]);
+        toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", "goal", "operational");
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "goal") : [];

@@ -1017,14 +1017,20 @@ export function classifySelfReferenceQuery(
  */
 export function stripTemporalAndFillerFromFactValue(raw: string): string {
   let out = String(raw || "").replace(/\s+/g, " ").trim();
-  out = out.replace(
-    /^(?:actually|honestly|basically|well|oh|uh|um|correction|sorry|i\s+mean|i\s+meant|to\s+be\s+honest|for\s+now|right\s+now|currently|now|today|presently|still|just|simply|please|abeg|sha)\s*[,:-]?\s+/i,
-    ""
-  );
   for (let i = 0; i < 3; i++) {
     const next = out
       .replace(
-        /\s*(?:[,;]|\s)+\s*(?:remember(?:\s+(?:that|this|it))?|please|thanks|thank\s+you|abeg|sha|for\s+now|right\s+now|nowadays|at\s+the\s+moment|currently|these\s+days|today|tonight|now|actually|anymore|instead|okay|ok|update\s+it|save\s+(?:that|it|this))\.?$/i,
+        /^(?:no\b|nope\b|nah\b|actually|actully|actuly|actualy|honestly|basically|well|oh|uh|um|correction|corection|sorry|sory|in\s+fact|truly|truth\s+is|for\s+real|i\s+mean|i\s+meant|to\s+be\s+honest|for\s+now|right\s+now|currently|now|today|presently|still|just|simply|please|abeg|sha|it(?:'s|\s+is)|that(?:'s|\s+is)|na)\s*[,:-]?\s+/i,
+        ""
+      )
+      .trim();
+    if (next === out) break;
+    out = next;
+  }
+  for (let i = 0; i < 3; i++) {
+    const next = out
+      .replace(
+        /\s*(?:[,;]|\s)+\s*(?:remember(?:\s+(?:that|this|it))?|please|thanks|thank\s+you|abeg|sha|for\s+now|right\s+now|nowadays|at\s+the\s+moment|currently|these\s+days|today|tonight|now|actually|actully|anymore|instead|insted|okay|ok|update\s+it|save\s+(?:that|it|this)|e\s+be|not\s+[^,;]{1,32})\.?$/i,
         ""
       )
       .replace(/\s+\b(?:and\s+(?:my|i)\s+.+)$/i, "")
@@ -1281,3 +1287,458 @@ export function validateFinalResponse(
 
   return text;
 }
+
+// =========================================================================
+// PRINCIPLED MEMORY CORRECTION SEMANTICS (typo + locale tolerant)
+// =========================================================================
+export type CorrectionSemanticKind =
+  | "asserted_replacement"
+  | "negated_prior"
+  | "actuality_marker"
+  | "explicit_correction"
+  | "redo_repeat"
+  | "prior_value_wrong";
+
+export interface ParsedCorrectionIntent {
+  isCorrection: boolean;
+  kinds: CorrectionSemanticKind[];
+  explicitKey?: string;
+  explicitLabel?: string;
+  negatedValue?: string;
+  newValueCandidate?: string;
+  normalizedClause: string;
+}
+
+export interface StoredFactSnapshot {
+  key: string;
+  value: string;
+  category?: string;
+  updated_at?: string;
+}
+
+export interface CorrectionResolutionResult {
+  status: "resolved" | "ambiguous" | "none";
+  key?: string;
+  label?: string;
+  category?: string;
+  newValue?: string;
+  oldValue?: string;
+  reason?: "missing_key" | "missing_value" | "multiple_matching_keys" | "invalid_value";
+  kinds: CorrectionSemanticKind[];
+}
+
+const FACT_FIELD_META: Array<{ regex: RegExp; key: string; label: string; category: string }> = [
+  { regex: /\b(?:home\s*city|city|town|location|where\s+i\s+(?:live|stay)|residence)\b/i, key: "home_city", label: "home city", category: "fact" },
+  { regex: /\b(?:full\s+name|display\s+name|operator\s+name|my\s+name|name)\b/i, key: "operator_name", label: "name", category: "identity" },
+  { regex: /\b(?:favou?rite\s+food|fav\s+food|food|dish|meal)\b/i, key: "favorite_food", label: "favorite food", category: "preference" },
+  { regex: /\b(?:main\s+goal|current\s+goal|goal|objective|target)\b/i, key: "goal", label: "goal", category: "fact" },
+  { regex: /\b(?:email(?:\s+address)?)\b/i, key: "email", label: "email", category: "identity" },
+  { regex: /\b(?:phone(?:\s+number)?|mobile(?:\s+number)?)\b/i, key: "phone", label: "phone", category: "identity" },
+  { regex: /\b(?:school|university|college|campus)\b/i, key: "school", label: "school", category: "fact" },
+  { regex: /\b(?:job|occupation|role|profession|work)\b/i, key: "occupation", label: "occupation", category: "fact" },
+  { regex: /\b(?:country|nation)\b/i, key: "country", label: "country", category: "fact" },
+  { regex: /\b(?:language|tongue)\b/i, key: "language", label: "language", category: "preference" },
+];
+
+export function getCanonicalFactLabel(canonKey: string): string {
+  const k = canonicalizeFactKey(canonKey);
+  if (k === "home_city") return "home city";
+  if (k === "operator_name") return "name";
+  if (k === "favorite_food") return "favorite food";
+  if (k === "goal") return "goal";
+  if (k.startsWith("favorite_")) return k.replace(/_/g, " ");
+  return k.replace(/_/g, " ");
+}
+
+function getCanonicalFactCategory(canonKey: string): string {
+  const k = canonicalizeFactKey(canonKey);
+  if (k === "operator_name" || k === "email" || k === "phone") return "identity";
+  if (k.startsWith("favorite_") || k === "language") return "preference";
+  return "fact";
+}
+
+/**
+ * Normalizes common typos and Nigerian English / Pidgin correction phrasing
+ * into clean canonical syntax without destroying proper nouns or multi-word values.
+ */
+export function normalizeCorrectionText(raw: string): string {
+  return String(raw || "")
+    .replace(/^(?:@[a-z0-9_.-]+[:,]?\s*)/i, "")
+    .replace(/[“”]/g, '"')
+    .replace(/[’‘]/g, "'")
+    .replace(/\b(?:actully|actuly|actualy|actuall?y)\b/gi, "actually")
+    .replace(/\b(?:corection|corretion|correcton)\b/gi, "correction")
+    .replace(/\b(?:corect|corret)\b/gi, "correct")
+    .replace(/\b(?:insted|insteadof)\b/gi, (m) => (m.toLowerCase() === "insteadof" ? "instead of" : "instead"))
+    .replace(/\b(?:realy|realli)\b/gi, "really")
+    .replace(/\b(?:sory|srry)\b/gi, "sorry")
+    .replace(/\b(?:chnge|chng|chang)\b/gi, "change")
+    .replace(/\b(?:updt|upadte|upate)\b/gi, "update")
+    .replace(/\b(?:repalce|replce)\b/gi, "replace")
+    .replace(/\b(?:ment)\b/gi, "meant")
+    .replace(/\b(?:alredy|alreay)\b/gi, "already")
+    .replace(/\b(?:wrng|worng|wrog)\b/gi, "wrong")
+    .replace(/\b(?:incorect|incorret)\b/gi, "incorrect")
+    .replace(/\bno\s+be\b/gi, "not")
+    .replace(/\be\s+no\s+correct\b/gi, "that is wrong")
+    .replace(/\bno\s+correct\b/gi, "is wrong")
+    .replace(/\bwey\s+i\s+(?:stay|live)\b/gi, "i live in")
+    .replace(/\bi\s+dey\s+stay(?:\s+(?:in|at))?\b/gi, "i live in")
+    .replace(/\bfor\s+real\b/gi, "actually")
+    .replace(/\b(?:na)\s+(?=[a-zA-Z])/gi, "it is ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanNegatedFragment(raw: string): string {
+  return String(raw || "")
+    .replace(/^(?:the\s+old(?:\s+one)?|my\s+old\s+[a-z ]+|what\s+i\s+said|living\s+in|staying\s+in|in|at|from)\s+/i, "")
+    .replace(/[\s,.;:!?]+$/g, "")
+    .replace(/\s+(?:anymore|e\s+be|sha|abeg)$/i, "")
+    .trim();
+}
+
+function cleanReplacementCandidate(raw: string): string {
+  const stripped = stripTemporalAndFillerFromFactValue(
+    String(raw || "")
+      .replace(/^(?:it(?:'s|\s+is)|that(?:'s|\s+is)|i(?:'m|\s+am)\s+(?:in|at)|i\s+live\s+(?:in|at)|i\s+stay\s+(?:in|at)|moved\s+to|relocated\s+to|switched\s+to|changed\s+to|updated\s+to|to|is\s+now|now|but|rather|instead|actually|really|in\s+fact)\s+/i, "")
+      .replace(/\s+(?:now|actually|instead|anymore|e\s+be|not\s+[^,;]{1,36})[.!?\s]*$/i, "")
+  );
+  return stripped.replace(/[\s,.;:!?]+$/g, "").trim();
+}
+
+function extractExplicitField(text: string): { key: string; label: string; category: string } | undefined {
+  // Dynamic "favorite <attr>" support
+  const dynFav = text.match(/\bfavou?rite\s+([a-z][a-z0-9 _-]{1,20})\b/i);
+  if (dynFav) {
+    const attr = dynFav[1].trim().toLowerCase().replace(/\s+(?:is|was|now|wrong|not|actually|should|needs?).*$/i, "").trim();
+    if (attr) {
+      const key = `favorite_${attr.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
+      return { key, label: `favorite ${attr}`, category: "preference" };
+    }
+  }
+  for (const meta of FACT_FIELD_META) {
+    if (meta.regex.test(text)) {
+      return { key: meta.key, label: meta.label, category: meta.category };
+    }
+  }
+  if (/\b(?:moved|relocated)\s+(?:from\s+[^,;]+?\s+)?to\s+\S+|\bi\s+(?:live|stay)\s+(?:in|at)\s+\S+/i.test(text)) {
+    return { key: "home_city", label: "home city", category: "fact" };
+  }
+  return undefined;
+}
+
+/**
+ * Detects whether a clause carries memory-correction semantics across 6 principle classes:
+ * asserted replacement, negated prior value, actuality marker, explicit correction,
+ * redo/repeat marker, and prior-value-wrong statement.
+ */
+export function detectCorrectionSemantics(raw: string): ParsedCorrectionIntent {
+  const norm = normalizeCorrectionText(raw);
+  const lower = norm.toLowerCase();
+  const kinds: CorrectionSemanticKind[] = [];
+
+  if (!norm || norm.length > 360) {
+    return { isCorrection: false, kinds, normalizedClause: norm };
+  }
+
+  // Never treat pure questions (unless negated/correction compound) as corrections
+  if (/^(?:what|who|where|when|why|how|do\s+you|can\s+you\s+(?:tell|check|show|list)|is\s+it|are\s+you)\b/i.test(lower) && !/\b(?:actually|correction|wrong|incorrect|not\s+\w+,|instead\s+of|rather\s+than|i\s+meant|i\s+already\s+said)\b/i.test(lower)) {
+    return { isCorrection: false, kinds, normalizedClause: norm };
+  }
+
+  if (/\b(?:is\s+now|moved\s+(?:from\s+\S+\s+)?to|relocated\s+(?:from\s+\S+\s+)?to|switched\s+to|changed\s+to|updated\s+to|lives?\s+in\s+.+\s+now|i\s+live\s+in\s+.+\s+now)\b/i.test(lower)) {
+    kinds.push("asserted_replacement");
+  }
+  if (/\b(?:not\s+[^,;]{1,36}(?:[,;—-]|\s+but\s+|\s+it(?:'s|\s+is)\s+|\s+i(?:'m|\s+am)\s+|\s+my\s+)|(?:^|\s)no\s+longer\b|instead\s+of\s+[^,;]{1,36}|rather\s+than\s+[^,;]{1,36}|don['']?t\s+(?:live|stay|like|want)\s+[^,;]{1,32}\s+anymore|[^,;]{1,36}\s*,?\s+not\s+[^,;]{1,36})/i.test(lower)) {
+    kinds.push("negated_prior");
+  }
+  if (/\b(?:actually|in\s+fact|truly|really|truth\s+is)\b/i.test(lower)) {
+    kinds.push("actuality_marker");
+  }
+  if (/\b(?:correction\s*[:,-]?|update\s+my\b|change\s+my\b|fix\s+my\b|replace\s+(?:my\s+)?|i\s+meant\b|i\s+mean\b)\b/i.test(lower)) {
+    kinds.push("explicit_correction");
+  }
+  if (/\b(?:i\s+already\s+said|let\s+me\s+say\s+it\s+again|once\s+more|again\s*[:,-]|i\s+said\b.+\b(?:not|actually|again))\b/i.test(lower)) {
+    kinds.push("redo_repeat");
+  }
+  if (/\b(?:that(?:'s|\s+is)\s+(?:wrong|incorrect|old|outdated|not\s+right)|you\s+got\s+(?:it|that|my\s+\w+)\s+wrong|wrong\s+(?:city|name|food|goal|value|info|detail|location)|is\s+wrong|not\s+right|incorrect)\b/i.test(lower)) {
+    kinds.push("prior_value_wrong");
+  }
+
+  if (kinds.length === 0) {
+    return { isCorrection: false, kinds, normalizedClause: norm };
+  }
+
+  const field = extractExplicitField(norm);
+  let negatedValue: string | undefined;
+  let newValueCandidate: string | undefined;
+
+  // Pattern A: "not X, Y" / "not X but Y" / "instead of X, Y" / "rather than X, Y"
+  const patNegLead = norm.match(
+    /^(?:no\s*,?\s+|nope\s*,?\s+|sorry\s*,?\s+|actually\s*,?\s+|correction\s*[:,-]?\s*)?(?:not|instead\s+of|rather\s+than|no\s+longer)\s+([^,;—-]+?)(?:\s*[,;—-]\s*|\s+(?:but|it(?:'s|\s+is)|that(?:'s|\s+is)|i(?:'m|\s+am))\s+)(.+)$/i
+  );
+  if (patNegLead) {
+    negatedValue = cleanNegatedFragment(patNegLead[1]);
+    newValueCandidate = cleanReplacementCandidate(patNegLead[2]);
+  }
+
+  // Pattern B: "replace X with Y" / "change X to Y"
+  if (!newValueCandidate) {
+    const patReplace = norm.match(
+      /\b(?:replace|change|switch)\s+(?:my\s+(?:home\s*city|city|name|favou?rite\s+\w+|goal|food|location)\s+)?(?:from\s+)?([^,;]+?)\s+(?:with|to|into)\s+([^,;]+)$/i
+    );
+    if (patReplace) {
+      const lhs = cleanNegatedFragment(patReplace[1]);
+      if (!extractExplicitField(lhs) || /\bfrom\b/i.test(norm)) {
+        negatedValue = lhs;
+      }
+      newValueCandidate = cleanReplacementCandidate(patReplace[2]);
+    }
+  }
+
+  // Pattern C: "I meant Y, not X" / "I said Y, not X" / "Y, not X"
+  if (!newValueCandidate) {
+    const patNegTrail = norm.match(
+      /^(?:no\s*,?\s+|nope\s*,?\s+|sorry\s*,?\s+|actually\s*,?\s+|correction\s*[:,-]?\s*|i\s+(?:meant|mean|said|already\s+said)\s+)?(.+?)(?:\s*[,;—-]?\s+not\s+)([^,;]+)$/i
+    );
+    if (patNegTrail) {
+      const lhs = cleanReplacementCandidate(patNegTrail[1]);
+      const rhs = cleanNegatedFragment(patNegTrail[2]);
+      if (lhs && rhs && !/^(?:that|this|it|is|wrong|right|correct|true)$/i.test(lhs)) {
+        newValueCandidate = lhs;
+        negatedValue = rhs;
+      }
+    }
+  }
+
+  // Pattern D: "X is wrong/old/incorrect[,—] Y"
+  if (!newValueCandidate) {
+    const patWrong = norm.match(
+      /\b(?:that(?:'s|\s+is)|my\s+[a-z ]+|it)\s+(?:is\s+)?(?:wrong|incorrect|old|outdated|not\s+right)(?:\s*[,;—-]\s*|\s+(?:it(?:'s|\s+is)|actually|i\s+meant|i\s+mean|i\s+live\s+in|my\s+\w+\s+is)\s+)(.+)$/i
+    );
+    if (patWrong) {
+      newValueCandidate = cleanReplacementCandidate(patWrong[1]);
+    }
+  }
+
+  // Pattern E: "correction: [actually] [i already said] [my field is] Y"
+  if (!newValueCandidate) {
+    const patDirect = norm.match(
+      /^(?:(?:no|nope|sorry)\s*,?\s*)*(?:(?:correction\s*[:,-]|actually|in\s+fact|truth\s+is|truly|really|i\s+meant|i\s+mean|i\s+already\s+said|let\s+me\s+say\s+it\s+again|once\s+more|again\s*[:,-])\s*[,:-]?\s*)+(?:(?:my\s+(?:home\s*city|city|name|fav(?:ou?rite)?\s+[a-z0-9 _-]+|goal|food|location|email|phone|school|occupation|country|language)\s+(?:is(?:\s+now)?|=|:))|i\s+(?:live|stay)\s+(?:in|at)|it(?:'s|\s+is))?\s*(.+)$/i
+    );
+    if (patDirect) {
+      const cand = cleanReplacementCandidate(patDirect[1]);
+      if (cand && !/^(?:wrong|incorrect|old|outdated|no|nope|not\s+right|that|this|it)$/i.test(cand)) {
+        newValueCandidate = cand;
+      }
+    }
+  }
+
+  // Pattern F: "my <field> is now Y" / "my <field> changed/updated/switched to Y" / "i moved from X to Y"
+  if (!newValueCandidate) {
+    const patMoved = norm.match(/\b(?:moved|relocated)\s+(?:from\s+([^,;]+?)\s+)?to\s+([^,;]+)$/i);
+    if (patMoved) {
+      if (patMoved[1]) negatedValue = cleanNegatedFragment(patMoved[1]);
+      newValueCandidate = cleanReplacementCandidate(patMoved[2]);
+    }
+  }
+  if (!newValueCandidate) {
+    const patLive = norm.match(/\bi\s+(?:live|stay)\s+(?:in|at)\s+([^,;]+?)(?:\s+now)?[.!?\s]*$/i);
+    if (patLive) {
+      newValueCandidate = cleanReplacementCandidate(patLive[1]);
+    }
+  }
+  if (!newValueCandidate) {
+    const patAssertedField = norm.match(
+      /\b(?:my\s+)?(?:home\s*city|city|full\s+name|display\s+name|operator\s+name|name|fav(?:ou?rite)?\s+[a-z0-9 _-]+|main\s+goal|current\s+goal|goal|food|location|email|phone|school|occupation|country|language)\s+(?:is\s+now|changed\s+to|updated\s+to|switched\s+to|is|=|:)\s+(.+)$/i
+    );
+    if (patAssertedField) {
+      newValueCandidate = cleanReplacementCandidate(patAssertedField[1]);
+    }
+  }
+
+  // Guard against treating explicit field-value phrases like "my favorite food is rice" as having field name inside value
+  if (newValueCandidate && field) {
+    newValueCandidate = newValueCandidate
+      .replace(
+        /^(?:my\s+(?:home\s*city|city|full\s+name|display\s+name|operator\s+name|name|fav(?:ou?rite)?\s+[a-z0-9 _-]+|main\s+goal|current\s+goal|goal|food|location|email|phone|school|occupation|country|language)\s+(?:is(?:\s+now)?|changed\s+to|updated\s+to|switched\s+to|=|:)\s*)/i,
+        ""
+      )
+      .trim();
+  }
+
+  // Clear bare-command phrases (e.g. "check my tasks", "turn on light") from becoming profile values
+  if (
+    newValueCandidate &&
+    /^(?:check|open|launch|search|turn|lock|unlock|remind|set|list|show|delete|remove|call|send|run|build|design|make)\b/i.test(
+      newValueCandidate
+    )
+  ) {
+    newValueCandidate = undefined;
+  }
+
+  // Reject bare app/location scope qualifiers and recall quantifiers as profile fact values
+  if (
+    newValueCandidate &&
+    /^(?:in\s+this\s+app|this\s+app|the\s+app|locally|local|here|on\s+this\s+device|my\s+local\s+(?:profile|data|details|account)|all\s+of\s+them|everything|all|both|some\s+of\s+them|the\s+rest|more|none|them|those|these)$/i.test(
+      newValueCandidate
+    )
+  ) {
+    return { isCorrection: false, kinds: [], normalizedClause: norm };
+  }
+
+  // If the "newValueCandidate" itself is just a bare field label (e.g. "change my city"), treat value as missing
+  if (
+    newValueCandidate &&
+    /^(?:my\s+)?(?:home\s*city|city|name|favou?rite\s+\w+|goal|food|location|it|that|this|wrong|incorrect)$/i.test(
+      newValueCandidate
+    )
+  ) {
+    newValueCandidate = undefined;
+  }
+
+  return {
+    isCorrection: true,
+    kinds,
+    ...(field ? { explicitKey: field.key, explicitLabel: field.label } : {}),
+    ...(negatedValue ? { negatedValue } : {}),
+    ...(newValueCandidate ? { newValueCandidate } : {}),
+    normalizedClause: norm,
+  };
+}
+
+/**
+ * Resolves the target canonical human-profile key for a detected correction intent
+ * using strict priority: explicit field -> negated stored value match -> pending clarification -> recent fact key.
+ */
+export function resolveCorrectionTargetKey(
+  parsed: ParsedCorrectionIntent,
+  storedFacts: StoredFactSnapshot[],
+  context: { pendingKey?: string | null; pendingValue?: string | null; lastFactKey?: string | null } = {}
+): CorrectionResolutionResult {
+  if (!parsed.isCorrection) {
+    return { status: "none", kinds: parsed.kinds };
+  }
+
+  const profileFacts = storedFacts.filter(
+    (f) => f && f.key && !isOperationalMemoryKey(f.key, f.category) && isHumanProfileKey(canonicalizeFactKey(f.key))
+  );
+
+  // Deduplicate by canonical key (keep newest)
+  const byCanon = new Map<string, StoredFactSnapshot>();
+  for (const f of profileFacts) {
+    const ck = canonicalizeFactKey(f.key);
+    const prev = byCanon.get(ck);
+    if (!prev || (f.updated_at || "") >= (prev.updated_at || "")) {
+      byCanon.set(ck, { ...f, key: ck });
+    }
+  }
+
+  let resolvedKey: string | undefined = parsed.explicitKey ? canonicalizeFactKey(parsed.explicitKey) : undefined;
+  let oldValue: string | undefined;
+
+  // Priority 2: Match negated prior value against stored profile facts
+  if (!resolvedKey && parsed.negatedValue) {
+    const negLow = parsed.negatedValue.toLowerCase();
+    const exactMatches = Array.from(byCanon.values()).filter(
+      (f) => f.value.toLowerCase() === negLow
+    );
+    if (exactMatches.length === 1) {
+      resolvedKey = exactMatches[0].key;
+      oldValue = exactMatches[0].value;
+    } else if (exactMatches.length > 1) {
+      return {
+        status: "ambiguous",
+        reason: "multiple_matching_keys",
+        newValue: parsed.newValueCandidate,
+        kinds: parsed.kinds,
+      };
+    } else {
+      const partialMatches = Array.from(byCanon.values()).filter(
+        (f) =>
+          negLow.length >= 3 &&
+          (f.value.toLowerCase().includes(negLow) || negLow.includes(f.value.toLowerCase()))
+      );
+      if (partialMatches.length === 1) {
+        resolvedKey = partialMatches[0].key;
+        oldValue = partialMatches[0].value;
+      } else if (partialMatches.length > 1) {
+        return {
+          status: "ambiguous",
+          reason: "multiple_matching_keys",
+          newValue: parsed.newValueCandidate,
+          kinds: parsed.kinds,
+        };
+      }
+    }
+  }
+
+  // Priority 3: Pending correction clarification key
+  if (!resolvedKey && context.pendingKey && isHumanProfileKey(canonicalizeFactKey(context.pendingKey))) {
+    resolvedKey = canonicalizeFactKey(context.pendingKey);
+  }
+
+  // Priority 4: Most recently updated/recalled human-profile key (only when a new value candidate exists)
+  if (
+    !resolvedKey &&
+    context.lastFactKey &&
+    parsed.newValueCandidate &&
+    isHumanProfileKey(canonicalizeFactKey(context.lastFactKey)) &&
+    byCanon.has(canonicalizeFactKey(context.lastFactKey))
+  ) {
+    resolvedKey = canonicalizeFactKey(context.lastFactKey);
+  }
+
+  const candidateValue = parsed.newValueCandidate || (context.pendingValue ? String(context.pendingValue).trim() : undefined);
+
+  if (!resolvedKey) {
+    return {
+      status: "ambiguous",
+      reason: "missing_key",
+      ...(candidateValue ? { newValue: candidateValue } : {}),
+      kinds: parsed.kinds,
+    };
+  }
+
+  if (!oldValue) {
+    oldValue = byCanon.get(resolvedKey)?.value;
+  }
+
+  if (!candidateValue) {
+    return {
+      status: "ambiguous",
+      reason: "missing_value",
+      key: resolvedKey,
+      label: getCanonicalFactLabel(resolvedKey),
+      category: getCanonicalFactCategory(resolvedKey),
+      oldValue,
+      kinds: parsed.kinds,
+    };
+  }
+
+  const cleaned = stripTemporalAndFillerFromFactValue(candidateValue);
+  const check = validateCanonicalFact(resolvedKey, cleaned);
+  if (!check.ok || isScheduleOrTaskPhrase(cleaned)) {
+    return {
+      status: "ambiguous",
+      reason: "invalid_value",
+      key: resolvedKey,
+      label: getCanonicalFactLabel(resolvedKey),
+      category: getCanonicalFactCategory(resolvedKey),
+      oldValue,
+      kinds: parsed.kinds,
+    };
+  }
+
+  return {
+    status: "resolved",
+    key: canonicalizeFactKey(check.normalizedKey),
+    label: getCanonicalFactLabel(check.normalizedKey),
+    category: getCanonicalFactCategory(check.normalizedKey),
+    newValue: check.normalizedValue,
+    oldValue,
+    kinds: parsed.kinds,
+  };
+}
+
