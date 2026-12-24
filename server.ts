@@ -777,10 +777,13 @@ export function createMindscapeApp(options?: {
       if (reqOrigin && allowedCorsOrigins.includes(reqOrigin)) {
         res.setHeader("Access-Control-Allow-Origin", reqOrigin);
       } else if (reqOrigin) {
-        const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").trim();
+        const host = String(req.headers["x-forwarded-host"] || req.get("host") || "")
+          .split(",")[0]
+          .trim()
+          .toLowerCase();
         let sameHost = false;
         try {
-          sameHost = Boolean(host && new URL(reqOrigin).host.toLowerCase() === host.toLowerCase());
+          sameHost = Boolean(host && new URL(reqOrigin).host.toLowerCase() === host);
         } catch {
           sameHost = false;
         }
@@ -1964,11 +1967,23 @@ export function createMindscapeApp(options?: {
   const isValidMutationOrigin = (req: Request): boolean => {
     const origin = String(req.headers.origin || "").trim();
     if (!origin) return true;
-    const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").trim();
+    const forwardedHost = String(req.headers["x-forwarded-host"] || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const directHost = String(req.get("host") || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const host = forwardedHost || directHost;
     if (!host) return true;
     try {
       const parsed = new URL(origin);
-      return parsed.host.toLowerCase() === host.toLowerCase();
+      const originHost = parsed.host.toLowerCase();
+      if (originHost === host || (directHost && originHost === directHost)) return true;
+      // Behind HTTPS reverse proxies, forwarded Host may omit/add standard port or rewrite host for preview iframe
+      if (forwardedHost && parsed.hostname.toLowerCase() === forwardedHost.split(":")[0]) return true;
+      return false;
     } catch {
       return false;
     }

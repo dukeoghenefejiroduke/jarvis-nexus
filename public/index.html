@@ -14232,38 +14232,64 @@
                     if (inp) inp.value = `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
                 }, () => {});
             };
+            async function accountFetchJson(url, options) {
+                const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+                let lastErr = null;
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        const res = await fetch(url, opts);
+                        const raw = await res.text();
+                        let data = {};
+                        if (raw) {
+                            try {
+                                data = JSON.parse(raw);
+                            } catch {
+                                data = { message: res.ok ? '' : 'Server returned an unexpected response (' + res.status + ').' };
+                            }
+                        }
+                        return { ok: res.ok, status: res.status, data };
+                    } catch (err) {
+                        lastErr = err;
+                        if (attempt === 0) {
+                            await new Promise((r) => setTimeout(r, 350));
+                        }
+                    }
+                }
+                const detail = lastErr && lastErr.name === 'AbortError'
+                    ? 'Request timed out. Please try again.'
+                    : 'Could not reach the server. Please check your connection and try again.';
+                return { ok: false, status: 0, networkError: true, data: { status: 'error', message: detail } };
+            }
             window.generateDeviceLinkCodeUI = async function () {
+                const out = document.getElementById('generatedLinkCodeDisplay');
                 const sig = await window.getVisionDeviceSignature();
-                const res = await fetch('/api/account/link-code', {
+                const { data } = await accountFetchJson('/api/account/link-code', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig }
                 });
-                const data = await res.json();
-                const out = document.getElementById('generatedLinkCodeDisplay');
-                if (out) out.textContent = data.code ? `CODE: ${data.code} (10m)` : (data.message || 'Sign in on a linked device first.');
+                if (out) out.textContent = data.code ? `CODE: ${data.code} (10m)` : (data.message || data.error || 'Sign in on a linked device first.');
             };
             window.regenerateRecoveryCodeUI = async function () {
                 const sig = await window.getVisionDeviceSignature();
                 const pin = (document.getElementById('regenRecoveryPinInput')?.value || '').trim();
                 const out = document.getElementById('profileRecoveryCodeOut');
-                const res = await fetch('/api/account/recovery-code/regenerate', {
+                const { ok, data } = await accountFetchJson('/api/account/recovery-code/regenerate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
                     body: JSON.stringify({ pin })
                 });
-                const data = await res.json();
-                if (res.ok && data.recovery_code) {
+                if (ok && data.recovery_code) {
                     if (document.getElementById('regenRecoveryPinInput')) document.getElementById('regenRecoveryPinInput').value = '';
                     if (out) out.textContent = data.recovery_code;
                     if (typeof showToast === 'function') showToast('New 12-word Recovery Code generated — save it safely.');
                 } else if (out) {
-                    out.textContent = data.message || 'Could not regenerate recovery code.';
+                    out.textContent = data.message || data.error || 'Could not regenerate recovery code.';
                 }
             };
             window.submitLinkExistingDevice = async function () {
-                const sig = await window.getVisionDeviceSignature();
                 const fb = document.getElementById('accountLinkFeedback');
-                const res = await fetch('/api/account/link-device', {
+                const sig = await window.getVisionDeviceSignature();
+                const { ok, data } = await accountFetchJson('/api/account/link-device', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
                     body: JSON.stringify({
@@ -14273,8 +14299,7 @@
                         platform: detectPlatformLabel()
                     })
                 });
-                const data = await res.json();
-                if (res.ok && data.status === 'success') {
+                if (ok && data.status === 'success') {
                     window.__visionGuestMode = false;
                     clearChatMessagesForModeSwitch();
                     const banner = document.getElementById('guestModeBanner');
@@ -14284,13 +14309,13 @@
                     if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
                     if (typeof showToast === 'function') showToast(data.message);
                 } else if (fb) {
-                    fb.textContent = data.message || 'Unable to link device.';
+                    fb.textContent = data.message || data.error || 'Unable to link device.';
                 }
             };
             window.submitUnlockFleet = async function () {
-                const sig = await window.getVisionDeviceSignature();
                 const fb = document.getElementById('accountLinkFeedback');
-                const res = await fetch('/api/account/unlock', {
+                const sig = await window.getVisionDeviceSignature();
+                const { ok, data } = await accountFetchJson('/api/account/unlock', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
                     body: JSON.stringify({
@@ -14299,8 +14324,7 @@
                         platform: detectPlatformLabel()
                     })
                 });
-                const data = await res.json();
-                if (res.ok && data.status === 'success') {
+                if (ok && data.status === 'success') {
                     window.__visionGuestMode = false;
                     const banner = document.getElementById('guestModeBanner');
                     if (banner) banner.style.display = 'none';
@@ -14309,13 +14333,13 @@
                     if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
                     if (typeof showToast === 'function') showToast(data.message);
                 } else if (fb) {
-                    fb.textContent = data.message || 'Invalid PIN.';
+                    fb.textContent = data.message || data.error || 'Invalid PIN.';
                 }
             };
             window.submitResetPinWithCode = async function () {
-                const sig = await window.getVisionDeviceSignature();
                 const fb = document.getElementById('accountLinkFeedback');
-                const res = await fetch('/api/account/reset-pin', {
+                const sig = await window.getVisionDeviceSignature();
+                const { ok, data } = await accountFetchJson('/api/account/reset-pin', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
                     body: JSON.stringify({
@@ -14325,8 +14349,7 @@
                         platform: detectPlatformLabel()
                     })
                 });
-                const data = await res.json();
-                if (res.ok && data.status === 'success') {
+                if (ok && data.status === 'success') {
                     window.__visionGuestMode = false;
                     const banner = document.getElementById('guestModeBanner');
                     if (banner) banner.style.display = 'none';
@@ -14334,50 +14357,61 @@
                     if (lbl && data.user) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
                     showRecoveryCodeReveal(data.new_recovery_code, data.message);
                 } else if (fb) {
-                    fb.textContent = data.message || 'Could not reset PIN.';
+                    fb.textContent = data.message || data.error || 'Could not reset PIN.';
                 }
             };
             window.submitCreatePermanentAccount = async function () {
-                const sig = await window.getVisionDeviceSignature();
                 const fb = document.getElementById('accountLinkFeedback');
-                const res = await fetch('/api/account/register', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
-                    body: JSON.stringify({
-                        username: document.getElementById('linkUsernameInput').value.trim(),
-                        pin: document.getElementById('linkPinInput').value.trim(),
-                        platform: detectPlatformLabel()
-                    })
-                });
-                const data = await res.json();
-                if (res.ok && data.status === 'success') {
-                    window.__visionGuestMode = false;
-                    clearChatMessagesForModeSwitch();
-                    const banner = document.getElementById('guestModeBanner');
-                    if (banner) banner.style.display = 'none';
-                    const lbl = document.getElementById('ownerAccountStatusLabel');
-                    if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
-                    if (data.recovery_code) {
-                        showRecoveryCodeReveal(data.recovery_code, data.message);
-                    } else {
-                        document.getElementById('accountLinkModal').style.display = 'none';
-                        if (typeof showToast === 'function') showToast(data.message);
+                const btn = document.getElementById('createPermanentAccountBtn');
+                const username = (document.getElementById('linkUsernameInput')?.value || '').trim();
+                const pin = (document.getElementById('linkPinInput')?.value || '').trim();
+                if (!username) {
+                    if (fb) fb.textContent = 'Please enter a username first.';
+                    return;
+                }
+                if (btn) btn.disabled = true;
+                if (fb) fb.textContent = '';
+                try {
+                    const sig = await window.getVisionDeviceSignature();
+                    const { ok, data } = await accountFetchJson('/api/account/register', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                        body: JSON.stringify({
+                            username,
+                            pin,
+                            platform: detectPlatformLabel()
+                        })
+                    });
+                    if (ok && data.status === 'success') {
+                        window.__visionGuestMode = false;
+                        clearChatMessagesForModeSwitch();
+                        const banner = document.getElementById('guestModeBanner');
+                        if (banner) banner.style.display = 'none';
+                        const lbl = document.getElementById('ownerAccountStatusLabel');
+                        if (lbl && data.user) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                        if (data.recovery_code) {
+                            showRecoveryCodeReveal(data.recovery_code, data.message);
+                        } else {
+                            document.getElementById('accountLinkModal').style.display = 'none';
+                            if (typeof showToast === 'function') showToast(data.message);
+                        }
+                    } else if (fb) {
+                        fb.textContent = data.message || data.error || 'Unable to create fleet.';
                     }
-                } else if (fb) {
-                    fb.textContent = data.message || 'Unable to create fleet.';
+                } finally {
+                    if (btn) btn.disabled = false;
                 }
             };
             window.submitUnlinkCurrentDevice = async function () {
+                const fb = document.getElementById('unlinkDeviceFeedback');
                 const sig = await window.getVisionDeviceSignature();
                 const pin = (document.getElementById('unlinkPinInput')?.value || '').trim();
-                const fb = document.getElementById('unlinkDeviceFeedback');
-                const res = await fetch('/api/account/unlink', {
+                const { ok, data } = await accountFetchJson('/api/account/unlink', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
                     body: JSON.stringify({ pin })
                 });
-                const data = await res.json();
-                if (res.ok && data.unlinked) {
+                if (ok && data.unlinked) {
                     if (typeof showToast === 'function') showToast(data.message || 'Device unlinked.');
                     window.closeMyProfileDrawer();
                     if (document.getElementById('unlinkPinInput')) document.getElementById('unlinkPinInput').value = '';
@@ -14387,7 +14421,7 @@
                         message: 'Device unlinked. Continue as Guest, link to an existing fleet, or create a new fleet.'
                     });
                 } else if (fb) {
-                    fb.textContent = data.message || 'Valid PIN confirmation required to unlink.';
+                    fb.textContent = data.message || data.error || 'Valid PIN confirmation required to unlink.';
                 }
             };
             let activeBootRequests = 0;
