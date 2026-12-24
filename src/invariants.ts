@@ -411,6 +411,11 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   if (tokens.length === 0) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "empty_tokens" };
   }
+  const REACTION_FILLER_TOKEN_RX =
+    /^(?:l+m+a+o+|l+o+l+|r+o+f+l+|h+a+(?:h+a+)+|h+e+(?:h+e+)+|b+r+u+h+|s+m+h+|o+m+g+|w+t+f+|a+y+o+|o+h+|a+h+|u+h+|u+m+|e+h+|h+m+|m+m+|n+a+h+|y+a+y+|w+o+w+|o+o+f+|n+o+p+e+|y+e+p+|y+e+a+h+|k+|ok+a*y*|damn+|sheesh+|fr+|ong|o+m+o+|c+h+a+i+|e+i+s+h+|w+a+h+a+l+a+)$/i;
+  if (tokens.every((t) => REACTION_FILLER_TOKEN_RX.test(t))) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "reaction_or_filler" };
+  }
   const firstToken = tokens[0] ?? "";
   if (
     BARE_STOPWORD_VALUES.has(firstToken) &&
@@ -1300,8 +1305,9 @@ export function validateFinalResponse(
     }
   }
 
-  // Strip inline debug/tier/latency metadata tails never meant for bubble or speech
+  // Strip inline debug/tier/latency metadata tails & internal system-prompt headers never meant for bubble or speech
   text = text
+    .replace(/^(?:I\s+don['’]?t\s+know\s+)?Self-Knowledge\s*\([^)]*\):\s*/i, "")
     .replace(/\s*\|\s*(?:active\s+face|source\s+face|engine\s+tier|tier|latency|provider|voice\s+rate|route\s+trace)\s*[:=][^\n|]+/gi, "")
     .replace(/\s{2,}/g, " ")
     .replace(/ *\n */g, "\n")
@@ -1909,7 +1915,7 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
 
   // Explicit fact declaration
   if (
-    /\b(?:my\s+name(?:\s+is|'s|=|:)|call\s+me\s+[a-z]|i\s+am\s+called\s+[a-z]|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in\s+\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|remember\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|=|:))\b/i.test(
+    /\b(?:my\s+name(?:\s+is|'s|=|:)|call\s+me\s+[a-z]|i\s+am\s+called\s+[a-z]|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in\s+\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|(?:remember|save|update|note|store)\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|as|=|:))\b/i.test(
       low
     )
   ) {

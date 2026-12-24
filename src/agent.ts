@@ -4860,9 +4860,30 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
+    const wantsFullRosterOrDiff =
+      /\b(?:all\s+(?:the\s+)?(?:22|23|ais?|cores|agents)|past\s+vs\.?\s+present|what\s+(?:changed|upgraded|improved)\s+from\s+(?:past|v\d))\b/i.test(
+        lower
+      );
+    if (!wantsFullRosterOrDiff) {
+      const faceMeta = MINDSCAPE_AGENTS[stageAgentId] || MINDSCAPE_AGENTS.vision;
+      const conciseReply =
+        stageAgentId === "vision"
+          ? "I'm V.I.S.I.O.N. Mindscape — a single AI brain with 8 engines and 24 specialist faces for tasks, memory, research, and design."
+          : `I'm ${faceMeta.codename} (${faceMeta.title}), a specialist face of V.I.S.I.O.N. Mindscape — one AI brain with 8 engines and 24 faces.`;
+      return {
+        handled: true,
+        content: conciseReply,
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    const cleanArchSummary = buildMindscapeSelfKnowledgeSummary().replace(
+      /^Self-Knowledge\s*\([^)]*\):\s*\n?/i,
+      "V.I.S.I.O.N. Mindscape Architecture:\n"
+    );
     return {
       handled: true,
-      content: buildMindscapeSelfKnowledgeSummary(),
+      content: cleanArchSummary,
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -10514,19 +10535,32 @@ export class Agent {
         }
 
         const codename = MINDSCAPE_AGENTS[taskAgent].codename;
-        const formatted = compactQueuedTaskOutput(taskContent);
+        const validatedTask = validateFinalResponse(compactQueuedTaskOutput(taskContent), {
+          userMessage: taskPrompt,
+          emergencyActive: emergencyUpdate.state.active,
+        });
+        const dedupedTaskTools = Array.from(new Set(taskTools));
         return {
           itemIdx,
           taskNum,
           taskPrompt,
           taskAgent,
           codename,
-          taskTools,
+          taskTools: dedupedTaskTools,
           refused,
-          formatted,
+          formatted: validatedTask,
           latencyMs: Date.now() - taskStart,
         };
       };
+
+      const seenToolExecSigs = new Set<string>();
+      const pushDedupedExec = (rec: ToolExecutionRecord) => {
+        const sig = `${rec.tool}:${JSON.stringify(rec.arguments || {})}:${JSON.stringify(rec.result ?? null).slice(0, 240)}`;
+        if (seenToolExecSigs.has(sig)) return;
+        seenToolExecSigs.add(sig);
+        this.lastToolExecutions.push(rec);
+      };
+      const mergedExecs: ToolExecutionRecord[] = [];
 
       // Partition batch into contiguous parallel groups (pure read-only independent tasks)
       // and sequential groups (stateful/write/recall/correction tasks sharing live state).
@@ -10540,12 +10574,19 @@ export class Agent {
           deferredExtra.push(...batchPrompts.slice(firstIdx));
           break;
         }
+        const execBefore = this.lastToolExecutions.length;
         const groupResults =
           group.mode === "parallel"
             ? await Promise.all(
                 group.items.map((entry) => executeSingleQueueItem(entry.prompt, entry.originalIndex))
               )
             : [await executeSingleQueueItem(group.items[0].prompt, group.items[0].originalIndex)];
+
+        const groupExecDelta = this.lastToolExecutions.slice(execBefore);
+        this.lastToolExecutions = this.lastToolExecutions.slice(0, execBefore);
+        for (const rec of groupExecDelta) {
+          mergedExecs.push(rec);
+        }
 
         for (const r of groupResults) {
           completedResults.set(r.itemIdx, r);
@@ -10554,10 +10595,24 @@ export class Agent {
         }
       }
 
+      // Recompute deduplicated toolsUsed & toolExecutions strictly in deterministic task order
+      this.lastToolExecutions = [];
+      for (const rec of mergedExecs) {
+        pushDedupedExec(rec);
+      }
+      const orderedToolsUsed: string[] = [];
+      const seenToolsUsed = new Set<string>();
+
       const orderedKeys = Array.from(completedResults.keys()).sort((a, b) => a - b);
       for (const k of orderedKeys) {
         const r = completedResults.get(k)!;
         executedAgents.push(r.taskAgent);
+        for (const t of r.taskTools) {
+          if (!seenToolsUsed.has(t)) {
+            seenToolsUsed.add(t);
+            orderedToolsUsed.push(t);
+          }
+        }
         this.lastHandoffs.push({
           agentId: r.taskAgent,
           codename: r.codename,
@@ -10577,6 +10632,7 @@ export class Agent {
         });
         taskBlocks.push(`**Task ${r.taskNum} (${r.codename}):** *(Task ${r.taskNum}/${totalCount})*\n${r.formatted}`);
       }
+      this.lastToolsUsed = orderedToolsUsed;
 
       const nextRemaining = [...deferredExtra, ...restPrompts];
       const nextOffset = startOffset + outcomes.length;
@@ -10603,7 +10659,10 @@ export class Agent {
         nextRemaining.length > 0
           ? `\n\n---\n${nextRemaining.length} task(s) remaining (Tasks ${endIdx + 1}–${totalCount}). Reply or say **"CONTINUE"** to run the next batch.`
           : `\n\n---\nAll ${totalCount} queued tasks complete and logged to memory.`;
-      return `${header}\n\n${taskBlocks.join("\n\n")}${footer}`;
+      return validateFinalResponse(`${header}\n\n${taskBlocks.join("\n\n")}${footer}`, {
+        userMessage: batchPrompts.join(" | "),
+        emergencyActive: emergencyUpdate.state.active,
+      });
     };
 
     const trimmedMsg = (userMessage || "").trim();
@@ -10733,7 +10792,12 @@ export class Agent {
       ];
       this.lastProviderMode = "Active (Operator Safety Lock)";
       this.lastInferenceLatencyMs = 0;
-      const out = formatEarPods(safetyBlockReason);
+      const out = formatEarPods(
+        validateFinalResponse(safetyBlockReason, {
+          userMessage: processedUserMessage,
+          emergencyActive: emergencyUpdate.state.active,
+        })
+      );
       this.messages.push({ role: "user", content: userMessage });
       this.messages.push({ role: "assistant", content: out });
       return out;
@@ -10759,7 +10823,12 @@ export class Agent {
       ];
       this.lastProviderMode = "Active (J.O.C.A.S.T.A. Fail-Closed Safety Gate)";
       this.lastInferenceLatencyMs = 0;
-      const out = formatEarPods(refusalMsg);
+      const out = formatEarPods(
+        validateFinalResponse(refusalMsg, {
+          userMessage: processedUserMessage,
+          emergencyActive: emergencyUpdate.state.active,
+        })
+      );
       // Do not push privacy-gate refusal turns into rolling LLM history so future chats stay clean
       return out;
     }
@@ -10790,7 +10859,12 @@ export class Agent {
       ];
       this.lastProviderMode = `Active (Guardrail: ${guardCheck.guard_model})`;
       this.lastInferenceLatencyMs = 0;
-      const out = formatEarPods(guardMsg);
+      const out = formatEarPods(
+        validateFinalResponse(guardMsg, {
+          userMessage: processedUserMessage,
+          emergencyActive: emergencyUpdate.state.active,
+        })
+      );
       this.messages.push({ role: "user", content: userMessage });
       this.messages.push({ role: "assistant", content: out });
       return out;
@@ -10835,7 +10909,12 @@ export class Agent {
           tools_used: ["update_user_profile"],
           fallback_used: false,
         };
-        const conflictOut = formatEarPods(profileConflictPrompt);
+        const conflictOut = formatEarPods(
+          validateFinalResponse(profileConflictPrompt, {
+            userMessage: processedUserMessage,
+            emergencyActive: emergencyUpdate.state.active,
+          })
+        );
         this.messages.push({ role: "user", content: userMessage });
         this.messages.push({ role: "assistant", content: conflictOut });
         buildAndStoreHologram(conflictOut, processedUserMessage, false);
@@ -10993,9 +11072,14 @@ export class Agent {
           !/don'?t have anything saved|don'?t have those details saved|don'?t have your .+ saved yet/i.test(
             epistemicEnriched
           );
+        const isIdentityReply =
+          /\b(?:who\s+are\s+you|what\s+are\s+you|what\s+model\s+are\s+you)\b/i.test(
+            processedUserMessage
+          ) && /\bV\.I\.S\.I\.O\.N\.\s+Mindscape\b/i.test(epistemicEnriched);
         const isUnknownSignal =
           !usedSearchTool &&
           !usedMemoryTool &&
+          !isIdentityReply &&
           !selfRefClassification.matched &&
           !selfRefClassification.explicitExternalOnly &&
           (/\b(?:unknown|cannot verify|unable to verify|no live access|no verified data|unavailable offline|offline\s*\(no internet)\b/i.test(

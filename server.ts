@@ -144,14 +144,40 @@ function validCommitSha(val?: string): string | null {
   return null;
 }
 
+const PKG_VERSION: string = (() => {
+  try {
+    const pkgPath = path.resolve(__dirname, "..", "package.json");
+    const directPkgPath = path.resolve(__dirname, "package.json");
+    const target = fs.existsSync(directPkgPath) ? directPkgPath : pkgPath;
+    if (fs.existsSync(target)) {
+      const parsed = JSON.parse(fs.readFileSync(target, "utf8")) as { version?: string };
+      if (parsed.version && typeof parsed.version === "string") {
+        return parsed.version.trim();
+      }
+    }
+  } catch {
+    // ignore package.json read errors
+  }
+  return "1.0.0";
+})();
+
+const SERVER_STARTED_AT = new Date().toISOString();
+const SERVER_BOOT_BUILD_TOKEN = crypto
+  .createHash("sha256")
+  .update(`${PKG_VERSION}:${SERVER_STARTED_AT}:${process.pid}`)
+  .digest("hex")
+  .slice(0, 10);
+
 function getDeploymentInfo(): {
   version: string;
   commit_sha: string;
   commit_source: string;
+  build_id: string;
+  started_at: string;
   deployment_platform: "render" | "local";
   deployment_identity_available: boolean;
 } {
-  const version = (process.env.APP_VERSION || "").trim() || "unknown";
+  const version = (process.env.APP_VERSION || "").trim() || PKG_VERSION || "unknown";
   const onRender =
     (process.env.RENDER || "").trim().toLowerCase() === "true" ||
     "RENDER_GIT_COMMIT" in process.env;
@@ -160,11 +186,15 @@ function getDeploymentInfo(): {
     ? validCommitSha(process.env.RENDER_GIT_COMMIT)
     : validCommitSha(process.env.APP_COMMIT_SHA);
   const source = onRender ? "RENDER_GIT_COMMIT" : "APP_COMMIT_SHA";
+  const explicitBuildId = (process.env.APP_BUILD_ID || "").trim();
+  const build_id = explicitBuildId || sha || `${version}-${SERVER_BOOT_BUILD_TOKEN}`;
 
   return {
     version,
     commit_sha: sha || "unknown",
     commit_source: sha ? source : "unavailable",
+    build_id,
+    started_at: SERVER_STARTED_AT,
     deployment_platform: onRender ? "render" : "local",
     deployment_identity_available: sha !== null,
   };
@@ -802,9 +832,12 @@ export function createMindscapeApp(options?: {
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, X-Operator-Token, X-Device-Signature, X-Device-Id"
     );
+    const deployMeta = getDeploymentInfo();
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
+    res.setHeader("X-App-Version", deployMeta.version);
+    res.setHeader("X-Build-Id", deployMeta.build_id);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self)");
@@ -1071,6 +1104,8 @@ export function createMindscapeApp(options?: {
         service: full.service,
         version: full.version,
         commit_sha: full.commit_sha,
+        build_id: full.build_id,
+        started_at: full.started_at,
         db_writable: full.db_writable,
         vault_configured: full.vault_configured,
         primary_db: full.primary_db,
@@ -1421,15 +1456,58 @@ export function createMindscapeApp(options?: {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
-    const key = String(req.body?.key || "");
-    const value = String(req.body?.value || "");
-    const category = String(req.body?.category || "general");
+    const rawKey = String(req.body?.key || "").trim();
+    const rawValue = String(req.body?.value ?? "");
+    const category = String(req.body?.category || "general").trim() || "general";
+    if (!rawKey) {
+      res.json({
+        success: false,
+        persisted: false,
+        status: "rejected_by_memory_gate",
+        error: "Memory key is required.",
+      });
+      return;
+    }
+    const operational = isOperationalMemoryKey(rawKey, category);
+    let targetKey = rawKey;
+    let targetValue = rawValue;
+    if (!operational) {
+      const check = validateCanonicalFact(rawKey, rawValue);
+      const isOperatorFactCat = /^(?:identity|preference|fact|core_self|profile)$/i.test(category);
+      const isOperatorFactKey = /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$)/i.test(
+        rawKey
+      );
+      const allowShortCounter =
+        !isOperatorFactCat &&
+        !isOperatorFactKey &&
+        (check.reason === "no_alphabetic_content" || check.reason === "too_short") &&
+        /^[a-z0-9]{1,8}$/i.test(rawValue.trim()) &&
+        !/^(?:null|undefined|none|na|nil|yes|no|ok|hi|hey|hello|lol|lmao|bruh|that|this|abeg)$/i.test(
+          rawValue.trim()
+        );
+      if (!check.ok && !allowShortCounter) {
+        res.json({
+          success: false,
+          persisted: false,
+          status: "rejected_by_memory_gate",
+          reason: check.reason || "invalid_fact",
+          error: `Rejected by memory gate (${check.reason || "invalid_fact"}). Only explicit, clean canonical facts may be saved.`,
+        });
+        return;
+      }
+      if (check.ok) {
+        targetKey = isOperatorFactKey ? canonicalizeFactKey(check.normalizedKey) : rawKey;
+        targetValue = check.normalizedValue;
+      } else {
+        targetValue = rawValue.trim();
+      }
+    }
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
     }
-    const primaryRes = await writePrimarySafe("memory", key, {
-      key,
-      value,
+    const primaryRes = await writePrimarySafe("memory", targetKey, {
+      key: targetKey,
+      value: targetValue,
       category,
       updated_at: new Date().toISOString(),
     });
@@ -1443,9 +1521,9 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
-    const ok = memoryStore.saveMemory(key, value, category);
+    const ok = memoryStore.saveMemory(targetKey, targetValue, category);
     if (ok) await syncStoresToPersistence();
-    res.json({ success: ok, ...(primaryRes ? { persistence: primaryRes } : {}) });
+    res.json({ success: ok, key: targetKey, ...(primaryRes ? { persistence: primaryRes } : {}) });
   });
 
   app.delete("/api/memories", async (req: Request, res: Response) => {
