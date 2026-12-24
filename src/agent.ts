@@ -75,6 +75,7 @@ import {
   isFictionalOrIdiomaticPhrase,
   isOperationalMemoryKey,
   isScheduleOrTaskPhrase,
+  parseCanonicalTimestampMs,
   parseNaturalReminderInput,
   resolveCorrectionTargetKey,
   stripTemporalAndFillerFromFactValue,
@@ -2046,11 +2047,15 @@ function buildFullOwnerProfileSummary(
   if (dislikes) parts.push(`**Dislikes:** ${dislikes}`);
   if (courses) parts.push(`**Courses:** ${courses}`);
   if (factItems.length > 0) parts.push(`**Saved Facts:** ${factItems.join("; ")}`);
-  if (buildItems.length > 0) {
-    parts.push(`**Recent Builds & Projects:** ${buildItems.join("; ")}`);
-  }
 
-  return `Here is what I remember from your saved profile:\n- ${parts.join("\n- ")}`;
+  const sections: string[] = [];
+  if (parts.length > 0) {
+    sections.push(`Here is what I remember from your saved profile:\n- ${parts.join("\n- ")}`);
+  }
+  if (buildItems.length > 0) {
+    sections.push(`**Projects & Builds:**\n- ${buildItems.join("\n- ")}`);
+  }
+  return sections.join("\n\n");
 }
 
 function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
@@ -7286,6 +7291,56 @@ async function tryZeroTokenFastPath(
       }
 
       // Specific questions: Where do I live, favorite food, goal, or general self-reference recall
+      // Single source of truth: merge profile (row timestamp - 1ms), core_memories, and MemoryStore via gateProfileMemoriesReadTime.
+      const resolveSingleProfileFact = (
+        canonKey: string,
+        profileVal: string | undefined,
+        profileTs: string | undefined,
+        coreMatches: Array<{ key: string; value: string; source_face?: string; updated_at?: string }>,
+        memRec: { key?: string; value?: string; category?: string; updated_at?: string } | null | undefined
+      ): { value: string; sourceFace: string } => {
+        const candidates: Array<{ key: string; value: string; category?: string; updated_at?: string; source_face?: string }> = [];
+        if (profileVal && profileVal.trim()) {
+          const rowMs = Math.max(0, parseCanonicalTimestampMs(profileTs) - 1);
+          candidates.push({
+            key: canonKey,
+            value: profileVal.trim(),
+            category: "profile",
+            updated_at: new Date(rowMs).toISOString(),
+            source_face: "V.I.S.I.O.N.",
+          });
+        }
+        for (const cm of coreMatches) {
+          if (cm.value && cm.value.trim()) {
+            candidates.push({
+              key: cm.key,
+              value: cm.value.trim(),
+              category: "core_self",
+              updated_at: cm.updated_at,
+              source_face: cm.source_face || "V.I.S.I.O.N.",
+            });
+          }
+        }
+        if (memRec?.value && memRec.value.trim()) {
+          candidates.push({
+            key: memRec.key || canonKey,
+            value: memRec.value.trim(),
+            category: memRec.category || "fact",
+            updated_at: memRec.updated_at,
+            source_face: "V.I.S.I.O.N.",
+          });
+        }
+        const gated = gateProfileMemoriesReadTime(candidates);
+        const winner = gated.profile.find((x) => canonicalizeFactKey(x.key) === canonKey) ||
+          gated.customFacts.find((x) => canonicalizeFactKey(x.key) === canonKey);
+        if (!winner) return { value: "", sourceFace: "V.I.S.I.O.N." };
+        const matchedCore = coreMatches.find((c) => c.value.trim() === winner.value.trim());
+        return {
+          value: winner.value.trim(),
+          sourceFace: matchedCore?.source_face || winner.source_face || "V.I.S.I.O.N.",
+        };
+      };
+
       const isWhereLiveQ = /\b(?:where\s+(?:do\s+i|i)\s+(?:live|stay)|what(?:'s|\s+is)\s+my\s+(?:home\s*city|city|location)|where\s+am\s+i\s+based)\b/i.test(clause);
       if (isWhereLiveQ) {
         fastPathOpts?.onSelfIntentMatched?.(["home_city"]);
@@ -7295,15 +7350,15 @@ async function tryZeroTokenFastPath(
         const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "home_city") : [];
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "home_city" })) as {
-          memory?: { value?: string };
+          memory?: { key?: string; value?: string; category?: string; updated_at?: string };
         };
-        const rawCity =
-          profile?.home_city ||
-          coreMatches[0]?.value ||
-          memRes.memory?.value ||
-          "";
-        const city = validateCanonicalFact("home_city", rawCity).ok ? rawCity.trim() : "";
-        const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
+        const { value: city, sourceFace: srcFace } = resolveSingleProfileFact(
+          "home_city",
+          profile?.home_city,
+          profile?.updated_at,
+          coreMatches,
+          memRes.memory
+        );
         if (city) {
           compoundSegments.push(`You live in **${city}**.`);
         } else {
@@ -7326,11 +7381,15 @@ async function tryZeroTokenFastPath(
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "favorite_food") : [];
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "favorite_food" })) as {
-          memory?: { value?: string };
+          memory?: { key?: string; value?: string; category?: string; updated_at?: string };
         };
-        const rawFood = coreMatches[0]?.value || memRes.memory?.value || "";
-        const food = validateCanonicalFact("favorite_food", rawFood).ok ? rawFood.trim() : "";
-        const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
+        const { value: food, sourceFace: srcFace } = resolveSingleProfileFact(
+          "favorite_food",
+          undefined,
+          undefined,
+          coreMatches,
+          memRes.memory
+        );
         if (food) {
           compoundSegments.push(`Your favorite food is **${food}**.`);
         } else {
@@ -7353,11 +7412,15 @@ async function tryZeroTokenFastPath(
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
         const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "goal") : [];
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "goal" })) as {
-          memory?: { value?: string };
+          memory?: { key?: string; value?: string; category?: string; updated_at?: string };
         };
-        const rawGoal = coreMatches[0]?.value || memRes.memory?.value || "";
-        const goal = validateCanonicalFact("goal", rawGoal).ok ? rawGoal.trim() : "";
-        const srcFace = coreMatches[0]?.source_face || "V.I.S.I.O.N.";
+        const { value: goal, sourceFace: srcFace } = resolveSingleProfileFact(
+          "goal",
+          undefined,
+          undefined,
+          coreMatches,
+          memRes.memory
+        );
         if (goal) {
           compoundSegments.push(`Your goal is **${goal}**.`);
         } else {
@@ -7485,17 +7548,21 @@ async function tryZeroTokenFastPath(
           // Build clean merged list combining SQLite user_profiles, Core Self, and MemoryStore
           // through the single canonical read-time gate (profile scalars strictly separated from operational registry).
           const combinedCandidates: Array<{ key: string; value: string; category?: string; updated_at?: string }> = [];
+          // Subtract 1ms from shared row-level user_profiles.updated_at so field-level corrections always win on ties.
+          const profileRowIso = profile?.updated_at
+            ? new Date(Math.max(0, parseCanonicalTimestampMs(profile.updated_at) - 1)).toISOString()
+            : new Date(0).toISOString();
           if (profile?.display_name) {
-            combinedCandidates.push({ key: "operator_name", value: profile.display_name, category: "profile", updated_at: profile.updated_at });
+            combinedCandidates.push({ key: "operator_name", value: profile.display_name, category: "profile", updated_at: profileRowIso });
           }
           if (profile?.home_city) {
-            combinedCandidates.push({ key: "home_city", value: profile.home_city, category: "profile", updated_at: profile.updated_at });
+            combinedCandidates.push({ key: "home_city", value: profile.home_city, category: "profile", updated_at: profileRowIso });
           }
           if (profile?.gender) {
-            combinedCandidates.push({ key: "operator_gender", value: profile.gender, category: "profile", updated_at: profile.updated_at });
+            combinedCandidates.push({ key: "operator_gender", value: profile.gender, category: "profile", updated_at: profileRowIso });
           }
           if (profile?.dob) {
-            combinedCandidates.push({ key: "operator_dob", value: profile.dob, category: "profile", updated_at: profile.updated_at });
+            combinedCandidates.push({ key: "operator_dob", value: profile.dob, category: "profile", updated_at: profileRowIso });
           }
           for (const cm of coreMemories) {
             combinedCandidates.push({ key: cm.key, value: cm.value, category: "core_self", updated_at: cm.updated_at });
@@ -7538,11 +7605,11 @@ async function tryZeroTokenFastPath(
             }
             if (topics.includes("favorite_food")) {
               const v = findClean("favorite_food");
-              if (v) subLines.push(`- **favorite food:** ${v}`);
+              if (v) subLines.push(`- **Favorite Food:** ${v}`);
             }
             if (topics.includes("goal")) {
               const v = findClean("goal");
-              if (v) subLines.push(`- **goal:** ${v}`);
+              if (v) subLines.push(`- **Goal:** ${v}`);
             }
             if (topics.includes("operator_likes")) {
               const v = findClean("operator_likes");
@@ -9157,10 +9224,46 @@ export class Agent {
       const intended = iSaidFix[1].trim();
       const heard = iSaidFix[2].trim();
       if (intended && heard) {
-        const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
-        this.mindscape?.memoryStore?.saveMemory(`voice_correction_${slug}`, `${heard} => ${intended}`, "voice");
-        const redoReply = await this.chatInternal(intended, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
-        return `Saved voice correction ("${heard}" → "${intended}").\n${redoReply}`;
+        // NEVER let aux voice learning substitute for or replace a canonical memory fact correction
+        const snaps: StoredFactSnapshot[] = [];
+        const msLocal = this.mindscape?.memoryStore;
+        if (msLocal) {
+          for (const m of msLocal.listMemories()) {
+            if (!isOperationalMemoryKey(m.key, m.category)) {
+              snaps.push({ key: m.key, value: m.value, category: m.category, updated_at: m.updated_at });
+            }
+          }
+        }
+        if (coreMem && resolvedUserId) {
+          try {
+            for (const cm of coreMem.recallCoreMemories(resolvedUserId)) {
+              if (!isOperationalMemoryKey(cm.key)) {
+                snaps.push({ key: cm.key, value: cm.value, category: "core_self", updated_at: cm.updated_at });
+              }
+            }
+          } catch {
+            // non-fatal
+          }
+        }
+        const corrParsed = detectCorrectionSemantics(userMessage);
+        const corrRes = resolveCorrectionTargetKey(corrParsed, snaps, {
+          pendingKey: msLocal?.getMemory("ops_pending_correction_key")?.value || null,
+          pendingValue: msLocal?.getMemory("ops_pending_correction_value")?.value || null,
+          lastFactKey: msLocal?.getMemory("ops_last_fact_key")?.value || null,
+        });
+        const heardMatchesStoredFact = snaps.some(
+          (f) => f.value.toLowerCase() === heard.toLowerCase()
+        );
+        const isCanonicalFactCorrection =
+          corrRes.status === "resolved" &&
+          Boolean(corrRes.key && corrRes.newValue) &&
+          (heardMatchesStoredFact || Boolean(corrParsed.explicitKey));
+        if (!isCanonicalFactCorrection) {
+          const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
+          this.mindscape?.memoryStore?.saveMemory(`voice_correction_${slug}`, `${heard} => ${intended}`, "voice");
+          const redoReply = await this.chatInternal(intended, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
+          return `Saved voice correction ("${heard}" → "${intended}").\n${redoReply}`;
+        }
       }
     }
     const everydayStt = normalizeEverydayStt(userMessage);

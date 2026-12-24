@@ -127,7 +127,7 @@ export class MemoryStore {
   saveMemory(key: string, value: string, category = "general"): boolean {
     const validated = this.validateIncomingMemory(key, value, category);
     if (!validated.ok) return false;
-    const now = new Date().toISOString().replace("T", " ").slice(0, 19);
+    const now = new Date().toISOString();
     // Remove stale alias entries when storing a canonical human profile scalar
     if (!isOperationalMemoryKey(validated.key, category) && isHumanProfileKey(validated.key)) {
       for (const existingKey of Array.from(this.memories.keys())) {
@@ -196,7 +196,7 @@ export class MemoryStore {
       existing.value = validated.value;
     }
     if (category !== undefined) existing.category = category;
-    existing.updated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
+    existing.updated_at = new Date().toISOString();
     // Remove stale alias entries sharing the same canonical human profile key
     if (!isOperationalMemoryKey(existing.key, nextCat) && isHumanProfileKey(canon)) {
       for (const existingKey of Array.from(this.memories.keys())) {

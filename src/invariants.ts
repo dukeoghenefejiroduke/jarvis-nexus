@@ -530,6 +530,23 @@ export interface ProfileReadGateResult<T extends LegacyFactCandidate & { categor
  * Enforces strict separation between human profile scalars and operational/device/session registries,
  * rejects polluted/structured/fragment/encoded/instruction rows, and deduplicates aliases (newest wins).
  */
+/**
+ * Parses both UTC ISO-8601 (`2026-12-24T03:43:31.123Z`) and legacy space-separated
+ * timestamps (`2026-12-24 03:43:31`) consistently as UTC epoch milliseconds.
+ */
+export function parseCanonicalTimestampMs(ts?: string | null): number {
+  const s = String(ts || "").trim();
+  if (!s) return 0;
+  let normalized = s;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) {
+    normalized = `${s.replace(" ", "T")}Z`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) {
+    normalized = `${s}Z`;
+  }
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 export function gateProfileMemoriesReadTime<T extends LegacyFactCandidate & { category?: string }>(
   records: T[]
 ): ProfileReadGateResult<T> {
@@ -547,8 +564,7 @@ export function gateProfileMemoriesReadTime<T extends LegacyFactCandidate & { ca
       typeof raw.updated_at === "string" && raw.updated_at.trim()
         ? raw.updated_at
         : new Date(0).toISOString();
-    const tsMs = Date.parse(tsStr);
-    const safeTs = Number.isFinite(tsMs) ? tsMs : 0;
+    const safeTs = parseCanonicalTimestampMs(tsStr);
 
     if (isOperationalMemoryKey(rawKey, rawCat)) {
       operational.push({ ...raw });
@@ -658,8 +674,7 @@ export function cleanAndDeduplicateFacts<T extends LegacyFactCandidate>(
       value: res.normalizedValue,
       updated_at: tsStr,
     };
-    const tsMs = Date.parse(tsStr);
-    const safeTs = Number.isFinite(tsMs) ? tsMs : 0;
+    const safeTs = parseCanonicalTimestampMs(tsStr);
 
     const existing = byCanonical.get(canonKey);
     if (existing) {
