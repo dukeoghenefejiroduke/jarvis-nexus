@@ -32,6 +32,7 @@ import {
   type GroqFetchFn,
 } from "./src/groqProvider.js";
 import {
+  buildCanonicalUserProfile,
   buildSpeakText,
   canonicalizeFactKey,
   cleanAndDeduplicateFacts,
@@ -39,7 +40,9 @@ import {
   gateProfileMemoriesReadTime,
   isOperationalMemoryKey,
   isValidMongoUri,
+  renderCanonicalProfileSummary,
   validateCanonicalFact,
+  validateMemoryWriteCandidate,
 } from "./src/invariants.js";
 import { ObservabilityTracker } from "./src/observability.js";
 import {
@@ -1457,7 +1460,7 @@ export function createMindscapeApp(options?: {
       return;
     }
     const rawKey = String(req.body?.key || "").trim();
-    const rawValue = String(req.body?.value ?? "");
+    const rawValue = req.body?.value ?? "";
     const category = String(req.body?.category || "general").trim() || "general";
     if (!rawKey) {
       res.json({
@@ -1468,39 +1471,26 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
-    const operational = isOperationalMemoryKey(rawKey, category);
-    let targetKey = rawKey;
-    let targetValue = rawValue;
-    if (!operational) {
-      const check = validateCanonicalFact(rawKey, rawValue);
-      const isOperatorFactCat = /^(?:identity|preference|fact|core_self|profile)$/i.test(category);
-      const isOperatorFactKey = /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$)/i.test(
-        rawKey
-      );
-      const allowShortCounter =
-        !isOperatorFactCat &&
-        !isOperatorFactKey &&
-        (check.reason === "no_alphabetic_content" || check.reason === "too_short") &&
-        /^[a-z0-9]{1,8}$/i.test(rawValue.trim()) &&
-        !/^(?:null|undefined|none|na|nil|yes|no|ok|hi|hey|hello|lol|lmao|bruh|that|this|abeg)$/i.test(
-          rawValue.trim()
-        );
-      if (!check.ok && !allowShortCounter) {
-        res.json({
-          success: false,
-          persisted: false,
-          status: "rejected_by_memory_gate",
-          reason: check.reason || "invalid_fact",
-          error: `Rejected by memory gate (${check.reason || "invalid_fact"}). Only explicit, clean canonical facts may be saved.`,
-        });
-        return;
-      }
-      if (check.ok) {
-        targetKey = isOperatorFactKey ? canonicalizeFactKey(check.normalizedKey) : rawKey;
-        targetValue = check.normalizedValue;
-      } else {
-        targetValue = rawValue.trim();
-      }
+    const gate = validateMemoryWriteCandidate({
+      key: rawKey,
+      value: rawValue,
+      category,
+      allowShortCounter: true,
+    });
+    if (!gate.ok) {
+      res.json({
+        success: false,
+        persisted: false,
+        status: "rejected_by_memory_gate",
+        reason: gate.reason || "invalid_fact",
+        error: `Rejected by memory gate (${gate.reason || "invalid_fact"}). Only explicit, clean canonical facts may be saved.`,
+      });
+      return;
+    }
+    const targetKey = gate.normalizedKey;
+    const targetValue = gate.normalizedValue;
+    for (const alias of gate.supersededAliases) {
+      memoryStore.deleteMemory(alias);
     }
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
@@ -2722,11 +2712,23 @@ export function createMindscapeApp(options?: {
       res.json({ status: "success", profile: null, user: null, devices: [] });
       return;
     }
+    const profileRow = coreMemory.getUserProfile(resolved.user.user_id);
+    const coreMemories = coreMemory.recallCoreMemories(resolved.user.user_id);
+    const storeMemories = memoryStore.listMemories();
+    const appSettings = coreMemory.getAppSettings(resolved.user.user_id);
+    const canonical = buildCanonicalUserProfile({
+      profileRow,
+      coreMemories,
+      storeMemories,
+      appSettings,
+    });
     res.json({
       status: "success",
       user: resolved.user,
       device: resolved.device,
-      profile: coreMemory.getUserProfile(resolved.user.user_id),
+      profile: profileRow,
+      canonical_profile: canonical,
+      canonical_summary: renderCanonicalProfileSummary(canonical, { includeAppSettings: true }),
       devices: coreMemory.listUserDevices(resolved.user.user_id),
     });
   });

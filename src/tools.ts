@@ -17,6 +17,7 @@ import {
   handleCulturalTrending,
 } from "./qloo.js";
 import { getRequiredConfirmationPhrase } from "./hardwareGate.js";
+import { validateCanonicalFact, validateMemoryWriteCandidate } from "./invariants.js";
 import { isPublicDemo } from "./security.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore, TimerStore } from "./stores.js";
 import {
@@ -325,11 +326,40 @@ export class ToolRegistry {
     this.register(
       "get_time_context",
       "Get rich local & UTC time context including date, weekday, timezone, and time-of-day period.",
-      { type: "object", properties: {}, required: [] },
-      () => {
+      {
+        type: "object",
+        properties: {
+          timezone: { type: "string", description: "Optional IANA timezone (e.g. Africa/Lagos, America/New_York)." },
+          locale: { type: "string", description: "Optional BCP-47 locale (e.g. en-NG, en-GB, en-US)." },
+        },
+        required: [],
+      },
+      (args) => {
         const now = new Date();
-        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-        const hour = now.getHours();
+        const fallbackTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        let tz = String(args?.timezone || "").trim() || fallbackTz;
+        const locale = String(args?.locale || "").trim() || "en-US";
+        const validateTz = (candidate: string): string => {
+          try {
+            new Intl.DateTimeFormat(locale, { timeZone: candidate }).format(now);
+            return candidate;
+          } catch {
+            return fallbackTz;
+          }
+        };
+        tz = validateTz(tz);
+        let safeLocale = locale;
+        try {
+          new Intl.DateTimeFormat(safeLocale).format(now);
+        } catch {
+          safeLocale = "en-US";
+        }
+        const hourPart = new Intl.DateTimeFormat("en-US", {
+          timeZone: tz,
+          hour: "numeric",
+          hour12: false,
+        }).formatToParts(now).find((p) => p.type === "hour")?.value;
+        const hour = Number.isFinite(Number(hourPart)) ? Number(hourPart) % 24 : now.getHours();
         const period =
           hour < 5
             ? "late night"
@@ -340,15 +370,17 @@ export class ToolRegistry {
                 : hour < 21
                   ? "evening"
                   : "night";
-        const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
-        const dateStr = now.toLocaleDateString("en-US", {
+        const weekday = now.toLocaleDateString(safeLocale, { weekday: "long", timeZone: tz });
+        const dateStr = now.toLocaleDateString(safeLocale, {
           year: "numeric",
           month: "short",
           day: "numeric",
+          timeZone: tz,
         });
-        const timeStr = now.toLocaleTimeString("en-US", {
+        const timeStr = now.toLocaleTimeString(safeLocale, {
           hour: "2-digit",
           minute: "2-digit",
+          timeZone: tz,
         });
         return {
           status: "success",
@@ -358,6 +390,7 @@ export class ToolRegistry {
           time: timeStr,
           weekday,
           timezone: tz,
+          locale: safeLocale,
           period,
         };
       }
@@ -599,14 +632,15 @@ export class ToolRegistry {
           value: { type: "string" },
           category: { type: "string" },
           confirmed: { type: "boolean", description: "Explicit confirmation before saving sensitive health, identity, or credential info." },
+          source_text: { type: "string", description: "Optional originating user utterance for memory-gate classification." },
         },
         required: ["key", "value"],
       },
       (args) => {
-        const key = String(args.key || "").trim();
-        const value = String(args.value || "").trim();
-        const category = String(args.category || "general").trim() || "general";
-        if (!key || !value) {
+        const rawKey = String(args.key || "").trim();
+        const rawValue = String(args.value || "").trim();
+        const rawCategory = String(args.category || "general").trim() || "general";
+        if (!rawKey || !rawValue) {
           return {
             status: "error",
             why: "Both key and value are required to save a memory.",
@@ -614,6 +648,24 @@ export class ToolRegistry {
             message: "Memory key and value cannot be empty.",
           };
         }
+        const gate = validateMemoryWriteCandidate({
+          key: rawKey,
+          value: rawValue,
+          category: rawCategory,
+          sourceText: typeof args.source_text === "string" ? args.source_text : undefined,
+          allowShortCounter: true,
+        });
+        if (!gate.ok) {
+          return {
+            status: "rejected_by_memory_gate",
+            persisted: false,
+            reason: gate.reason || "invalid_canonical_fact",
+            message: `Rejected by memory gate (${gate.reason || "invalid_canonical_fact"}): only clean explicit facts may be stored.`,
+          };
+        }
+        const key = gate.normalizedKey;
+        const value = gate.normalizedValue;
+        const category = gate.category;
         const sensitiveRx = /\b(?:password|passcode|pin|secret|token|bvn|nin|ssn|credit_card|card_number|cvv|allergy|diagnosis|health_note|medical)\b/i;
         const looksSensitive = sensitiveRx.test(key) || sensitiveRx.test(value) || category.toLowerCase() === "health";
         if ((args.confirmed === false) || (looksSensitive && args.confirmed !== true)) {
@@ -623,6 +675,9 @@ export class ToolRegistry {
             pending_save: { key, value, category },
             message: `This looks sensitive (${key}). Confirm if you want me to save '${key}': '${value}'?`,
           };
+        }
+        for (const alias of gate.supersededAliases) {
+          this.memoryStore.deleteMemory(alias);
         }
         const success = this.memoryStore.saveMemory(key, value, category);
         return success
@@ -661,21 +716,51 @@ export class ToolRegistry {
           key: { type: "string" },
           value: { type: "string" },
           category: { type: "string" },
+          source_text: { type: "string" },
         },
         required: ["key"],
       },
       (args) => {
-        const key = String(args.key || "");
-        const success = this.memoryStore.updateMemory(
-          key,
-          args.value !== undefined ? String(args.value) : undefined,
-          args.category !== undefined ? String(args.category) : undefined
-        );
+        const rawKey = String(args.key || "").trim();
+        let nextVal = args.value !== undefined ? String(args.value) : undefined;
+        let nextCat = args.category !== undefined ? String(args.category) : undefined;
+        let targetKey = rawKey;
+        if (nextVal !== undefined) {
+          const existingCat = nextCat || this.memoryStore.getMemory(rawKey)?.category || "general";
+          const gate = validateMemoryWriteCandidate({
+            key: rawKey,
+            value: nextVal,
+            category: existingCat,
+            sourceText: typeof args.source_text === "string" ? args.source_text : undefined,
+            allowShortCounter: true,
+          });
+          if (!gate.ok) {
+            return {
+              status: "rejected_by_memory_gate",
+              persisted: false,
+              reason: gate.reason || "invalid_canonical_fact",
+              message: `Rejected by memory gate (${gate.reason || "invalid_canonical_fact"}).`,
+            };
+          }
+          targetKey = gate.normalizedKey;
+          nextVal = gate.normalizedValue;
+          for (const alias of gate.supersededAliases) {
+            if (alias !== rawKey) this.memoryStore.deleteMemory(alias);
+          }
+          if (targetKey !== rawKey && this.memoryStore.getMemory(rawKey)) {
+            this.memoryStore.deleteMemory(rawKey);
+            const created = this.memoryStore.saveMemory(targetKey, nextVal, existingCat);
+            return created
+              ? { status: "success", message: `Successfully updated memory '${targetKey}'.` }
+              : { status: "error", message: `Memory '${rawKey}' update failed.` };
+          }
+        }
+        const success = this.memoryStore.updateMemory(targetKey, nextVal, nextCat);
         return success
-          ? { status: "success", message: `Successfully updated memory '${key}'.` }
+          ? { status: "success", message: `Successfully updated memory '${targetKey}'.` }
           : {
               status: "error",
-              message: `Memory '${key}' not found or update failed.`,
+              message: `Memory '${rawKey}' not found or update failed.`,
             };
       }
     );
@@ -3269,20 +3354,69 @@ export class ToolRegistry {
             };
           }
         }
-        const updated = this.coreMemory.updateUserProfile(uid, {
-          ...(args.display_name !== undefined ? { display_name: String(args.display_name) } : {}),
-          ...(args.gender !== undefined ? { gender: String(args.gender) } : {}),
-          ...(args.dob !== undefined ? { dob: args.dob ? String(args.dob) : null } : {}),
-          ...(args.home_city !== undefined ? { home_city: String(args.home_city) } : {}),
-          ...(args.health_notes !== undefined ? { health_notes: String(args.health_notes) } : {}),
-          ...(args.preferences && typeof args.preferences === "object"
-            ? { preferences: args.preferences as Record<string, unknown> }
-            : {}),
+        const sanitizedPatch: Record<string, unknown> = {};
+        if (args.display_name !== undefined) {
+          const v = validateCanonicalFact("operator_name", String(args.display_name));
+          if (!v.ok) {
+            return { status: "rejected_by_memory_gate", reason: v.reason, message: `Invalid display_name (${v.reason}).` };
+          }
+          sanitizedPatch.display_name = v.normalizedValue;
+        }
+        if (args.gender !== undefined) {
+          const v = validateCanonicalFact("operator_gender", String(args.gender));
+          if (!v.ok) {
+            return { status: "rejected_by_memory_gate", reason: v.reason, message: `Invalid gender (${v.reason}).` };
+          }
+          sanitizedPatch.gender = v.normalizedValue;
+        }
+        if (args.dob !== undefined) {
+          if (args.dob) {
+            const v = validateCanonicalFact("operator_dob", String(args.dob));
+            if (!v.ok || !/^\d{4}-\d{2}-\d{2}$/.test(v.normalizedValue)) {
+              return { status: "rejected_by_memory_gate", reason: v.reason || "invalid_dob_format", message: "Invalid dob format (expected YYYY-MM-DD)." };
+            }
+            sanitizedPatch.dob = v.normalizedValue;
+          } else {
+            sanitizedPatch.dob = null;
+          }
+        }
+        if (args.home_city !== undefined) {
+          const v = validateCanonicalFact("home_city", String(args.home_city));
+          if (!v.ok) {
+            return { status: "rejected_by_memory_gate", reason: v.reason, message: `Invalid home_city (${v.reason}).` };
+          }
+          sanitizedPatch.home_city = v.normalizedValue;
+        }
+        if (args.health_notes !== undefined) {
+          const rawHealth = String(args.health_notes).trim();
+          if (/^(?:none|no\s+allergies|n\/a)$/i.test(rawHealth)) {
+            sanitizedPatch.health_notes = rawHealth;
+          } else {
+            const v = validateCanonicalFact("operator_health_notes", rawHealth);
+            if (!v.ok) {
+              return { status: "rejected_by_memory_gate", reason: v.reason, message: `Invalid health_notes (${v.reason}).` };
+            }
+            sanitizedPatch.health_notes = v.normalizedValue;
+          }
+        }
+        if (args.preferences && typeof args.preferences === "object") {
+          sanitizedPatch.preferences = args.preferences as Record<string, unknown>;
+        }
+        if (Object.keys(sanitizedPatch).length === 0) {
+          return { status: "rejected_by_memory_gate", reason: "empty_patch", message: "No valid profile fields provided." };
+        }
+        const updated = this.coreMemory.updateUserProfile(uid, sanitizedPatch as {
+          display_name?: string;
+          gender?: string;
+          dob?: string | null;
+          home_city?: string;
+          health_notes?: string;
+          preferences?: Record<string, unknown>;
         });
         return {
           status: "success",
           profile: updated,
-          saved_fields: Object.keys(args || {}).filter((k) => args[k] !== undefined && k !== "confirm_overwrite"),
+          saved_fields: Object.keys(sanitizedPatch),
           message: `Saved profile for ${updated.display_name || "user"} (name: ${updated.display_name || "—"}, gender: ${updated.gender || "—"}, city: ${updated.home_city || "—"}).`,
         };
       }

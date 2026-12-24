@@ -6048,6 +6048,14 @@
                 active_image_id: !outgoingImageData && activeRetainedImageId ? activeRetainedImageId : undefined,
                 attached_files: outgoingFiles.length > 0 ? outgoingFiles : undefined,
                 device_telemetry: window.__liveDeviceTelemetry || undefined,
+                app_state: {
+                    timezone: (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) || undefined,
+                    locale: navigator.language || 'en-US',
+                    offline: navigator.onLine === false,
+                    earpodsMode: earpodsModeActive,
+                    whiteVision: whiteVisionMode,
+                    performanceMode: lowPowerStealthMode
+                },
                 guest_mode: Boolean(window.__visionGuestMode)
             };
             if (attachedImageData) {
@@ -6297,7 +6305,7 @@
 
             // Rich Structured Tool Cards
             if (Array.isArray(data.tool_activity) && data.tool_activity.length > 0) {
-                html += renderStructuredToolCards(data.tool_activity);
+                html += renderStructuredToolCards(data.tool_activity, window.__lastSubmittedPrompt || msg || '');
             }
 
             html += `${renderMarkdown(data.response || 'No response', {
@@ -8865,8 +8873,10 @@
             return true;
         }
 
-        function renderStructuredToolCards(toolActivity) {
+        function renderStructuredToolCards(toolActivity, userPrompt) {
             if (!Array.isArray(toolActivity) || toolActivity.length === 0) return '';
+            const promptText = String(userPrompt || '');
+            const allowClockCard = !promptText || /\b(?:what\s+time|current\s+time|time\s+is\s+it|what(?:'s|\s+is)\s+the\s+date|today'?s\s+date|clock|timezone|what\s+day\s+is\s+it)\b/i.test(promptText);
             const cards = [];
             const fallbackNames = [];
             const seen3dFiles = new Set();
@@ -8934,6 +8944,7 @@
                 seenCardKeys.add(dedupKey);
 
                 if ((name === 'get_time_context' || name === 'get_current_time') && res && (res.formatted || res.iso || res.local_time)) {
+                    if (!allowClockCard) continue;
                     const formatted = res.formatted || `${res.day_of_week || ''} ${res.local_time || ''}`.trim();
                     cards.push(`<div class="hud-card">
                         <div class="hud-card-header">
@@ -11264,6 +11275,50 @@
                             showToast('Web Bluetooth API is unavailable in this browser.');
                         } else {
                             showToast('Bluetooth permission prompt requires a direct tap in browser settings or system Bluetooth menu.');
+                        }
+                    } else if (act.type === 'clipboard_copy') {
+                        const clipText = String(act.value || act.target || '').trim();
+                        try {
+                            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && clipText) {
+                                await navigator.clipboard.writeText(clipText);
+                                showToast('Copied text to clipboard.');
+                            } else {
+                                showToast('Clipboard API unavailable or requires direct user focus.');
+                            }
+                        } catch {
+                            showToast('Clipboard write blocked by browser permission policy.');
+                        }
+                    } else if (act.type === 'browser_notify') {
+                        const noteText = String(act.value || act.target || 'V.I.S.I.O.N. Notification').trim();
+                        try {
+                            if (typeof Notification === 'undefined') {
+                                showToast(`Notification (in-app fallback): ${noteText}`);
+                            } else if (Notification.permission === 'granted') {
+                                new Notification('V.I.S.I.O.N. Mindscape', { body: noteText });
+                                showToast('Notification dispatched.');
+                            } else if (Notification.permission !== 'denied') {
+                                const perm = await Notification.requestPermission();
+                                if (perm === 'granted') {
+                                    new Notification('V.I.S.I.O.N. Mindscape', { body: noteText });
+                                    showToast('Notification dispatched.');
+                                } else {
+                                    showToast(`Notifications denied — shown here: ${noteText}`);
+                                }
+                            } else {
+                                showToast(`Notifications blocked — shown here: ${noteText}`);
+                            }
+                        } catch {
+                            showToast(`Notification (in-app): ${noteText}`);
+                        }
+                    } else if (act.type === 'vibrate') {
+                        try {
+                            if (navigator.vibrate && navigator.vibrate([180, 60, 180])) {
+                                showToast('Device vibration triggered.');
+                            } else {
+                                showToast('Vibration API unsupported or silent on this browser.');
+                            }
+                        } catch {
+                            showToast('Vibration API unsupported on this browser.');
                         }
                     }
                 }

@@ -36,6 +36,8 @@ export interface AppStatePromptContext {
   connectedDevicesCount?: number;
   memoryCount?: number;
   pendingRemindersCount?: number;
+  timezone?: string;
+  locale?: string;
 }
 
 const ACUTE_CHEMICAL_INTIMATE_RX =

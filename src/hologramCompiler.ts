@@ -680,8 +680,8 @@ export function detectHardwareOrAppAction(input: CompileHologramInput): Hardware
     return {
       triggered: true,
       targetAppOrDevice: String(first.device || first.target || "Smart Device"),
-      action: String(first.action || first.command || "device_command"),
-      requiresUserConfirmation: true,
+      action: String(first.action || first.command || first.type || "device_command"),
+      requiresUserConfirmation: first.low_risk_reversible === true ? false : true,
     };
   }
 

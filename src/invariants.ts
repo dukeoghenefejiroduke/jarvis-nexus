@@ -387,6 +387,12 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   if (/\?$/.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "question_not_fact" };
   }
+  if (
+    (normalizedKey === "operator_dob" || normalizedKey === "dob") &&
+    /^\d{4}-\d{2}-\d{2}$/.test(normalizedValue)
+  ) {
+    return { ok: true, normalizedKey, normalizedValue };
+  }
   if (/^[\d\s.,+\-*/=()%$€£₦:;#@!?'"`~^&|\\/<>[\]{}]+$/.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "no_alphabetic_content" };
   }
@@ -1251,12 +1257,17 @@ export interface FinalResponseValidationContext {
   emergencyActive?: boolean;
   explicitExternalLinkRequested?: boolean;
   explicitScriptRequested?: boolean;
+  executedTools?: string[];
+  verifiedBridgeDispatched?: boolean;
+  confirmedMessageSent?: boolean;
+  isOffline?: boolean;
 }
 
 /**
  * Final cross-provider, cross-face response validator.
  * Strips leaked debug metadata, deduplicates identical bullet lines, blocks unrequested external links
- * on unavailable-capability responses, and prevents inventing unstated weapons in emergency replies.
+ * on unavailable-capability responses, prevents inventing unstated weapons in emergency replies,
+ * and neutralizes unverified/fake action-completion claims across providers and faces.
  */
 export function validateFinalResponse(
   rawText: string,
@@ -1303,6 +1314,44 @@ export function validateFinalResponse(
         .replace(/\bholding\s+(?:a|an|the)\s+(?:weapon|knife|gun|blade|cutlass|machete)\b/gi, "posing a threat")
         .replace(/\bmove\s+away\s+from\s+the\s+weapon\b/gi, "move away from the threat");
     }
+  }
+
+  // Fake-state guard: never allow unverified claims that messages were already sent or offline/unconnected devices completed actuation
+  const executedTools = new Set((context.executedTools || []).map((t) => String(t).toLowerCase()));
+  const hasHardwareExecution =
+    Boolean(context.verifiedBridgeDispatched) ||
+    executedTools.has("hardware_actuate_device") ||
+    executedTools.has("wizie_smart_home") ||
+    executedTools.has("send_device_command");
+
+  if (
+    !context.confirmedMessageSent &&
+    !/\bnot\s+sent\s+yet\b/i.test(text) &&
+    !/\b(?:confirm\s+before\s+sending|would\s+you\s+like\s+me\s+to\s+send|draft\s+ready)\b/i.test(text) &&
+    (/\b(?:i(?:'ve| have)|just)\s+(?:sent|dispatched|emailed|texted|messaged)\s+(?:the\s+|your\s+|that\s+|a\s+)?(?:message|text|sms|whatsapp|email)\b/i.test(
+      text
+    ) ||
+      /\b(?:your\s+)?(?:message|sms|whatsapp|email)\s+(?:has\s+been|was)\s+sent\b/i.test(text))
+  ) {
+    text = text.replace(
+      /\b(?:(?:i(?:'ve| have)|just)\s+(?:sent|dispatched|emailed|texted|messaged)\s+(?:the\s+|your\s+|that\s+|a\s+)?(?:message|text|sms|whatsapp|email)|(?:your\s+)?(?:message|sms|whatsapp|email)\s+(?:has\s+been|was)\s+sent)(?:(?!\b(?:and|while|then)\s+(?:i(?:'ve| have)|just)\b)[^.!?\n])*?[.!?]?(?=\s+\b(?:and|while|then)\s+(?:i(?:'ve| have)|just)\b|$|[.!?\n])/gi,
+      "Message draft prepared — not sent yet. Please confirm before sending."
+    );
+  }
+
+  if (
+    !hasHardwareExecution &&
+    !/\b(?:not\s+executed|no\s+connected|unconnected|attempting\s+in\s+your\s+browser|browser\s+bridge|unavailable|requires\s+confirmation|not\s+configured)\b/i.test(
+      text
+    ) &&
+    /\b(?:i(?:'ve| have)|just)\s+(?:turned\s+(?:on|off)|locked|unlocked|set\s+(?:the\s+)?(?:volume|brightness)|muted|unmuted|copied\s+.+?\s+to\s+(?:your\s+)?clipboard|vibrated\s+(?:your\s+)?(?:phone|device)|sent\s+(?:a\s+|the\s+)?notification)\b/i.test(
+      text
+    )
+  ) {
+    text = text.replace(
+      /\b(?:i(?:'ve| have)|just)\s+(?:turned\s+(?:on|off)|locked|unlocked|set\s+(?:the\s+)?(?:volume|brightness)|muted|unmuted|copied\s+.+?\s+to\s+(?:your\s+)?clipboard|vibrated\s+(?:your\s+)?(?:phone|device)|sent\s+(?:a\s+|the\s+)?notification)[^.!?\n]*[.!?]?/gi,
+      "That control action has not been executed — no connected hardware or verified browser confirmation was completed."
+    );
   }
 
   // Strip inline debug/tier/latency metadata tails & internal system-prompt headers never meant for bubble or speech
@@ -1436,10 +1485,17 @@ function cleanNegatedFragment(raw: string): string {
 }
 
 function cleanReplacementCandidate(raw: string): string {
+  let cleaned = String(raw || "");
+  for (let i = 0; i < 2; i += 1) {
+    cleaned = cleaned
+      .replace(
+        /^(?:it(?:'s|\s+is)|that(?:'s|\s+is)|i(?:'m|\s+am)\s+(?:now\s+)?(?:in|at|living\s+in|staying\s+in)|i\s+(?:just\s+|recently\s+|already\s+|have\s+|'ve\s+)?(?:live|stay)\s+(?:in|at)|(?:i\s+(?:just\s+|recently\s+|already\s+|have\s+|'ve\s+)?)?(?:moved|relocated|switched|changed|updated)\s+(?:from\s+[^,;]+?\s+)?(?:to|into)|my\s+(?:home\s*city|city|name|fav(?:ou?rite)?\s+[a-z0-9 _-]+|goal|food|location|email|phone|school|occupation|country|language)\s+(?:is(?:\s+now)?|=|:)|to|is\s+now|now|but|rather|instead|actually|really|in\s+fact)\s+/i,
+        ""
+      )
+      .trim();
+  }
   const stripped = stripTemporalAndFillerFromFactValue(
-    String(raw || "")
-      .replace(/^(?:it(?:'s|\s+is)|that(?:'s|\s+is)|i(?:'m|\s+am)\s+(?:in|at)|i\s+live\s+(?:in|at)|i\s+stay\s+(?:in|at)|moved\s+to|relocated\s+to|switched\s+to|changed\s+to|updated\s+to|to|is\s+now|now|but|rather|instead|actually|really|in\s+fact)\s+/i, "")
-      .replace(/\s+(?:now|actually|instead|anymore|e\s+be|not\s+[^,;]{1,36})[.!?\s]*$/i, "")
+    cleaned.replace(/\s+(?:now|actually|instead|anymore|e\s+be|not\s+[^,;]{1,36})[.!?\s]*$/i, "")
   );
   return stripped.replace(/[\s,.;:!?]+$/g, "").trim();
 }
@@ -1898,9 +1954,10 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     };
   }
 
-  // Explicit preference
+  // Explicit preference (excluding modal requests like "I would like to..." or "I like to build...")
   if (
-    /\b(?:my\s+favou?rite\s+[a-z0-9 _-]{2,24}\s+(?:is|are|=|:)|i\s+(?:prefer|really\s+like|love|enjoy|hate|dislike|don'?t\s+like)\s+\S+|keep\s+(?:answers|replies)\s+(?:short|brief|detailed)|speak\s+in\s+(?:pidgin|english))\b/i.test(
+    !/\b(?:would\s+like\s+to|like\s+to\s+know|like\s+to\s+build|like\s+a\s+3d)\b/i.test(low) &&
+    /\b(?:my\s+favou?rite\s+[a-z0-9 _-]{2,24}\s+(?:is|are|=|:)\s*\S+|i\s+(?:really\s+)?(?:prefer|like|love|enjoy|hate|dislike|don'?t\s+like|do\s+not\s+like|can'?t\s+stand)\s+\S+|my\s+(?:preferred\s+)?style\s+(?:is|=|:)\s*\S+|always\s+keep\s+responses?\s+\S+|keep\s+(?:answers|replies|explanations)\s+\S+|talk\s+to\s+me\s+\S+|speak\s+in\s+(?:pidgin|english))/i.test(
       low
     )
   ) {
@@ -1913,9 +1970,14 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     };
   }
 
-  // Explicit fact declaration
+  // Explicit fact declaration (including Call me <name>, I'm <ProperName>, coursework, and school)
+  const hasProperSelfName =
+    /(?:^|[.!?,]\s+)(?:I'm|i'm|I\s+am|i\s+am)\s+([A-Z][a-zA-Z'-]{1,24})(?:\s+[A-Z][a-zA-Z'-]{1,24})?(?=$|[.,!?]|\s+(?:and|from)\b)/.test(
+      s
+    );
   if (
-    /\b(?:my\s+name(?:\s+is|'s|=|:)|call\s+me\s+[a-z]|i\s+am\s+called\s+[a-z]|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in\s+\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|(?:remember|save|update|note|store)\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|as|=|:))\b/i.test(
+    hasProperSelfName ||
+    /\b(?:my\s+name(?:\s+is|'s|=|:)\s*\S+|(?:call\s+me|you\s+can\s+call\s+me)\s+[a-z][a-z0-9'-]*|i\s+am\s+called\s+[a-z][a-z0-9'-]*|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+(?:home\s+)?city\s+(?:is|=|:)\s*\S+|i\s+am\s+based\s+in\s+\S+|my\s+(?:school|university|college|uni)\s+(?:is|=|:)\s*\S+|i\s+(?:attend|go\s+to|study\s+at)\s+\S+|i(?:'m|\s+am)\s+(?:taking|enrolled\s+in)\s+\S+|my\s+(?:courses|classes)\s+(?:are|is|=|:)\s*\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|(?:remember|save|update|note|store)\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|as|=|:)\s*\S+)/i.test(
       low
     )
   ) {
@@ -2096,5 +2158,541 @@ export function partitionQueueBatchForExecution(prompts: string[]): QueueExecuti
   flushParallel();
   return groups;
 }
+
+// =========================================================================
+// SYSTEM 5: SINGLE-SOURCE MEMORY WRITE GATE & CANONICAL USER PROFILE
+// =========================================================================
+export const FACT_ALIAS_GROUPS: Record<string, string[]> = {
+  operator_name: ["operator_name", "user_name", "name", "display_name"],
+  home_city: ["home_city", "city", "location", "operator_location", "operator_city"],
+  favorite_food: ["favorite_food", "fav_food", "food", "operator_favorite_food"],
+  goal: ["goal", "main_goal", "operator_goal"],
+  operator_preference: [
+    "operator_preference",
+    "preference",
+    "preferences",
+    "style",
+    "preferred_style",
+    "operator_preferences",
+  ],
+  operator_likes: ["operator_likes", "likes"],
+  operator_dislikes: ["operator_dislikes", "dislikes"],
+  operator_courses: ["operator_courses", "courses"],
+  operator_school: ["operator_school", "school"],
+  operator_gender: ["operator_gender", "gender"],
+  operator_dob: ["operator_dob", "dob", "date_of_birth"],
+  operator_health_notes: ["operator_health_notes", "health_notes"],
+};
+
+export interface MemoryWriteGateInput {
+  key: string;
+  value: unknown;
+  category?: string;
+  sourceText?: string;
+  allowShortCounter?: boolean;
+  isExplicitCorrection?: boolean;
+}
+
+export interface MemoryWriteGateVerdict {
+  ok: boolean;
+  normalizedKey: string;
+  canonicalKey: string;
+  normalizedValue: string;
+  category: string;
+  isOperational: boolean;
+  isShortCounter?: boolean;
+  supersededAliases: string[];
+  reason?: string;
+}
+
+const OPERATOR_FACT_CAT_RX = /^(?:identity|preference|fact|core_self|profile|course)$/i;
+const OPERATOR_FACT_KEY_RX =
+  /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$|health_notes$)/i;
+
+/**
+ * Checks whether a chat phrase represents a meaningful project/session topic
+ * (rejects reactions, filler, keyboard mash, commands, questions, and hedged gists).
+ */
+export function isEligibleProjectTopic(topic: string): boolean {
+  const clean = String(topic || "").replace(/\s+/g, " ").trim();
+  if (clean.length < 6) return false;
+  if (NONSENSE_REACTION_RX.test(clean) || looksLikeKeyboardMash(clean)) return false;
+  const cls = classifyMemoryInput(clean);
+  if (
+    cls.inputClass === "nonsense_reaction" ||
+    cls.inputClass === "operational_state" ||
+    cls.inputClass === "gist_inference"
+  ) {
+    return false;
+  }
+  if (clean.endsWith("?")) return false;
+  if (
+    /^(?:hi|hello|hey|yo|status|clear|stop|calm(?:\s+down)?|listen|help|continue|leave\s+topic|drop\s+topic|clear\s+topic|replay\s+last\s+project|what|who|where|when|why|how|confirm|thanks|thank\s+you)\b/i.test(
+      clean
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Single authoritative write gate shared across ContextManager, ToolRegistry (save/update/profile),
+ * AgentCore tool execution, and HTTP `/api/memories`.
+ */
+export function validateMemoryWriteCandidate(input: MemoryWriteGateInput): MemoryWriteGateVerdict {
+  const rawKey = String(input.key || "").trim();
+  const category = String(input.category || "general").trim() || "general";
+  if (!rawKey) {
+    return {
+      ok: false,
+      normalizedKey: "",
+      canonicalKey: "",
+      normalizedValue: "",
+      category,
+      isOperational: false,
+      supersededAliases: [],
+      reason: "empty_key",
+    };
+  }
+
+  const operational = isOperationalMemoryKey(rawKey, category);
+  if (operational) {
+    if (
+      (rawKey === "last_session_topic" || rawKey === "project_topic") &&
+      typeof input.value === "string" &&
+      !isEligibleProjectTopic(input.value)
+    ) {
+      return {
+        ok: false,
+        normalizedKey: rawKey,
+        canonicalKey: rawKey,
+        normalizedValue: "",
+        category,
+        isOperational: true,
+        supersededAliases: [],
+        reason: "ineligible_session_topic",
+      };
+    }
+    const opVal = typeof input.value === "string" ? input.value : String(input.value ?? "");
+    return {
+      ok: true,
+      normalizedKey: rawKey,
+      canonicalKey: rawKey,
+      normalizedValue: opVal,
+      category,
+      isOperational: true,
+      supersededAliases: [],
+    };
+  }
+
+  // Reject questions, reactions, fillers, commands, gists, episodic events when user sourceText is known
+  if (input.sourceText && !input.isExplicitCorrection) {
+    const cls = classifyMemoryInput(input.sourceText);
+    const hasRememberLead = /\b(?:remember(?:\s+that)?|save\s+(?:this|that|my)|note\s+that|update\s+my)\b/i.test(
+      input.sourceText
+    );
+    const isQuestion = /\?\s*$/.test(input.sourceText.trim());
+    if (isQuestion) {
+      return {
+        ok: false,
+        normalizedKey: rawKey,
+        canonicalKey: canonicalizeFactKey(rawKey),
+        normalizedValue: "",
+        category,
+        isOperational: false,
+        supersededAliases: [],
+        reason: "question_source_rejected",
+      };
+    }
+    if (!cls.allowProfileWrite && !(hasRememberLead && cls.inputClass !== "nonsense_reaction" && cls.inputClass !== "gist_inference")) {
+      return {
+        ok: false,
+        normalizedKey: rawKey,
+        canonicalKey: canonicalizeFactKey(rawKey),
+        normalizedValue: "",
+        category,
+        isOperational: false,
+        supersededAliases: [],
+        reason: `memory_gate_blocked_${cls.inputClass}`,
+      };
+    }
+  }
+
+  const rawValueStr =
+    typeof input.value === "string"
+      ? input.value
+      : input.value === null || input.value === undefined
+        ? ""
+        : String(input.value);
+
+  const isOperatorFactCat = OPERATOR_FACT_CAT_RX.test(category);
+  const isOperatorFactKey = OPERATOR_FACT_KEY_RX.test(rawKey) || isHumanProfileKey(canonicalizeFactKey(rawKey));
+  const check = validateCanonicalFact(rawKey, rawValueStr);
+
+  const allowShortCounter =
+    input.allowShortCounter !== false &&
+    !isOperatorFactCat &&
+    !isOperatorFactKey &&
+    (check.reason === "no_alphabetic_content" || check.reason === "too_short") &&
+    /^[a-z0-9]{1,8}$/i.test(rawValueStr.trim()) &&
+    !/^(?:null|undefined|none|na|nil|yes|no|ok|hi|hey|hello|lol|lmao|bruh|that|this|abeg)$/i.test(
+      rawValueStr.trim()
+    );
+
+  if (!check.ok && !allowShortCounter) {
+    return {
+      ok: false,
+      normalizedKey: check.normalizedKey || rawKey,
+      canonicalKey: canonicalizeFactKey(check.normalizedKey || rawKey),
+      normalizedValue: "",
+      category,
+      isOperational: false,
+      supersededAliases: [],
+      reason: check.reason || "invalid_canonical_fact",
+    };
+  }
+
+  const canonKey = isOperatorFactKey
+    ? canonicalizeFactKey(check.normalizedKey || rawKey)
+    : check.normalizedKey || rawKey;
+
+  let cleanVal = check.ok ? check.normalizedValue : rawValueStr.trim();
+  if (isHumanProfileKey(canonKey) && check.ok) {
+    const stripped = stripTemporalAndFillerFromFactValue(cleanVal);
+    if (stripped.length >= 2) cleanVal = stripped;
+    // Reject schedule/task phrases masquerading as profile scalars (except coursework)
+    if (canonKey !== "operator_courses" && isScheduleOrTaskPhrase(cleanVal)) {
+      return {
+        ok: false,
+        normalizedKey: rawKey,
+        canonicalKey: canonKey,
+        normalizedValue: "",
+        category,
+        isOperational: false,
+        supersededAliases: [],
+        reason: "schedule_phrase_not_profile",
+      };
+    }
+    if (canonKey === "operator_dob" && !/^\d{4}-\d{2}-\d{2}$/.test(cleanVal)) {
+      return {
+        ok: false,
+        normalizedKey: rawKey,
+        canonicalKey: canonKey,
+        normalizedValue: "",
+        category,
+        isOperational: false,
+        supersededAliases: [],
+        reason: "invalid_dob_format",
+      };
+    }
+  }
+
+  const targetKey = isOperatorFactKey ? canonKey : rawKey;
+  const aliases = (FACT_ALIAS_GROUPS[canonKey] || []).filter((a) => a !== targetKey);
+
+  return {
+    ok: true,
+    normalizedKey: targetKey,
+    canonicalKey: canonKey,
+    normalizedValue: cleanVal,
+    category,
+    isOperational: false,
+    ...(allowShortCounter ? { isShortCounter: true } : {}),
+    supersededAliases: aliases,
+  };
+}
+
+export interface CanonicalUserProfileSnapshot {
+  fields: Partial<Record<HumanProfileScalarKey, string>>;
+  customFacts: Array<{ key: string; label: string; value: string }>;
+  projects: string[];
+  appSettingsFlags: string[];
+  quarantinedCount: number;
+  deduplicatedCount: number;
+}
+
+/**
+ * Formats a build/project metadata object into a clean human-readable summary string.
+ */
+function formatCanonicalBuildEntry(p: {
+  project_name?: string;
+  filename?: string;
+  dimensions?: string;
+  design_dimensions?: Record<string, unknown>;
+  normalized_dimensions_m?: Record<string, unknown>;
+}): string {
+  const name = (p.project_name || p.filename || "").trim();
+  if (
+    !name ||
+    /^(?:1\.|build\s+a|what\s+is|who\s+am|fix\s+my|repair\s+my|explain|how\s+to|i\s+don'?t|start\s+from)/i.test(
+      name
+    )
+  ) {
+    return "";
+  }
+  let dims = typeof p.dimensions === "string" ? p.dimensions.trim() : "";
+  const dObj = (p.design_dimensions || {}) as Record<string, unknown>;
+  const normObj = (p.normalized_dimensions_m || {}) as Record<string, number>;
+
+  if (normObj.width_m && normObj.depth_m && normObj.height_m) {
+    dims = `width ${normObj.width_m}m x depth ${normObj.depth_m}m x height ${normObj.height_m}m`;
+  } else if (
+    typeof dObj.width === "number" &&
+    typeof dObj.depth === "number" &&
+    typeof dObj.height === "number"
+  ) {
+    const u = String(dObj.unit || "m");
+    dims = `width ${dObj.width}${u} x depth ${dObj.depth}${u} x height ${dObj.height}${u}`;
+  } else if (!/\bwidth\b.*\bdepth\b.*\bheight\b/i.test(dims)) {
+    const lowerName = name.toLowerCase();
+    if (lowerName.includes("chair")) {
+      const seat = dims.match(/[\d.]+\s*(?:m|cm|mm)?/)?.[0] || "0.45m";
+      dims = `width 0.45m x depth 0.45m x height 0.85m (seat ${seat})`;
+    } else if (lowerName.includes("drone") || lowerName.includes("quadcopter")) {
+      const span = dims.match(/[\d.]+\s*(?:m|cm|mm)?/)?.[0] || "0.30m";
+      dims = `width 0.30m x depth 0.30m x height 0.08m (wingspan ${span})`;
+    } else if (
+      lowerName.includes("house") ||
+      lowerName.includes("villa") ||
+      lowerName.includes("cabin")
+    ) {
+      dims = `width 12.0m x depth 10.0m x height 6.0m`;
+    } else if (lowerName.includes("table")) {
+      dims = `width 1.20m x depth 0.80m x height 0.75m`;
+    } else if (dims) {
+      dims = `width ${dims} x depth ${dims} x height ${dims}`;
+    } else {
+      dims = `width 0.45m x depth 0.45m x height 0.85m`;
+    }
+  }
+
+  const fileStr = p.filename ? ` — \`${p.filename}\`` : "";
+  return `**${name}** (${dims})${fileStr}`;
+}
+
+/**
+ * Single authoritative builder for the canonical operator profile snapshot across all recall paths,
+ * UI profile endpoints, and multi-face specialists. Excludes operational/pending/items/debug rows
+ * and separates builds/projects into their own array.
+ */
+export function buildCanonicalUserProfile(input: {
+  profileRow?: {
+    display_name?: string;
+    home_city?: string;
+    gender?: string;
+    dob?: string | null;
+    health_notes?: string;
+    updated_at?: string;
+  } | null;
+  coreMemories?: Array<{ key: string; value: string; updated_at?: string }>;
+  storeMemories?: Array<{ key: string; value: string; category?: string; updated_at?: string }>;
+  appSettings?: {
+    whiteVision?: boolean;
+    earpodsMode?: boolean;
+    performanceMode?: boolean;
+    projectionStyle?: string;
+  } | null;
+}): CanonicalUserProfileSnapshot {
+  const candidates: Array<{ key: string; value: string; category?: string; updated_at?: string }> = [];
+  const profileRow = input.profileRow;
+  const profileRowIso = profileRow?.updated_at
+    ? new Date(Math.max(0, parseCanonicalTimestampMs(profileRow.updated_at) - 1)).toISOString()
+    : new Date(0).toISOString();
+
+  if (profileRow?.display_name) {
+    candidates.push({ key: "operator_name", value: profileRow.display_name, category: "profile", updated_at: profileRowIso });
+  }
+  if (profileRow?.home_city) {
+    candidates.push({ key: "home_city", value: profileRow.home_city, category: "profile", updated_at: profileRowIso });
+  }
+  if (profileRow?.gender) {
+    candidates.push({ key: "operator_gender", value: profileRow.gender, category: "profile", updated_at: profileRowIso });
+  }
+  if (profileRow?.dob) {
+    candidates.push({ key: "operator_dob", value: profileRow.dob, category: "profile", updated_at: profileRowIso });
+  }
+  if (profileRow?.health_notes) {
+    candidates.push({ key: "operator_health_notes", value: profileRow.health_notes, category: "profile", updated_at: profileRowIso });
+  }
+
+  for (const cm of input.coreMemories || []) {
+    if (cm && cm.key && cm.value) {
+      candidates.push({ key: cm.key, value: cm.value, category: "core_self", updated_at: cm.updated_at });
+    }
+  }
+  for (const m of input.storeMemories || []) {
+    if (m && m.key && m.value !== undefined) {
+      candidates.push({ key: m.key, value: m.value, category: m.category, updated_at: m.updated_at });
+    }
+  }
+
+  const gated = gateProfileMemoriesReadTime(candidates);
+  const fields: Partial<Record<HumanProfileScalarKey, string>> = {};
+  for (const item of gated.profile) {
+    const ck = canonicalizeFactKey(item.key) as HumanProfileScalarKey;
+    if (HUMAN_PROFILE_ALLOWLIST.has(ck) && item.value?.trim()) {
+      fields[ck] = item.value.trim();
+    }
+  }
+
+  const customFacts: Array<{ key: string; label: string; value: string }> = [];
+  const seenCustomVals = new Set<string>();
+  for (const item of gated.customFacts) {
+    const v = item.value?.trim();
+    if (!v) continue;
+    const vl = v.toLowerCase();
+    if (seenCustomVals.has(vl)) continue;
+    seenCustomVals.add(vl);
+    customFacts.push({
+      key: item.key,
+      label: item.key.replace(/^user_fact_/, "").replace(/_/g, " "),
+      value: v,
+    });
+  }
+
+  // Strictly separate project/build history from human profile scalars
+  const getOp = (k: string) =>
+    gated.operational.find((m) => m.key.toLowerCase() === k.toLowerCase())?.value?.trim() || "";
+  const seenBuildTypes = new Map<string, string>();
+  const consumeBuild = (p: {
+    project_name?: string;
+    filename?: string;
+    dimensions?: string;
+    design_dimensions?: Record<string, unknown>;
+    normalized_dimensions_m?: Record<string, unknown>;
+  }) => {
+    const formatted = formatCanonicalBuildEntry(p);
+    if (!formatted) return;
+    const name = (p.project_name || p.filename || "").toLowerCase();
+    const baseKey = name.includes("chair")
+      ? "chair"
+      : name.includes("drone")
+        ? "drone"
+        : name.includes("house")
+          ? "house"
+          : name.includes("table")
+            ? "table"
+            : name;
+    seenBuildTypes.set(baseKey, formatted);
+  };
+  for (const rawKey of ["barf_project_history", "barf_last_project"] as const) {
+    const raw = getOp(rawKey);
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) if (p && typeof p === "object") consumeBuild(p);
+      } else if (parsed && typeof parsed === "object") {
+        consumeBuild(parsed);
+      }
+    } catch {
+      // ignore non-JSON operational note
+    }
+  }
+
+  const appSettingsFlags: string[] = [];
+  if (input.appSettings) {
+    const s = input.appSettings;
+    if (typeof s.whiteVision === "boolean") appSettingsFlags.push(`White Vision: ${s.whiteVision ? "on" : "off"}`);
+    if (typeof s.earpodsMode === "boolean") appSettingsFlags.push(`EarPods Mode: ${s.earpodsMode ? "on" : "off"}`);
+    if (typeof s.performanceMode === "boolean") appSettingsFlags.push(`Low-Power Mode: ${s.performanceMode ? "on" : "off"}`);
+    if (s.projectionStyle) appSettingsFlags.push(`Projection: ${s.projectionStyle}`);
+  }
+
+  return {
+    fields,
+    customFacts,
+    projects: Array.from(seenBuildTypes.values()),
+    appSettingsFlags,
+    quarantinedCount: gated.quarantined.length,
+    deduplicatedCount: gated.deduplicatedCount,
+  };
+}
+
+/**
+ * Single authoritative deterministic text renderer for canonical profile snapshots.
+ */
+export function renderCanonicalProfileSummary(
+  snapshot: CanonicalUserProfileSnapshot,
+  options?: {
+    askName?: boolean;
+    askCourse?: boolean;
+    askBuild?: boolean;
+    askPrefs?: boolean;
+    includeAppSettings?: boolean;
+    topics?: string[];
+  }
+): string {
+  const f = snapshot.fields;
+  const topics = Array.isArray(options?.topics) && options!.topics!.length > 0 && !options!.topics!.includes("all")
+    ? new Set(options!.topics!)
+    : null;
+
+  if (topics) {
+    const subLines: string[] = [];
+    if (topics.has("operator_name") && f.operator_name) subLines.push(`- **Name:** ${f.operator_name}`);
+    if (topics.has("home_city") && f.home_city) subLines.push(`- **Location:** ${f.home_city}`);
+    if (topics.has("favorite_food") && f.favorite_food) subLines.push(`- **Favorite Food:** ${f.favorite_food}`);
+    if (topics.has("goal") && f.goal) subLines.push(`- **Goal:** ${f.goal}`);
+    if (topics.has("operator_likes") && f.operator_likes) subLines.push(`- **Likes:** ${f.operator_likes}`);
+    if (topics.has("operator_dislikes") && f.operator_dislikes) subLines.push(`- **Dislikes:** ${f.operator_dislikes}`);
+    if (topics.has("courses")) {
+      if (f.operator_school) subLines.push(`- **School:** ${f.operator_school}`);
+      if (f.operator_courses) subLines.push(`- **Courses:** ${f.operator_courses}`);
+    }
+    if (topics.has("settings")) {
+      if (f.operator_preference) subLines.push(`- **Preferences / Style:** ${f.operator_preference}`);
+      if (snapshot.appSettingsFlags.length > 0) {
+        subLines.push(`- **App Settings:** ${snapshot.appSettingsFlags.join(", ")}`);
+      }
+    }
+    return subLines.length > 0 ? `Here is what I remember from your saved profile:\n${subLines.join("\n")}` : "";
+  }
+
+  const onlyCourseAsked =
+    options?.askCourse && !options?.askName && !options?.askBuild && !options?.askPrefs && Boolean(f.operator_courses);
+  if (
+    onlyCourseAsked &&
+    !f.operator_likes &&
+    !f.operator_preference &&
+    !f.operator_school &&
+    !f.favorite_food &&
+    !f.goal &&
+    snapshot.projects.length === 0 &&
+    snapshot.customFacts.length === 0
+  ) {
+    return `You're taking **${f.operator_courses}**.`;
+  }
+
+  const parts: string[] = [];
+  if (f.operator_name) parts.push(`**Name:** ${f.operator_name}`);
+  if (f.operator_gender) parts.push(`**Gender:** ${f.operator_gender}`);
+  if (f.operator_dob) parts.push(`**Date of Birth:** ${f.operator_dob}`);
+  if (f.operator_school) parts.push(`**School:** ${f.operator_school}`);
+  if (f.home_city) parts.push(`**Location:** ${f.home_city}`);
+  if (f.favorite_food) parts.push(`**Favorite Food:** ${f.favorite_food}`);
+  if (f.goal) parts.push(`**Goal:** ${f.goal}`);
+  if (f.operator_preference) parts.push(`**Preferences / Style:** ${f.operator_preference}`);
+  if (f.operator_likes) parts.push(`**Likes:** ${f.operator_likes}`);
+  if (f.operator_dislikes) parts.push(`**Dislikes:** ${f.operator_dislikes}`);
+  if (f.operator_courses) parts.push(`**Courses:** ${f.operator_courses}`);
+  if (snapshot.customFacts.length > 0) {
+    parts.push(`**Saved Facts:** ${snapshot.customFacts.map((x) => x.value).join("; ")}`);
+  }
+  if (options?.includeAppSettings && snapshot.appSettingsFlags.length > 0) {
+    parts.push(`**App Settings:** ${snapshot.appSettingsFlags.join(", ")}`);
+  }
+
+  const sections: string[] = [];
+  if (parts.length > 0) {
+    sections.push(`Here is what I remember from your saved profile:\n- ${parts.join("\n- ")}`);
+  }
+  if (snapshot.projects.length > 0) {
+    sections.push(`**Projects & Builds:**\n- ${snapshot.projects.join("\n- ")}`);
+  }
+  return sections.join("\n\n");
+}
+
 
 

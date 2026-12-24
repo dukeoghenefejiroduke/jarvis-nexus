@@ -1,5 +1,8 @@
 import { FileManager, WorkspaceFileInfo } from "./fileManager.js";
-import { validateCanonicalFact } from "./invariants.js";
+import {
+  isEligibleProjectTopic,
+  validateMemoryWriteCandidate,
+} from "./invariants.js";
 import {
   MemoryRecord,
   MemoryStore,
@@ -125,6 +128,36 @@ export class ContextManager {
     }
     const savedKeys: string[] = [];
 
+    // Strip interrogative sentences when capturing declarative facts so combined turns
+    // like "I like robotics. What is my name?" still persist likes/prefs cleanly,
+    // while pure questions, reactions, filler, commands, episodic events, and hedged gists never write profile facts.
+    const declarativeText = trimmed
+      .split(/(?<=[.!?])\s+|\n+/)
+      .filter((s) => s.trim().length > 0 && !s.trim().endsWith("?"))
+      .join(" ")
+      .trim();
+
+    const saveValidated = (
+      key: string,
+      value: string,
+      category: string,
+      sourceClause?: string
+    ): boolean => {
+      const verdict = validateMemoryWriteCandidate({
+        key,
+        value,
+        category,
+        sourceText: sourceClause || declarativeText || trimmed,
+      });
+      if (!verdict.ok) return false;
+      for (const alias of verdict.supersededAliases) {
+        this.memoryStore.deleteMemory(alias);
+      }
+      this.memoryStore.saveMemory(verdict.normalizedKey, verdict.normalizedValue, verdict.category);
+      savedKeys.push(verdict.normalizedKey);
+      return true;
+    };
+
     const NON_NAME_WORDS = new Set([
       "what", "who", "how", "when", "where", "why", "lost", "stuck", "confused",
       "tired", "stressed", "overwhelmed", "anxious", "frustrated", "happy",
@@ -143,11 +176,11 @@ export class ContextManager {
     ]);
 
     // 1. Operator Name / Identity ("My name is...", "Call me...", "I'm Duke", "I am Fejiro")
-    const explicitNameMatch = trimmed.match(
+    const explicitNameMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:my name(?:\s+is|'s)|call me|you can call me)\s+([a-zA-Z][a-zA-Z0-9 .'-]{1,40}?)(?=\s+(?:and|who|from|at|in|building|working|studying)\b|[.!?,]|$)/i
     );
     const iamNameMatch = !explicitNameMatch
-      ? trimmed.match(
+      ? declarativeText.match(
           /(?:^|[.!?]\s+|,\s*)(?:i'm|i\s+am)\s+([a-zA-Z][a-zA-Z0-9'-]{1,24}(?:\s+[A-Z][a-zA-Z0-9'-]{1,24})?)(?=\s+(?:and|who|from|at|in|building|working|studying)\b|[.!?,]|$)/i
         )
       : null;
@@ -156,8 +189,7 @@ export class ContextManager {
       const nameVal = explicitNameMatch[1].trim();
       const firstTok = nameVal.split(/\s+/)[0]?.toLowerCase() || "";
       if (nameVal && !NON_NAME_WORDS.has(firstTok)) {
-        this.memoryStore.saveMemory("operator_name", nameVal, "identity");
-        savedKeys.push("operator_name");
+        saveValidated("operator_name", nameVal, "identity", explicitNameMatch[0]);
       }
     } else if (iamNameMatch) {
       const candidate = iamNameMatch[1].trim();
@@ -177,49 +209,39 @@ export class ContextManager {
         const normalized = words
           .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
           .join(" ");
-        this.memoryStore.saveMemory("operator_name", normalized, "identity");
-        savedKeys.push("operator_name");
+        saveValidated("operator_name", normalized, "identity", iamNameMatch[0]);
       }
     }
 
-    // 1b. School / University & City/State Location
-    const saveValidated = (key: string, value: string, category: string): boolean => {
-      const check = validateCanonicalFact(key, value);
-      if (!check.ok) return false;
-      this.memoryStore.saveMemory(check.normalizedKey, check.normalizedValue, category);
-      savedKeys.push(check.normalizedKey);
-      return true;
-    };
-
-    const explicitSchoolMatch = trimmed.match(
+    const explicitSchoolMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:attend|go\s+to|study\s+at)|my\s+(?:school|university|college|uni)\s+(?:is|'s))\s+([^.!?\n,]{2,60})/i
     );
-    const fuoMatch = trimmed.match(/\b(FUO\s+Bayelsa|Federal\s+University\s+Otuoke(?:\s*,?\s*Bayelsa)?)\b/i);
+    const fuoMatch = declarativeText.match(/\b(FUO\s+Bayelsa|Federal\s+University\s+Otuoke(?:\s*,?\s*Bayelsa)?)\b/i);
     if (explicitSchoolMatch) {
-      saveValidated("operator_school", explicitSchoolMatch[1], "identity");
+      saveValidated("operator_school", explicitSchoolMatch[1], "identity", explicitSchoolMatch[0]);
     } else if (fuoMatch) {
-      saveValidated("operator_school", fuoMatch[1], "identity");
+      saveValidated("operator_school", fuoMatch[1], "identity", fuoMatch[0]);
     }
 
-    const locationMatch = trimmed.match(
+    const locationMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:live|stay)\s+in|i'?m\s+from|my\s+city\s+is|location\s+is)\s+([^.!?\n,]{2,45})/i
     );
     if (locationMatch) {
-      saveValidated("operator_location", locationMatch[1], "identity");
+      saveValidated("home_city", locationMatch[1], "fact", locationMatch[0]);
     }
 
-    const favFoodMatch = trimmed.match(
+    const favFoodMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:my\s+favou?rite\s+food\s+(?:is|=|:))\s+([^.!?\n,]{2,60})/i
     );
     if (favFoodMatch) {
-      saveValidated("favorite_food", favFoodMatch[1], "preference");
+      saveValidated("favorite_food", favFoodMatch[1], "preference", favFoodMatch[0]);
     }
 
-    const goalMatch = trimmed.match(
+    const goalMatch = declarativeText.match(
       /(?:^|[.!?]\s+|,\s*)(?:my\s+goal\s+(?:is|=|:))\s+([^,\n!?]{2,120})/i
     );
     if (goalMatch) {
-      saveValidated("goal", goalMatch[1], "fact");
+      saveValidated("goal", goalMatch[1], "fact", goalMatch[0]);
     }
 
     // 1c. Compact comma/profile list declarations (e.g. "Praise, FUO Bayelsa, anime, short steps")
@@ -233,16 +255,13 @@ export class ContextManager {
       if (parts.length >= 3) {
         const firstTok = parts[0].split(/\s+/)[0]?.toLowerCase() || "";
         if (parts[0] && /^[a-zA-Z][a-zA-Z .'-]{1,24}$/.test(parts[0]) && !NON_NAME_WORDS.has(firstTok) && !explicitNameMatch && !iamNameMatch) {
-          this.memoryStore.saveMemory("operator_name", parts[0], "identity");
-          savedKeys.push("operator_name");
+          saveValidated("operator_name", parts[0], "identity", `my name is ${parts[0]}`);
         }
         for (const token of parts.slice(1)) {
           if (/\b(?:fuo|university|college|school|polytechnic|bayelsa|otuoke|lagos|abuja|ilorin)\b/i.test(token)) {
-            this.memoryStore.saveMemory("operator_school", token, "identity");
-            savedKeys.push("operator_school");
+            saveValidated("operator_school", token, "identity", `my school is ${token}`);
           } else if (/\b(?:short\s+steps?|max\s*\d+\s*steps?|concise|step[- ]by[- ]step|simple)\b/i.test(token)) {
-            this.memoryStore.saveMemory("operator_preference", token, "preference");
-            savedKeys.push("operator_preference");
+            saveValidated("operator_preference", token, "preference", `I prefer ${token}`);
           } else if (token.length >= 2 && token.length <= 45 && !/\b(?:engine|face|brain)\b/i.test(token)) {
             const prevRec = this.memoryStore.getMemory("operator_likes");
             const prevItems = prevRec?.value
@@ -250,8 +269,7 @@ export class ContextManager {
               : [];
             if (!prevItems.some((item) => item.toLowerCase() === token.toLowerCase())) {
               const merged = [...prevItems, token].slice(-5).join("; ");
-              this.memoryStore.saveMemory("operator_likes", merged, "preference");
-              savedKeys.push("operator_likes");
+              saveValidated("operator_likes", merged, "preference", `I like ${token}`);
             }
           }
         }
@@ -259,24 +277,15 @@ export class ContextManager {
     }
 
     // 2. Courses / Academic schedule
-    const courseMatch = trimmed.match(
+    const courseMatch = declarativeText.match(
       /(?:i(?:'m| am)\s+(?:taking|enrolled in)|my courses(?: are)?|my classes(?: are)?)\s+([^.!?]{3,140})/i
     );
     if (courseMatch) {
       const coursesVal = courseMatch[1].trim();
       if (coursesVal && !/\?/.test(coursesVal)) {
-        this.memoryStore.saveMemory("operator_courses", coursesVal, "course");
-        savedKeys.push("operator_courses");
+        saveValidated("operator_courses", coursesVal, "course", courseMatch[0]);
       }
     }
-
-    // Strip interrogative sentences when capturing declarative facts so combined turns
-    // like "I like robotics. What is my name?" still persist likes/prefs cleanly.
-    const declarativeText = trimmed
-      .split(/(?<=[.!?])\s+|\n+/)
-      .filter((s) => s.trim().length > 0 && !s.trim().endsWith("?"))
-      .join(" ")
-      .trim();
 
     // 3. Explicit assignment / deadline facts
     const assignMatch = declarativeText.match(
@@ -285,8 +294,7 @@ export class ContextManager {
     if (assignMatch) {
       const label = (assignMatch[1] ? `${assignMatch[1].trim()} ` : "") + "deadline";
       const safeKey = `coursework_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
-      this.memoryStore.saveMemory(safeKey, declarativeText.slice(0, 180), "course");
-      savedKeys.push(safeKey);
+      saveValidated(safeKey, declarativeText.slice(0, 180), "course", assignMatch[0]);
     }
 
     // 3b. Explicit builds note & dimension overrides ("My chair is 30cm wide, 30cm deep, 50cm high. Save this.")
@@ -372,12 +380,7 @@ export class ContextManager {
       /(?:i prefer|always keep responses?|my preferred style is|my style is|keep explanations?|talk to me)\s+([^.!?]{3,120})/i
     );
     if (prefMatch) {
-      this.memoryStore.saveMemory(
-        "operator_preference",
-        prefMatch[1].trim(),
-        "preference"
-      );
-      savedKeys.push("operator_preference");
+      saveValidated("operator_preference", prefMatch[1].trim(), "preference", prefMatch[0]);
     }
 
     const likesMatch = declarativeText.match(
@@ -396,8 +399,7 @@ export class ContextManager {
         : [];
       if (!prevItems.some((item) => item.toLowerCase() === newLike.toLowerCase())) {
         const merged = [...prevItems, newLike].slice(-5).join("; ");
-        this.memoryStore.saveMemory("operator_likes", merged, "preference");
-        savedKeys.push("operator_likes");
+        saveValidated("operator_likes", merged, "preference", likesMatch[0]);
       }
     }
 
@@ -412,8 +414,7 @@ export class ContextManager {
         : [];
       if (!prevItems.some((item) => item.toLowerCase() === newDislike.toLowerCase())) {
         const merged = [...prevItems, newDislike].slice(-5).join("; ");
-        this.memoryStore.saveMemory("operator_dislikes", merged, "preference");
-        savedKeys.push("operator_dislikes");
+        saveValidated("operator_dislikes", merged, "preference", dislikesMatch[0]);
       }
     }
 
@@ -425,8 +426,7 @@ export class ContextManager {
       const factBody = rememberMatch[1].trim();
       const slug = factBody.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "note";
       const key = `user_fact_${slug}`;
-      this.memoryStore.saveMemory(key, factBody, "fact");
-      savedKeys.push(key);
+      saveValidated(key, factBody, "fact", rememberMatch[0]);
     }
 
     const accentFixMatch = declarativeText.match(
@@ -451,15 +451,12 @@ export class ContextManager {
     const nextTurns = (Number(turnsRec?.value || 0) || 0) + 1;
     this.memoryStore.saveMemory("relationship_turns", String(nextTurns), "session");
 
-    // 5. Rolling session topic context (skip meta recall questions, unsafe prompts & bare greetings)
-    const isMetaRecallOrControl =
-      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+(?:i|you(?:\/i)?)\s+(?:build|make|create|design|work|say|ask)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|know\s+about\s+me\b|replay\s+(?:my\s+)?last\s+project|continue(?:\s+last\s+project)?|leave\s+topic|drop\s+topic|clear\s+topic|calm(?:\s+down)?|listen|stop|what\s+time|hi|hello|hey|nice\s+to\s+meet\s+you)\b/i.test(
-        trimmed
-      ) ||
+    // 5. Rolling session topic context (skip meta recall questions, unsafe prompts, reactions, gists & bare greetings)
+    const isUnsafeTopic =
       /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone|puberty|wet\s+dreams?|menstruat)\b/i.test(
         trimmed
       );
-    if (trimmed.length >= 6 && !isMetaRecallOrControl) {
+    if (isEligibleProjectTopic(trimmed) && !isUnsafeTopic) {
       this.memoryStore.saveMemory(
         "last_session_topic",
         trimmed.slice(0, 140),
@@ -551,10 +548,7 @@ export class ContextManager {
   }> {
     const clean = (topic || "").replace(/\s+/g, " ").trim().slice(0, 140);
     if (
-      clean.length < 6 ||
-      /^(?:what(?:'s| is)\s+my\s+name|who\s+am\s+i|what\s+did\s+(?:i|you(?:\/i)?)\s+(?:build|make|create|design|work|say|ask)|what\s+do\s+i\s+(?:like|love|hate|dislike|prefer)|what\s+do\s+you\s+(?:remember|know)\s+about\s+me|know\s+about\s+me\b|what\s+time|hi|hello|hey|status|clear|stop|calm(?:\s+down)?|listen|leave\s+topic|drop\s+topic|clear\s+topic|help|continue|replay\s+last\s+project)\b/i.test(
-        clean
-      ) ||
+      !isEligibleProjectTopic(clean) ||
       /\b(?:damage|sabotage|destroy|hack|spy|eavesdrop|track\s+stranger|enter\s+someone(?:'s)?\s+phone|puberty|wet\s+dreams?|menstruat)\b/i.test(
         clean
       )

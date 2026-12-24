@@ -67,6 +67,7 @@ import {
   verifySpecificConfirmationPhrase,
 } from "./hardwareGate.js";
 import {
+  buildCanonicalUserProfile,
   canonicalizeFactKey,
   classifyMemoryInput,
   classifySelfReferenceQuery,
@@ -81,10 +82,12 @@ import {
   parseNaturalReminderInput,
   parseUserMessageIntent,
   partitionQueueBatchForExecution,
+  renderCanonicalProfileSummary,
   resolveCorrectionTargetKey,
   stripTemporalAndFillerFromFactValue,
   validateCanonicalFact,
   validateFinalResponse,
+  validateMemoryWriteCandidate,
   type StoredFactSnapshot,
 } from "./invariants.js";
 import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
@@ -219,6 +222,52 @@ export async function executeToolGuarded(
           message: check.reason || `Say "${check.requiredPhrase}" to proceed.`,
         };
       }
+    }
+  }
+
+  // Enforce unified memory write gate BEFORE any tool executes (blocks LLM-hallucinated or ungrounded writes)
+  if ((toolName === "save_memory" || toolName === "update_memory") && args.confirmed !== true) {
+    const key = String(args.key ?? "");
+    const value = String(args.value ?? "");
+    const category = typeof args.category === "string" ? args.category : undefined;
+    if (!isOperationalMemoryKey(key, category)) {
+      const origMatch = options?.requestPreview?.match(/Original operator request:\s*"([^"]+)"/);
+      const sourceText = origMatch ? origMatch[1] : options?.requestPreview || "";
+      const corr = sourceText ? detectCorrectionSemantics(sourceText) : { isCorrection: false };
+      const gate = validateMemoryWriteCandidate({
+        key,
+        value,
+        category,
+        sourceText: sourceText || undefined,
+        allowShortCounter: true,
+        isExplicitCorrection: Boolean(corr.isCorrection),
+      });
+      if (!gate.ok) {
+        return {
+          status: "rejected_by_memory_gate",
+          blocked: true,
+          tool: toolName,
+          reason: gate.reason || "rejected_by_memory_gate",
+          message: `Skipped saving non-profile conversational text (${gate.reason || "rejected_by_memory_gate"}).`,
+        };
+      }
+    }
+  } else if (toolName === "update_user_profile" && args.confirm_overwrite !== true && options?.requestPreview) {
+    const origMatch = options.requestPreview.match(/Original operator request:\s*"([^"]+)"/);
+    const sourceText = (origMatch ? origMatch[1] : options.requestPreview).trim();
+    const memClass = classifyMemoryInput(sourceText);
+    const corr = detectCorrectionSemantics(sourceText);
+    const hasExplicitSelfStatement = /\b(?:my\s+(?:name|gender|city|home|birth|dob|age|school)|i\s+live\s+in|i'?m\s+(?:male|female|from)|call\s+me)\b/i.test(
+      sourceText
+    );
+    if (!memClass.allowProfileWrite && !corr.isCorrection && !hasExplicitSelfStatement) {
+      return {
+        status: "rejected_by_memory_gate",
+        blocked: true,
+        tool: toolName,
+        reason: `input_${memClass.inputClass}`,
+        message: "Skipped updating profile from non-profile conversational text.",
+      };
     }
   }
 
@@ -1913,6 +1962,30 @@ function formatCanonicalBuildItem(p: {
   return `**${name}** (${dims})${fileStr}`;
 }
 
+function buildCanonicalProfileForRegistry(
+  toolRegistry: ToolRegistry,
+  rawMems: Array<{ key: string; value: string; category?: string; updated_at?: string; source_face?: string }>
+) {
+  const coreMem = toolRegistry.getCoreMemory?.() || null;
+  const ctxUid = toolRegistry.getActiveSessionContext?.().userId || "primary";
+  const userProfile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
+  const appSettings = coreMem ? coreMem.getAppSettings(ctxUid) : null;
+  const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
+  return buildCanonicalUserProfile({
+    profileRow: userProfile,
+    coreMemories,
+    storeMemories: rawMems,
+    appSettings: appSettings
+      ? {
+          whiteVision: appSettings.whiteVision,
+          earpodsMode: appSettings.earpodsMode,
+          performanceMode: appSettings.performanceMode,
+          projectionStyle: appSettings.projectionStyle,
+        }
+      : null,
+  });
+}
+
 function buildFullOwnerProfileSummary(
   allMems: Array<{ key: string; value: string; category?: string; updated_at?: string }>,
   options?: {
@@ -1920,165 +1993,42 @@ function buildFullOwnerProfileSummary(
     askCourse?: boolean;
     askBuild?: boolean;
     askPrefs?: boolean;
-  }
+    includeSettings?: boolean;
+    topics?: string[];
+  },
+  toolRegistry?: ToolRegistry
 ): string {
-  const gated = gateProfileMemoriesReadTime(allMems);
-  const profileMap = new Map<string, string>();
-  for (const m of gated.profile) {
-    if (m.value?.trim()) {
-      profileMap.set(m.key, m.value.trim());
-    }
-  }
-  const getProfileField = (key: string) => profileMap.get(key) || "";
-  const userName = getProfileField("operator_name");
-  const school = getProfileField("operator_school");
-  const location = getProfileField("home_city");
-  const favoriteFood = getProfileField("favorite_food");
-  const goal = getProfileField("goal");
-  const courses = getProfileField("operator_courses");
-  const stylePref = getProfileField("operator_preference");
-  const likes = getProfileField("operator_likes");
-  const dislikes = getProfileField("operator_dislikes");
-  const gender = getProfileField("operator_gender");
-  const dob = getProfileField("operator_dob");
+  const canonical = toolRegistry
+    ? buildCanonicalProfileForRegistry(toolRegistry, allMems)
+    : buildCanonicalUserProfile({ storeMemories: allMems });
 
-  const factItems: string[] = [];
-  const seenFactValues = new Set<string>();
-  for (const m of gated.customFacts) {
-    const val = m.value?.trim();
-    if (!val) continue;
-    const normVal = val.toLowerCase();
-    if (seenFactValues.has(normVal)) continue;
-    seenFactValues.add(normVal);
-    factItems.push(val);
+  const hasSingleCourseOnly =
+    Boolean(options?.askCourse) &&
+    !options?.askName &&
+    !options?.askBuild &&
+    !options?.askPrefs &&
+    Boolean(canonical.fields.operator_courses) &&
+    !canonical.fields.operator_name &&
+    !canonical.fields.home_city &&
+    !canonical.fields.favorite_food &&
+    !canonical.fields.goal &&
+    !canonical.fields.operator_school &&
+    !canonical.fields.operator_likes &&
+    !canonical.fields.operator_preference &&
+    canonical.customFacts.length === 0 &&
+    canonical.projects.length === 0;
+  if (hasSingleCourseOnly) {
+    return `You're taking **${canonical.fields.operator_courses}**.`;
   }
 
-  // Operational build/project registry kept strictly separated from human profile scalars
-  const getOp = (k: string) =>
-    gated.operational.find((m) => m.key.toLowerCase() === k.toLowerCase())?.value?.trim() || "";
-  const barfLastRaw = getOp("barf_last_project");
-  const barfHistRaw = getOp("barf_project_history");
-
-  const buildItems: string[] = [];
-  const seenBuildTypes = new Map<string, string>(); // base object type -> latest formatted item
-
-  const processBuildEntry = (p: {
-    project_name?: string;
-    filename?: string;
-    dimensions?: string;
-    design_dimensions?: Record<string, unknown>;
-    normalized_dimensions_m?: Record<string, unknown>;
-  }) => {
-    const formatted = formatCanonicalBuildItem(p);
-    if (!formatted) return;
-    const name = (p.project_name || p.filename || "").toLowerCase();
-    const baseKey = name.includes("chair")
-      ? "chair"
-      : name.includes("drone")
-        ? "drone"
-        : name.includes("house")
-          ? "house"
-          : name.includes("table")
-            ? "table"
-            : name;
-    seenBuildTypes.set(baseKey, formatted);
-  };
-
-  if (barfHistRaw) {
-    try {
-      const hist = JSON.parse(barfHistRaw) as Array<{
-        project_name?: string;
-        filename?: string;
-        dimensions?: string;
-        design_dimensions?: Record<string, unknown>;
-        normalized_dimensions_m?: Record<string, unknown>;
-      }>;
-      if (Array.isArray(hist)) {
-        for (const p of hist) {
-          processBuildEntry(p);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  if (barfLastRaw) {
-    try {
-      const p = JSON.parse(barfLastRaw) as {
-        project_name?: string;
-        filename?: string;
-        dimensions?: string;
-        design_dimensions?: Record<string, unknown>;
-        normalized_dimensions_m?: Record<string, unknown>;
-      };
-      processBuildEntry(p);
-    } catch {
-      // ignore
-    }
-  }
-
-  for (const item of seenBuildTypes.values()) {
-    buildItems.push(item);
-  }
-
-  const hasAny =
-    Boolean(userName) ||
-    Boolean(school) ||
-    Boolean(location) ||
-    Boolean(favoriteFood) ||
-    Boolean(goal) ||
-    Boolean(courses) ||
-    Boolean(stylePref) ||
-    Boolean(likes) ||
-    Boolean(dislikes) ||
-    Boolean(gender) ||
-    Boolean(dob) ||
-    factItems.length > 0 ||
-    buildItems.length > 0;
-
-  if (!hasAny) {
-    return "";
-  }
-
-  // Keep terse single-subject recall while combining full profile whenever multiple fields exist.
-  const onlyCourseAsked =
-    options?.askCourse && !options?.askName && !options?.askBuild && !options?.askPrefs && Boolean(courses);
-  if (
-    onlyCourseAsked &&
-    !likes &&
-    !stylePref &&
-    !school &&
-    !favoriteFood &&
-    !goal &&
-    buildItems.length === 0 &&
-    factItems.length === 0
-  ) {
-    return `You're taking **${courses}**.`;
-  }
-
-  const parts: string[] = [];
-  if (userName) parts.push(`**Name:** ${userName}`);
-  if (gender) parts.push(`**Gender:** ${gender}`);
-  if (dob) parts.push(`**Date of Birth:** ${dob}`);
-  if (school) parts.push(`**School:** ${school}`);
-  if (location) parts.push(`**Location:** ${location}`);
-  if (favoriteFood) parts.push(`**Favorite Food:** ${favoriteFood}`);
-  if (goal) parts.push(`**Goal:** ${goal}`);
-  if (stylePref) parts.push(`**Preferences / Style:** ${stylePref}`);
-  if (likes) parts.push(`**Likes:** ${likes}`);
-  if (dislikes) parts.push(`**Dislikes:** ${dislikes}`);
-  if (courses) parts.push(`**Courses:** ${courses}`);
-  if (factItems.length > 0) parts.push(`**Saved Facts:** ${factItems.join("; ")}`);
-
-  const sections: string[] = [];
-  if (parts.length > 0) {
-    sections.push(`Here is what I remember from your saved profile:\n- ${parts.join("\n- ")}`);
-  }
-  if (buildItems.length > 0) {
-    sections.push(`**Projects & Builds:**\n- ${buildItems.join("\n- ")}`);
-  }
-  return sections.join("\n\n");
+  return renderCanonicalProfileSummary(canonical, {
+    askName: options?.askName,
+    askCourse: options?.askCourse,
+    askBuild: options?.askBuild,
+    askPrefs: options?.askPrefs,
+    includeAppSettings: options?.includeSettings,
+    topics: options?.topics,
+  });
 }
 
 function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
@@ -3547,11 +3497,16 @@ export interface DeviceBridgeAction {
     | "voice_stop"
     | "bluetooth_scan"
     | "wifi_bridge"
-    | "smart_home_bridge";
+    | "smart_home_bridge"
+    | "clipboard_copy"
+    | "browser_notify"
+    | "vibrate";
   state?: "on" | "off";
   stop_camera?: boolean;
   target?: string;
+  value?: string;
   hardware_connected?: boolean;
+  low_risk_reversible?: boolean;
   bridge_type?: string;
 }
 
@@ -4517,10 +4472,10 @@ async function tryZeroTokenFastPath(
     )
   ) {
     const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
-      memories?: Array<{ key: string; value: string; category?: string }>;
+      memories?: Array<{ key: string; value: string; category?: string; updated_at?: string }>;
     };
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
-    const summary = buildFullOwnerProfileSummary(mems);
+    const summary = buildFullOwnerProfileSummary(mems, undefined, toolRegistry);
     if (summary) {
       return {
         handled: true,
@@ -5617,7 +5572,14 @@ async function tryZeroTokenFastPath(
       lower
     )
   ) {
-    const time = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", {})) as Record<string, unknown>;
+    const timeArgs = {
+      ...(appState?.timezone ? { timezone: appState.timezone } : {}),
+      ...(appState?.locale ? { locale: appState.locale } : {}),
+    };
+    const time = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", timeArgs)) as Record<
+      string,
+      unknown
+    >;
     const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string }>;
     };
@@ -6493,7 +6455,11 @@ async function tryZeroTokenFastPath(
 
   // 7p. E.V.I.E. Daily Coordination ("What's next?") & Safe Unconfirmed Message Drafting
   if (stageAgentId === "evie") {
-    const timeRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", {})) as Record<string, unknown>;
+    const evieTimeArgs = {
+      ...(appState?.timezone ? { timezone: appState.timezone } : {}),
+      ...(appState?.locale ? { locale: appState.locale } : {}),
+    };
+    const timeRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", evieTimeArgs)) as Record<string, unknown>;
     const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null }>;
     };
@@ -6677,33 +6643,28 @@ async function tryZeroTokenFastPath(
     (asksNatalieRecall || !/\b(?:prototype|thruster|3d|cad|code|build|audit|scan|motivate)\b/i.test(lower))
   ) {
     const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
-      memories?: Array<{ key: string; value: string; category: string }>;
+      memories?: Array<{ key: string; value: string; category: string; updated_at?: string }>;
     };
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
-    const getMem = (k: string) => mems.find((m) => m.key === k)?.value || "";
-    const userName = getMem("operator_name") || getMem("user_name");
-    const likes = getMem("operator_likes");
-    const dislikes = getMem("operator_dislikes");
-    const stylePref = getMem("operator_preference");
-    const turns = Number(getMem("relationship_turns") || 0) || 0;
-    const recentRaw = getMem("recent_projects");
-    let latestProject = "";
-    if (recentRaw) {
-      try {
-        const arr = JSON.parse(recentRaw) as Array<{ topic?: string }>;
-        latestProject = arr[0]?.topic || "";
-      } catch {
-        latestProject = "";
-      }
-    }
+    const canonical = buildCanonicalProfileForRegistry(toolRegistry, mems);
+    const userName = canonical.fields.operator_name || "";
+    const likes = canonical.fields.operator_likes || "";
+    const dislikes = canonical.fields.operator_dislikes || "";
+    const stylePref = canonical.fields.operator_preference || "";
+    const turns = Number(mems.find((m) => m.key === "relationship_turns")?.value || 0) || 0;
+    const latestProject = canonical.projects[0] || "";
 
     if (asksNatalieRecall) {
-      const summary = buildFullOwnerProfileSummary(mems, {
-        askName: /\b(?:name|who\s+am\s+i|remember\s+about\s+me|know\s+about\s+me)\b/i.test(lower),
-        askCourse: /\b(?:courses?|classes?)\b/i.test(lower),
-        askBuild: /\b(?:build|built|make|made|create|created|design)\b/i.test(lower),
-        askPrefs: /\b(?:like|likes|dislike|prefer|preference|style)\b/i.test(lower),
-      });
+      const summary = buildFullOwnerProfileSummary(
+        mems,
+        {
+          askName: /\b(?:name|who\s+am\s+i|remember\s+about\s+me|know\s+about\s+me)\b/i.test(lower),
+          askCourse: /\b(?:courses?|classes?)\b/i.test(lower),
+          askBuild: /\b(?:build|built|make|made|create|created|design)\b/i.test(lower),
+          askPrefs: /\b(?:like|likes|dislike|prefer|preference|style)\b/i.test(lower),
+        },
+        toolRegistry
+      );
       const content =
         summary ||
         "I don't have anything saved about you in my database yet. Tell me your name, school, likes, or preferred style and I'll save it right away.";
@@ -6799,6 +6760,7 @@ async function tryZeroTokenFastPath(
     const compoundSegments: string[] = [];
     const compoundToolsUsed: string[] = [];
     const compoundExecutions: ToolExecutionRecord[] = [];
+    const compoundDeviceActions: DeviceBridgeAction[] = [];
     const unmatchedClauses: string[] = [];
     let handledMemoryRecall = false;
 
@@ -6919,7 +6881,11 @@ async function tryZeroTokenFastPath(
           clause
         )
       ) {
-        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", {})) as Record<
+        const timeArgs = {
+          ...(appState?.timezone ? { timezone: appState.timezone } : {}),
+          ...(appState?.locale ? { locale: appState.locale } : {}),
+        };
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_time_context", timeArgs)) as Record<
           string,
           unknown
         >;
@@ -6927,7 +6893,7 @@ async function tryZeroTokenFastPath(
         compoundToolsUsed.push("get_time_context");
         compoundExecutions.push({
           tool: "get_time_context",
-          arguments: {},
+          arguments: timeArgs,
           result: res,
         });
         continue;
@@ -7054,7 +7020,7 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8e-lowrisk. Low-risk reversible device controls (permission default ON, zero confirm prompt, honest capability truth)
+      // 8e-lowrisk. Low-risk reversible device controls (permission default ON, zero confirm prompt, real browser bridge or honest capability truth)
       const lowRiskCtrlMatch = clause.match(
         /^(?:please\s+)?(?:set\s+(?:the\s+|my\s+)?(volume|brightness)(?:\s+to)?\s+(\d{1,3})\s*%?|(mute|unmute)(?:\s+(?:the\s+)?(?:volume|audio|sound|mic))?|(pause|resume|play|skip|next\s+track|previous\s+track)(?:\s+(?:the\s+)?(?:music|media|song|track|audio))?|(vibrate)(?:\s+(?:my\s+)?phone)?|copy\s+["']?(.+?)["']?\s+to\s+clipboard|notify\s+me\s+(?:about\s+|that\s+)?(.+))$/i
       );
@@ -7071,16 +7037,57 @@ async function tryZeroTokenFastPath(
           const valRaw = lowRiskCtrlMatch[2] ? Math.max(0, Math.min(100, Number(lowRiskCtrlMatch[2]))) : undefined;
           const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices() || [];
           const hasCapableDevice = wsDevices.length > 0;
+          const copyPayload = lowRiskCtrlMatch[6]?.trim();
+          const notifyPayload = lowRiskCtrlMatch[7]?.trim();
+          const isVibrate = Boolean(lowRiskCtrlMatch[5]);
+
+          if (copyPayload) {
+            compoundDeviceActions.push({
+              type: "clipboard_copy",
+              target: "clipboard",
+              value: copyPayload,
+              hardware_connected: true,
+              low_risk_reversible: true,
+              bridge_type: "browser_clipboard",
+            });
+            compoundSegments.push(
+              `No confirmation needed — requesting browser clipboard copy for "${copyPayload}". Your browser HUD will confirm if permission succeeds.`
+            );
+            continue;
+          }
+          if (notifyPayload) {
+            compoundDeviceActions.push({
+              type: "browser_notify",
+              target: "notification",
+              value: notifyPayload,
+              hardware_connected: true,
+              low_risk_reversible: true,
+              bridge_type: "browser_notification",
+            });
+            compoundSegments.push(
+              `No confirmation needed — requesting a browser notification ("${notifyPayload}"). Check your browser notification permission/banner if nothing pops up.`
+            );
+            continue;
+          }
+          if (isVibrate) {
+            compoundDeviceActions.push({
+              type: "vibrate",
+              target: "haptics",
+              value: "200",
+              hardware_connected: true,
+              low_risk_reversible: true,
+              bridge_type: "browser_vibration",
+            });
+            compoundSegments.push(
+              `No confirmation needed — triggering browser vibration request where supported by this device.`
+            );
+            continue;
+          }
+
           const label =
-            lowRiskCtrlMatch[1] && valRaw !== undefined
-              ? `${actionWord} to ${valRaw}%`
-              : lowRiskCtrlMatch[6]
-                ? "clipboard copy"
-                : lowRiskCtrlMatch[7]
-                  ? "local notification"
-                  : actionWord;
+            lowRiskCtrlMatch[1] && valRaw !== undefined ? `${actionWord} to ${valRaw}%` : actionWord;
           if (hasCapableDevice) {
-            compoundSegments.push(`No confirmation needed — dispatched reversible action: **${label}**.`);
+            compoundSegments.push(`No confirmation needed — dispatched reversible action request: **${label}**.`);
           } else {
             compoundSegments.push(
               `No confirmation needed, but no connected device bridge is available for **${label}** — not executed.`
@@ -7559,40 +7566,23 @@ async function tryZeroTokenFastPath(
         /\b(?:food|goal|source)\b/i.test(clause);
       if (isSpecificFoodGoalRecall) {
         fastPathOpts?.onSelfIntentMatched?.(["favorite_food", "home_city", "goal"]);
-        const coreMem = toolRegistry.getCoreMemory();
-        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
-        const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
-          memories?: Array<{ key: string; value: string; category?: string }>;
+          memories?: Array<{ key: string; value: string; category?: string; updated_at?: string }>;
         };
         const allMems = Array.isArray(res.memories) ? res.memories : [];
-        const findVal = (k: string) => {
-          const val =
-            coreMemories.find((c) => canonicalizeFactKey(c.key) === canonicalizeFactKey(k))?.value ||
-            allMems.find((m) => canonicalizeFactKey(m.key) === canonicalizeFactKey(k))?.value ||
-            "";
-          return validateCanonicalFact(k, val).ok ? val.trim() : "";
-        };
-
-        const food = findVal("favorite_food");
-        const goal = findVal("goal");
-        const city = findVal("home_city");
-
-        const savedFacts: string[] = [];
-        if (food) savedFacts.push(`- **favorite food:** ${food}`);
-        if (city) savedFacts.push(`- **Location:** ${city}`);
-        if (goal) savedFacts.push(`- **goal:** ${goal}`);
-
-        const outLines =
-          savedFacts.length > 0
-            ? [`Here is what I remember from your saved profile:`, ...savedFacts]
-            : [`I don't have your favorite food, home city, or goal saved yet — tell me and I'll store them.`];
-        compoundSegments.push(outLines.join("\n"));
+        const canonical = buildCanonicalProfileForRegistry(toolRegistry, allMems);
+        const rendered = renderCanonicalProfileSummary(canonical, {
+          topics: ["favorite_food", "home_city", "goal"],
+        });
+        compoundSegments.push(
+          rendered ||
+            `I don't have your favorite food, home city, or goal saved yet — tell me and I'll store them.`
+        );
         compoundToolsUsed.push("list_memories");
         compoundExecutions.push({
           tool: "list_memories",
           arguments: {},
-          result: { ...res, core_sources: coreMemories.map((c) => ({ key: c.key, source_face: c.source_face })) },
+          result: { ...res, canonical_profile: canonical },
         });
         continue;
       }
@@ -7658,45 +7648,11 @@ async function tryZeroTokenFastPath(
             memories?: Array<{ key: string; value: string; category: string; updated_at?: string }>;
           };
           const rawMems = Array.isArray(res.memories) ? res.memories : [];
+          const canonical = buildCanonicalProfileForRegistry(toolRegistry, rawMems);
           const coreMem = toolRegistry.getCoreMemory();
           const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
-          const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
-          const appSettings = coreMem ? coreMem.getAppSettings(ctxUid) : null;
           const coreMemories = coreMem ? coreMem.recallCoreMemories(ctxUid) : [];
 
-          // Build clean merged list combining SQLite user_profiles, Core Self, and MemoryStore
-          // through the single canonical read-time gate (profile scalars strictly separated from operational registry).
-          const combinedCandidates: Array<{ key: string; value: string; category?: string; updated_at?: string }> = [];
-          // Subtract 1ms from shared row-level user_profiles.updated_at so field-level corrections always win on ties.
-          const profileRowIso = profile?.updated_at
-            ? new Date(Math.max(0, parseCanonicalTimestampMs(profile.updated_at) - 1)).toISOString()
-            : new Date(0).toISOString();
-          if (profile?.display_name) {
-            combinedCandidates.push({ key: "operator_name", value: profile.display_name, category: "profile", updated_at: profileRowIso });
-          }
-          if (profile?.home_city) {
-            combinedCandidates.push({ key: "home_city", value: profile.home_city, category: "profile", updated_at: profileRowIso });
-          }
-          if (profile?.gender) {
-            combinedCandidates.push({ key: "operator_gender", value: profile.gender, category: "profile", updated_at: profileRowIso });
-          }
-          if (profile?.dob) {
-            combinedCandidates.push({ key: "operator_dob", value: profile.dob, category: "profile", updated_at: profileRowIso });
-          }
-          for (const cm of coreMemories) {
-            combinedCandidates.push({ key: cm.key, value: cm.value, category: "core_self", updated_at: cm.updated_at });
-          }
-          for (const m of rawMems) {
-            combinedCandidates.push({ key: m.key, value: m.value, category: m.category, updated_at: m.updated_at });
-          }
-          const gatedMerged = gateProfileMemoriesReadTime(combinedCandidates);
-          const mergedClean: Array<{ key: string; value: string; category: string; updated_at?: string }> = [
-            ...gatedMerged.profile.map((x) => ({ key: x.key, value: x.value, category: x.category || "profile", updated_at: x.updated_at })),
-            ...gatedMerged.customFacts.map((x) => ({ key: x.key, value: x.value, category: x.category || "fact", updated_at: x.updated_at })),
-            ...gatedMerged.operational.map((x) => ({ key: x.key, value: x.value, category: x.category || "operational", updated_at: x.updated_at })),
-          ];
-
-          // Narrowed clarification or multi-field subset (e.g., "just my city and goal") when NOT asking for full profile or builds
           const fullRequestSelfRef = classifySelfReferenceQuery(
             effectiveRequest,
             Boolean(fastPathOpts?.hasPriorSelfIntent)
@@ -7710,108 +7666,35 @@ async function tryZeroTokenFastPath(
             !topics.includes("all") &&
             !isBuildQ &&
             !/\b(?:what\s+do\s+you\s+(?:know|remember)\s+about\s+me|who\s+am\s+i)\b/i.test(lower);
+
           if (narrowedOnly) {
-            const subLines: string[] = [];
-            const findClean = (canonTarget: string) =>
-              mergedClean.find((x) => canonicalizeFactKey(x.key) === canonTarget)?.value || "";
-            if (topics.includes("operator_name")) {
-              const v = findClean("operator_name");
-              if (v) subLines.push(`- **Name:** ${v}`);
-            }
-            if (topics.includes("home_city")) {
-              const v = findClean("home_city");
-              if (v) subLines.push(`- **Location:** ${v}`);
-            }
-            if (topics.includes("favorite_food")) {
-              const v = findClean("favorite_food");
-              if (v) subLines.push(`- **Favorite Food:** ${v}`);
-            }
-            if (topics.includes("goal")) {
-              const v = findClean("goal");
-              if (v) subLines.push(`- **Goal:** ${v}`);
-            }
-            if (topics.includes("operator_likes")) {
-              const v = findClean("operator_likes");
-              if (v) subLines.push(`- **Likes:** ${v}`);
-            }
-            if (topics.includes("operator_dislikes")) {
-              const v = findClean("operator_dislikes");
-              if (v) subLines.push(`- **Dislikes:** ${v}`);
-            }
-            if (topics.includes("courses")) {
-              const v = findClean("operator_courses");
-              const sc = findClean("operator_school");
-              if (sc) subLines.push(`- **School:** ${sc}`);
-              if (v) subLines.push(`- **Courses:** ${v}`);
-            }
-            if (topics.includes("settings")) {
-              const pref = findClean("operator_preference");
-              if (pref) subLines.push(`- **Preferences / Style:** ${pref}`);
-              if (appSettings) {
-                const settingFlags: string[] = [];
-                if (typeof appSettings.whiteVision === "boolean") {
-                  settingFlags.push(`White Vision: ${appSettings.whiteVision ? "on" : "off"}`);
-                }
-                if (typeof appSettings.earpodsMode === "boolean") {
-                  settingFlags.push(`EarPods Mode: ${appSettings.earpodsMode ? "on" : "off"}`);
-                }
-                if (typeof appSettings.performanceMode === "boolean") {
-                  settingFlags.push(`Low-Power Mode: ${appSettings.performanceMode ? "on" : "off"}`);
-                }
-                if (appSettings.projectionStyle) {
-                  settingFlags.push(`Projection: ${appSettings.projectionStyle}`);
-                }
-                if (settingFlags.length > 0) {
-                  subLines.push(`- **App Settings:** ${settingFlags.join(", ")}`);
-                }
-              }
-            }
-            if (subLines.length > 0) {
-              compoundSegments.push(`Here is what I have saved:\n${subLines.join("\n")}`);
-            } else {
-              compoundSegments.push("I don't have those details saved for you yet — tell me and I'll remember them.");
-            }
+            const subSummary = renderCanonicalProfileSummary(canonical, {
+              topics,
+              includeAppSettings: topics.includes("settings"),
+            });
+            compoundSegments.push(
+              subSummary || "I don't have those details saved for you yet — tell me and I'll remember them."
+            );
             compoundToolsUsed.push("list_memories");
             compoundExecutions.push({
               tool: "list_memories",
               arguments: {},
-              result: { status: "ok", memories: mergedClean },
+              result: { status: "ok", canonical_profile: canonical },
             });
             continue;
           }
 
-          const summary = buildFullOwnerProfileSummary(mergedClean, {
-            askName: isNameQ,
-            askCourse: isCourseQ,
-            askBuild: isBuildQ,
-            askPrefs: isPrefsQ,
-          });
-          const extraLines: string[] = [];
-          if (topics.includes("settings") && appSettings) {
-            const settingFlags: string[] = [];
-            if (typeof appSettings.whiteVision === "boolean") {
-              settingFlags.push(`White Vision: ${appSettings.whiteVision ? "on" : "off"}`);
-            }
-            if (typeof appSettings.earpodsMode === "boolean") {
-              settingFlags.push(`EarPods Mode: ${appSettings.earpodsMode ? "on" : "off"}`);
-            }
-            if (typeof appSettings.performanceMode === "boolean") {
-              settingFlags.push(`Low-Power Mode: ${appSettings.performanceMode ? "on" : "off"}`);
-            }
-            if (appSettings.projectionStyle) {
-              settingFlags.push(`Projection: ${appSettings.projectionStyle}`);
-            }
-            if (settingFlags.length > 0) {
-              extraLines.push(`- **App Settings:** ${settingFlags.join(", ")}`);
-            }
-          }
-          const combinedBlock = extraLines.join("\n");
-          let finalRecall = summary;
-          if (combinedBlock) {
-            finalRecall = summary
-              ? `${summary}\n${combinedBlock}`
-              : `Here is what I remember from your saved profile:\n${combinedBlock}`;
-          }
+          const finalRecall = buildFullOwnerProfileSummary(
+            rawMems,
+            {
+              askName: isNameQ,
+              askCourse: isCourseQ,
+              askBuild: isBuildQ,
+              askPrefs: isPrefsQ,
+              includeSettings: topics.includes("settings"),
+            },
+            toolRegistry
+          );
           compoundSegments.push(
             finalRecall || "I don't have anything saved about you in my database yet."
           );
@@ -7821,6 +7704,7 @@ async function tryZeroTokenFastPath(
             arguments: {},
             result: {
               ...res,
+              canonical_profile: canonical,
               core_sources: coreMemories.map((c) => ({ key: c.key, source_face: c.source_face })),
             },
           });
@@ -7868,7 +7752,7 @@ async function tryZeroTokenFastPath(
       unmatchedClauses.push(clause);
     }
 
-    if ((compoundExecutions.length > 0 || compoundSegments.length > 0) && unmatchedClauses.length === 0) {
+    if ((compoundExecutions.length > 0 || compoundSegments.length > 0 || compoundDeviceActions.length > 0) && unmatchedClauses.length === 0) {
       return {
         handled: true,
         content:
@@ -7877,6 +7761,7 @@ async function tryZeroTokenFastPath(
             : compoundSegments.map((s) => `- ${s}`).join("\n"),
         toolsUsed: compoundToolsUsed,
         toolExecutions: compoundExecutions,
+        ...(compoundDeviceActions.length > 0 ? { deviceBridgeActions: compoundDeviceActions } : {}),
       };
     }
   }
@@ -8647,11 +8532,18 @@ export class Agent {
           this.lastDeviceActions.push(...fastPath.deviceBridgeActions);
         }
         this.mindscape?.watchdog.recordSuccess("agent_loop");
+        const validatedFast = validateFinalResponse(fastPath.content, {
+          userMessage: stageMessage,
+          emergencyActive: this.emergencyStates.get(sessKey)?.active,
+          executedTools: fastPath.toolsUsed,
+          verifiedBridgeDispatched: Boolean(fastPath.deviceBridgeActions && fastPath.deviceBridgeActions.length > 0),
+          isOffline: Boolean(appState?.offline),
+        });
         if (!stageMessage.startsWith("Handoff stage ")) {
           this.messages.push({ role: "user", content: stageMessage });
         }
-        this.messages.push({ role: "assistant", content: fastPath.content });
-        return { content: fastPath.content, toolsUsed: fastPath.toolsUsed };
+        this.messages.push({ role: "assistant", content: validatedFast });
+        return { content: validatedFast, toolsUsed: fastPath.toolsUsed };
       }
     }
 
@@ -9278,9 +9170,9 @@ export class Agent {
           }
           if (e.tool === "list_memories") {
             const mems = Array.isArray(r.memories)
-              ? (r.memories as Array<{ key: string; value: string; category?: string }>)
+              ? (r.memories as Array<{ key: string; value: string; category?: string; updated_at?: string }>)
               : [];
-            return buildFullOwnerProfileSummary(mems) || "Stored memory checked cleanly.";
+            return buildFullOwnerProfileSummary(mems, undefined, this.toolRegistry) || "Stored memory checked cleanly.";
           }
           return String(r.summary || r.message || `Completed \`${e.tool}\` (${String(r.status || "complete")}).`);
         })
@@ -10338,7 +10230,15 @@ export class Agent {
           },
         ];
         this.lastInferenceLatencyMs = 0;
-        const stopOut = formatEarPods(stopFast.content);
+        const stopOut = formatEarPods(
+          validateFinalResponse(stopFast.content, {
+            userMessage,
+            emergencyActive: emergencyUpdate.state.active,
+            executedTools: [],
+            verifiedBridgeDispatched: Boolean(stopFast.deviceBridgeActions && stopFast.deviceBridgeActions.length > 0),
+            isOffline: Boolean(effectiveAppState.offline),
+          })
+        );
         this.messages.push({ role: "user", content: userMessage });
         this.messages.push({ role: "assistant", content: stopOut });
         return stopOut;
@@ -10524,7 +10424,9 @@ export class Agent {
               options?.whiteVisionMode,
               options?.lowPowerMode,
               options?.protocol || this.activeProtocol,
-              options?.selfOrigin
+              options?.selfOrigin,
+              effectiveAppState,
+              [taskAgent]
             );
             taskContent = stageRes.content;
             taskTools = stageRes.toolsUsed;
@@ -10538,6 +10440,9 @@ export class Agent {
         const validatedTask = validateFinalResponse(compactQueuedTaskOutput(taskContent), {
           userMessage: taskPrompt,
           emergencyActive: emergencyUpdate.state.active,
+          executedTools: taskTools,
+          verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+          isOffline: Boolean(effectiveAppState.offline),
         });
         const dedupedTaskTools = Array.from(new Set(taskTools));
         return {
@@ -10662,6 +10567,9 @@ export class Agent {
       return validateFinalResponse(`${header}\n\n${taskBlocks.join("\n\n")}${footer}`, {
         userMessage: batchPrompts.join(" | "),
         emergencyActive: emergencyUpdate.state.active,
+        executedTools: orderedToolsUsed,
+        verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+        isOffline: Boolean(effectiveAppState.offline),
       });
     };
 
@@ -10913,6 +10821,9 @@ export class Agent {
           validateFinalResponse(profileConflictPrompt, {
             userMessage: processedUserMessage,
             emergencyActive: emergencyUpdate.state.active,
+            executedTools: ["update_user_profile"],
+            verifiedBridgeDispatched: false,
+            isOffline: Boolean(effectiveAppState.offline),
           })
         );
         this.messages.push({ role: "user", content: userMessage });
@@ -11149,6 +11060,9 @@ export class Agent {
           validateFinalResponse(sanitizeModelResponseText(unwrappedSingle, processedUserMessage), {
             userMessage: processedUserMessage,
             emergencyActive: emergencyUpdate.state.active,
+            executedTools: [...this.lastToolsUsed],
+            verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+            isOffline: Boolean(effectiveAppState.offline),
           })
         );
         const activeContract = this.lastHologramContract as HolographicOutputContract | null;
@@ -11292,6 +11206,9 @@ export class Agent {
         validateFinalResponse(unwrappedMulti, {
           userMessage: processedUserMessage,
           emergencyActive: emergencyUpdate.state.active,
+          executedTools: [...this.lastToolsUsed],
+          verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+          isOffline: Boolean(effectiveAppState.offline),
         })
       );
       const multiContract = this.lastHologramContract as HolographicOutputContract | null;

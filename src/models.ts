@@ -13,6 +13,7 @@ import {
   type RateLimitAwareError,
 } from "./groqProvider.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
+import { classifyMemoryInput } from "./invariants.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
 
 export interface ToolCall {
@@ -2525,13 +2526,15 @@ export class MockModelProvider implements BaseModelProvider {
         };
       }
 
-      if (
+      const mockMemClass = classifyMemoryInput(userContent);
+      const isMemorySaveCue =
+        !/\?\s*$/.test(userContent.trim()) &&
+        mockMemClass.allowProfileWrite &&
         (lower.includes("remember") ||
           lower.includes("save memory") ||
           /^(?:my name is|call me)\s+/i.test(userContent) ||
-          /^(?:i(?:'m| am)\s+taking|my courses)/i.test(userContent)) &&
-        hasTool("save_memory")
-      ) {
+          /^(?:i(?:'m| am)\s+taking|my courses)/i.test(userContent));
+      if (isMemorySaveCue && hasTool("save_memory")) {
         let key = "user_note";
         let value = userContent;
         let category = "general";
@@ -2628,12 +2631,17 @@ export class MockModelProvider implements BaseModelProvider {
       };
     }
 
-    if (
-      /\b(?:who am i|who is myself)\b/i.test(userContent)
-    ) {
+    if (/\b(?:who am i|who is myself)\b/i.test(userContent)) {
+      if (hasTool("list_memories")) {
+        return {
+          content: null,
+          tool_calls: [{ id: "call_profile_lookup_1", name: "list_memories", arguments: {} }],
+          provider_mode: "Active (Mock Simulation)",
+        };
+      }
       return {
         content:
-          "You are our esteemed operator, managing V.I.S.I.O.N. Mindscape with absolute authority. Your identity, preferences, and project history are safely archived in our Z.O.L.A. and J.O.C.A.S.T.A. persistent memory stores across sessions and chat clears.",
+          "I haven't pulled your saved profile yet — tell me your name or details and I'll store them cleanly.",
         tool_calls: [],
         provider_mode: "Active (Mock Simulation)",
       };
@@ -2807,6 +2815,7 @@ export class MockModelProvider implements BaseModelProvider {
       ["T.O.N.Y. S.T.A.R.K. A.I.", `Don't over-engineer the whole mountain tonight. Fix the one bolt that's actually wobbling, ship it, and breathe.`],
       ["H.E.I.M.D.A.L.L.", `I only watch devices you've personally opted in — say which one of yours you want checked.`],
       ["U.", isGreeting ? `All calm on the telemetry deck.` : `Everything's tidy under the hood. Point me at the exact glitch or spec you want inspected.`],
+      ["V.I.S.I.O.N.", isGreeting ? `V.I.S.I.O.N. online and ready. What are we working on?` : `Right here with you. Tell me what you'd like to check, build, or look into next.`],
     ];
 
     for (const [tag, reply] of mcuReplies) {
