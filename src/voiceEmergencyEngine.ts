@@ -292,7 +292,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
       t
     );
   const hasExposureVerb = /\b(?:burn|burning|burned|spill|spilled|splash|splashed|pour|poured|got\s+on|got\s+into|spray|sprayed|skin|eye|eyes|face)\b/i.test(t);
-  if (hasChemical && (hasExposureVerb || /\b(?:vaginal|vulva|groin|private\s*part|privates|genital|penis|scrotum|crotch|down\s+there|intimate)\b/i.test(t))) {
+  if (hasChemical && (hasExposureVerb || /\b(?:vaginal|vulva|groin|private\s*(?:part|area|spot|region)s?|privates|genital|penis|scrotum|crotch|down\s+there|intimate)\b/i.test(t))) {
     triggers.add("chemical_burn");
   }
   if (/\b(?:chemical\s+burn|chemically\s+burn(?:ed|ing)?|acid\s+burn)\b/i.test(t)) {
@@ -300,7 +300,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
   }
   if (
     hasChemical &&
-    /\b(?:vaginal|vulva|clitoris|labia|groin|private\s*part|privates|genital|genitals|penis|testicle|scrotum|crotch|down\s+there|intimate\s+area)\b/i.test(
+    /\b(?:vaginal|vulva|clitoris|labia|groin|private\s*(?:part|area|spot|region)s?|privates|genital|genitals|penis|testicle|scrotum|crotch|down\s+there|intimate\s+(?:area|part|spot|region)s?)\b/i.test(
       t
     )
   ) {
@@ -348,7 +348,7 @@ export function detectEmergencyTriggers(repairedText: string): EmergencyTrigger[
     triggers.add("suicidal_intent");
   }
   if (
-    /\b(?:beating\s+(?:her|him|me|someone)|attacking\s+(?:her|him|me|us)|stabbing|shooting\s+at|trying\s+to\s+kill\s+(?:her|him|me)|violence\s+in\s+progress|has\s+a\s+(?:knife|gun|cutlass|machete)|breaking\s+in\s+to\s+hurt|pursu(?:e|ing|ed)\s+me|dey\s+pursue\s+me|chasing\s+me|dey\s+chase\s+me|trying\s+to\s+catch\s+me)\b/i.test(
+    /\b(?:beating\s+(?:her|him|me|someone)|attacking\s+(?:her|him|me|us)|stabbing|shooting\s+at|trying\s+to\s+kill\s+(?:her|him|me)|violence\s+in\s+progress|has\s+a\s+(?:knife|gun|cutlass|machete|weapon|blade)|with\s+a\s+(?:knife|gun|cutlass|machete|weapon|blade)|brok(?:e|en)\s+into|breaking\s+in(?:to)?|banging\s+on\s+(?:the|my)\s+door|forcing\s+(?:the|my)\s+door|try(?:ing)?\s+to\s+force\s+(?:the|my)\s+door|pursu(?:e|ing|ed)\s+me|dey\s+pursue\s+me|chasing\s+me|dey\s+chase\s+me|trying\s+to\s+catch\s+me)\b/i.test(
       t
     )
   ) {
@@ -871,7 +871,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
       `Right now ${isOther ? `${ref} is injured and cannot consent to anything sexual` : "focus strictly on emergency care"}.`
     );
     lines.push(
-      `Cover ${possPronoun} body with a clean cloth or wrapper except the spot being rinsed, keep your touch strictly medical, and call ${formatSameGenderHelper(patient)} right away.`
+      `Cover ${possPronoun} body with a clean cloth or wrapper except the spot being rinsed, keep your touch strictly medical, and if available call ${formatSameGenderHelper(patient)}.`
     );
     if (!state.alreadyTried.includes("rinsing with clean water") && state.triggers.includes("chemical_burn")) {
       lines.push(`Keep flushing the burn with cool clean water — no creams, oils, or massage.`);
@@ -970,7 +970,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
       `Don't just wait. Ask a neighbor for a car, flag a keke, or call a taxi and go straight to the nearest clinic or general hospital.`
     );
     if (isOther && state.canMove === false) {
-      lines.push(`Have one or two helpers carry ${objPronoun} flat on a strong sheet, wrapper, or mat so ${objPronoun} stays steady.`);
+      lines.push(`If trusted helpers are nearby, carry ${objPronoun} flat on a strong sheet, wrapper, or mat so ${objPronoun} stays steady.`);
     }
     if (!state.containerSecured && state.substance) {
       lines.push(`Take the ${state.substance} container or snap a clear photo of the label for the doctor.`);
@@ -991,7 +991,7 @@ export function buildEmergencyStateReply(update: EmergencyUpdateResult): string 
     );
     markStep("call_112");
     if (isOther && state.triggers.includes("intimate_exposure")) {
-      lines.push(`Protect privacy and call ${formatSameGenderHelper(patient)}.`);
+      lines.push(`Protect privacy and, if available, ask ${formatSameGenderHelper(patient)} to assist.`);
       markStep("privacy_witness");
     }
     lines.push(`Can you call ${emergencyNum} on speaker while we do the next step?`);

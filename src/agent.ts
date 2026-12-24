@@ -76,6 +76,7 @@ import {
   parseNaturalReminderInput,
   stripTemporalAndFillerFromFactValue,
   validateCanonicalFact,
+  validateFinalResponse,
 } from "./invariants.js";
 import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
@@ -939,7 +940,9 @@ export function sanitizeModelResponseText(content: string, userMessage?: string)
   if (!cleaned) {
     cleaned = "Completed your request.";
   }
-  return sanitizeIdentityHallucinations(completeBrokenMarkdown(cleaned));
+  return validateFinalResponse(sanitizeIdentityHallucinations(completeBrokenMarkdown(cleaned)), {
+    userMessage,
+  });
 }
 
 const STAGE_TOOL_ALLOWLIST: Record<MindscapeAgentId, string[]> = {
@@ -4501,10 +4504,19 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 0e. Direct 3D CAD & BOM Fast-Path (instant shape matching + U.L.T.R.O.N. validation + BOM + build steps)
+  // 0e. Direct 3D CAD & BOM Fast-Path (instant shape matching + clarification inheritance + U.L.T.R.O.N. validation + BOM + build steps)
+  const pending3dRec = toolRegistry.mindscape?.memoryStore.getMemory("ops_pending_3d_prompt");
+  const hasPending3d = Boolean(pending3dRec && pending3dRec.value && pending3dRec.value.trim().length > 0);
+  const looksLike3dClarifReply =
+    hasPending3d &&
+    (/\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)\b/i.test(effectiveRequest) ||
+      /\b(?:matte|glossy|brushed|wood|oak|steel|aluminum|aluminium|titanium|metal|glass|plastic|black|white|gold|blue|red|green|stand|desk|lamp|chair|table|box|drone|yes|default|standard|go\s+ahead)\b/i.test(
+        lower
+      ));
   const isSelfRepairCad = isAuthorizedCadSelfRepairPrompt(lower);
   const isDirectCadPrompt =
-    (is3dBuildPrompt(lower) ||
+    (looksLike3dClarifReply ||
+      is3dBuildPrompt(lower) ||
       isSelfRepairCad ||
       /^(?:create|build|make|design|generate|model|render|show)?\s*(?:a\s+|an\s+)?(?:3d\s+)?(?:house|villa|cabin|drone|quadcopter|chair|armchair|stool|table|desk|dining\s+table|bookshelf|lamp|bracket|gear|enclosure|robot(?:\s*arm)?|castle|bridge|tower)\b.*(?:\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)|look\s+like|shaped)/i.test(
         lower
@@ -4513,26 +4525,34 @@ async function tryZeroTokenFastPath(
       lower
     );
   if (isDirectCadPrompt) {
-    const framework = /\b(?:build123d|python|step|stl)\b/i.test(lower) ? "build123d" : "threejs";
-    const classified = classify3dObject(effectiveRequest);
+    const combined3dRequest = looksLike3dClarifReply
+      ? `${pending3dRec!.value} — ${effectiveRequest}`
+      : effectiveRequest;
+    const combined3dLower = combined3dRequest.toLowerCase();
+    const framework = /\b(?:build123d|python|step|stl)\b/i.test(combined3dLower) ? "build123d" : "threejs";
+    const classified = classify3dObject(combined3dRequest);
     const shapeHint = classified.slug;
-    const hasExplicitDims = /\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)\b/i.test(effectiveRequest);
+    const hasExplicitDims = /\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)\b/i.test(combined3dRequest);
     const hasConcreteCadSubject =
       /\b(?:antenna|fins|wing|wheel|bracket|mount|gear|piston|rotor|wall|door|window|roof|seat|leg|table|chair|armchair|couch|sofa|stool|desk|bookshelf|shelf|drone|quadcopter|house|villa|cabin|robot|enclosure|case|box|tray|frame|panel|helmet|tower|bridge|castle|rover|bottle|cup|bowl|lamp|resonator|rack|stand|car|truck|boat|plane|phone|sensor|reactor|engine|turbine|sword|shield|windmill|tree|cube|sphere|cylinder|pyramid|prism)\b/i.test(
-        lower
+        combined3dLower
       );
-    if (!isSelfRepairCad && !hasExplicitDims && (!hasConcreteCadSubject || classified.kind === "custom")) {
+    if (!looksLike3dClarifReply && !isSelfRepairCad && !hasExplicitDims && (!hasConcreteCadSubject || classified.kind === "custom")) {
+      toolRegistry.mindscape?.memoryStore.saveMemory("ops_pending_3d_prompt", effectiveRequest, "operational");
       return {
         handled: true,
         content:
-          "G.R.I.O.T. needs one quick clarification before building 3D CAD: What exact object type and dimensions (width x depth x height, e.g. 40cm x 30cm x 25cm) should I design?",
+          "One quick detail before I render the interactive 3D preview: what exact object and rough size (e.g., 40cm × 30cm × 25cm) or material would you like?",
         toolsUsed: [],
         toolExecutions: [],
       };
     }
+    if (looksLike3dClarifReply) {
+      toolRegistry.mindscape?.memoryStore.deleteMemory("ops_pending_3d_prompt");
+    }
 
-    let promptWithPriorDims = effectiveRequest;
-    if (isSelfRepairCad && !/\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in)\b/i.test(lower)) {
+    let promptWithPriorDims = combined3dRequest;
+    if (isSelfRepairCad && !/\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in)\b/i.test(combined3dLower)) {
       try {
         const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "barf_last_project" })) as {
           memory?: { value?: string };
@@ -4547,9 +4567,9 @@ async function tryZeroTokenFastPath(
             (!prev.project_name ||
               shapeHint === "custom" ||
               prev.project_name.toLowerCase().includes(shapeHint.replace(/_/g, " ")) ||
-              lower.includes(prev.project_name.toLowerCase().split(" ")[0]))
+              combined3dLower.includes(prev.project_name.toLowerCase().split(" ")[0]))
           ) {
-            promptWithPriorDims = `${effectiveRequest} (${prev.dimensions})`;
+            promptWithPriorDims = `${combined3dRequest} (${prev.dimensions})`;
           }
         }
       } catch {
@@ -4611,8 +4631,13 @@ async function tryZeroTokenFastPath(
         : "";
 
     const actionVerb = isSelfRepairCad ? "Repaired & regenerated" : "Built";
+    const explicitFacePrefix =
+      stageAgentId && stageAgentId !== "vision"
+        ? `${getMindscapeAgentMeta(stageAgentId).codename}: `
+        : "";
+    const blueprintLabel = /\bblueprint\b/i.test(combined3dLower) ? " blueprint" : "";
     const lines: string[] = [
-      `${actionVerb} your **${res.object_type || "custom"}** 3D model at \`${res.filename}\` (${res.framework}, U.L.T.R.O.N. validated${res.ultron_repaired_issues && Array.isArray(res.ultron_repaired_issues) && res.ultron_repaired_issues.length ? ` — auto-repaired: ${res.ultron_repaired_issues.join(", ")}` : ""}).`,
+      `${explicitFacePrefix}${actionVerb} your **${res.object_type || "custom"}** 3D${blueprintLabel} model at \`${res.filename}\` (${res.framework}, U.L.T.R.O.N. validated${res.ultron_repaired_issues && Array.isArray(res.ultron_repaired_issues) && res.ultron_repaired_issues.length ? ` — auto-repaired: ${res.ultron_repaired_issues.join(", ")}` : ""}).`,
     ];
     if (parts.length > 0) {
       lines.push(`\n**Parts List (${parts.length}):** ${parts.join(", ")}`);
@@ -4645,7 +4670,11 @@ async function tryZeroTokenFastPath(
           steps.map((s, idx) => `${idx + 1}. ${String(s).replace(/^\s*(?:\d+[.)]\s*)+/, "")}`).join("\n")
       );
     }
-    if (typeof res.usage_example === "string" && res.usage_example.trim()) {
+    const wantsExplicitScript =
+      /\b(?:script|code|python\s+code|three\.?js\s+code|build123d\s+code|export\s+(?:script|code)|show\s+(?:me\s+)?the\s+code|give\s+me\s+the\s+(?:script|code))\b/i.test(
+        combined3dLower
+      );
+    if (wantsExplicitScript && typeof res.usage_example === "string" && res.usage_example.trim()) {
       lines.push(
         `\n\`\`\`${res.framework === "build123d" ? "python" : "js"}\n${res.usage_example}\n\`\`\``
       );
@@ -6741,7 +6770,12 @@ async function tryZeroTokenFastPath(
       const wantsRememberPrompt = /\bremember\b/i.test(effectiveRequest);
       const isCorrectionPrompt = /\b(?:actually|correction\s*[:,-]?|i\s+meant|change\s+my|update\s+my|moved(?:\s+from|\s+to)|relocated(?:\s+from|\s+to)|no\s+longer|i\s+dey\s+stay|is\s+now|not\s+\S+,?\s*(?:i\s+live|my))\b/i.test(clause);
       const structFacts = extractStructuredMemoryFacts(clause);
-      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || structFacts.length >= 2 || hasMultiStructProfile)) {
+      const hasExistingConflict = structFacts.some((f) => {
+        const ck = canonicalizeFactKey(f.key);
+        const existingMem = toolRegistry.mindscape?.memoryStore.getMemory(ck);
+        return Boolean(existingMem && existingMem.value !== f.value);
+      });
+      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || hasExistingConflict || structFacts.length >= 2 || hasMultiStructProfile)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -10287,6 +10321,7 @@ export class Agent {
         const isInferredSignal =
           !usedSearchTool &&
           !usedMemoryTool &&
+          !this.lastToolsUsed.includes("generate_3d_script") &&
           !selfRefClassification.matched &&
           !selfRefClassification.explicitExternalOnly &&
           !isUnknownSignal &&
@@ -10338,7 +10373,12 @@ export class Agent {
           targetImageRecord?.label,
           parallelOutcome.subAgents
         );
-        const finalSingle = formatEarPods(sanitizeModelResponseText(unwrappedSingle));
+        const finalSingle = formatEarPods(
+          validateFinalResponse(sanitizeModelResponseText(unwrappedSingle, processedUserMessage), {
+            userMessage: processedUserMessage,
+            emergencyActive: emergencyUpdate.state.active,
+          })
+        );
         const activeContract = this.lastHologramContract as HolographicOutputContract | null;
         if (activeContract) {
           this.lastHologramContract = {
@@ -10476,7 +10516,12 @@ export class Agent {
         targetImageRecord?.label,
         multiParallelOutcome.subAgents
       );
-      const finalMulti = formatEarPods(unwrappedMulti);
+      const finalMulti = formatEarPods(
+        validateFinalResponse(unwrappedMulti, {
+          userMessage: processedUserMessage,
+          emergencyActive: emergencyUpdate.state.active,
+        })
+      );
       const multiContract = this.lastHologramContract as HolographicOutputContract | null;
       if (multiContract) {
         this.lastHologramContract = {

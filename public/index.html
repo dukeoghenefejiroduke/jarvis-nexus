@@ -8497,15 +8497,44 @@
                 });
                 renderer.setSize(width, height, false);
                 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.outputColorSpace = THREE.SRGBColorSpace;
+                renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                renderer.toneMappingExposure = 1.08;
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
                 const scene = new THREE.Scene();
                 const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 500);
 
-                const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
-                const accentMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
-                const frameMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, wireframe: true });
+                // 3-point studio lighting: warm key (shadows), cool hemisphere fill, subtle cyan rim
+                const hemiLight = new THREE.HemisphereLight(0xbfe3ff, 0x1e293b, 0.85);
+                scene.add(hemiLight);
+
+                const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.35);
+                keyLight.position.set(6, 10, 7);
+                keyLight.castShadow = true;
+                keyLight.shadow.mapSize.width = 1024;
+                keyLight.shadow.mapSize.height = 1024;
+                keyLight.shadow.bias = -0.0005;
+                keyLight.shadow.normalBias = 0.02;
+                scene.add(keyLight);
+
+                const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.65);
+                rimLight.position.set(-6, 4, -6);
+                scene.add(rimLight);
+
+                // PBR materials with varied roughness/metalness (solid lit by default; wireframe toggleable)
+                const wireMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.6, wireframe: false });
+                const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.8, wireframe: false });
+                const frameMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.6, metalness: 0.25, wireframe: false });
 
                 const group = composeSceneGroupForConfig({ shapeType, objectKind, chairCount, codeText }, { wireMat, accentMat, frameMat });
+                group.traverse((obj) => {
+                    if (obj.isMesh) {
+                        obj.castShadow = true;
+                        obj.receiveShadow = true;
+                    }
+                });
 
                 // Auto-frame camera based on mesh bounding box
                 const box = new THREE.Box3().setFromObject(group);
@@ -8516,28 +8545,54 @@
                 group.position.sub(center);
 
                 const maxDim = Math.max(size.x, size.y, size.z, 1.5);
+                const shadowBounds = Math.max(4, maxDim * 1.6);
+                keyLight.shadow.camera.left = -shadowBounds;
+                keyLight.shadow.camera.right = shadowBounds;
+                keyLight.shadow.camera.top = shadowBounds;
+                keyLight.shadow.camera.bottom = -shadowBounds;
+                keyLight.shadow.camera.near = 0.5;
+                keyLight.shadow.camera.far = Math.max(30, maxDim * 8);
                 camera.near = Math.max(0.05, maxDim * 0.005);
                 camera.far = Math.max(250, maxDim * 25);
                 camera.updateProjectionMatrix();
+
                 let zoomFactor = 1.85;
+                let panX = 0;
+                let panY = 0;
+                const applyCamera = () => {
+                    camera.position.set(panX, maxDim * 0.62 * (zoomFactor / 1.85) + panY, maxDim * zoomFactor);
+                    camera.lookAt(panX, panY, 0);
+                };
                 const setDefaultCamera = () => {
                     zoomFactor = 1.85;
-                    camera.position.set(0, maxDim * 0.62, maxDim * zoomFactor);
-                    camera.lookAt(0, 0, 0);
+                    panX = 0;
+                    panY = 0;
+                    applyCamera();
                 };
                 setDefaultCamera();
 
                 scene.add(group);
 
-                const gridSize = Math.max(6, Math.ceil(maxDim * 2));
+                // Grounded contact plane receiving soft key shadows
+                const gridSize = Math.max(6, Math.ceil(maxDim * 2.2));
+                const groundY = -(size.y / 2) - 0.06;
+                const groundGeo = new THREE.PlaneGeometry(gridSize, gridSize);
+                const groundMat = new THREE.ShadowMaterial({ opacity: 0.34 });
+                const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+                groundMesh.rotation.x = -Math.PI / 2;
+                groundMesh.position.y = groundY;
+                groundMesh.receiveShadow = true;
+                scene.add(groundMesh);
+
                 const grid = new THREE.GridHelper(gridSize, 12, 0x1e293b, 0x0f172a);
-                grid.position.y = -(size.y / 2) - 0.15;
+                grid.position.y = groundY - 0.01;
                 scene.add(grid);
 
-                // State and interactive controls
+                // State and interactive controls (rotate + zoom + pan)
                 let isAutoRotating = true;
-                let isWireframe = true;
+                let isWireframe = false;
                 let isDragging = false;
+                let isPanning = false;
                 let prevPointerX = 0;
                 let prevPointerY = 0;
                 let downX = 0;
@@ -8545,8 +8600,10 @@
                 let disposed = false;
                 let frameId = null;
 
+                const onContextMenu = (e) => e.preventDefault();
                 const onPointerDown = (e) => {
                     isDragging = true;
+                    isPanning = e.button === 2 || e.button === 1 || e.shiftKey;
                     prevPointerX = e.clientX;
                     prevPointerY = e.clientY;
                     downX = e.clientX;
@@ -8556,6 +8613,7 @@
                 const onPointerUp = (e) => {
                     const wasClick = isDragging && Math.hypot(e.clientX - downX, e.clientY - downY) < 5 && e.target === canvas;
                     isDragging = false;
+                    isPanning = false;
                     if (wasClick) {
                         openHoloInspector(canvasId);
                     }
@@ -8566,16 +8624,23 @@
                     const dy = e.clientY - prevPointerY;
                     prevPointerX = e.clientX;
                     prevPointerY = e.clientY;
-                    group.rotation.y += dx * 0.01;
-                    group.rotation.x += dy * 0.01;
+                    if (isPanning || e.shiftKey) {
+                        const panScale = maxDim * 0.0025 * (zoomFactor / 1.85);
+                        panX -= dx * panScale;
+                        panY += dy * panScale;
+                        applyCamera();
+                    } else {
+                        group.rotation.y += dx * 0.01;
+                        group.rotation.x += dy * 0.01;
+                    }
                 };
                 const onWheel = (e) => {
                     e.preventDefault();
                     zoomFactor = Math.min(4.0, Math.max(0.9, zoomFactor + e.deltaY * 0.0015));
-                    camera.position.set(0, maxDim * 0.62 * (zoomFactor / 1.85), maxDim * zoomFactor);
-                    camera.lookAt(0, 0, 0);
+                    applyCamera();
                 };
 
+                canvas.addEventListener('contextmenu', onContextMenu);
                 canvas.addEventListener('pointerdown', onPointerDown);
                 window.addEventListener('pointerup', onPointerUp);
                 canvas.addEventListener('pointermove', onPointerMove);
@@ -8643,6 +8708,7 @@
                     disposed = true;
                     if (frameId) cancelAnimationFrame(frameId);
                     if (resizeObserver) { try { resizeObserver.disconnect(); } catch {} resizeObserver = null; }
+                    canvas.removeEventListener('contextmenu', onContextMenu);
                     canvas.removeEventListener('pointerdown', onPointerDown);
                     window.removeEventListener('pointerup', onPointerUp);
                     canvas.removeEventListener('pointermove', onPointerMove);
@@ -8654,6 +8720,8 @@
                             obj.geometry.dispose();
                         }
                     });
+                    groundGeo.dispose();
+                    groundMat.dispose();
                     if (grid.geometry) grid.geometry.dispose();
                     if (grid.material) {
                         if (Array.isArray(grid.material)) grid.material.forEach(m => m.dispose());
@@ -8840,7 +8908,7 @@
                                 <canvas id="${canvasId}" class="three-preview-canvas" title="Drag or click Inspect for Full Holographic 3D View"></canvas>
                                 <div class="three-controls-bar">
                                     <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
-                                    <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
+                                    <button type="button" class="three-btn" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
                                     <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
                                     <button type="button" class="three-btn" data-three-act="inspect" title="Open Full Holographic 3D Inspector">Inspect</button>
                                 </div>
@@ -11435,7 +11503,7 @@
                         <canvas id="${uid}" class="three-preview-canvas" title="Click or use Inspect for Full Holographic 3D View"></canvas>
                         <div class="three-controls-bar">
                             <button type="button" class="three-btn active" data-three-act="rotate" title="Toggle Auto-Rotate">Rotate</button>
-                            <button type="button" class="three-btn active" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
+                            <button type="button" class="three-btn" data-three-act="wireframe" title="Toggle Wireframe">Wireframe</button>
                             <button type="button" class="three-btn" data-three-act="reset" title="Reset View">Reset</button>
                             <button type="button" class="three-btn" data-three-act="inspect" title="Open Full Holographic 3D Inspector">Inspect</button>
                         </div>

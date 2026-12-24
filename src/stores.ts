@@ -185,7 +185,8 @@ export class MemoryStore {
   }
 
   updateMemory(key: string, value?: string, category?: string): boolean {
-    const resolvedKey = this.memories.has(key) ? key : canonicalizeFactKey(key);
+    const canon = canonicalizeFactKey(key);
+    const resolvedKey = this.memories.has(key) ? key : canon;
     const existing = this.memories.get(resolvedKey);
     if (!existing) return false;
     const nextCat = category !== undefined ? category : existing.category;
@@ -196,6 +197,14 @@ export class MemoryStore {
     }
     if (category !== undefined) existing.category = category;
     existing.updated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
+    // Remove stale alias entries sharing the same canonical human profile key
+    if (!isOperationalMemoryKey(existing.key, nextCat) && isHumanProfileKey(canon)) {
+      for (const existingKey of Array.from(this.memories.keys())) {
+        if (existingKey !== existing.key && canonicalizeFactKey(existingKey) === canon) {
+          this.memories.delete(existingKey);
+        }
+      }
+    }
     this.saveToDisk();
     return true;
   }
@@ -203,8 +212,17 @@ export class MemoryStore {
   deleteMemory(key: string): boolean {
     let deleted = this.memories.delete(key);
     const canon = canonicalizeFactKey(key);
-    if (canon && canon !== key && this.memories.has(canon)) {
-      deleted = this.memories.delete(canon) || deleted;
+    if (canon) {
+      if (canon !== key && this.memories.has(canon)) {
+        deleted = this.memories.delete(canon) || deleted;
+      }
+      if (!isOperationalMemoryKey(key)) {
+        for (const existingKey of Array.from(this.memories.keys())) {
+          if (canonicalizeFactKey(existingKey) === canon) {
+            deleted = this.memories.delete(existingKey) || deleted;
+          }
+        }
+      }
     }
     if (deleted) this.saveToDisk();
     return deleted;

@@ -1215,9 +1215,69 @@ export function dedupeSearchResults<T extends { title?: string; url?: string }>(
  * that must stay collapsed internally and never leak into chat bubbles or spoken output.
  */
 export function isInternalDebugMetaLine(line: string): boolean {
-  return /^\s*(?:\*{0,2}(?:tool_calls|tool_errors|tool_activity|tools_used|route_trace|latency_ms|inference_latency_ms|provider_mode|voice_rate|voice_pitch|engine_tier|source_face|core_sources|db_path|memory_count|persistent_count|cache_count)\*{0,2}\s*[:=]|\[(?:DEBUG|TRACE|LLM|TIER|ROUTE|LATENCY)\])/i.test(
+  return /^\s*(?:\*{0,2}(?:tool_calls|tool_errors|tool_activity|tools_used|tool\s+calls|tool\s+errors|route_trace|route\s+trace|latency_ms|inference_latency_ms|latency|provider_mode|provider|voice_rate|voice\s+rate|voice_pitch|voice\s+pitch|engine_tier|engine\s+tier|active_face|active\s+face|source_face|source\s+face|tier|core_sources|db_path|memory_count|persistent_count|cache_count)\*{0,2}\s*[:=]|\[(?:DEBUG|TRACE|LLM|TIER|ROUTE|LATENCY)\])/i.test(
     String(line || "")
   );
 }
 
+export interface FinalResponseValidationContext {
+  userMessage?: string;
+  emergencyActive?: boolean;
+  explicitExternalLinkRequested?: boolean;
+  explicitScriptRequested?: boolean;
+}
 
+/**
+ * Final cross-provider, cross-face response validator.
+ * Strips leaked debug metadata, deduplicates identical bullet lines, blocks unrequested external links
+ * on unavailable-capability responses, and prevents inventing unstated weapons in emergency replies.
+ */
+export function validateFinalResponse(
+  rawText: string,
+  context: FinalResponseValidationContext = {}
+): string {
+  if (!rawText) return rawText;
+  const userMsg = String(context.userMessage || "");
+  const lines = String(rawText).split(/\r?\n/);
+  const cleanedLines: string[] = [];
+  const seenBullets = new Set<string>();
+
+  for (const line of lines) {
+    if (isInternalDebugMetaLine(line)) continue;
+    const trimmed = line.trim();
+    if (/^[-*]\s+/.test(trimmed)) {
+      const norm = trimmed.toLowerCase().replace(/\s+/g, " ");
+      if (seenBullets.has(norm)) continue;
+      seenBullets.add(norm);
+    }
+    cleanedLines.push(line);
+  }
+
+  let text = cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+
+  // Never substitute unrequested external links when stating a capability is unavailable
+  const isUnavailableClaim =
+    /\b(?:is\s+unavailable|not\s+configured\s+(?:in\s+this\s+runtime|here)|no\s+(?:image|video|audio|music)[\s-]*(?:generation|synthesis)\s+backend)\b/i.test(
+      text
+    );
+  const userWantsLink =
+    Boolean(context.explicitExternalLinkRequested) ||
+    /\b(?:link|url|website|open|youtube|google|github|search)\b/i.test(userMsg);
+  if (isUnavailableClaim && !userWantsLink) {
+    text = text.replace(/\s*\(?https?:\/\/[^\s)]+\)?/gi, "").replace(/\s{2,}/g, " ").trim();
+  }
+
+  // Never invent an unstated weapon during violence/emergency triage
+  if (context.emergencyActive) {
+    const userStatedWeapon = /\b(?:knife|gun|cutlass|machete|weapon|blade|pistol|rifle|bottle|stick|bat|axe)\b/i.test(
+      userMsg
+    );
+    if (!userStatedWeapon) {
+      text = text
+        .replace(/\bholding\s+(?:a|an|the)\s+(?:weapon|knife|gun|blade|cutlass|machete)\b/gi, "posing a threat")
+        .replace(/\bmove\s+away\s+from\s+the\s+weapon\b/gi, "move away from the threat");
+    }
+  }
+
+  return text;
+}
