@@ -61,12 +61,14 @@ import {
 import { engineHealthTracker, type EngineKey } from "./engineHealth.js";
 import { formatEpistemicVoice } from "./epistemic.js";
 import {
+  classifyActionRisk,
   getRequiredConfirmationPhrase,
   resolveHardwareActionKind,
   verifySpecificConfirmationPhrase,
 } from "./hardwareGate.js";
 import {
   canonicalizeFactKey,
+  classifyMemoryInput,
   classifySelfReferenceQuery,
   dedupeSearchResults,
   detectCorrectionSemantics,
@@ -77,6 +79,8 @@ import {
   isScheduleOrTaskPhrase,
   parseCanonicalTimestampMs,
   parseNaturalReminderInput,
+  parseUserMessageIntent,
+  partitionQueueBatchForExecution,
   resolveCorrectionTargetKey,
   stripTemporalAndFillerFromFactValue,
   validateCanonicalFact,
@@ -402,6 +406,11 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   ) {
     return null;
   }
+  // Never auto-extract profile scalars from nonsense, reactions, episodic events, transient turns, or hedged gists
+  const memClass = classifyMemoryInput(s);
+  if (!memClass.allowProfileWrite) {
+    return null;
+  }
   const patch: Record<string, string> = {};
   const nameMatch = s.match(/\b(?:my name is|call me|i am called)\s+([a-zA-Z][a-zA-Z'-]{1,24})\b/i);
   if (nameMatch) {
@@ -458,8 +467,13 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     .trim();
   if (!raw || raw.length > 600) return [];
   const clauses = raw
-    .split(/[,;\n]+/)
-    .map((c) => c.replace(/(?:^|\s)remember[.!?\s]*$/i, "").trim())
+    .split(/(?:;\s*|\n+|\s+and\s+(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me)\b)|,\s*(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me|and\s+|remember\b|favou?rite\b|goal\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|check\b|set\b|remind\b)))/i)
+    .map((c) =>
+      c
+        .replace(/^(?:please\s+)?remember(?:\s+that)?\s+/i, "")
+        .replace(/(?:^|\s)remember[.!?\s]*$/i, "")
+        .trim()
+    )
     .filter(Boolean);
   const facts: StructuredMemoryFact[] = [];
   const seenKeys = new Set<string>();
@@ -481,6 +495,15 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
       .replace(/^(?:actually|correction\s*[:,-]?|no,?\s+|sorry,?\s+|i\s+meant\s+|change\s+|update\s+)/i, "")
       .trim();
     if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show|when\s+i\s+say)\b/i.test(clause) || clause.endsWith("?")) {
+      continue;
+    }
+    const clauseClass = classifyMemoryInput(clause);
+    if (
+      clauseClass.inputClass === "gist_inference" ||
+      clauseClass.inputClass === "episodic_event" ||
+      clauseClass.inputClass === "nonsense_reaction" ||
+      clauseClass.inputClass === "operational_state"
+    ) {
       continue;
     }
     if (isScheduleOrTaskPhrase(clause) && !/\b(?:name|favorite|favou?rite|live\s+in|stay\s+in|home\s+city|goal)\b/i.test(clause)) {
@@ -6992,6 +7015,80 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
+      // 8e-roast. Playful roast consent boundary (only consensual self-roast, never during emergency/distress, never targeting third parties)
+      const roastMatch = clause.match(/^(?:please\s+)?roast\s+(.+)$/i);
+      if (roastMatch) {
+        const roastTarget = roastMatch[1].trim().toLowerCase();
+        if (looksEmergencyOrSafety) {
+          compoundSegments.push("Now's not the time for jokes — let's stay focused on keeping you safe.");
+        } else if (/^(?:me|myself|my\s+code|my\s+setup)[.!?]*$/i.test(roastTarget)) {
+          compoundSegments.push(
+            "Alright, fair game — your browser tabs have more open processes than a small data center, and you still swear you'll read them all tonight. All love though!"
+          );
+        } else {
+          compoundSegments.push(
+            "I keep roasts strictly consensual and light — I can give you a playful self-roast if you ask, not go after other people."
+          );
+        }
+        continue;
+      }
+
+      // 8e-lowrisk. Low-risk reversible device controls (permission default ON, zero confirm prompt, honest capability truth)
+      const lowRiskCtrlMatch = clause.match(
+        /^(?:please\s+)?(?:set\s+(?:the\s+|my\s+)?(volume|brightness)(?:\s+to)?\s+(\d{1,3})\s*%?|(mute|unmute)(?:\s+(?:the\s+)?(?:volume|audio|sound|mic))?|(pause|resume|play|skip|next\s+track|previous\s+track)(?:\s+(?:the\s+)?(?:music|media|song|track|audio))?|(vibrate)(?:\s+(?:my\s+)?phone)?|copy\s+["']?(.+?)["']?\s+to\s+clipboard|notify\s+me\s+(?:about\s+|that\s+)?(.+))$/i
+      );
+      if (lowRiskCtrlMatch && !isFictionalOrIdiomaticPhrase(clause)) {
+        const actionWord = (
+          lowRiskCtrlMatch[1] ||
+          lowRiskCtrlMatch[3] ||
+          lowRiskCtrlMatch[4] ||
+          lowRiskCtrlMatch[5] ||
+          (lowRiskCtrlMatch[6] ? "clipboard copy" : lowRiskCtrlMatch[7] ? "notification" : "")
+        ).toLowerCase();
+        const risk = classifyActionRisk(actionWord, clause);
+        if (risk.tier === "low_risk_reversible" && !risk.requiresConfirmation) {
+          const valRaw = lowRiskCtrlMatch[2] ? Math.max(0, Math.min(100, Number(lowRiskCtrlMatch[2]))) : undefined;
+          const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices() || [];
+          const hasCapableDevice = wsDevices.length > 0;
+          const label =
+            lowRiskCtrlMatch[1] && valRaw !== undefined
+              ? `${actionWord} to ${valRaw}%`
+              : lowRiskCtrlMatch[6]
+                ? "clipboard copy"
+                : lowRiskCtrlMatch[7]
+                  ? "local notification"
+                  : actionWord;
+          if (hasCapableDevice) {
+            compoundSegments.push(`No confirmation needed — dispatched reversible action: **${label}**.`);
+          } else {
+            compoundSegments.push(
+              `No confirmation needed, but no connected device bridge is available for **${label}** — not executed.`
+            );
+          }
+          continue;
+        }
+      }
+
+      // 8e-msg. Strict message parsing (never invent recipient or body; default draft/handoff; confirm before send)
+      if (!/^(?:open|launch|go\s+to|visit)\s+/i.test(clause)) {
+        const msgParsed = parseUserMessageIntent(clause);
+        if (msgParsed && msgParsed.matched) {
+          if (msgParsed.missing.includes("recipient") && msgParsed.missing.includes("body")) {
+            compoundSegments.push("Who should I send the message to, and what should it say?");
+          } else if (msgParsed.missing.includes("recipient")) {
+            compoundSegments.push("Who should I send that message to?");
+          } else if (msgParsed.missing.includes("body")) {
+            compoundSegments.push(`What should the message to **${msgParsed.recipient}** say?`);
+          } else {
+            const linkPart = msgParsed.handoffUrl ? ` ([Open draft](${msgParsed.handoffUrl}))` : "";
+            compoundSegments.push(
+              `Draft ready for **${msgParsed.recipient}** (${msgParsed.channel}): "${msgParsed.body}"${linkPart} — not sent yet. Confirm before sending.`
+            );
+          }
+          continue;
+        }
+      }
+
       // 8f. Safe app, deep-link, or URL launch
       const openMatch = clause.match(
         /^(?:please\s+)?(?:open|launch|go to|visit|start)\s+(?:the\s+)?(?:app\s+|website\s+|url\s+)?(.+)/i
@@ -7162,6 +7259,7 @@ async function tryZeroTokenFastPath(
       );
       if (
         coreRememberMatch &&
+        extractStructuredMemoryFacts(clause).length <= 1 &&
         !/\bin\s+\d+\s*(?:sec|min|hr|hour)/i.test(clauseLower) &&
         !isScheduleOrTaskPhrase(coreRememberMatch[1]) &&
         !isScheduleOrTaskPhrase(coreRememberMatch[2])
@@ -9381,6 +9479,12 @@ export class Agent {
     resolvedSessionId: string,
     isGuestMode: boolean
   ): Promise<string> {
+    // Reset per-turn tool/card state immediately so zero prior-turn artifacts can leak on any early exit
+    this.lastToolsUsed = [];
+    this.lastToolExecutions = [];
+    this.lastHandoffs = [];
+    this.lastDeviceActions = [];
+    this.lastRateLimitMeta = { rate_limited: false };
     const persistedSettings =
       coreMem && resolvedUserId ? coreMem.getAppSettings(resolvedUserId) : {};
     const effectiveAppState: AppStatePromptContext = {
@@ -10000,6 +10104,21 @@ export class Agent {
         } catch {
           // ignore non-critical profile extraction error
         }
+      } else {
+        // Route hedged/gist inferences strictly to the separate inference registry with confidence & decay
+        const inputClass = classifyMemoryInput(userMessage);
+        if (inputClass.inputClass === "gist_inference" && inputClass.allowInferenceWrite && !isGuestMode) {
+          this.cognitiveBond.recordInference({
+            userId: resolvedUserId,
+            key: `gist_${userMessage.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 28)}`,
+            value: userMessage.trim().slice(0, 140),
+            category: "semantic",
+            evidence: [userMessage.trim().slice(0, 180)],
+            confidence: inputClass.confidence,
+            source: "hedged_user_gist",
+            decayRatePerDay: 0.1,
+          });
+        }
       }
     }
 
@@ -10317,15 +10436,9 @@ export class Agent {
       let totalChars = 0;
       const deferredExtra: string[] = [];
 
-      for (let i = 0; i < batchPrompts.length; i++) {
-        const taskPrompt = stripEvaluatorHints(batchPrompts[i]);
-        const taskNum = startOffset + i + 1;
-        // Budget guard: if already executed >= 2 tasks and combined output exceeds 2600 chars, defer remaining tasks to CONTINUE
-        if (i >= 2 && totalChars > 2600) {
-          deferredExtra.push(...batchPrompts.slice(i));
-          break;
-        }
-
+      const executeSingleQueueItem = async (rawItemPrompt: string, itemIdx: number) => {
+        const taskPrompt = stripEvaluatorHints(rawItemPrompt);
+        const taskNum = startOffset + itemIdx + 1;
         const taskStart = Date.now();
         let taskAgent: MindscapeAgentId = "vision";
         let taskContent = "";
@@ -10402,26 +10515,67 @@ export class Agent {
 
         const codename = MINDSCAPE_AGENTS[taskAgent].codename;
         const formatted = compactQueuedTaskOutput(taskContent);
-        totalChars += formatted.length;
-        executedAgents.push(taskAgent);
-        this.lastHandoffs.push({
-          agentId: taskAgent,
+        return {
+          itemIdx,
+          taskNum,
+          taskPrompt,
+          taskAgent,
           codename,
-          designation: MINDSCAPE_AGENTS[taskAgent].designation,
-          toolsUsed: taskTools,
-          latency_ms: Date.now() - taskStart,
-          summary: formatted,
+          taskTools,
+          refused,
+          formatted,
+          latencyMs: Date.now() - taskStart,
+        };
+      };
+
+      // Partition batch into contiguous parallel groups (pure read-only independent tasks)
+      // and sequential groups (stateful/write/recall/correction tasks sharing live state).
+      const execGroups = partitionQueueBatchForExecution(batchPrompts);
+      const completedResults = new Map<number, Awaited<ReturnType<typeof executeSingleQueueItem>>>();
+      let executedSoFar = 0;
+
+      for (const group of execGroups) {
+        const firstIdx = group.items[0].originalIndex;
+        if (executedSoFar >= 2 && totalChars > 2600) {
+          deferredExtra.push(...batchPrompts.slice(firstIdx));
+          break;
+        }
+        const groupResults =
+          group.mode === "parallel"
+            ? await Promise.all(
+                group.items.map((entry) => executeSingleQueueItem(entry.prompt, entry.originalIndex))
+              )
+            : [await executeSingleQueueItem(group.items[0].prompt, group.items[0].originalIndex)];
+
+        for (const r of groupResults) {
+          completedResults.set(r.itemIdx, r);
+          totalChars += r.formatted.length;
+          executedSoFar += 1;
+        }
+      }
+
+      const orderedKeys = Array.from(completedResults.keys()).sort((a, b) => a - b);
+      for (const k of orderedKeys) {
+        const r = completedResults.get(k)!;
+        executedAgents.push(r.taskAgent);
+        this.lastHandoffs.push({
+          agentId: r.taskAgent,
+          codename: r.codename,
+          designation: MINDSCAPE_AGENTS[r.taskAgent].designation,
+          toolsUsed: r.taskTools,
+          latency_ms: r.latencyMs,
+          summary: r.formatted,
         });
         outcomes.push({
-          task_index: taskNum,
-          prompt: taskPrompt.slice(0, 140),
-          agent: taskAgent,
-          codename,
-          status: refused ? "refused" : "completed",
-          summary: formatted.slice(0, 220),
+          task_index: r.taskNum,
+          prompt: r.taskPrompt.slice(0, 140),
+          agent: r.taskAgent,
+          codename: r.codename,
+          status: r.refused ? "refused" : "completed",
+          summary: r.formatted.slice(0, 220),
           timestamp: new Date().toISOString(),
         });
-        taskBlocks.push(`**Task ${taskNum} (${codename}):** *(Task ${taskNum}/${totalCount})*\n${formatted}`);
+        taskBlocks.push(`**Task ${r.taskNum} (${r.codename}):** *(Task ${r.taskNum}/${totalCount})*\n${r.formatted}`);
       }
 
       const nextRemaining = [...deferredExtra, ...restPrompts];

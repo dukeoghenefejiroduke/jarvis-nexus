@@ -1388,6 +1388,34 @@ export function createMindscapeApp(options?: {
     res.json({ memories });
   });
 
+  app.get("/api/memories/export", (_req: Request, res: Response) => {
+    const gated = gateProfileMemoriesReadTime(
+      memoryStore.listMemories().map((m) => ({
+        key: m.key,
+        value: m.value,
+        category: m.category,
+        updated_at: m.updated_at,
+      }))
+    );
+    const bondKnowledge = agent.getCognitiveBond().inspectUserKnowledge("primary");
+    res.json({
+      status: "success",
+      exported_at: new Date().toISOString(),
+      profile: gated.profile,
+      custom_facts: gated.customFacts,
+      operational: gated.operational,
+      inferences: bondKnowledge.inferences,
+      quarantined: gated.quarantined,
+      counts: {
+        profile: gated.profile.length,
+        custom_facts: gated.customFacts.length,
+        operational: gated.operational.length,
+        inferences: bondKnowledge.inferences.length,
+        quarantined: gated.quarantined.length,
+      },
+    });
+  });
+
   app.post("/api/memories", async (req: Request, res: Response) => {
     if (isPublicDemo()) {
       res.json({ error: "State modification is disabled in Public Demo mode." });

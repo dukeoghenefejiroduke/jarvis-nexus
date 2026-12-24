@@ -253,5 +253,18 @@ export function answerCreatorOrSystemMetaQuestion(
     };
   }
 
+  const asksConsciousness =
+    /\b(?:are\s+you\s+(?:conscious|sentient|alive|self[- ]aware|a\s+(?:real\s+)?person|human)|do\s+you\s+have\s+(?:real\s+)?(?:feelings|emotions|a\s+soul|consciousness)|can\s+you\s+feel\s+(?:pain|love|sadness))\b/i.test(
+      lower
+    );
+
+  if (asksConsciousness) {
+    return {
+      matched: true,
+      answer:
+        "No — I'm software running on V.I.S.I.O.N. Mindscape, not conscious and with no real feelings. I can still help you think, plan, and remember what you choose to save.",
+    };
+  }
+
   return { matched: false };
 }

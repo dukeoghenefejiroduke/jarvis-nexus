@@ -232,3 +232,70 @@ export async function dispatchWithHonestAckTimeout<T>(
     if (timer) clearTimeout(timer);
   }
 }
+
+export type ActionRiskTier = "low_risk_reversible" | "high_risk_confirm";
+
+export interface ActionRiskClassification {
+  tier: ActionRiskTier;
+  category: string;
+  requiresConfirmation: boolean;
+  reason: string;
+}
+
+/**
+ * Classifies device/control actions by reversibility and real-world blast radius.
+ * Low-risk reversible controls execute immediately when a capable bridge is connected.
+ * High-risk, irreversible, privacy, financial, security, send, delete, or unlock actions
+ * always require explicit confirmation before execution.
+ */
+export function classifyActionRisk(action: string, target = ""): ActionRiskClassification {
+  const combined = `${String(action || "").trim()} ${String(target || "").trim()}`.toLowerCase();
+
+  if (
+    /\b(?:unlock|disarm|factory[\s_-]*reset|wipe|format|erase\s+all|delete\s+(?:file|all|memory|memories|account|data)|power[\s_-]*off|shutdown|reboot|pay(?:ment)?|transfer|send\s+(?:money|funds|crypto|payment)|buy|purchase|checkout|accessibility|permission|grant\s+access|privacy[\s_-]*setting|location[\s_-]*share|record[\s_-]*(?:audio|video|screen)|camera[\s_-]*stream)\b/.test(
+      combined
+    )
+  ) {
+    return {
+      tier: "high_risk_confirm",
+      category: "irreversible_security_privacy_financial",
+      requiresConfirmation: true,
+      reason: "Action is high-risk, irreversible, security/privacy-sensitive, or financial.",
+    };
+  }
+
+  if (
+    /\b(?:send[\s_-]*(?:message|msg|text|sms|whatsapp|email|mail)|email\s+to|whatsapp\s+\+?\d|lock[\s_-]*(?:door|gate)|arm[\s_-]*alarm|turn[\s_-]*(?:on|off)|switch[\s_-]*(?:on|off))\b/.test(
+      combined
+    ) &&
+    !/\b(?:volume|brightness|mute|unmute|media|music|song|track|vibrat|clipboard|notif)\b/.test(combined)
+  ) {
+    return {
+      tier: "high_risk_confirm",
+      category: "outbound_or_physical_actuation",
+      requiresConfirmation: true,
+      reason: "Outbound messaging or physical relay actuation requires explicit confirmation.",
+    };
+  }
+
+  if (
+    /\b(?:volume|mute|unmute|brightness|dim\s+screen|media|music|song|track|play|pause|resume|next|prev(?:ious)?|skip|vibrat(?:e|ion)|haptic|clipboard|copy|notif(?:y|ication)|open[\s_-]*app|launch[\s_-]*app|web[\s_-]*search|search[\s_-]*web|torch[\s_-]*toggle)\b/.test(
+      combined
+    )
+  ) {
+    return {
+      tier: "low_risk_reversible",
+      category: "reversible_device_control",
+      requiresConfirmation: false,
+      reason: "Reversible low-risk device or launch action executes immediately when connected.",
+    };
+  }
+
+  return {
+    tier: "high_risk_confirm",
+    category: "unknown_default_safe",
+    requiresConfirmation: true,
+    reason: "Unclassified control action defaults to confirmation for safety.",
+  };
+}
+

@@ -193,6 +193,10 @@ export class ToolRegistry {
     return this.hardwareBridge;
   }
 
+  getWsHub(): WizeyWebSocketBridgeHub | null {
+    return this.wsHub;
+  }
+
   private activeContextUserId = "";
   private activeContextSessionId = "default";
   private activeGuestMode = false;

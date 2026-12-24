@@ -1300,6 +1300,22 @@ export function validateFinalResponse(
     }
   }
 
+  // Strip inline debug/tier/latency metadata tails never meant for bubble or speech
+  text = text
+    .replace(/\s*\|\s*(?:active\s+face|source\s+face|engine\s+tier|tier|latency|provider|voice\s+rate|route\s+trace)\s*[:=][^\n|]+/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/ *\n */g, "\n")
+    .trim();
+
+  // Never emit fake-consciousness or exclusive-dependency claims
+  text = text
+    .replace(/\bi(?:'m| am)\s+(?:truly\s+|actually\s+)?(?:alive|conscious|sentient|a\s+living\s+being)\b[^.!?\n]*[.!?]?/gi, "I'm an AI software assistant, not conscious.")
+    .replace(/\bi\s+have\s+real\s+(?:human\s+)?feelings\b[^.!?\n]*[.!?]?/gi, "I don't have real feelings.")
+    .replace(/\byou\s+(?:only\s+need\s+me|don'?t\s+need\s+(?:anyone|humans|other\s+people))\b[^.!?\n]*[.!?]?/gi, "Real human support matters too.")
+    .replace(/\bi(?:'m| am)\s+all\s+you\s+(?:have|need)\b[^.!?\n]*[.!?]?/gi, "I'm here to assist alongside the people you trust.")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
   return text;
 }
 
@@ -1640,12 +1656,12 @@ export function resolveCorrectionTargetKey(
     (f) => f && f.key && !isOperationalMemoryKey(f.key, f.category) && isHumanProfileKey(canonicalizeFactKey(f.key))
   );
 
-  // Deduplicate by canonical key (keep newest)
+  // Deduplicate by canonical key (keep newest using canonical UTC ms)
   const byCanon = new Map<string, StoredFactSnapshot>();
   for (const f of profileFacts) {
     const ck = canonicalizeFactKey(f.key);
     const prev = byCanon.get(ck);
-    if (!prev || (f.updated_at || "") >= (prev.updated_at || "")) {
+    if (!prev || parseCanonicalTimestampMs(f.updated_at) >= parseCanonicalTimestampMs(prev.updated_at)) {
       byCanon.set(ck, { ...f, key: ck });
     }
   }
@@ -1756,4 +1772,323 @@ export function resolveCorrectionTargetKey(
     kinds: parsed.kinds,
   };
 }
+
+// =========================================================================
+// SYSTEM 2: 7-CLASS MEMORY INPUT CLASSIFIER (never store nonsense/transient/gist as facts)
+// =========================================================================
+export type MemoryInputClass =
+  | "explicit_fact"
+  | "preference"
+  | "episodic_event"
+  | "gist_inference"
+  | "transient_conversation"
+  | "operational_state"
+  | "nonsense_reaction";
+
+export interface MemoryInputClassification {
+  inputClass: MemoryInputClass;
+  allowProfileWrite: boolean;
+  allowInferenceWrite: boolean;
+  confidence: number;
+  reason: string;
+}
+
+const NONSENSE_REACTION_RX =
+  /^(?:[\p{Emoji_Presentation}\p{Extended_Pictographic}\s.,!?…\-_~`"'/\\|#@$%^&*()+=]+|(?:l+m+a+o+|l+o+l+|r+o+f+l+|h+a+(?:h+a+)+|h+e+(?:h+e+)+|b+r+u+h+|s+m+h+|o+m+g+|w+t+f+|y+o+|a+y+o+|o+h+|a+h+|u+h+|u+m+|e+h+|h+m+|m+m+|n+a+h+|y+a+y+|w+o+w+|o+o+f+|n+o+p+e+|y+e+p+|k+|ok+a*y*|damn+|sheesh+|fr+|bet|ong|cap|no\s+cap|based|real|mood|same|wild|crazy|nice|cool|dope|fire|lit|periodt|period|slay|facts|true|word|right|fair|e+i+s+h+|o+m+o+|c+h+a+i+|w+a+h+a+l+a+)[.!?\s]*)$/iu;
+
+const KEYBOARD_MASH_RX =
+  /^(?:[a-z]{5,})$/i;
+
+function looksLikeKeyboardMash(text: string): boolean {
+  const clean = text.trim().toLowerCase();
+  if (!KEYBOARD_MASH_RX.test(clean)) return false;
+  // High consonant run or repeated single char
+  if (/(.)\1{3,}/.test(clean)) return true;
+  if (/[bcdfghjklmnpqrstvwxz]{6,}/.test(clean)) return true;
+  if (/^(?:asdf|qwer|zxcv|hjkl|yuio|bnm)+/.test(clean)) return true;
+  return false;
+}
+
+/**
+ * Classifies every incoming user statement into 1 of 7 memory classes:
+ * explicit_fact | preference | episodic_event | gist_inference | transient_conversation | operational_state | nonsense_reaction.
+ * Only explicit_fact and preference are eligible to enter canonical human profile.
+ */
+export function classifyMemoryInput(rawText: string): MemoryInputClassification {
+  const s = String(rawText || "").replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "").trim();
+  const low = s.toLowerCase();
+
+  if (!s || s.length < 2 || NONSENSE_REACTION_RX.test(s) || looksLikeKeyboardMash(s)) {
+    return {
+      inputClass: "nonsense_reaction",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.95,
+      reason: "Reaction, filler, emoji-only, or gibberish input is never stored.",
+    };
+  }
+
+  // Operational state / device / session / reminder / task directives
+  if (
+    /^(?:turn\s+(?:on|off)|switch\s+(?:on|off)|lock\s+|unlock\s+|set\s+(?:volume|brightness|timer|alarm|reminder)|remind\s+me|create\s+task|complete\s+(?:task|reminder)|delete\s+(?:task|reminder|file)|mute|unmute|pause|resume|play\s+|skip|next\s+track|vibrate|copy\s+to\s+clipboard|notify\s+me|open\s+|launch\s+|confirm\b|continue\b|stop\b|cancel\b)/i.test(
+      low
+    )
+  ) {
+    return {
+      inputClass: "operational_state",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.92,
+      reason: "Operational command or state control does not belong in human profile.",
+    };
+  }
+
+  // Transient conversation (questions, greetings, brief acknowledgements)
+  if (
+    /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|how\s+far|what(?:'s|\s+is|\s+are)|who|where|when|why|how|can\s+you|could\s+you|would\s+you|do\s+you|did\s+i|are\s+you|show\s+me|list\s+|check\s+|search\s+|tell\s+me|thanks?|thank\s+you|got\s+it|alright|sounds\s+good|never\s*mind|no\s+worries|bye|see\s+you|goodnight)\b/i.test(
+      low
+    ) ||
+    low.endsWith("?")
+  ) {
+    return {
+      inputClass: "transient_conversation",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.9,
+      reason: "Conversational turn or query is transient and never stored as a profile fact.",
+    };
+  }
+
+  // Gist / hedged inference (must go to separate inference store with confidence & decay, NEVER overwrite facts)
+  if (
+    /\b(?:maybe|perhaps|might(?:\s+be)?|probably|possibly|i\s+think(?:\s+i|\s+maybe)?|i\s+guess|i\s+suppose|kind\s+of|sort\s+of|sometimes\s+i|occasionally\s+i|seems?\s+like|might\s+move|thinking\s+(?:of|about)\s+(?:moving|changing|switching)|not\s+sure\s+(?:if|whether))\b/i.test(
+      low
+    )
+  ) {
+    return {
+      inputClass: "gist_inference",
+      allowProfileWrite: false,
+      allowInferenceWrite: true,
+      confidence: 0.48,
+      reason: "Hedged or inferred statement goes to separate inference registry with decay, never profile.",
+    };
+  }
+
+  // Episodic one-off event (past tense / temporary happening — never overwrite permanent profile facts)
+  if (
+    /\b(?:yesterday|last\s+(?:night|week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|earlier\s+today|this\s+morning\s+i|i\s+(?:ate|had|went\s+to|visited|bought|watched|saw|met|played|called|drove|flew|slept|woke|walked|ran|finished|tried|tasted|ordered)\b|just\s+(?:ate|got\s+back|woke\s+up|finished|arrived))\b/i.test(
+      low
+    ) &&
+    !/\b(?:remember\s+(?:that\s+)?my|my\s+name\s+is|my\s+favou?rite\s+\w+\s+is|i\s+live\s+in|my\s+home\s+city\s+is|my\s+goal\s+is|moved\s+to|relocated\s+to)\b/i.test(
+      low
+    )
+  ) {
+    return {
+      inputClass: "episodic_event",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.85,
+      reason: "One-off episodic event must not overwrite persistent profile facts.",
+    };
+  }
+
+  // Explicit preference
+  if (
+    /\b(?:my\s+favou?rite\s+[a-z0-9 _-]{2,24}\s+(?:is|are|=|:)|i\s+(?:prefer|really\s+like|love|enjoy|hate|dislike|don'?t\s+like)\s+\S+|keep\s+(?:answers|replies)\s+(?:short|brief|detailed)|speak\s+in\s+(?:pidgin|english))\b/i.test(
+      low
+    )
+  ) {
+    return {
+      inputClass: "preference",
+      allowProfileWrite: true,
+      allowInferenceWrite: false,
+      confidence: 0.9,
+      reason: "Explicit user preference eligible for canonical profile.",
+    };
+  }
+
+  // Explicit fact declaration
+  if (
+    /\b(?:my\s+name(?:\s+is|'s|=|:)|call\s+me\s+[a-z]|i\s+am\s+called\s+[a-z]|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+home\s+city\s+(?:is|=|:)|i\s+am\s+based\s+in\s+\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|remember\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|=|:))\b/i.test(
+      low
+    )
+  ) {
+    return {
+      inputClass: "explicit_fact",
+      allowProfileWrite: true,
+      allowInferenceWrite: false,
+      confidence: 0.92,
+      reason: "Explicit typed user fact eligible for canonical profile.",
+    };
+  }
+
+  return {
+    inputClass: "transient_conversation",
+    allowProfileWrite: false,
+    allowInferenceWrite: false,
+    confidence: 0.65,
+    reason: "Unclassified conversational statement defaults to transient (not saved).",
+  };
+}
+
+// =========================================================================
+// SYSTEM 3: STRICT MESSAGE INTENT PARSER (never invent recipient or body)
+// =========================================================================
+export interface ParsedUserMessageIntent {
+  matched: boolean;
+  channel: "whatsapp" | "sms" | "email" | "message";
+  recipient: string | null;
+  body: string | null;
+  subject: string | null;
+  missing: Array<"recipient" | "body">;
+  handoffUrl: string | null;
+}
+
+export function parseUserMessageIntent(rawClause: string): ParsedUserMessageIntent | null {
+  const s = String(rawClause || "").trim().replace(/[.!?]+$/, "");
+  if (!s) return null;
+
+  const isMsgLead =
+    /^(?:please\s+)?(?:send\s+(?:an?\s+)?(?:message|msg|text|sms|whatsapp(?:\s+message)?|email|mail)|text|sms|whatsapp|email|mail|message)\b/i.test(
+      s
+    );
+  if (!isMsgLead) return null;
+
+  // Exclude unrelated uses like "text book", "message board", "email settings"
+  if (/^(?:text\s+book|email\s+(?:settings?|address|check|inbox)|message\s+board)/i.test(s)) {
+    return null;
+  }
+
+  let channel: ParsedUserMessageIntent["channel"] = "message";
+  if (/\bwhatsapp\b/i.test(s)) channel = "whatsapp";
+  else if (/\bsms\b/i.test(s)) channel = "sms";
+  else if (/\b(?:email|mail)\b/i.test(s)) channel = "email";
+
+  // Extract explicit body after saying / that / : / with message / body
+  let body: string | null = null;
+  let subject: string | null = null;
+  let working = s;
+
+  const subjMatch = working.match(/\s+(?:about|subject)\s+(.+?)(?=\s+(?:saying|body|message|text)\s+|$)/i);
+  if (subjMatch && channel === "email") {
+    subject = subjMatch[1].trim().replace(/^["']|["']$/g, "");
+    working = working.replace(subjMatch[0], "").trim();
+  }
+
+  const bodyMatch = working.match(/\s+(?:saying|body|with\s+(?:the\s+)?(?:text|message)|:\s*)\s*["']?(.+?)["']?$/i);
+  if (bodyMatch) {
+    const candidate = bodyMatch[1].trim().replace(/^["']|["']$/g, "");
+    if (candidate) body = candidate;
+    working = working.slice(0, bodyMatch.index).trim();
+  }
+
+  // Remove command verb prefix
+  let rest = working
+    .replace(
+      /^(?:please\s+)?(?:send\s+(?:an?\s+)?(?:message|msg|text|sms|whatsapp(?:\s+message)?|email|mail)|text|sms|whatsapp|email|mail|message)\s*/i,
+      ""
+    )
+    .replace(/^(?:on\s+whatsapp\s+)?(?:to\s+)?/i, "")
+    .replace(/\s+on\s+whatsapp$/i, "")
+    .trim();
+
+  // Check if user said something like "send a message saying hello" (no recipient)
+  let recipient: string | null = null;
+  if (rest && !/^(?:someone|somebody|him|her|them|a\s+message|a\s+text|an?\s+email|a\s+whatsapp|now)$/i.test(rest)) {
+    const phoneSplit = rest.match(/^(\+?[\d][\d\s()-]{5,18}[\d])\s+(.+)$/);
+    const emailSplit = rest.match(/^([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\s+(.+)$/);
+    if (emailSplit && !body) {
+      recipient = emailSplit[1].trim();
+      body = emailSplit[2].trim().replace(/^["']|["']$/g, "");
+    } else if (phoneSplit && !body) {
+      recipient = phoneSplit[1].trim();
+      body = phoneSplit[2].trim().replace(/^["']|["']$/g, "");
+    } else {
+      recipient = rest.replace(/^["']|["']$/g, "").trim();
+    }
+  }
+
+  const missing: Array<"recipient" | "body"> = [];
+  if (!recipient) missing.push("recipient");
+  if (!body) missing.push("body");
+
+  let handoffUrl: string | null = null;
+  if (recipient && body) {
+    if (channel === "email" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      const params: string[] = [];
+      if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
+      params.push(`body=${encodeURIComponent(body)}`);
+      handoffUrl = `mailto:${recipient}?${params.join("&")}`;
+    } else if (channel === "whatsapp") {
+      const digits = recipient.replace(/\D/g, "");
+      handoffUrl =
+        digits.length >= 7
+          ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}`
+          : `https://wa.me/?text=${encodeURIComponent(body)}`;
+    } else if (channel === "sms" || /^\+?[\d\s()-]{7,}$/.test(recipient)) {
+      const cleanNum = recipient.replace(/[^\d+]/g, "");
+      handoffUrl = cleanNum
+        ? `sms:${cleanNum}?body=${encodeURIComponent(body)}`
+        : `sms:?body=${encodeURIComponent(body)}`;
+    }
+  }
+
+  return {
+    matched: true,
+    channel,
+    recipient,
+    body,
+    subject,
+    missing,
+    handoffUrl,
+  };
+}
+
+// =========================================================================
+// SYSTEM 4: QUEUE DEPENDENCY ANALYZER (independent parallel vs dependent sequential)
+// =========================================================================
+export function isQueueTaskDependent(prompt: string): boolean {
+  const s = String(prompt || "").trim().toLowerCase();
+  if (!s) return true;
+  // Pure independent read-only stateless computations/checks
+  const isClockRead = /^(?:what\s+time\s+is\s+it|what(?:'s|\s+is)\s+the\s+(?:time|date))$/i.test(s);
+  const isPureIndependentRead =
+    isClockRead ||
+    (/^(?:calculate|compute|evaluate|convert|check\s+(?:battery|telemetry|watchdog|uptime|workspace\s+integrity)|(?:sqrt|sin|cos|tan|log)\s*\(|\d[\d\s.+\-*/()%^]+\d$)/.test(
+      s
+    ) &&
+      !/\b(?:my\s+|recall|profile|remember|save|update|change|correct|delete|remove|forget|task|reminder|timer|door|light|torch|confirm|it\b|that\b|same\b|previous|above|earlier)\b/.test(
+        s
+      ));
+  return !isPureIndependentRead;
+}
+
+export interface QueueExecutionGroup {
+  mode: "parallel" | "sequential";
+  items: Array<{ originalIndex: number; prompt: string }>;
+}
+
+export function partitionQueueBatchForExecution(prompts: string[]): QueueExecutionGroup[] {
+  const groups: QueueExecutionGroup[] = [];
+  let parallelBuf: Array<{ originalIndex: number; prompt: string }> = [];
+
+  const flushParallel = () => {
+    if (parallelBuf.length === 0) return;
+    groups.push({ mode: parallelBuf.length > 1 ? "parallel" : "sequential", items: parallelBuf });
+    parallelBuf = [];
+  };
+
+  for (let i = 0; i < prompts.length; i++) {
+    const prompt = prompts[i];
+    if (isQueueTaskDependent(prompt)) {
+      flushParallel();
+      groups.push({ mode: "sequential", items: [{ originalIndex: i, prompt }] });
+    } else {
+      parallelBuf.push({ originalIndex: i, prompt });
+    }
+  }
+  flushParallel();
+  return groups;
+}
+
 
