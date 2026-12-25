@@ -864,6 +864,14 @@ export class MindscapeService {
     };
   }
 
+  getDeviceTelemetry(): Record<string, unknown> & {
+    battery?: { level_pct?: number; charging?: boolean };
+  } {
+    return { ...(this.latestDeviceTelemetry || {}) } as Record<string, unknown> & {
+      battery?: { level_pct?: number; charging?: boolean };
+    };
+  }
+
   getDeviceDiagnostics(modelCascade?: string[]): Record<string, unknown> {
     const dev = this.latestDeviceTelemetry || {};
     const pendingReminders = this.reminderStore.getDueOrUpcoming(5);
@@ -4218,7 +4226,7 @@ export interface FaceRoutingLockResult {
 }
 
 const PIDGIN_AND_MULTILINGUAL_EMOTIONAL_RE =
-  /\b(?:crying|depressed|heartbroken|grieving|anxious|scared|terrified|lonely|panicking|sad|stressed|i\s+no\s+fit|e\s+dey\s+pain\s+me|abeg\s+help\s+me|i\s+dey\s+fear|wahala\s+dey|wahala\s+don|big\s+wahala|i\s+wan\s+cry|no\s+leave\s+me|e\s+don\s+tire\s+me|my\s+heart\s+dey\s+beat|i\s+no\s+well|wayyo|taimako|na\s+tsoro|egba\s+mi|mo\s+n\s+beru|ibanuje|biko\s+nyere\s+m\s+aka|enyemaka|egwu\s+na[- ]?atu\s+m|o\s+na[- ]?egbu\s+m\s+mgbu)\b/i;
+  /\b(?:crying|depressed|heartbroken|grieving|anxious|scared|terrified|lonely|panicking|sad|stress(?:ed|ing)?|worr(?:y|ied|ying)|overwhelm(?:ed|ing)?|i\s+no\s+fit|e\s+dey\s+pain\s+me|abeg\s+help\s+me|i\s+dey\s+fear|dey\s+stress|dey\s+worry|wahala\s+dey|wahala\s+don|big\s+wahala|i\s+wan\s+cry|no\s+leave\s+me|e\s+don\s+tire\s+me|my\s+heart\s+dey\s+beat|i\s+no\s+well|wayyo|taimako|na\s+tsoro|egba\s+mi|mo\s+n\s+beru|ibanuje|biko\s+nyere\s+m\s+aka|enyemaka|egwu\s+na[- ]?atu\s+m|o\s+na[- ]?egbu\s+m\s+mgbu)\b/i;
 
 export function isEmotionalConversationMessage(text: string): boolean {
   return PIDGIN_AND_MULTILINGUAL_EMOTIONAL_RE.test(String(text || ""));

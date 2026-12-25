@@ -2694,5 +2694,82 @@ export function renderCanonicalProfileSummary(
   return sections.join("\n\n");
 }
 
+// =========================================================================
+// SCOPED PENDING STATE, EXPIRY & MESSAGE DRAFT LIFECYCLE
+// =========================================================================
+
+export const PENDING_SCOPED_TTL_MS = 10 * 60 * 1000;
+
+export interface ScopedPendingMessageDraft {
+  recipient?: string;
+  channel: "whatsapp" | "email" | "sms" | "message";
+  body?: string;
+  handoffUrl?: string;
+  missing: Array<"recipient" | "body">;
+  createdAtMs: number;
+  faceId?: string;
+}
+
+export function isScopedPendingFresh(
+  timestampIsoOrMs?: string | number | null,
+  ttlMs = PENDING_SCOPED_TTL_MS,
+  nowMs = Date.now()
+): boolean {
+  if (timestampIsoOrMs === null || timestampIsoOrMs === undefined || timestampIsoOrMs === "") {
+    return false;
+  }
+  const ms =
+    typeof timestampIsoOrMs === "number"
+      ? timestampIsoOrMs
+      : Date.parse(String(timestampIsoOrMs));
+  if (!Number.isFinite(ms)) return false;
+  const age = nowMs - ms;
+  return age >= 0 && age <= ttlMs;
+}
+
+export function isExplicitPendingCancel(userMessage: string): boolean {
+  const s = String(userMessage || "").trim().replace(/^@[a-z0-9_.-]+\s+/i, "");
+  return /^(?:cancel|never\s*mind|nevermind|forget\s+it|drop\s+it|skip|don'?t\s+(?:send|do|update)|no\s+thanks|abort)(?:[,\s]+(?:cancel|never\s*mind|nevermind|forget|drop|skip|abort|please))?(?:\s+(?:it|that|this|the\s+(?:draft|message|update|build|action)))?[.!?\s]*$/i.test(
+    s
+  );
+}
+
+export function isExplicitMessageSendConfirmation(userMessage: string): boolean {
+  const s = String(userMessage || "").trim();
+  if (!s || s.length > 90) return false;
+  return /^(?:@[a-z0-9_.-]+\s+)?(?:yes(?:[,:]?\s+(?:send(?:\s+it)?|go\s+ahead|confirm|please|do\s+it))?|yep(?:[,:]?\s+(?:send(?:\s+it)?|please))?|yeah(?:[,:]?\s+(?:send(?:\s+it)?|go\s+ahead|please))?|confirm(?:[,:]?\s+(?:send(?:\s+it)?|please))?|confirmed|send\s+(?:it|now|that|the\s+(?:message|whatsapp|email|sms))|go\s+ahead(?:\s+and\s+send)?|proceed|ok(?:ay)?(?:[,:]?\s+(?:send(?:\s+it)?|go\s+ahead|confirm))?|open\s+(?:the\s+)?(?:draft|handoff|link))[.!?\s]*$/i.test(
+    s
+  );
+}
+
+export function didUserSwitchTopicAwayFromPending(
+  userMessage: string,
+  pendingKind: "correction" | "3d_build" | "message_draft" | "hardware_action"
+): boolean {
+  const low = String(userMessage || "").trim().toLowerCase();
+  if (!low) return false;
+  // Unrelated clear tool/domain queries supersede an open clarification/draft
+  if (
+    /^(?:@[a-z0-9_.-]+\s+)?(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:time|weather|date|news)|check\s+(?:weather|news|tasks?|reminders?|battery|telemetry)|list\s+(?:tasks?|reminders?|memories)|who\s+(?:created|built|made)\s+you|help|emergency|112)\b/i.test(
+      low
+    )
+  ) {
+    return true;
+  }
+  if (pendingKind === "correction") {
+    return /\b(?:build\s+(?:a|an|me)|3d|cad|send\s+(?:whatsapp|email|sms)|turn\s+(?:on|off))\b/i.test(low);
+  }
+  if (pendingKind === "3d_build") {
+    return /\b(?:send\s+(?:whatsapp|email|sms)|my\s+name\s+is|i\s+live\s+in|turn\s+(?:on|off))\b/i.test(low);
+  }
+  if (pendingKind === "message_draft") {
+    return /\b(?:build\s+(?:a|an|me)|3d|cad|my\s+name\s+is|i\s+live\s+in|turn\s+(?:on|off)|weather|news|plan\s+(?:my|the)\s+day|morning\s+briefing|tasks?|reminders?|timers?|audit|red[- ]?team|snapshot|diagnose|calculate|compute|convert|find\s+weakness|break\s+in|hack|search\s+(?:for|the\s+web))\b/i.test(
+      low
+    );
+  }
+  return false;
+}
+
+
 
 

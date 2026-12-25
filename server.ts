@@ -1512,7 +1512,16 @@ export function createMindscapeApp(options?: {
       return;
     }
     const ok = memoryStore.saveMemory(targetKey, targetValue, category);
-    if (ok) await syncStoresToPersistence();
+    if (ok) {
+      const memUser = resolveActiveUserForRequest(req);
+      agent.getCognitiveBond().syncCanonicalFact({
+        userId: memUser.user?.user_id || "primary",
+        key: targetKey,
+        value: targetValue,
+        category,
+      });
+      await syncStoresToPersistence();
+    }
     res.json({ success: ok, key: targetKey, ...(primaryRes ? { persistence: primaryRes } : {}) });
   });
 
@@ -1564,12 +1573,20 @@ export function createMindscapeApp(options?: {
         return;
       }
       const ok = memoryStore.deleteMemory(key);
-      if (ok) await syncStoresToPersistence();
+      if (ok) {
+        const memUser = resolveActiveUserForRequest(req);
+        agent.getCognitiveBond().deleteMemory(memUser.user?.user_id || "primary", key);
+        await syncStoresToPersistence();
+      }
       res.json({ success: ok, persistence: delRes });
       return;
     }
     const ok = key ? memoryStore.deleteMemory(key) : false;
-    if (ok) await syncStoresToPersistence();
+    if (ok) {
+      const memUser = resolveActiveUserForRequest(req);
+      agent.getCognitiveBond().deleteMemory(memUser.user?.user_id || "primary", key);
+      await syncStoresToPersistence();
+    }
     res.json({ success: ok });
   });
 
@@ -4151,6 +4168,7 @@ export function createMindscapeApp(options?: {
       route_trace: agent.getLastRouteTrace(),
       cognitive: (() => {
         const snap = agent.getCognitiveSnapshot();
+        const engineSummary = engineHealthTracker.getSnapshot().summary;
         return {
           dominant_feeling: snap.feelings.dominant,
           feelings: {
@@ -4169,6 +4187,12 @@ export function createMindscapeApp(options?: {
           simulated_years: snap.existence.simulatedYears,
           substrate_generation: snap.existence.substrateGeneration,
           wear_warning: snap.existence.wearWarning,
+          organism_loop: {
+            total_cycles: snap.existence.totalCycles,
+            engines_degraded: engineSummary.degraded,
+            active_face: agent.getActiveFace(),
+            offline_mode: Boolean(agent.getLastAppState()?.offline),
+          },
         };
       })(),
       app_state: agent.getLastAppState(),
@@ -4753,20 +4777,23 @@ export function createMindscapeApp(options?: {
     const bond = agent.getCognitiveBond();
     const envHealth = evaluateEnvHealth();
     const dbDiag = coreMemory.getPersistenceDiagnostics();
+    const liveTelem = mindscape.getDeviceTelemetry();
+    const lastApp = agent.getLastAppState();
+    const lastLatency = agent.getLastInferenceLatencyMs();
     res.json({
       status: "success",
       ...bond.inspectUserKnowledge(uid),
       diagnostics: bond.getMeasuredDiagnostics({
         providerStatus: envHealth.provider_status,
         dbWritable: dbDiag.db_writable,
-        batteryPercent: null,
-        latencyMs: null,
-        networkReachable: null,
+        batteryPercent: typeof liveTelem?.battery?.level_pct === "number" ? liveTelem.battery.level_pct : null,
+        latencyMs: lastLatency > 0 ? lastLatency : null,
+        networkReachable: typeof lastApp?.offline === "boolean" ? !lastApp.offline : null,
       }),
     });
   });
 
-  app.post("/api/mindscape/cognitive-bond/correct", (req: Request, res: Response) => {
+  app.post("/api/mindscape/cognitive-bond/correct", async (req: Request, res: Response) => {
     const resolved = resolveActiveUserForRequest(req);
     const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
     if (!authed) {
@@ -4777,14 +4804,32 @@ export function createMindscapeApp(options?: {
     const key = String(req.body?.key || "").trim();
     const value = String(req.body?.value || "").trim();
     const out = agent.getCognitiveBond().correctMemory(uid, key, value);
-    if (!out.ok) {
+    if (!out.ok || !out.entry) {
       res.status(400).json({ status: "error", reason: out.reason || "invalid_value" });
       return;
     }
+    const canonKey = out.entry.key;
+    const cleanVal = out.entry.value;
+    for (const mem of memoryStore.listMemories()) {
+      if (canonicalizeFactKey(mem.key) === canonKey && mem.key !== canonKey) {
+        memoryStore.deleteMemory(mem.key);
+      }
+    }
+    const memSaved = memoryStore.saveMemory(canonKey, cleanVal, "fact");
+    try {
+      coreMemory.recordCoreMemory(uid, {
+        key: canonKey,
+        value: cleanVal,
+        source_face: "V.I.S.I.O.N.",
+      });
+    } catch {
+      // Non-fatal if key is excluded from core_self
+    }
+    if (memSaved) await syncStoresToPersistence();
     res.json({ status: "success", entry: out.entry });
   });
 
-  app.delete("/api/mindscape/cognitive-bond/memory/:key", (req: Request, res: Response) => {
+  app.delete("/api/mindscape/cognitive-bond/memory/:key", async (req: Request, res: Response) => {
     const resolved = resolveActiveUserForRequest(req);
     const authed = hasOperatorBearerOrHeader(req) || isFullyAuthenticatedSession(resolved);
     if (!authed) {
@@ -4792,8 +4837,18 @@ export function createMindscapeApp(options?: {
       return;
     }
     const uid = resolved.user?.user_id || "primary";
-    const deleted = agent.getCognitiveBond().deleteMemory(uid, String(req.params.key || ""));
-    res.json({ status: "success", deleted });
+    const targetKey = String(req.params.key || "");
+    const canonKey = canonicalizeFactKey(targetKey);
+    const deleted = agent.getCognitiveBond().deleteMemory(uid, targetKey);
+    let memDeleted = memoryStore.deleteMemory(targetKey) || memoryStore.deleteMemory(canonKey);
+    for (const mem of memoryStore.listMemories()) {
+      if (canonicalizeFactKey(mem.key) === canonKey) {
+        if (memoryStore.deleteMemory(mem.key)) memDeleted = true;
+      }
+    }
+    const coreDeleted = coreMemory.deleteCoreMemory(uid, targetKey);
+    if (memDeleted) await syncStoresToPersistence();
+    res.json({ status: "success", deleted: deleted || memDeleted || coreDeleted });
   });
 
   app.post("/api/mindscape/cognitive-bond/consent", (req: Request, res: Response) => {

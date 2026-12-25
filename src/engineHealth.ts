@@ -103,11 +103,13 @@ export class EngineHealthTracker {
   }
 
   public isEnabled(engine: EngineKey): boolean {
+    if (!ENGINE_DEFINITIONS[engine]) return true;
     if (ENGINE_DEFINITIONS[engine].tier === 0) return true;
-    return this.state[engine].enabled;
+    return Boolean(this.state[engine]?.enabled);
   }
 
   public setEnabled(engine: EngineKey, enabled: boolean): boolean {
+    if (!ENGINE_DEFINITIONS[engine] || !this.state[engine]) return false;
     if (ENGINE_DEFINITIONS[engine].tier === 0 && !enabled) {
       // Protect Tier 0 engines from being disabled via feature flag.
       return false;
@@ -118,6 +120,7 @@ export class EngineHealthTracker {
 
   public recordSuccess(engine: EngineKey, latencyMs = 0): void {
     const s = this.state[engine];
+    if (!s) return;
     s.totalCalls += 1;
     s.totalLatencyMs += Math.max(0, latencyMs);
     s.lastSuccessAt = new Date().toISOString();
@@ -125,6 +128,7 @@ export class EngineHealthTracker {
 
   public recordFailure(engine: EngineKey, error: unknown, latencyMs = 0): void {
     const s = this.state[engine];
+    if (!s) return;
     s.totalCalls += 1;
     s.errorCount += 1;
     s.totalLatencyMs += Math.max(0, latencyMs);

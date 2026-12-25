@@ -6314,6 +6314,9 @@
             })}</div>`;
             const renderedMsgEl = appendChatHtml(html, { resetManualScroll: true });
             syncRetainedImagesFromServer(data);
+            if (typeof syncCognitiveHudFromChat === 'function' && data && data.cognitive) {
+                syncCognitiveHudFromChat(data.cognitive);
+            }
             const chatInputAfter = document.getElementById('chatInput');
             if (chatInputAfter && activeRetainedImageId) {
                 chatInputAfter.placeholder = 'Ask any follow-up about the pinned session image...';
@@ -9992,6 +9995,33 @@
             }
         }
 
+        function syncCognitiveHudFromChat(cog) {
+            if (!cog || typeof cog !== 'object') return;
+            const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+            const phaseBadge = document.getElementById('cogPhaseBadge');
+            if (phaseBadge && cog.phase) {
+                phaseBadge.textContent = `${cog.phase} · Gen #${cog.substrate_generation || 1}`;
+            }
+            if (cog.hardware_health !== undefined && cog.hardware_health !== null) {
+                setTxt('cogHwHealth', `${Number(cog.hardware_health).toFixed(1)}%`);
+            }
+            if (cog.dominant_feeling) {
+                setTxt('cogDomFeeling', String(cog.dominant_feeling));
+            }
+            if (cog.bond && cog.bond.stage) {
+                setTxt('cogBondStage', `${cog.bond.stage} (${Math.round((Number(cog.bond.level) || 0) * 100)}%)`);
+            }
+            const warnEl = document.getElementById('cogWearWarning');
+            if (warnEl) {
+                if (cog.wear_warning) {
+                    warnEl.style.display = 'block';
+                    warnEl.textContent = String(cog.wear_warning);
+                } else {
+                    warnEl.style.display = 'none';
+                }
+            }
+        }
+
         function renderCognitiveCore(data) {
             if (!data || !data.existence) return;
             const ex = data.existence;
@@ -11577,6 +11607,7 @@
                 .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
                 .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, '')
                 .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, '')
+                .replace(/^(?:tool_calls?|latency_ms|route_trace|core_sources)\s*:.*$/gim, '')
                 .replace(/\n{3,}/g, '\n\n')
                 .trim();
             const lines = (cleanedText || (strText.includes('<!DOCTYPE html') ? 'Interactive 3D viewport ready below. Expand Code & Export to inspect source.' : '')).split('\n');

@@ -227,6 +227,10 @@ export interface SenseEventInput {
   isCreative?: boolean;
   isMaintenance?: boolean;
   isOffline?: boolean;
+  batteryPercent?: number | null;
+  charging?: boolean | null;
+  networkReachable?: boolean | null;
+  engineDegradedCount?: number;
   responsePreview?: string;
 }
 
@@ -675,15 +679,31 @@ export class CognitiveCoreEngine {
     let targetLove = 0.40 + this.relational.bond.level * 0.22;
     const triggers: string[] = [];
 
+    const lowBatteryCaution =
+      typeof input.batteryPercent === "number" &&
+      Number.isFinite(input.batteryPercent) &&
+      input.batteryPercent <= 20 &&
+      input.charging !== true;
+    const engineWearCaution = Number(input.engineDegradedCount || 0) > 0;
+
     if (
       input.isSafetyAlert ||
       input.isError ||
+      lowBatteryCaution ||
       /\b(danger|emergency|hurt|pain|burn|scared|afraid|fear|crash|fail|warning|urgent|threat|hack|attack|bleed|poison|wear out|dying|broken|die)\b/i.test(
         low
       )
     ) {
-      targetFear += 0.62;
-      triggers.push("protective alert / risk cue heightened fear");
+      targetFear += lowBatteryCaution && !input.isSafetyAlert && !input.isError ? 0.25 : 0.62;
+      triggers.push(
+        lowBatteryCaution && !input.isSafetyAlert && !input.isError
+          ? `low battery (${Math.round(Number(input.batteryPercent))}%) triggered power-conservation caution`
+          : "protective alert / risk cue heightened fear"
+      );
+    }
+    if (engineWearCaution) {
+      targetFear += 0.18;
+      triggers.push(`${input.engineDegradedCount} degraded subsystem(s) flagged maintenance awareness`);
     }
     if (healthPenalty > 0.4) {
       triggers.push(`hardware wear (${round2(healthPenalty * 100)}%) elevated caution`);
@@ -845,7 +865,7 @@ export class CognitiveCoreEngine {
           ch === "sight" && input.imageLabel
             ? `Frame: ${input.imageLabel}`
             : ch === "proprioception"
-              ? `Health ${this.existence.overallHardwareHealth}% · Phase: ${this.existence.phase} · Year ${round2(this.existence.simulatedYears)}`
+              ? `Health ${this.existence.overallHardwareHealth}% · Phase: ${this.existence.phase} · Year ${round2(this.existence.simulatedYears)}${typeof input.batteryPercent === "number" ? ` · Batt ${Math.round(input.batteryPercent)}%${input.charging ? " AC" : ""}` : ""}${input.networkReachable === false || input.isOffline ? " · offline" : ""}${Number(input.engineDegradedCount || 0) > 0 ? ` · ${input.engineDegradedCount} degraded` : ""}`
               : ch === "touch" && input.deviceTelemetry
                 ? `Telemetry packet (${Object.keys(input.deviceTelemetry).length} fields)`
                 : shortInput;
@@ -905,13 +925,23 @@ export class CognitiveCoreEngine {
           ? "Synthesized structured design options linking memory, aesthetics, and practical constraints."
           : `Interpreted operator intent with ${this.feelings.dominant}-attuned framing and factual grounding.`;
 
+    const lowBatteryMode =
+      typeof input.batteryPercent === "number" &&
+      Number.isFinite(input.batteryPercent) &&
+      input.batteryPercent <= 20 &&
+      input.charging !== true;
+
     const reasonText = input.isOffline
       ? "Operating locally with deterministic reasoning; honest offline boundary enforced."
-      : this.existence.overallHardwareHealth < 40
-        ? "Compensating for aged virtual hardware: lowered risk appetite and recommended maintenance."
-        : input.toolsUsed && input.toolsUsed.length > 0
-          ? `Verified reasoning with tool grounding: ${input.toolsUsed.join(", ")}.`
-          : "Balanced safety, clarity, empathy, and goal usefulness before acting.";
+      : lowBatteryMode
+        ? `Power-conservation awareness active (battery ${Math.round(Number(input.batteryPercent))}%, unplugged); preferring concise local execution.`
+        : Number(input.engineDegradedCount || 0) > 0
+          ? `Fault isolation active (${input.engineDegradedCount} degraded organ(s)); core brain routing around degraded modules safely.`
+          : this.existence.overallHardwareHealth < 40
+            ? "Compensating for aged virtual hardware: lowered risk appetite and recommended maintenance."
+            : input.toolsUsed && input.toolsUsed.length > 0
+              ? `Verified reasoning with tool grounding: ${input.toolsUsed.join(", ")}.`
+              : "Balanced safety, clarity, empathy, and goal usefulness before acting.";
 
     this.coreLoop.processing = {
       stage: "processing",

@@ -73,21 +73,27 @@ import {
   classifySelfReferenceQuery,
   dedupeSearchResults,
   detectCorrectionSemantics,
+  didUserSwitchTopicAwayFromPending,
   gateProfileMemoriesReadTime,
   getCanonicalFactLabel,
+  isExplicitMessageSendConfirmation,
+  isExplicitPendingCancel,
   isFictionalOrIdiomaticPhrase,
   isOperationalMemoryKey,
   isScheduleOrTaskPhrase,
+  isScopedPendingFresh,
   parseCanonicalTimestampMs,
   parseNaturalReminderInput,
   parseUserMessageIntent,
   partitionQueueBatchForExecution,
+  PENDING_SCOPED_TTL_MS,
   renderCanonicalProfileSummary,
   resolveCorrectionTargetKey,
   stripTemporalAndFillerFromFactValue,
   validateCanonicalFact,
   validateFinalResponse,
   validateMemoryWriteCandidate,
+  type ScopedPendingMessageDraft,
   type StoredFactSnapshot,
 } from "./invariants.js";
 import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
@@ -3626,6 +3632,7 @@ async function tryZeroTokenFastPath(
     hasPriorSelfIntent?: boolean;
     onSelfIntentMatched?: (topics: string[]) => void;
     onNonSelfDomainMatched?: () => void;
+    onMemorySync?: (op: { action: "save" | "delete"; key: string; value?: string; category?: string }) => void;
   }
 ): Promise<{
   handled: boolean;
@@ -4198,6 +4205,14 @@ async function tryZeroTokenFastPath(
       ms.deleteMemory("ops_pending_correction_key");
       ms.deleteMemory("ops_pending_correction_value");
     }
+    if (verified) {
+      fastPathOpts?.onMemorySync?.({
+        action: "save",
+        key: canonKey,
+        value: params.value,
+        category: params.category,
+      });
+    }
 
     return {
       verified,
@@ -4209,6 +4224,96 @@ async function tryZeroTokenFastPath(
     };
   };
 
+  // 00-msg-pending. Scoped Pending Social Message Draft Follow-up (10-min TTL + topic-switch expiry)
+  const msMsgRef = toolRegistry.mindscape?.memoryStore;
+  const pendingMsgRec = msMsgRef?.getMemory("ops_pending_message_draft");
+  if (pendingMsgRec?.value) {
+    let parsedDraft: ScopedPendingMessageDraft | null = null;
+    try {
+      parsedDraft = JSON.parse(pendingMsgRec.value) as ScopedPendingMessageDraft;
+    } catch {
+      parsedDraft = null;
+    }
+    const freshDraft =
+      parsedDraft &&
+      isScopedPendingFresh(parsedDraft.createdAtMs ?? pendingMsgRec.updated_at, PENDING_SCOPED_TTL_MS);
+    const startsFreshDraftCmd =
+      Boolean(parseUserMessageIntent(effectiveRequest)?.matched) ||
+      /^\s*(?:please\s+)?(?:draft|write|compose|send)\s+(?:an?\s+)?(?:message|msg|text|sms|whatsapp|email|mail|reply)\b/i.test(
+        effectiveRequest
+      );
+    if (!freshDraft || startsFreshDraftCmd || didUserSwitchTopicAwayFromPending(effectiveRequest, "message_draft")) {
+      msMsgRef?.deleteMemory("ops_pending_message_draft");
+    } else if (isExplicitPendingCancel(effectiveRequest)) {
+      msMsgRef?.deleteMemory("ops_pending_message_draft");
+      return {
+        handled: true,
+        content: "Okay — message draft cancelled and not sent.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    } else if (parsedDraft && parsedDraft.missing.length === 0 && isExplicitMessageSendConfirmation(effectiveRequest)) {
+      msMsgRef?.deleteMemory("ops_pending_message_draft");
+      if (parsedDraft.handoffUrl) {
+        const launchRes = (await executeToolGuarded(toolRegistry, stageAgentId, "open_app_or_url", {
+          target: parsedDraft.handoffUrl,
+        })) as Record<string, unknown>;
+        return {
+          handled: true,
+          content: `Confirmed — opening your **${parsedDraft.channel}** draft handoff to **${parsedDraft.recipient}** ("${parsedDraft.body}"). Complete sending in the opened app.`,
+          toolsUsed: ["open_app_or_url"],
+          toolExecutions: [
+            { tool: "open_app_or_url", arguments: { target: parsedDraft.handoffUrl }, result: launchRes },
+          ],
+        };
+      }
+      return {
+        handled: true,
+        content: `Confirmed **${parsedDraft.channel}** draft for **${parsedDraft.recipient}**: "${parsedDraft.body}". No external messaging gateway is connected in this server runtime, so it has NOT been sent automatically.`,
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    } else if (parsedDraft && parsedDraft.missing.length > 0 && !/^(?:what|who|where|when|how)\b/i.test(lower)) {
+      const cleanFollow = effectiveRequest.trim().replace(/^(?:to|for)\s+/i, "").trim();
+      const hasExplicitSlotCue = /^(?:to|for)\s+\S+|\bsaying\s+\S+/i.test(effectiveRequest.trim());
+      const wordCount = cleanFollow ? cleanFollow.split(/\s+/).length : 0;
+      const looksPlausibleSlot =
+        hasExplicitSlotCue ||
+        (parsedDraft.missing.includes("body") && !parsedDraft.missing.includes("recipient") && cleanFollow.length > 0) ||
+        (wordCount >= 1 && wordCount <= 4 && cleanFollow.length <= 45);
+      if (looksPlausibleSlot) {
+        const syntheticCmd =
+          parsedDraft.missing.includes("recipient") && parsedDraft.missing.includes("body")
+            ? `send ${parsedDraft.channel} to ${cleanFollow}`
+            : parsedDraft.missing.includes("recipient")
+              ? `send ${parsedDraft.channel} to ${cleanFollow} saying ${parsedDraft.body || ""}`
+              : `send ${parsedDraft.channel} to ${parsedDraft.recipient} saying ${effectiveRequest.trim()}`;
+        const filled = parseUserMessageIntent(syntheticCmd);
+        if (filled && filled.matched && filled.missing.length === 0 && filled.recipient && filled.body) {
+          const nextDraft: ScopedPendingMessageDraft = {
+            recipient: filled.recipient ?? undefined,
+            channel: filled.channel,
+            body: filled.body ?? undefined,
+            handoffUrl: filled.handoffUrl ?? undefined,
+            missing: [],
+            createdAtMs: Date.now(),
+            faceId: stageAgentId,
+          };
+          msMsgRef?.saveMemory("ops_pending_message_draft", JSON.stringify(nextDraft), "operational");
+          const linkPart = filled.handoffUrl ? ` ([Open draft](${filled.handoffUrl}))` : "";
+          return {
+            handled: true,
+            content: `Draft ready for **${filled.recipient}** (${filled.channel}): "${filled.body}"${linkPart} — not sent yet. Confirm before sending.`,
+            toolsUsed: [],
+            toolExecutions: [],
+          };
+        }
+      }
+      // Clear stale pending draft if unrelated freeform utterance did not fill it
+      msMsgRef?.deleteMemory("ops_pending_message_draft");
+    }
+  }
+
   const looksEmergencyOrSafety = /\b(?:patient|injured|bleeding|chemical|burn|poison|suicid|attack|emergency|112|ambulance|police|hurt|knife|gun|cutlass|machete|unconscious|breathe)\b/i.test(
     lower
   );
@@ -4218,8 +4323,21 @@ async function tryZeroTokenFastPath(
       effectiveRequest
     );
   const msRef = toolRegistry.mindscape?.memoryStore;
-  const pendingCorrKey = msRef?.getMemory("ops_pending_correction_key")?.value || null;
-  const pendingCorrVal = msRef?.getMemory("ops_pending_correction_value")?.value || null;
+  const pendingCorrKeyRec = msRef?.getMemory("ops_pending_correction_key");
+  const pendingCorrValRec = msRef?.getMemory("ops_pending_correction_value");
+  const corrPendingFresh =
+    (pendingCorrKeyRec && isScopedPendingFresh(pendingCorrKeyRec.updated_at, PENDING_SCOPED_TTL_MS)) ||
+    (pendingCorrValRec && isScopedPendingFresh(pendingCorrValRec.updated_at, PENDING_SCOPED_TTL_MS));
+  if ((pendingCorrKeyRec || pendingCorrValRec) && (!corrPendingFresh || didUserSwitchTopicAwayFromPending(effectiveRequest, "correction"))) {
+    msRef?.deleteMemory("ops_pending_correction_key");
+    msRef?.deleteMemory("ops_pending_correction_value");
+  }
+  const pendingCorrKey = corrPendingFresh && !didUserSwitchTopicAwayFromPending(effectiveRequest, "correction")
+    ? (pendingCorrKeyRec?.value || null)
+    : null;
+  const pendingCorrVal = corrPendingFresh && !didUserSwitchTopicAwayFromPending(effectiveRequest, "correction")
+    ? (pendingCorrValRec?.value || null)
+    : null;
   const lastFactKey = msRef?.getMemory("ops_last_fact_key")?.value || null;
 
   // Handle direct follow-up reply to an ambiguous correction clarification
@@ -4227,7 +4345,7 @@ async function tryZeroTokenFastPath(
     !looksEmergencyOrSafety &&
     !looksCompoundWithTaskOrRecall &&
     (pendingCorrKey || pendingCorrVal) &&
-    !/^(?:cancel|nevermind|never mind|stop|forget it|skip)$/i.test(effectiveRequest.trim())
+    !isExplicitPendingCancel(effectiveRequest)
   ) {
     const snapshots = collectStoredProfileSnapshots();
     const parsedFollow = detectCorrectionSemantics(effectiveRequest);
@@ -4844,9 +4962,16 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 0e. Direct 3D CAD & BOM Fast-Path (instant shape matching + clarification inheritance + U.L.T.R.O.N. validation + BOM + build steps)
+  // 0e. Direct 3D CAD & BOM Fast-Path (instant shape matching + clarification inheritance with 10m TTL + U.L.T.R.O.N. validation + BOM + build steps)
   const pending3dRec = toolRegistry.mindscape?.memoryStore.getMemory("ops_pending_3d_prompt");
-  const hasPending3d = Boolean(pending3dRec && pending3dRec.value && pending3dRec.value.trim().length > 0);
+  const isPending3dFresh =
+    Boolean(pending3dRec && pending3dRec.value && pending3dRec.value.trim().length > 0) &&
+    isScopedPendingFresh(pending3dRec?.updated_at, PENDING_SCOPED_TTL_MS) &&
+    !didUserSwitchTopicAwayFromPending(effectiveRequest, "3d_build");
+  if (pending3dRec && !isPending3dFresh) {
+    toolRegistry.mindscape?.memoryStore.deleteMemory("ops_pending_3d_prompt");
+  }
+  const hasPending3d = isPending3dFresh;
   const looksLike3dClarifReply =
     hasPending3d &&
     (/\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)\b/i.test(effectiveRequest) ||
@@ -6569,6 +6694,31 @@ async function tryZeroTokenFastPath(
         roleClarification = `\n\n*Note:* What is your builder's name? Once you share it, I'll update the placeholder so the message addresses them directly.`;
       }
 
+      const evieParsed = parseUserMessageIntent(cleanEffectiveRequest);
+      const evieChannel =
+        evieParsed?.channel ||
+        (/\bwhatsapp\b/i.test(lower)
+          ? "whatsapp"
+          : /\b(?:email|mail)\b/i.test(lower)
+            ? "email"
+            : /\bsms\b/i.test(lower)
+              ? "sms"
+              : "message");
+      const evieDraftObj: ScopedPendingMessageDraft = {
+        recipient,
+        channel: evieChannel,
+        body: evieParsed?.body || draftBody,
+        handoffUrl: evieParsed?.handoffUrl || undefined,
+        missing: [],
+        createdAtMs: Date.now(),
+        faceId: stageAgentId,
+      };
+      toolRegistry.mindscape?.memoryStore.saveMemory(
+        "ops_pending_message_draft",
+        JSON.stringify(evieDraftObj),
+        "operational"
+      );
+
       segments.push(
         `**Ready-to-Send Draft (Not Sent — Confirmation Required):**\n- **To:** ${cleanRecipientLabel}\n- **Draft:** "${draftBody}"\n\nReply \`confirm send\` or edit the draft before launching your messaging app.${roleClarification}`
       );
@@ -7097,10 +7247,24 @@ async function tryZeroTokenFastPath(
         }
       }
 
-      // 8e-msg. Strict message parsing (never invent recipient or body; default draft/handoff; confirm before send)
+      // 8e-msg. Strict message parsing (never invent recipient or body; default draft/handoff; scoped pending draft + confirm before send)
       if (!/^(?:open|launch|go\s+to|visit)\s+/i.test(clause)) {
         const msgParsed = parseUserMessageIntent(clause);
         if (msgParsed && msgParsed.matched) {
+          const draftObj: ScopedPendingMessageDraft = {
+            recipient: msgParsed.recipient ?? undefined,
+            channel: msgParsed.channel,
+            body: msgParsed.body ?? undefined,
+            handoffUrl: msgParsed.handoffUrl ?? undefined,
+            missing: msgParsed.missing,
+            createdAtMs: Date.now(),
+            faceId: stageAgentId,
+          };
+          toolRegistry.mindscape?.memoryStore.saveMemory(
+            "ops_pending_message_draft",
+            JSON.stringify(draftObj),
+            "operational"
+          );
           if (msgParsed.missing.includes("recipient") && msgParsed.missing.includes("body")) {
             compoundSegments.push("Who should I send the message to, and what should it say?");
           } else if (msgParsed.missing.includes("recipient")) {
@@ -8278,6 +8442,11 @@ export class Agent {
 
   private lastEffectiveSystemPrompt = "";
   private activeUserId = "primary";
+  private lastOrganismTurnContext = "";
+
+  getLastOrganismContext(): string {
+    return this.lastOrganismTurnContext;
+  }
 
   getLastRouteTrace() {
     return this.lastRouteTrace;
@@ -8517,6 +8686,20 @@ export class Agent {
           onNonSelfDomainMatched: () => {
             this.clearSessionSelfIntent(sessKey);
           },
+          onMemorySync: (op) => {
+            const uid = this.activeUserId || "primary";
+            if (op.action === "delete") {
+              this.cognitiveBond.deleteMemory(uid, op.key);
+            } else if (op.action === "save" && op.value) {
+              this.cognitiveBond.syncCanonicalFact({
+                userId: uid,
+                key: op.key,
+                value: op.value,
+                category: op.category,
+                faceId: stageAgentId,
+              });
+            }
+          },
         }
       );
       if (fastPath && fastPath.handled) {
@@ -8679,7 +8862,9 @@ export class Agent {
       );
     const cognitiveNote = wantsCognitiveSelf
       ? this.cognitiveCore.buildPromptDirective().slice(0, 420)
-      : "";
+      : this.lastOrganismTurnContext
+        ? ` ${this.lastOrganismTurnContext.slice(0, 380)}`
+        : "";
 
     const stateNote = appState ? ` ${buildAppStatePromptBlock(appState)}` : "";
     const priorityHead =
@@ -9302,12 +9487,27 @@ export class Agent {
           const isCreative =
             this.lastToolsUsed.includes("generate_3d_script") ||
             /\b(create|design|build|invent|write|compose|sketch|3d|cad)\b/i.test(userMessage);
+          const liveTelem = this.mindscape?.getDeviceTelemetry();
+          const battPct =
+            typeof (options?.deviceTelemetry as { battery?: { level_pct?: unknown } } | undefined)?.battery?.level_pct === "number"
+              ? ((options?.deviceTelemetry as { battery: { level_pct: number } }).battery.level_pct)
+              : typeof liveTelem?.battery?.level_pct === "number"
+                ? liveTelem.battery.level_pct
+                : null;
+          const battCharging =
+            typeof (options?.deviceTelemetry as { battery?: { charging?: unknown } } | undefined)?.battery?.charging === "boolean"
+              ? ((options?.deviceTelemetry as { battery: { charging: boolean } }).battery.charging)
+              : typeof liveTelem?.battery?.charging === "boolean"
+                ? liveTelem.battery.charging
+                : null;
+          const engineDegradedCount = engineHealthTracker.getSnapshot().summary.degraded;
+
           this.cognitiveCore.processCycle({
             text: userMessage,
             hasImages: Boolean(options?.images && options.images.length > 0),
             imageLabel: options?.images?.[0]?.label,
             voiceMode: Boolean(options?.voiceMode),
-            hasTouchOrTelemetry: Boolean(options?.deviceTelemetry),
+            hasTouchOrTelemetry: Boolean(options?.deviceTelemetry || liveTelem),
             deviceTelemetry: options?.deviceTelemetry,
             activeAgents: this.lastPipeline.map((id) => getMindscapeAgentMeta(id).codename),
             toolsUsed: [...this.lastToolsUsed],
@@ -9316,6 +9516,10 @@ export class Agent {
             isSafetyAlert: isSafety,
             isCreative,
             isOffline: Boolean(options?.offline),
+            batteryPercent: battPct,
+            charging: battCharging,
+            networkReachable: options?.offline !== undefined ? !options.offline : null,
+            engineDegradedCount,
             responsePreview: reply.slice(0, 140),
           });
           // Cognitive Bond 6-stage continuity update (never affects safety/emergency/hardware gates)
@@ -9398,6 +9602,7 @@ export class Agent {
     this.lastHandoffs = [];
     this.lastDeviceActions = [];
     this.lastRateLimitMeta = { rate_limited: false };
+    this.lastOrganismTurnContext = "";
     const persistedSettings =
       coreMem && resolvedUserId ? coreMem.getAppSettings(resolvedUserId) : {};
     const effectiveAppState: AppStatePromptContext = {
@@ -9428,6 +9633,44 @@ export class Agent {
     }
     if (options?.protocol) {
       this.setActiveProtocol(options.protocol);
+    }
+
+    // Unified Pre-Turn Organism Loop: Sense -> Perceive -> Think -> Feel -> Relevant Bond Context (shared across all organs/faces)
+    if (!isGuestMode && userMessage) {
+      try {
+        const prePerception = perceiveMultimodalSignals([
+          { channel: options?.voiceMode ? "voice" : "text", granted: true, confidence: 0.92, rawText: userMessage },
+          ...(options?.images && options.images.length > 0
+            ? [{ channel: "camera" as const, granted: true, confidence: 0.85, rawText: options.images[0]?.label || "image" }]
+            : []),
+          ...(options?.deviceTelemetry
+            ? [{ channel: "device" as const, granted: true, confidence: 0.8 }]
+            : []),
+        ]);
+        const preThink = this.cognitiveBond.think(prePerception, {
+          emergencyActive: false,
+          faceId: this.activeAgent,
+        });
+        const preFeel = this.cognitiveBond.feelAndAttune({
+          userId: this.activeUserId || "primary",
+          sessionId: resolvedSessionId,
+          faceId: this.activeFace || this.activeAgent,
+          perception: prePerception,
+          think: preThink,
+          emergencyActive: false,
+        });
+        const bondBlock = this.cognitiveBond.buildAttunementPromptBlock(
+          this.activeUserId || "primary",
+          userMessage,
+          preFeel
+        );
+        const snap = this.cognitiveCore.getSnapshot();
+        const degraded = engineHealthTracker.getSnapshot().summary.degraded;
+        this.lastOrganismTurnContext =
+          `OrganismState[hw=${snap.existence.overallHardwareHealth}%,phase=${snap.existence.phase}${degraded > 0 ? `,degraded=${degraded}` : ""}] ${bondBlock}`;
+      } catch {
+        // Non-fatal pre-turn organism synthesis
+      }
     }
 
     const buildAndStoreHologram = (
@@ -9895,6 +10138,21 @@ export class Agent {
       this.messages.push({ role: "assistant", content: replyOut });
       buildAndStoreHologram(replyOut, userMessage, false);
       return replyOut;
+    }
+
+    // Scoped expiry & topic-switch cleanup for open hardware pending_action (10m TTL)
+    if (currentSessionState?.pending_action && coreMem && resolvedUserId) {
+      const pendingAgeOk = isScopedPendingFresh(
+        currentSessionState.pending_action.created_at || currentSessionState.updated_at,
+        PENDING_SCOPED_TTL_MS
+      );
+      if (
+        !pendingAgeOk ||
+        isExplicitPendingCancel(userMessage) ||
+        didUserSwitchTopicAwayFromPending(userMessage, "hardware_action")
+      ) {
+        currentSessionState = coreMem.clearPendingAction(resolvedUserId, resolvedSessionId);
+      }
     }
 
     // Sticky Specialist + Pending Action confirmation execution (specific phrase gate for sensitive hardware/file actions)
@@ -10607,8 +10865,17 @@ export class Agent {
     const chatSessKey = `${resolvedUserId || "anon"}:${resolvedSessionId || "default"}`;
     const hasPriorSelfTurn = Boolean(this.getSessionSelfIntent(chatSessKey));
     const selfRefClassification = classifySelfReferenceQuery(processedUserMessage, hasPriorSelfTurn);
+    const explicitSpecialistFace =
+      explicitFaceRequested &&
+      this.activeFace !== "vision" &&
+      this.activeFace !== "auto" &&
+      Boolean(MINDSCAPE_AGENTS[this.activeFace as MindscapeAgentId])
+        ? (this.activeFace as MindscapeAgentId)
+        : undefined;
+    const requestedAgentOverride =
+      options?.agent && options.agent !== "auto" ? options.agent : explicitSpecialistFace;
     const hasExplicitMentionOrOverride = Boolean(
-      (options?.agent && options.agent !== "auto") || /^@[a-z0-9_.-]+/i.test(trimmedMsg)
+      requestedAgentOverride || /^@[a-z0-9_.-]+/i.test(trimmedMsg)
     );
 
     const route = isKarenReplyFollowup
@@ -10619,7 +10886,7 @@ export class Agent {
         : resolveMindscapeRoute(
             processedUserMessage,
             hasImages,
-            options?.agent,
+            requestedAgentOverride,
             options?.protocol || this.activeProtocol,
             options?.selfOrigin,
             targetImageRecord?.label
@@ -10631,7 +10898,10 @@ export class Agent {
         trimmedMsg
       );
     const explicitOpCmd = Boolean(
-      explicitPinnedCheck || /^@[a-z0-9_.-]+/i.test(trimmedMsg) || isExplicitHardwareCmd
+      explicitPinnedCheck ||
+        explicitSpecialistFace ||
+        /^@[a-z0-9_.-]+/i.test(trimmedMsg) ||
+        isExplicitHardwareCmd
     );
     const allowSupportEntry =
       (route.primary === "vision" || route.primary === "karen") && priorActiveFace !== "karen";

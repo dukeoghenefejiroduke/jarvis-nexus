@@ -17,7 +17,9 @@
 import {
   canonicalizeFactKey,
   isHumanProfileKey,
+  isOperationalMemoryKey,
   validateCanonicalFact,
+  validateMemoryWriteCandidate,
 } from "./invariants.js";
 import type { MemoryStore } from "./stores.js";
 
@@ -548,25 +550,35 @@ export class CognitiveBondEngine {
     category: BondMemoryCategory;
     key: string;
     value: string;
+    sourceText?: string;
     source?: "explicit_user" | "tool_verified" | "session_event";
     faceId?: string;
     sessionId?: string;
     tags?: string[];
   }): { ok: boolean; entry?: TypedBondMemoryEntry; reason?: string } {
-    const check = validateCanonicalFact(input.key, input.value);
-    if (!check.ok) {
-      return { ok: false, reason: check.reason || "invalid_memory" };
+    const gate = validateMemoryWriteCandidate({
+      key: input.key,
+      value: input.value,
+      category: input.category,
+      sourceText: input.sourceText,
+    });
+    if (!gate.ok) {
+      return { ok: false, reason: gate.reason || "rejected_by_memory_gate" };
     }
     const uid = input.userId || "primary";
-    const key = isHumanProfileKey(check.normalizedKey)
-      ? canonicalizeFactKey(check.normalizedKey)
-      : check.normalizedKey;
+    const key = gate.canonicalKey;
     const now = nowIso();
+    // Delete any superseded aliases sharing this canonical key
+    if (isHumanProfileKey(key)) {
+      this.memories = this.memories.filter(
+        (m) => !(m.userId === uid && m.key !== key && canonicalizeFactKey(m.key) === key)
+      );
+    }
     const existing = this.memories.find((m) => m.userId === uid && m.key === key);
 
     let entry: TypedBondMemoryEntry;
     if (existing) {
-      existing.value = check.normalizedValue;
+      existing.value = gate.normalizedValue;
       existing.category = input.category;
       existing.source = input.source || "explicit_user";
       existing.faceId = input.faceId || existing.faceId;
@@ -580,7 +592,7 @@ export class CognitiveBondEngine {
         userId: uid,
         category: input.category,
         key,
-        value: check.normalizedValue,
+        value: gate.normalizedValue,
         source: input.source || "explicit_user",
         faceId: input.faceId || "vision",
         sessionId: input.sessionId || "default",
@@ -594,7 +606,11 @@ export class CognitiveBondEngine {
 
     // Explicit fact ALWAYS supersedes contradicting inferences (never vice versa)
     for (const inf of this.inferences) {
-      if (inf.userId === uid && canonicalizeFactKey(inf.key) === key && inf.value.toLowerCase() !== check.normalizedValue.toLowerCase()) {
+      if (
+        inf.userId === uid &&
+        canonicalizeFactKey(inf.key) === key &&
+        inf.value.toLowerCase() !== gate.normalizedValue.toLowerCase()
+      ) {
         inf.status = "contradicted_by_fact";
         inf.contradictsFactKey = key;
       }
@@ -694,23 +710,27 @@ export class CognitiveBondEngine {
     };
   }
 
-  correctMemory(userId: string, key: string, newValue: string, faceId = "vision"): {
+  correctMemory(userId: string, key: string, newValue: string, faceId = "vision", sourceText?: string): {
     ok: boolean;
     entry?: TypedBondMemoryEntry;
     reason?: string;
   } {
     const uid = userId || "primary";
-    const check = validateCanonicalFact(key, newValue);
-    if (!check.ok) return { ok: false, reason: check.reason || "invalid_value" };
-    const canonKey = isHumanProfileKey(check.normalizedKey)
-      ? canonicalizeFactKey(check.normalizedKey)
-      : check.normalizedKey;
+    const gate = validateMemoryWriteCandidate({
+      key,
+      value: newValue,
+      category: isHumanProfileKey(key) ? "fact" : "semantic",
+      sourceText,
+    });
+    if (!gate.ok) return { ok: false, reason: gate.reason || "rejected_by_memory_gate" };
+    const canonKey = gate.canonicalKey;
     const existing = this.memories.find((m) => m.userId === uid && m.key === canonKey);
     return this.recordMemory({
       userId: uid,
       category: existing?.category || (isHumanProfileKey(canonKey) ? "semantic" : "episodic"),
       key: canonKey,
-      value: check.normalizedValue,
+      value: gate.normalizedValue,
+      sourceText,
       source: "explicit_user",
       faceId,
     });
@@ -726,6 +746,39 @@ export class CognitiveBondEngine {
     const deleted = this.memories.length < before;
     if (deleted) this.save();
     return deleted;
+  }
+
+  /**
+   * Synchronizes canonical writes/corrections/deletions from external single-source gates
+   * (`MemoryStore` / `POST /api/memories` / `tools.ts`) so Bond never retains stale facts.
+   */
+  syncCanonicalFact(input: {
+    userId?: string;
+    key: string;
+    value: string;
+    category?: string;
+    faceId?: string;
+    sourceText?: string;
+  }): void {
+    const uid = input.userId || "primary";
+    const catRaw = String(input.category || "semantic").toLowerCase();
+    const mappedCat: BondMemoryCategory =
+      catRaw === "preference"
+        ? "preference"
+        : catRaw === "goal"
+          ? "goals"
+          : isHumanProfileKey(input.key)
+            ? "semantic"
+            : "semantic";
+    this.recordMemory({
+      userId: uid,
+      category: mappedCat,
+      key: input.key,
+      value: input.value,
+      sourceText: input.sourceText,
+      source: "explicit_user",
+      faceId: input.faceId || "vision",
+    });
   }
 
   inspectUserKnowledge(userId = "primary"): {
@@ -744,7 +797,8 @@ export class CognitiveBondEngine {
   }
 
   /**
-   * Natural relevant recall ONLY — returns up to `limit` query-relevant facts, never dumps full profile.
+   * Natural relevant recall ONLY — merges Bond memories + canonical MemoryStore facts
+   * without duplicating keys or dumping full user profiles.
    */
   recallRelevant(userId: string, query: string, limit = 3): TypedBondMemoryEntry[] {
     const uid = userId || "primary";
@@ -754,8 +808,35 @@ export class CognitiveBondEngine {
       .filter((t) => t.length >= 3 && !/^(?:what|where|when|how|the|and|for|with|you|are|can|tell|about|that|this|have|from)$/.test(t));
     if (tokens.length === 0) return [];
     const now = nowIso();
-    const scored = this.memories
-      .filter((m) => m.userId === uid)
+
+    const pool = new Map<string, TypedBondMemoryEntry>();
+    for (const m of this.memories.filter((rec) => rec.userId === uid)) {
+      pool.set(canonicalizeFactKey(m.key) || m.key, m);
+    }
+    if (this.memoryStore) {
+      for (const sm of this.memoryStore.listMemories()) {
+        if (isOperationalMemoryKey(sm.key, sm.category)) continue;
+        const ck = canonicalizeFactKey(sm.key) || sm.key;
+        if (!pool.has(ck)) {
+          pool.set(ck, {
+            id: `store_${sm.id}`,
+            userId: uid,
+            category: sm.category === "preference" ? "preference" : "semantic",
+            key: ck,
+            value: sm.value,
+            source: "explicit_user",
+            faceId: "vision",
+            sessionId: "default",
+            createdAt: sm.created_at,
+            updatedAt: sm.updated_at,
+            lastAccessedAt: null,
+            tags: [],
+          });
+        }
+      }
+    }
+
+    const scored = Array.from(pool.values())
       .map((m) => {
         const hay = `${m.key.replace(/_/g, " ")} ${m.value} ${m.category} ${m.tags.join(" ")}`.toLowerCase();
         const hits = tokens.filter((t) => hay.includes(t)).length;
@@ -765,8 +846,33 @@ export class CognitiveBondEngine {
       .sort((a, b) => b.score - a.score || b.m.updatedAt.localeCompare(a.m.updatedAt))
       .slice(0, Math.max(1, limit));
 
-    for (const s of scored) s.m.lastAccessedAt = now;
+    for (const s of scored) {
+      const memRef = this.memories.find((m) => m.id === s.m.id);
+      if (memRef) memRef.lastAccessedAt = now;
+    }
     return scored.map((s) => ({ ...s.m }));
+  }
+
+  buildAttunementPromptBlock(
+    userId: string,
+    query: string,
+    decision: FeelBondDecision
+  ): string {
+    const relevant = this.recallRelevant(userId, query, 2);
+    const relStr =
+      relevant.length > 0
+        ? ` RelevantRecall=[${relevant.map((r) => `${r.key}:${r.value}`).join("; ")}].`
+        : "";
+    const langStr =
+      decision.languageMatch === "pcm"
+        ? "Pidgin"
+        : decision.languageMatch === "mixed"
+          ? "Mixed-English/Pidgin"
+          : "English";
+    const depNote = decision.humanConnectionPrompt
+      ? " Boundary: remind user gently you are AI software and human connection matters; zero exclusive-bond claims."
+      : "";
+    return `BondContext[emotion=${decision.detectedEmotion}, tone=${decision.tone}, length=${decision.lengthTarget}, lang=${langStr}, faceContinuity=${decision.faceConsistencyId}${relStr ? `,${relStr}` : ""}]${depNote}`;
   }
 
   /**
