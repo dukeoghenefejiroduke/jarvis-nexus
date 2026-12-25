@@ -3,6 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { Collection, Db, MongoClient } from "mongodb";
 import type { MemoryRecord, ReminderRecord, TaskRecord } from "./stores.js";
+import {
+  isOperationalMemoryKey,
+  isPollutedScheduleTitle,
+  validateCanonicalFact,
+} from "./invariants.js";
 import type {
   CoreBrainCloudSnapshot,
   CoreBrainMirrorAdapter,
@@ -475,13 +480,22 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
         ? parsed.active_browsers.slice(-12)
         : [],
       synced_memories: Array.isArray(parsed?.synced_memories)
-        ? parsed.synced_memories
+        ? parsed.synced_memories.filter((m) => {
+            if (!m || typeof m.key !== "string") return false;
+            const kLow = m.key.trim().toLowerCase();
+            const catLow = String(m.category || "").trim().toLowerCase();
+            if (catLow === "voice" || catLow === "voice_correction" || kLow.startsWith("voice_correction_")) {
+              return false;
+            }
+            if (isOperationalMemoryKey(m.key, m.category)) return true;
+            return validateCanonicalFact(m.key, m.value).ok;
+          })
         : [],
       synced_tasks: Array.isArray(parsed?.synced_tasks)
-        ? parsed.synced_tasks
+        ? parsed.synced_tasks.filter((t) => t && typeof t.title === "string" && !isPollutedScheduleTitle(t.title))
         : [],
       synced_reminders: Array.isArray(parsed?.synced_reminders)
-        ? parsed.synced_reminders
+        ? parsed.synced_reminders.filter((r) => r && typeof r.title === "string" && !isPollutedScheduleTitle(r.title))
         : [],
       synced_projects: Array.isArray(parsed?.synced_projects)
         ? parsed.synced_projects.slice(0, 30)
@@ -1202,6 +1216,69 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
     }));
   }
 
+  async renameDevice(
+    deviceId: string,
+    ownerId: string,
+    newLabel: string
+  ): Promise<{ ok: boolean; device?: BoundDeviceRecord; error?: string; statusCode?: number }> {
+    assertSafeMongoValue({ deviceId, ownerId, newLabel });
+    const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
+    const existing = this.devicesMap.get(key);
+    if (!existing) {
+      return { ok: false, statusCode: 404, error: `Device '${key}' not found.` };
+    }
+    if (
+      existing.account_id &&
+      existing.account_id !== "owner_primary" &&
+      ownerId &&
+      existing.account_id !== ownerId
+    ) {
+      return { ok: false, statusCode: 403, error: "Access denied: device belongs to another owner." };
+    }
+    const cleanLabel = newLabel.trim().slice(0, 64);
+    if (!cleanLabel) {
+      return { ok: false, statusCode: 400, error: "New device label/name is required." };
+    }
+    const updated: BoundDeviceRecord = {
+      ...existing,
+      label: cleanLabel,
+      last_seen: new Date().toISOString(),
+    };
+    await this.persistDevice(updated);
+    return { ok: true, device: updated };
+  }
+
+  async removeDevice(
+    deviceId: string,
+    ownerId: string
+  ): Promise<{ ok: boolean; removed?: BoundDeviceRecord; error?: string; statusCode?: number }> {
+    assertSafeMongoValue({ deviceId, ownerId });
+    const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
+    const existing = this.devicesMap.get(key);
+    if (!existing) {
+      return { ok: false, statusCode: 404, error: `Device '${key}' not found.` };
+    }
+    if (
+      existing.account_id &&
+      existing.account_id !== "owner_primary" &&
+      ownerId &&
+      existing.account_id !== ownerId
+    ) {
+      return { ok: false, statusCode: 403, error: "Access denied: device belongs to another owner." };
+    }
+    this.devicesMap.delete(key);
+    this.saveLocalDevices();
+    if (this.mongoConnected && this.devicesCollection) {
+      try {
+        await this.devicesCollection.deleteOne({ device_id: existing.device_id });
+      } catch (err) {
+        this.mongoConnected = false;
+        this.mongoLastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return { ok: true, removed: existing };
+  }
+
   getPermissions(): {
     permissions: Record<PermissionScope, boolean>;
     family_opt_ins: FamilyOptInRecord[];
@@ -1749,9 +1826,21 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
 
   async syncStores(snapshot: StoreSyncSnapshot): Promise<Record<string, unknown>> {
     assertSafeMongoValue(snapshot);
-    this.state.synced_memories = snapshot.memories.slice(0, 400);
-    this.state.synced_tasks = snapshot.tasks.slice(0, 400);
-    this.state.synced_reminders = snapshot.reminders.slice(0, 400);
+    this.state.synced_memories = snapshot.memories
+      .filter((m) => {
+        if (!m || !m.key || String(m.category || "") === "voice" || String(m.category || "") === "voice_correction" || String(m.key).startsWith("voice_correction_")) {
+          return false;
+        }
+        if (isOperationalMemoryKey(m.key, m.category)) return true;
+        return validateCanonicalFact(m.key, m.value).ok;
+      })
+      .slice(0, 400);
+    this.state.synced_tasks = snapshot.tasks
+      .filter((t) => t && !isPollutedScheduleTitle(t.title || ""))
+      .slice(0, 400);
+    this.state.synced_reminders = snapshot.reminders
+      .filter((r) => r && !isPollutedScheduleTitle(r.title || ""))
+      .slice(0, 400);
     if (Array.isArray(snapshot.projects)) {
       const merged = new Map<string, ProjectBuildRecord>();
       for (const proj of [...snapshot.projects, ...this.state.synced_projects]) {

@@ -1160,12 +1160,49 @@ export class CoreBrainMemory {
           }
         }
 
+        let prefsDirty = false;
+        const prefKeyMap: Record<string, string> = {
+          goal: "goal",
+          favorite_food: "favorite_food",
+          likes: "operator_likes",
+          operator_likes: "operator_likes",
+          dislikes: "operator_dislikes",
+          operator_dislikes: "operator_dislikes",
+          preference: "operator_preference",
+          operator_preference: "operator_preference",
+          communication_style: "communication_style",
+        };
+        for (const [pk, canonPref] of Object.entries(prefKeyMap)) {
+          const pv = prefsObj[pk];
+          if (typeof pv === "string" && pv.trim()) {
+            const check = validateCanonicalFact(canonPref, pv);
+            if (!check.ok) {
+              totalQuarantined += 1;
+              allQuarantined.push({
+                key: `user_profiles.preferences.${pk}`,
+                value: pv.slice(0, 120),
+                reason: check.reason || "invalid_preference",
+                updated_at: now,
+              });
+              delete prefsObj[pk];
+              prefsDirty = true;
+              dirty = true;
+            }
+          }
+        }
+
         if (dirty) {
           this.db
             .prepare(
-              "UPDATE user_profiles SET display_name = ?, gender = ?, home_city = ?, phone = ?, email = ?, updated_at = ? WHERE user_id = ?"
+              prefsDirty
+                ? "UPDATE user_profiles SET display_name = ?, gender = ?, home_city = ?, phone = ?, email = ?, preferences_json = ?, updated_at = ? WHERE user_id = ?"
+                : "UPDATE user_profiles SET display_name = ?, gender = ?, home_city = ?, phone = ?, email = ?, updated_at = ? WHERE user_id = ?"
             )
-            .run(cleanName, cleanGender, cleanCity, cleanPhone, cleanEmail, now, pr.user_id);
+            .run(
+              ...(prefsDirty
+                ? [cleanName, cleanGender, cleanCity, cleanPhone, cleanEmail, JSON.stringify(prefsObj), now, pr.user_id]
+                : [cleanName, cleanGender, cleanCity, cleanPhone, cleanEmail, now, pr.user_id])
+            );
         }
 
         // Synchronize valid user_profiles scalars into core_self so both stores match canonically.

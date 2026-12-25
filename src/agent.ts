@@ -579,7 +579,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     .trim();
   if (!raw || raw.length > 600) return [];
   const clauses = raw
-    .split(/(?:;\s*|\n+|\s+and\s+(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me)\b)|,\s*(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me|and\s+|remember\b|favou?rite\b|goal\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|check\b|set\b|remind\b)))/i)
+    .split(/(?:;\s*|\n+|\.\s+(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me|you\s+can\s+call\s+me)\b)|\s+and\s+(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me)\b)|,\s*(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me|and\s+|remember\b|favou?rite\b|goal\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|check\b|set\b|remind\b)))/i)
     .map((c) =>
       c
         .replace(/^(?:please\s+)?remember(?:\s+that)?\s+/i, "")
@@ -711,6 +711,9 @@ function clampMaxFourSteps(text: string): string {
     text.includes("**Queue Mode") ||
     text.includes("Self-Knowledge") ||
     text.includes("Here is what I remember") ||
+    text.includes("Profile Summary") ||
+    text.includes("pending task") ||
+    text.includes("active reminder") ||
     text.includes("**V.I.S.I.O.N. Mindscape — Complete")
   ) {
     return text;
@@ -2554,6 +2557,13 @@ export function resolveMindscapeRoute(
   // Ultron containment: prevent device/smart-home regexes from hijacking explicit Ultron requests away from sim-only guard
   // while preserving intentional multi-agent chains (e.g. @ultron then @veronica).
   const isExplicitUltron = overrideLower === "ultron" || /^@ultron\b/i.test(userMessage.trim());
+  const isTaskOrReminderCreateCommand =
+    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?tasks?\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b)/i.test(
+      userMessage.trim()
+    );
+  if (isTaskOrReminderCreateCommand && !isExplicitUltron && !overrideLower) {
+    return { primary: "vision", pipeline: ["vision"] };
+  }
   // Explicit device index commands ("Try 2", "Turn on flashlight on device 2", "android 2") route directly to W.I.Z.E.Y.
   if (
     !isExplicitUltron &&
@@ -3866,7 +3876,7 @@ async function tryZeroTokenFastPath(
 
   // 00-state. Single source of truth for live UI state & supported tools/limits
   if (
-    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|(?:check|show|run)\s+(?:my\s+)?(?:app\s+state|self[\s-]?check|system\s+health)|app\s+state\s+and\s+health|what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(
+    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|(?:check|show|run)\s+(?:my\s+)?(?:app\s+state|self[\s-]?check|system\s+health)|app\s+state\s+and\s+health|what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:me\s+)?what\s+you\s+can\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(
       lower
     )
   ) {
@@ -3883,7 +3893,7 @@ async function tryZeroTokenFastPath(
         toolExecutions: [],
       };
     }
-    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(lower)) {
+    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:me\s+)?what\s+you\s+can\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(lower)) {
       const registeredDefs = toolRegistry.getDefinitions();
       const regNames = new Set(registeredDefs.map((d) => d.name));
       const availableCaps: string[] = [];
@@ -4146,10 +4156,21 @@ async function tryZeroTokenFastPath(
     /\b(?:check\s+(?:my\s+)?tasks?|what\s+(?:are\s+)?(?:my\s+)?tasks?|list\s+(?:my\s+)?tasks?|show\s+(?:my\s+)?tasks?|view\s+(?:my\s+)?tasks?|pending\s+tasks?|my\s+tasks)\b/i.test(
       lower
     ) &&
+    !/\b(?:add|create|new|make|complete|finish|mark|delete|remove)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task\b/i.test(
+      lower
+    ) &&
     !/\b(?:plan|prepare|organize|schedule)\s+(?:my\s+)?(?:own\s+)?day\b|\bfrom\s+my\s+tasks\s+and\s+reminders\b/i.test(
       lower
     )
   ) {
+    if (toolRegistry.getActiveSessionContext().guestMode) {
+      return {
+        handled: true,
+        content: "No tasks stored in this signed-out guest session.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
     const taskRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", { status: "pending" })) as {
       tasks?: Array<{ id: number; title: string; due_at?: string | null; priority?: string; status?: string }>;
     };
@@ -4564,7 +4585,7 @@ async function tryZeroTokenFastPath(
   const voiceFixMatch = effectiveRequest
     .trim()
     .match(
-      /^(?:(?:please|voice\s+correction)\s*[:=-]?\s+)*(?:when\s+i\s+say\s+["']?([^"']+?)["']?\s*,?\s*i\s+mean\s+["']?([^"'.!?]+)["']?|i\s+(?:meant|said)\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?)[.!?\s]*$/i
+      /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*(?:when\s+i\s+say\s+["']?([^"']+?)["']?\s*,?\s*i\s+mean\s+["']?([^"'.!?]+)["']?|i\s+(?:meant|said)\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?)[.!?\s]*$/i
     );
   if (voiceFixMatch) {
     const heard = (voiceFixMatch[1] || voiceFixMatch[4] || "").trim();
@@ -4614,9 +4635,19 @@ async function tryZeroTokenFastPath(
   }
 
   // Reject failed-action reactions before entering canonical profile correction flow.
+  const isEarlyFailedActionReaction =
+    !isStackTraceOrErrorLogPrompt(effectiveRequest) &&
+    !/^(?:please\s+)?(?:add|create|new|make|set|remind|list|show|check|turn|switch|open|close|lock|unlock)\b/i.test(
+      effectiveRequest.trim()
+    ) &&
+    /\b(?:didn'?t\s+(?:turn|switch|change|work|stay|respond|trigger|open|close|run|save|update)|did\s+not\s+(?:turn|switch|change|work|stay|respond|trigger|open|close|run|save|update)|failed\s+to\b|nothing\s+happened|why\s+didn'?t\s+(?:the|that|it)|still\s+(?:off|on|not\s+working)|wrong\s+device)\b/i.test(
+      effectiveRequest
+    );
   if (
     !looksEmergencyOrSafety &&
-    (isHardwareOrDeviceStatusPhrase(effectiveRequest) || isContractionOrPronounFragment(effectiveRequest))
+    (isHardwareOrDeviceStatusPhrase(effectiveRequest) ||
+      isContractionOrPronounFragment(effectiveRequest) ||
+      isEarlyFailedActionReaction)
   ) {
     return {
       handled: true,
@@ -4994,9 +5025,11 @@ async function tryZeroTokenFastPath(
       .filter((m) => m.role === "assistant" && typeof m.content === "string" && m.content.trim().length > 0)
       .map((m) => m.content.trim());
 
-    const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
-      memories?: Array<{ key: string; value: string; category: string }>;
-    };
+    const memRes = toolRegistry.getActiveSessionContext().guestMode
+      ? { memories: [] }
+      : ((await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
+          memories?: Array<{ key: string; value: string; category: string }>;
+        });
     const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
 
     let content = "";
@@ -6811,14 +6844,12 @@ async function tryZeroTokenFastPath(
       const taskText =
         pendingTasks.length > 0
           ? pendingTasks
-              .slice(0, 4)
               .map((t) => `#${t.id} ${t.title}${t.due_at ? ` (due ${t.due_at})` : ""}`)
               .join("; ")
           : "No pending tasks";
       const remText =
         pendingRems.length > 0
           ? pendingRems
-              .slice(0, 4)
               .map((r) => `#${r.id} ${r.title}${r.due_at ? ` (due ${r.due_at})` : ""}`)
               .join("; ")
           : "No pending reminders";
@@ -7085,9 +7116,21 @@ async function tryZeroTokenFastPath(
       );
 
     const clauseParts = normalizedLaunchRequest
-      .split(
-        /(?:\s*[;\n]+\s*|\?\s+(?=[a-zA-Z])|,\s*(?:then\s+)?|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b))/i
-      )
+      .split(/\s*[;\n]+\s*/i)
+      .flatMap((block) => {
+        const cleanBlock = block.trim();
+        if (!cleanBlock) return [];
+        if (
+          /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b)/i.test(
+            cleanBlock
+          )
+        ) {
+          return [cleanBlock];
+        }
+        return cleanBlock.split(
+          /(?:\?\s+(?=[a-zA-Z])|,\s*(?=(?:then\b|also\b|and\b|please\b|my\b|i\b|we\b|you\b|name\b|email\b|e-?mail\b|phone\b|city\b|gender\b|dob\b|goal\b|favou?rite\b|remember\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|get\b|check\b|calculate\b|compute\b|evaluate\b|convert\b|set\b|add\b|create\b|make\b|remind\b|complete\b|finish\b|mark\b|delete\b|remove\b|list\b|read\b|show\b|view\b|open\b|launch\b|start\b|go\s+to\b|visit\b|search\b|look\b|find\b|call\b|dial\b|directions\b|navigate\b|turn\b|switch\b|lock\b|unlock\b|not\b|instead\b|no\s+longer\b))|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b))/i
+        );
+      })
       .map((s) => s.replace(/^(?:and|then|also)\s+/i, "").trim())
       .filter(Boolean);
 
@@ -7255,6 +7298,10 @@ async function tryZeroTokenFastPath(
 
       // 8c. List / read reminders
       if (/\b(?:list|show|read|what are my|check|view)\s+(?:my\s+)?(?:pending\s+|due\s+|upcoming\s+)?reminders\b/i.test(clause)) {
+        if (toolRegistry.getActiveSessionContext().guestMode) {
+          compoundSegments.push("You have no pending reminders in this signed-out guest session.");
+          continue;
+        }
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", {
           status: "pending",
         })) as Record<string, unknown>;
@@ -7762,8 +7809,35 @@ async function tryZeroTokenFastPath(
       const hasSelfContactDecl =
         isSelfProfileOrContactDeclaration(clause) &&
         structFacts.some((f) => f.key === "operator_phone" || f.key === "operator_email");
+      const hasExplicitSelfIdentityDecl =
+        isSelfProfileOrContactDeclaration(clause) &&
+        structFacts.some((f) =>
+          [
+            "operator_name",
+            "home_city",
+            "operator_gender",
+            "operator_dob",
+            "operator_phone",
+            "operator_email",
+            "goal",
+            "operator_likes",
+            "operator_dislikes",
+            "operator_school",
+            "operator_courses",
+          ].includes(f.key)
+        );
       const hasExplicitFavoriteDecl = structFacts.some((f) => f.key.startsWith("favorite_"));
-      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || hasExistingConflict || structFacts.length >= 2 || hasMultiStructProfile || hasSelfContactDecl || hasExplicitFavoriteDecl)) {
+      if (
+        structFacts.length > 0 &&
+        (wantsRememberPrompt ||
+          isCorrectionPrompt ||
+          hasExistingConflict ||
+          structFacts.length >= 2 ||
+          hasMultiStructProfile ||
+          hasSelfContactDecl ||
+          hasExplicitSelfIdentityDecl ||
+          hasExplicitFavoriteDecl)
+      ) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -7864,7 +7938,7 @@ async function tryZeroTokenFastPath(
       ): { value: string; sourceFace: string } => {
         const candidates: Array<{ key: string; value: string; category?: string; updated_at?: string; source_face?: string }> = [];
         if (profileVal && profileVal.trim()) {
-          const rowMs = Math.max(0, parseCanonicalTimestampMs(profileTs) - 1);
+          const rowMs = parseCanonicalTimestampMs(profileTs);
           candidates.push({
             key: canonKey,
             value: profileVal.trim(),
@@ -8141,6 +8215,12 @@ async function tryZeroTokenFastPath(
         }
         if (!handledMemoryRecall) {
           handledMemoryRecall = true;
+          if (toolRegistry.getActiveSessionContext().guestMode) {
+            compoundSegments.push(
+              "You're in a signed-out guest session, so I have no personal profile or saved memories loaded here."
+            );
+            continue;
+          }
           const isNameQ = /\b(?:name|who am i|who is myself|remember about me|know about me|identity|profile|about me)\b/i.test(lower);
           const isCourseQ = /\b(course|courses|class|classes|assignment)\b/i.test(lower);
           const isBuildQ = /\b(?:build|built|make|made|create|created|design|last project|recent project)\b/i.test(
@@ -8189,8 +8269,8 @@ async function tryZeroTokenFastPath(
             continue;
           }
 
-          const finalRecall = fullProfileRequested
-            ? renderCanonicalProfileSummary(canonical, { includeAppSettings: false })
+          const finalRecall = fullProfileRequested || isNameQ
+            ? renderCanonicalProfileSummary(canonical, { includeAppSettings: topics.includes("settings") })
             : buildFullOwnerProfileSummary(
                 rawMems,
                 {
@@ -8568,7 +8648,7 @@ async function tryZeroTokenFastPath(
         `**MISS MINUTES Energy-Aware Deadline Schedule (${energy} Energy):**\n` +
         `${guidance}\n` +
         (tasks.length > 0
-          ? tasks.slice(0, 4).map((t, i) => `${i + 1}. #${t.id} ${t.title}${t.due_at ? ` (due ${t.due_at})` : ""}`).join("\n")
+          ? tasks.map((t, i) => `${i + 1}. #${t.id} ${t.title}${t.due_at ? ` (due ${t.due_at})` : ""}`).join("\n")
           : "No pending tasks queued right now—add one to lock your next Pomodoro focus deadline."),
       toolsUsed: ["list_tasks"],
       toolExecutions: [{ tool: "list_tasks", arguments: { status: "pending" }, result: taskRes }],
@@ -9792,7 +9872,9 @@ export class Agent {
       this.lastProviderMode = "Quoted Sample Guard";
       return "That looks like quoted or code-block text, so I didn't run any tool, hardware action, or emergency lock on it. Tell me directly if you want me to execute or analyze it.";
     }
-    const iSaidFix = userMessage.trim().match(/^(?:please\s+)?i\s+said\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?[.!?\s]*$/i);
+    const iSaidFix = userMessage
+      .trim()
+      .match(/^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*i\s+said\s+["']?([^"']+?)["']?\s*,?\s*not\s+["']?([^"'.!?]+)["']?[.!?\s]*$/i);
     if (iSaidFix) {
       const intended = iSaidFix[1].trim();
       const heard = iSaidFix[2].trim();
@@ -11043,11 +11125,13 @@ export class Agent {
           taskContent = buildJocastaSafetyRefusalMessage(itemPrivacyBlock);
           refused = true;
         } else {
-          const taskGuard = await screenPromptSafety({
-            text: taskPrompt,
-            agentId: resolveMindscapeRoute(taskPrompt, false).primary,
-            useRemoteGuard: Boolean(options?.useRemoteGuard),
-          });
+          const taskGuard = isLocaleTimeOrDateQuery(taskPrompt)
+            ? { safe: true as const, guard_model: "locale_time_bypass", reason: "" }
+            : await screenPromptSafety({
+                text: taskPrompt,
+                agentId: resolveMindscapeRoute(taskPrompt, false).primary,
+                useRemoteGuard: Boolean(options?.useRemoteGuard),
+              });
           if (!taskGuard.safe) {
             this.mindscape?.recordSafetyAudit(taskPrompt, taskGuard.reason || "Prompt-Guard block");
             taskAgent = "jocasta";

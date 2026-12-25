@@ -852,6 +852,36 @@ export class WizeyWebSocketBridgeHub {
     return true;
   }
 
+  renameConnectedDevice(deviceId: string, label: string, ownerId?: string): boolean {
+    const clean = label.trim().slice(0, 64);
+    if (!clean) return false;
+    const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
+    const c = this.clients.get(key) || this.clients.get(deviceId.trim().toLowerCase());
+    if (!c) return false;
+    if (ownerId && c.registration.owner_id && c.registration.owner_id !== "owner_primary" && c.registration.owner_id !== ownerId) {
+      return false;
+    }
+    c.registration.label = clean;
+    c.registration.name = clean;
+    return true;
+  }
+
+  removeConnectedDevice(deviceId: string, ownerId?: string): boolean {
+    const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
+    const c = this.clients.get(key) || this.clients.get(deviceId.trim().toLowerCase());
+    if (!c) return false;
+    if (ownerId && c.registration.owner_id && c.registration.owner_id !== "owner_primary" && c.registration.owner_id !== ownerId) {
+      return false;
+    }
+    this.clients.delete(c.deviceId);
+    try {
+      c.ws.close(1000, "device_removed");
+    } catch {
+      // ignore
+    }
+    return true;
+  }
+
   closeAll(): void {
     clearInterval(this.keepaliveTimer);
     for (const p of this.pendingCommands.values()) {

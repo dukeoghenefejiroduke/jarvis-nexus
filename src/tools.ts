@@ -3540,6 +3540,29 @@ export class ToolRegistry {
           health_notes?: string;
           preferences?: Record<string, unknown>;
         });
+        const scalarMirrors: Array<[string, string | null | undefined, string]> = [
+          ["operator_name", updated.display_name, "identity"],
+          ["operator_gender", updated.gender, "identity"],
+          ["operator_dob", updated.dob, "identity"],
+          ["home_city", updated.home_city, "fact"],
+          ["operator_phone", updated.phone, "identity"],
+          ["operator_email", updated.email, "identity"],
+        ];
+        for (const [mKey, mVal, mCat] of scalarMirrors) {
+          if (mVal && String(mVal).trim()) {
+            const cleanM = String(mVal).trim();
+            this.memoryStore.saveMemory(mKey, cleanM, mCat);
+            try {
+              this.coreMemory.recordCoreMemory(uid, {
+                key: mKey,
+                value: cleanM,
+                source_face: "update_user_profile",
+              });
+            } catch {
+              // ignore non-fatal core memory mirror error
+            }
+          }
+        }
         return {
           status: "success",
           profile: updated,

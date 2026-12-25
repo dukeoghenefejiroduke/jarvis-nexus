@@ -4,6 +4,8 @@ import type { Collection, Db } from "mongodb";
 import {
   canonicalizeFactKey,
   gateProfileMemoriesReadTime,
+  isEligibleProjectTopic,
+  isPollutedScheduleTitle,
   isRegistryOrOperationalKey,
   type QuarantinedFactRecord,
   validateCanonicalFact,
@@ -139,13 +141,16 @@ function normalizeRecordId(id: string): string {
 function isOperationalMemoryRecord(key: string, data: Record<string, unknown>): boolean {
   const k = String(key || "").trim().toLowerCase();
   const cat = String(data.category || "").trim().toLowerCase();
-  if (cat === "voice" || cat === "session" || cat === "project" || cat === "system" || cat === "vision") {
+  if (cat === "voice" || cat === "voice_correction" || k.startsWith("voice_correction_")) {
+    return false;
+  }
+  if (cat === "session" || cat === "project" || cat === "system" || cat === "vision" || cat === "smart_home") {
     return true;
   }
   return (
     k.startsWith("barf_") ||
     k.startsWith("vision_") ||
-    k.startsWith("voice_correction_") ||
+    k.startsWith("wizey_") ||
     k.startsWith("project_") ||
     k.startsWith("visual_") ||
     k === "recent_projects" ||
@@ -384,21 +389,33 @@ export class PersistentPrimaryCoordinator {
       const recs = parsed?.records;
       if (!recs || typeof recs !== "object") return;
       const next = createEmptyBucketMap();
+      let dirty = false;
       for (const type of PERSISTENT_STATE_TYPES) {
         const list = recs[type];
         if (!Array.isArray(list)) continue;
         for (const item of list) {
-          if (!item || typeof item.id !== "string" || !item.id.trim()) continue;
-          const id = normalizeRecordId(item.id);
-          next[type].set(id, {
+          if (!item || typeof item.id !== "string" || !item.id.trim()) {
+            dirty = true;
+            continue;
+          }
+          const validated = this.normalizeAndValidateRecord(
             type,
-            id,
-            data: isPlainObject(item.data) ? deepClone(item.data) : {},
-            updated_at: safeTimestamp(item.updated_at),
-          });
+            item.id,
+            isPlainObject(item.data) ? item.data : {},
+            item.updated_at,
+            true
+          );
+          if (!validated.ok) {
+            dirty = true;
+            continue;
+          }
+          next[type].set(validated.record.id, validated.record);
         }
       }
       this.cache = next;
+      if (dirty) {
+        this.saveLocalCache();
+      }
     } catch {
       // keep empty cache if malformed
     }
@@ -531,8 +548,23 @@ export class PersistentPrimaryCoordinator {
     const data = isPlainObject(rawData) ? deepClone(rawData) : {};
     if (type === "memory" && validateMemory) {
       const candidateKey = typeof data.key === "string" && data.key.trim() ? data.key : rawId;
+      const candidateCat = typeof data.category === "string" ? data.category.trim().toLowerCase() : "";
+      if (
+        candidateCat === "voice" ||
+        candidateCat === "voice_correction" ||
+        candidateKey.trim().toLowerCase().startsWith("voice_correction_")
+      ) {
+        return { ok: false, reason: "voice_correction_rejected" };
+      }
       const rawVal = data.value !== undefined ? data.value : data.content;
       if (isOperationalMemoryRecord(candidateKey, data)) {
+        if (
+          (candidateKey === "last_session_topic" || candidateKey === "project_topic") &&
+          typeof rawVal === "string" &&
+          !isEligibleProjectTopic(rawVal)
+        ) {
+          return { ok: false, reason: "ineligible_session_topic" };
+        }
         const opId = normalizeRecordId(candidateKey || rawId);
         if (!opId) return { ok: false, reason: "empty_record_id" };
         data.key = candidateKey.trim();
@@ -566,6 +598,13 @@ export class PersistentPrimaryCoordinator {
           updated_at: safeTimestamp(updatedAt ?? data.updated_at),
         },
       };
+    }
+
+    if (type === "tasks" || type === "reminders") {
+      const title = typeof data.title === "string" ? data.title.trim() : "";
+      if (!title || isPollutedScheduleTitle(title)) {
+        return { ok: false, reason: "polluted_schedule_title" };
+      }
     }
 
     const id = normalizeRecordId(rawId);

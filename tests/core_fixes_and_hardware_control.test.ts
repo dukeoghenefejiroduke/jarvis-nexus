@@ -803,3 +803,243 @@ test("remote devices enforce owner isolation and home hub enforces room targetin
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Legacy startup scrub purges voice entries, polluted projects, and duplicate/polluted tasks and reminders", () => {
+  const tmpDir = makeTempDir("vision-legacy-scrub-");
+  try {
+    const memPath = path.join(tmpDir, "memories.json");
+    const taskPath = path.join(tmpDir, "tasks.json");
+    const remPath = path.join(tmpDir, "reminders.json");
+    const now = "2026-06-01 10:00:00";
+
+    fs.writeFileSync(
+      memPath,
+      JSON.stringify([
+        { key: "voice_correction_sample", value: "a => b", category: "voice", updated_at: now },
+        { key: "recent_projects", value: JSON.stringify(["short", "valid_cad_model.js"]), category: "operational", updated_at: now },
+        { key: "last_session_topic", value: "bad fragment >", category: "operational", updated_at: now },
+        { key: "home_city", value: "Kano", category: "fact", updated_at: now },
+      ])
+    );
+    fs.writeFileSync(
+      taskPath,
+      JSON.stringify([
+        { id: 1, title: "Confirm that it creates a task in live chat", description: "", status: "pending", priority: "medium", created_at: now, updated_at: now, due_at: null, completed_at: null },
+        { id: 2, title: "Inspect solar inverter", description: "", status: "pending", priority: "medium", created_at: now, updated_at: now, due_at: null, completed_at: null },
+        { id: 3, title: "Inspect solar inverter", description: "", status: "pending", priority: "high", created_at: "2026-06-01 11:00:00", updated_at: "2026-06-01 11:00:00", due_at: null, completed_at: null },
+      ])
+    );
+    fs.writeFileSync(
+      remPath,
+      JSON.stringify([
+        { id: 1, title: "to check generator oil. >", due_at: null, priority: "medium", category: "general", status: "pending", created_at: now, completed_at: null },
+        { id: 2, title: "Submit monthly report", due_at: null, priority: "medium", category: "general", status: "pending", created_at: now, completed_at: null },
+        { id: 3, title: "Submit monthly report", due_at: null, priority: "medium", category: "general", status: "pending", created_at: "2026-06-01 11:00:00", completed_at: null },
+      ])
+    );
+
+    const memStore = new MemoryStore(memPath);
+    const taskStore = new TaskStore(taskPath);
+    const remStore = new ReminderStore(remPath);
+
+    assert.equal(memStore.listMemories().some((m) => m.key === "voice_correction_sample"), false);
+    assert.equal(memStore.listMemories().some((m) => m.key === "last_session_topic"), false);
+    assert.equal(memStore.getMemory("home_city")?.value, "Kano");
+    assert.deepEqual(JSON.parse(memStore.getMemory("recent_projects")?.value || "[]"), ["valid_cad_model.js"]);
+
+    assert.equal(taskStore.listTasks("pending").length, 1);
+    assert.equal(taskStore.listTasks("pending")[0].title, "Inspect solar inverter");
+
+    assert.equal(remStore.listReminders("pending").length, 1);
+    assert.equal(remStore.listReminders("pending")[0].title, "Submit monthly report");
+
+    const diskMems = JSON.parse(fs.readFileSync(memPath, "utf-8")) as Array<{ key: string }>;
+    assert.equal(diskMems.some((m) => m.key === "voice_correction_sample"), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Single-turn profile save, profile phrasing parity, hardware-word task routing, and capabilities markdown", async () => {
+  const tmpDir = makeTempDir("vision-parity-task-");
+  try {
+    const { agent, taskStore, memStore, remStore } = createIsolatedRuntime(tmpDir);
+
+    const saveReply = await agent.chat("My name is Kola Ade. My email is kola.ade@example.test", {
+      sessionId: "s_parity",
+    });
+    assert.match(saveReply, /Kola Ade/);
+    assert.match(saveReply, /kola\.ade@example\.test/);
+    assert.equal(memStore.getMemory("operator_name")?.value, "Kola Ade");
+    assert.equal(memStore.getMemory("operator_email")?.value, "kola.ade@example.test");
+
+    const p1 = await agent.chat("Show my profile", { sessionId: "s_parity" });
+    const p2 = await agent.chat("What do you know about me?", { sessionId: "s_parity" });
+    const p3 = await agent.chat("Who am I?", { sessionId: "s_parity" });
+    assert.equal(p1, p2);
+    assert.equal(p2, p3);
+
+    const taskReply = await agent.chat("Create task to inspect flashlight and check battery", {
+      sessionId: "s_parity",
+    });
+    assert.match(taskReply, /inspect flashlight and check battery/i);
+    assert.equal(taskStore.listTasks("pending").length, 1);
+    assert.equal(taskStore.listTasks("pending")[0].title, "inspect flashlight and check battery");
+
+    const remReply = await agent.chat("Remind me to about for inspect breaker panel", {
+      sessionId: "s_parity",
+    });
+    assert.match(remReply, /inspect breaker panel/i);
+    assert.equal(remStore.listReminders("pending")[0].title, "inspect breaker panel");
+
+    const voiceReject = await agent.chat("Voice correction: I said 'north', not 'fourth'", {
+      sessionId: "s_parity",
+    });
+    assert.match(voiceReject, /rejected by the memory gate/i);
+    assert.equal(memStore.listMemories().some((m) => m.key.startsWith("voice_correction")), false);
+
+    const capsReply = await agent.chat("List what you can do", { sessionId: "s_parity" });
+    assert.equal(validateStructuredMarkdown(capsReply).ok, true);
+    assert.match(capsReply, /\*\*Registered Tools:\*\*/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Signed-out isolation, active task/reminder default filtering, and device/home rename and delete ownership", async () => {
+  const wsDir = makeTempDir("vision-sec-ws-");
+  const stDir = makeTempDir("vision-sec-st-");
+  const prevDb = process.env.MINDSCAPE_DB_PATH;
+  process.env.MINDSCAPE_DB_PATH = path.join(stDir, "core.db");
+  try {
+    const appCtx = createMindscapeApp({ workspaceDir: wsDir, stateDir: stDir, modelProvider: "mock", enableCron: false });
+    const server = http.createServer(appCtx.app);
+    const detach = appCtx.attachWebSocketBridge(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const regRes = await fetch(`${base}/api/account/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ username: "OperatorOne", pin: "4321", platform: "android" }),
+      });
+      assert.equal(regRes.status, 200);
+      const ownerCookie = (regRes.headers.get("set-cookie") || "").split(";")[0];
+
+      await fetch(`${base}/api/memories`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ key: "home_city", value: "Kaduna", category: "fact" }),
+      });
+      const task1 = (await fetch(`${base}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ title: "Active item" }),
+      }).then((r) => r.json())) as { task_id: number };
+      const task2 = (await fetch(`${base}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ title: "Done item" }),
+      }).then((r) => r.json())) as { task_id: number };
+      await fetch(`${base}/api/tasks/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ id: task2.task_id }),
+      });
+
+      const activeTasks = (await fetch(`${base}/api/tasks`, {
+        headers: { Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+      }).then((r) => r.json())) as { tasks: Array<{ id: number; status: string }> };
+      assert.equal(activeTasks.tasks.length, 1);
+      assert.equal(activeTasks.tasks[0].id, task1.task_id);
+
+      // Signed-out caller receives empty user collections & isolated guest chat
+      const anonMems = (await fetch(`${base}/api/memories`).then((r) => r.json())) as { memories: unknown[] };
+      const anonTasks = (await fetch(`${base}/api/tasks`).then((r) => r.json())) as { tasks: unknown[] };
+      const anonChat = (await fetch(`${base}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "What do you know about me?" }),
+      }).then((r) => r.json())) as { response: string };
+      assert.equal(anonMems.memories.length, 0);
+      assert.equal(anonTasks.tasks.length, 0);
+      assert.doesNotMatch(anonChat.response, /Kaduna/);
+
+      // Linked device rename + remove with signed-out 401 and cross-owner 403 enforcement
+      const regDevRes = await fetch(`${base}/api/devices/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ device_id: "unit_alpha", name: "Unit Alpha", platform: "linux" }),
+      });
+      assert.equal(regDevRes.status, 200);
+      const signedOutRename = await fetch(`${base}/api/devices/unit_alpha`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Unauthorized" }),
+      });
+      assert.equal(signedOutRename.status, 401);
+
+      const crossRename = await fetch(`${base}/api/devices/unit_alpha`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ owner_id: "owner_b", name: "Hijacked" }),
+      });
+      assert.equal(crossRename.status, 403);
+      const okRename = await fetch(`${base}/api/devices/unit_alpha`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ name: "Unit Alpha Pro" }),
+      });
+      assert.equal(okRename.status, 200);
+      assert.equal(((await okRename.json()) as { device: { label: string } }).device.label, "Unit Alpha Pro");
+
+      const okDelete = await fetch(`${base}/api/devices/unit_alpha`, {
+        method: "DELETE",
+        headers: { Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+      });
+      assert.equal(okDelete.status, 200);
+
+      // Home hub device rename + move room + delete with cross-owner enforcement
+      await fetch(`${base}/api/home/devices/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ device_id: "lamp_hall", name: "Hall Lamp", type: "light", room: "Hall" }),
+      });
+      const crossHomeDel = await fetch(`${base}/api/home/devices/lamp_hall?owner_id=owner_b`, {
+        method: "DELETE",
+        headers: { Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+      });
+      assert.equal(crossHomeDel.status, 403);
+      const okHomePatch = await fetch(`${base}/api/home/devices/lamp_hall`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+        body: JSON.stringify({ name: "Studio Lamp", room: "Studio" }),
+      });
+      assert.equal(okHomePatch.status, 200);
+      const patchedHome = (await okHomePatch.json()) as { device: { name: string; room: string } };
+      assert.equal(patchedHome.device.name, "Studio Lamp");
+      assert.equal(patchedHome.device.room, "Studio");
+      const okHomeDel = await fetch(`${base}/api/home/devices/lamp_hall`, {
+        method: "DELETE",
+        headers: { Cookie: ownerCookie, "x-device-signature": "sig_owner_dev1" },
+      });
+      assert.equal(okHomeDel.status, 200);
+    } finally {
+      detach();
+      appCtx.systemWatchdog.stop();
+      appCtx.hardwareBridge.stop();
+      server.closeAllConnections?.();
+      await new Promise<void>((r) => server.close(() => r()));
+      appCtx.coreMemory.close();
+    }
+  } finally {
+    if (prevDb !== undefined) process.env.MINDSCAPE_DB_PATH = prevDb;
+    else delete process.env.MINDSCAPE_DB_PATH;
+    fs.rmSync(wsDir, { recursive: true, force: true });
+    fs.rmSync(stDir, { recursive: true, force: true });
+  }
+});
+

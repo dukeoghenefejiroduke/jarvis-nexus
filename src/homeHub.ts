@@ -231,6 +231,69 @@ export class HomeHubRegistry {
     if (changed) this.saveAll(all);
   }
 
+  updateDevice(input: {
+    owner_id: string;
+    device_id: string;
+    name?: string;
+    room?: string;
+    type?: string;
+  }): { ok: boolean; device?: HomeHubDeviceRecord; error?: string; statusCode?: number } {
+    const ownerId = String(input.owner_id || "").trim();
+    const targetId = slugId(input.device_id || "");
+    if (!ownerId || !targetId) {
+      return { ok: false, statusCode: 400, error: "owner_id and device_id are required." };
+    }
+    const all = this.loadAll();
+    const idx = all.findIndex((d) => d.device_id === targetId);
+    if (idx < 0) {
+      return { ok: false, statusCode: 404, error: `Home device '${targetId}' not found.` };
+    }
+    if (all[idx].owner_id !== ownerId) {
+      return { ok: false, statusCode: 403, error: "Access denied: device belongs to another owner." };
+    }
+    const nextName = input.name !== undefined ? String(input.name).trim().slice(0, 64) : all[idx].name;
+    const nextRoom = input.room !== undefined ? String(input.room).trim().slice(0, 64) : all[idx].room;
+    const nextType = input.type !== undefined ? String(input.type).trim().toLowerCase().slice(0, 40) : all[idx].type;
+    if (!nextName || !nextRoom || !nextType) {
+      return { ok: false, statusCode: 400, error: "name, room, and type cannot be empty." };
+    }
+    const updated: HomeHubDeviceRecord = {
+      ...all[idx],
+      name: nextName,
+      room: nextRoom,
+      type: nextType,
+      updated_at: new Date().toISOString(),
+    };
+    all[idx] = updated;
+    this.saveAll(all);
+    return { ok: true, device: updated };
+  }
+
+  removeDevice(input: {
+    owner_id: string;
+    device_id: string;
+  }): { ok: boolean; removed?: HomeHubDeviceRecord; error?: string; statusCode?: number } {
+    const ownerId = String(input.owner_id || "").trim();
+    const targetId = slugId(input.device_id || "");
+    if (!ownerId || !targetId) {
+      return { ok: false, statusCode: 400, error: "owner_id and device_id are required." };
+    }
+    const all = this.loadAll();
+    const idx = all.findIndex((d) => d.device_id === targetId);
+    if (idx < 0) {
+      return { ok: false, statusCode: 404, error: `Home device '${targetId}' not found.` };
+    }
+    if (all[idx].owner_id !== ownerId) {
+      return { ok: false, statusCode: 403, error: "Access denied: device belongs to another owner." };
+    }
+    const [removed] = all.splice(idx, 1);
+    this.saveAll(all);
+    for (const [confId, item] of this.pendingConfirmations.entries()) {
+      if (item.device_id === targetId) this.pendingConfirmations.delete(confId);
+    }
+    return { ok: true, removed };
+  }
+
   private resolveTarget(
     ownerId: string,
     query: { name?: string; room?: string; device_id?: string }

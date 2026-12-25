@@ -39,6 +39,7 @@ import {
   evaluateEnvHealth,
   gateProfileMemoriesReadTime,
   isOperationalMemoryKey,
+  isPollutedScheduleTitle,
   isValidMongoUri,
   renderCanonicalProfileSummary,
   validateCanonicalFact,
@@ -694,11 +695,12 @@ export function createMindscapeApp(options?: {
             completed_at: typeof d.completed_at === "string" ? d.completed_at : null,
           };
         })
-        .filter((t) => t.title.trim().length > 0);
+        .filter((t) => t.title.trim().length > 0 && !isPollutedScheduleTitle(t.title));
       if (taskRecords.length > 0) {
         taskStore.restoreState(taskRecords, true);
       }
     }
+    taskStore.cleanLegacyTasks(true);
 
     const primaryReminders = persistentCoordinator.readAll("reminders");
     if (primaryReminders.length > 0) {
@@ -717,11 +719,12 @@ export function createMindscapeApp(options?: {
             completed_at: typeof d.completed_at === "string" ? d.completed_at : null,
           };
         })
-        .filter((r) => r.title.trim().length > 0);
+        .filter((r) => r.title.trim().length > 0 && !isPollutedScheduleTitle(r.title));
       if (remRecords.length > 0) {
         reminderStore.restoreState(remRecords, true);
       }
     }
+    reminderStore.cleanLegacyReminders(true);
   };
 
   let persistenceReadyPromise: Promise<void> | null = null;
@@ -985,6 +988,26 @@ export function createMindscapeApp(options?: {
     }
     next();
   });
+
+  const hasRegisteredLockedOwner = (): boolean => {
+    const primary = coreMemory.getPrimaryUser();
+    if (!primary) return false;
+    return Boolean(
+      primary.has_pin ||
+        primary.owner_device_id ||
+        coreMemory.listUserDevices(primary.user_id).length > 0
+    );
+  };
+
+  const isSignedOutWhenRegisteredExists = (req: Request): boolean => {
+    if (isPublicDemo()) return false;
+    if (!hasRegisteredLockedOwner()) return false;
+    const resolved = resolveActiveUserForRequest(req);
+    if (isFullyAuthenticatedSession(resolved) || hasOperatorBearerOrHeader(req)) {
+      return false;
+    }
+    return true;
+  };
 
   const publicDir = fs.existsSync(path.join(__dirname, "public"))
     ? path.join(__dirname, "public")
@@ -1343,7 +1366,8 @@ export function createMindscapeApp(options?: {
         ? "Live Qloo API Active"
         : "Inactive (optional)",
       memories: memoryStore.listMemories().length,
-      tasks: taskStore.listTasks().length,
+      tasks: taskStore.listTasks("pending").length + taskStore.listTasks("in_progress").length,
+      reminders: reminderStore.listReminders("pending").length,
       files: fileManager.listFiles().length,
       snapshots: mindscape.listSnapshots().length,
       active_agent: agent.getActiveAgent(),
@@ -1460,6 +1484,10 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/api/memories", (req: Request, res: Response) => {
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({ memories: [] });
+      return;
+    }
     const q = String(req.query.query || "");
     const memories = q
       ? memoryStore.searchMemory(q)
@@ -1467,7 +1495,26 @@ export function createMindscapeApp(options?: {
     res.json({ memories });
   });
 
-  app.get("/api/memories/export", (_req: Request, res: Response) => {
+  app.get("/api/memories/export", (req: Request, res: Response) => {
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({
+        status: "success",
+        exported_at: new Date().toISOString(),
+        profile: [],
+        custom_facts: [],
+        operational: [],
+        inferences: [],
+        quarantined: [],
+        counts: {
+          profile: 0,
+          custom_facts: 0,
+          operational: 0,
+          inferences: 0,
+          quarantined: 0,
+        },
+      });
+      return;
+    }
     const gated = gateProfileMemoriesReadTime(
       memoryStore.listMemories().map((m) => ({
         key: m.key,
@@ -1700,8 +1747,26 @@ export function createMindscapeApp(options?: {
     res.json({ success: ok });
   });
 
-  app.get("/api/tasks", (_req: Request, res: Response) => {
-    res.json({ tasks: taskStore.listTasks() });
+  app.get("/api/tasks", (req: Request, res: Response) => {
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({ tasks: [] });
+      return;
+    }
+    const rawStatus = req.query.status ? String(req.query.status).trim().toLowerCase() : "";
+    if (rawStatus === "all") {
+      res.json({ tasks: taskStore.listTasks() });
+      return;
+    }
+    if (rawStatus) {
+      res.json({ tasks: taskStore.listTasks(rawStatus) });
+      return;
+    }
+    res.json({
+      tasks: [
+        ...taskStore.listTasks("pending"),
+        ...taskStore.listTasks("in_progress"),
+      ],
+    });
   });
 
   app.post("/api/tasks", async (req: Request, res: Response) => {
@@ -1831,7 +1896,11 @@ export function createMindscapeApp(options?: {
 
   // ---- Reminders & Proactive Nudges ----
   app.get("/api/reminders", (req: Request, res: Response) => {
-    const status = req.query.status ? String(req.query.status) : undefined;
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({ reminders: [] });
+      return;
+    }
+    const status = req.query.status ? String(req.query.status).trim() : "pending";
     res.json({ reminders: reminderStore.listReminders(status) });
   });
 
@@ -2949,6 +3018,7 @@ export function createMindscapeApp(options?: {
           agent.getCognitiveBond().deleteMemory("primary", mKey);
         }
       }
+      await syncStoresToPersistence();
       const verifiedProfile = coreMemory.getUserProfile(resolved.user.user_id) || updated;
       res.json({
         status: "success",
@@ -3330,7 +3400,28 @@ export function createMindscapeApp(options?: {
     }
   });
 
-  app.get("/api/sync/snapshot", (_req: Request, res: Response) => {
+  app.get("/api/sync/snapshot", (req: Request, res: Response) => {
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({
+        status: "success",
+        persistence_mode: mongoPersistence.getPersistenceMode(),
+        account: { registered: false, signed_in: false },
+        memories: [],
+        tasks: [],
+        reminders: [],
+        projects: [],
+        chats: [],
+        devices: [],
+        apps: [],
+        my_apps: [],
+        hub_status: { connected: false },
+        wearable_status: { connected: false },
+        vitals: null,
+        home: null,
+        synced_at: new Date().toISOString(),
+      });
+      return;
+    }
     const snap = mongoPersistence.getSyncedSnapshot();
     const hasSmartBridge = wsHub
       .getConnectedDevices()
@@ -3340,8 +3431,11 @@ export function createMindscapeApp(options?: {
       persistence_mode: mongoPersistence.getPersistenceMode(),
       account: mongoPersistence.getPublicStatus(),
       memories: memoryStore.listMemories(),
-      tasks: taskStore.listTasks(),
-      reminders: reminderStore.listReminders(),
+      tasks: [
+        ...taskStore.listTasks("pending"),
+        ...taskStore.listTasks("in_progress"),
+      ],
+      reminders: reminderStore.listReminders("pending"),
       projects:
         Array.isArray(snap.projects) && snap.projects.length > 0
           ? snap.projects
@@ -3388,6 +3482,17 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/api/devices", (req: Request, res: Response) => {
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({
+        status: "success",
+        devices_collection: "devices",
+        persistence_mode: mongoPersistence.getPersistenceMode(),
+        devices: [],
+        ws_connected_devices: [],
+        ws_bridge_path: "/ws/bridge",
+      });
+      return;
+    }
     const resolved = resolveActiveUserForRequest(req);
     const callerOwnerId =
       resolved.user?.user_id ||
@@ -3520,6 +3625,130 @@ export function createMindscapeApp(options?: {
           (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
         ),
         ...(primaryRes ? { persistence: primaryRes } : {}),
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.patch("/api/devices/:deviceId", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Device modification is disabled in Public Demo mode." });
+      return;
+    }
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const deviceId = String(req.params.deviceId || "").trim();
+      const newName = String(req.body?.name ?? req.body?.label ?? "").trim();
+      if (!deviceId || !newName) {
+        res.status(400).json({ status: "error", message: "deviceId and new name/label are required." });
+        return;
+      }
+      const out = await mongoPersistence.renameDevice(deviceId, ownerId, newName);
+      if (!out.ok || !out.device) {
+        res.status(out.statusCode || 400).json({ status: out.statusCode === 403 ? "forbidden" : "error", message: out.error });
+        return;
+      }
+      wsHub.renameConnectedDevice(deviceId, newName, ownerId);
+      hardwareBridge.registerBoundDevice({
+        deviceId: out.device.device_id,
+        platform: out.device.platform,
+        label: out.device.label,
+        capabilities: out.device.capabilities,
+        online: out.device.online,
+      });
+      await writePrimarySafe("device_registry", out.device.device_id, {
+        ...out.device,
+        owner_id: out.device.account_id || ownerId,
+        updated_at: new Date().toISOString(),
+      });
+      broadcastSync("devices_update", { device: out.device, devices: mongoPersistence.listDevices() });
+      res.json({
+        status: "success",
+        device: out.device,
+        devices: mongoPersistence.listDevices().filter(
+          (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
+        ),
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.delete("/api/devices/:deviceId", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Device removal is disabled in Public Demo mode." });
+      return;
+    }
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    try {
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.query.owner_id || req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const deviceId = String(req.params.deviceId || "").trim();
+      if (!deviceId) {
+        res.status(400).json({ status: "error", message: "deviceId is required." });
+        return;
+      }
+      const out = await mongoPersistence.removeDevice(deviceId, ownerId);
+      if (!out.ok || !out.removed) {
+        res.status(out.statusCode || 400).json({ status: out.statusCode === 403 ? "forbidden" : "error", message: out.error });
+        return;
+      }
+      wsHub.removeConnectedDevice(deviceId, ownerId);
+      hardwareBridge.markBoundDeviceOffline(out.removed.device_id);
+      if (primaryAdapter) {
+        await persistentCoordinator.delete("device_registry", out.removed.device_id).catch(() => undefined);
+      }
+      broadcastSync("devices_update", { removed_device_id: out.removed.device_id, devices: mongoPersistence.listDevices() });
+      res.json({
+        status: "success",
+        removed: out.removed,
+        devices: mongoPersistence.listDevices().filter(
+          (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
+        ),
       });
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
@@ -3992,6 +4221,15 @@ export function createMindscapeApp(options?: {
   });
 
   app.get("/api/home/devices", (req: Request, res: Response) => {
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.json({
+        status: "success",
+        owner_id: "",
+        hub_connected: false,
+        devices: [],
+      });
+      return;
+    }
     const resolved = resolveActiveUserForRequest(req);
     const requestedOwnerId = String(req.query.owner_id || req.headers["x-vision-owner-id"] || "").trim();
     if (
@@ -4065,6 +4303,103 @@ export function createMindscapeApp(options?: {
       res.json({
         status: "success",
         device: reg.device,
+        devices: homeHub.listDevices(ownerId),
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.patch("/api/home/devices/:deviceId", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Home device modification is disabled in Public Demo mode." });
+      return;
+    }
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const deviceId = String(req.params.deviceId || "").trim();
+      const out = homeHub.updateDevice({
+        owner_id: ownerId,
+        device_id: deviceId,
+        ...(req.body?.name !== undefined ? { name: String(req.body.name) } : {}),
+        ...(req.body?.room !== undefined ? { room: String(req.body.room) } : {}),
+        ...(req.body?.type !== undefined ? { type: String(req.body.type) } : {}),
+      });
+      if (!out.ok) {
+        res.status(out.statusCode || 400).json({ status: out.statusCode === 403 ? "forbidden" : "error", message: out.error });
+        return;
+      }
+      res.json({
+        status: "success",
+        device: out.device,
+        devices: homeHub.listDevices(ownerId),
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.delete("/api/home/devices/:deviceId", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Home device removal is disabled in Public Demo mode." });
+      return;
+    }
+    if (isSignedOutWhenRegisteredExists(req)) {
+      res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
+      return;
+    }
+    try {
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.query.owner_id || req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const deviceId = String(req.params.deviceId || "").trim();
+      const out = homeHub.removeDevice({ owner_id: ownerId, device_id: deviceId });
+      if (!out.ok) {
+        res.status(out.statusCode || 400).json({ status: out.statusCode === 403 ? "forbidden" : "error", message: out.error });
+        return;
+      }
+      res.json({
+        status: "success",
+        removed: out.removed,
         devices: homeHub.listDevices(ownerId),
       });
     } catch (err) {
@@ -4435,7 +4770,12 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
-    const isGuestChat = requestedGuest && !resolvedChatAccount.device;
+    const isGuestChat = !isPublicDemo()
+      ? (requestedGuest && !resolvedChatAccount.device) ||
+        (hasRegisteredLockedOwner() &&
+          !isFullyAuthenticatedSession(resolvedChatAccount) &&
+          !hasOperatorBearerOrHeader(req))
+      : false;
     if (isGuestChat && !guestRateLimiter.isAllowed(getClientIp(req))) {
       res.status(429).json({
         status: "error",

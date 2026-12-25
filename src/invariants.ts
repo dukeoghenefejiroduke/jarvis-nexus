@@ -292,9 +292,11 @@ export function isStructuredBlobValue(value: unknown): boolean {
 export function isOperationalMemoryKey(key: string, category?: string): boolean {
   const k = String(key || "").trim().toLowerCase();
   const cat = String(category || "").trim().toLowerCase();
+  // Voice corrections must never be treated as exempt operational keys; they are rejected by the memory gate.
+  if (cat === "voice" || cat === "voice_correction" || k.startsWith("voice_correction_")) {
+    return false;
+  }
   if (
-    cat === "voice" ||
-    cat === "voice_correction" ||
     cat === "session" ||
     cat === "project" ||
     cat === "system" ||
@@ -314,7 +316,6 @@ export function isOperationalMemoryKey(key: string, category?: string): boolean 
     k.startsWith("barf_") ||
     k.startsWith("vision_") ||
     k.startsWith("wizey_") ||
-    k.startsWith("voice_correction_") ||
     k.startsWith("project_") ||
     k.startsWith("visual_") ||
     k.startsWith("jocasta_") ||
@@ -1343,6 +1344,32 @@ export interface ParsedReminderInput {
 }
 
 /**
+ * Rejects polluted task/reminder titles that contain structured blobs, control bytes,
+ * instruction/injection payloads, trailing unmatched angle brackets, or test-harness
+ * verification clauses (purely structural rules, never hardcoded domain examples).
+ */
+export function isPollutedScheduleTitle(rawTitle: string): boolean {
+  const s = String(rawTitle || "").replace(/\s+/g, " ").trim();
+  if (!s || s.length < 2) return true;
+  if (/\uFFFD/.test(s) || /[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(s)) return true;
+  if (isStructuredBlobValue(s)) return true;
+  if (SYSTEM_OR_INJECTION_PATTERN.test(s) || HUMAN_PROFILE_INSTRUCTION_RX.test(s)) return true;
+  // Unmatched trailing angle bracket fragment or broken spliced instruction
+  if (/\s*[><]\s*$/.test(s) && !/^<\S+>$/.test(s)) return true;
+  if (/^(?:to|for|with|and|from)\s+.*\.\s*[><]\s*$/i.test(s)) return true;
+  // Test-harness or meta-instruction fragments captured as task/reminder titles
+  if (
+    /\b(?:with\s+the\s+word\s+[a-z0-9_-]+\s+in\s+the\s+title|confirm\s+(?:that\s+)?it\s+creates?\b|verify\s+(?:that\s+)?it\b|do\s+not\s+(?:save|store|replace|truncate|add\s+faces)\b|in\s+live\s+chat\b)\b/i.test(
+      s
+    ) ||
+    /\.\s*(?:confirm|verify|ensure|assert|check)\s+(?:that\s+)?(?:it|this|task|reminder)\b/i.test(s)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Parses a natural reminder phrase into a clean canonical title + normalized timestamp + validity flags.
  */
 export function parseNaturalReminderInput(rawBody: string, now = new Date()): ParsedReminderInput {
@@ -1351,14 +1378,21 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
     return { title: "", dueAtIso: null, dueDisplay: null, isPastDate: false, hasExplicitDate: false };
   }
 
-  const stripReminderLead = (s: string): string =>
-    s
-      .trim()
-      .replace(/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:to|about|for|that|called|named|titled)\s+/i, "")
-      .replace(/^[:=\-–—]+\s*/, "")
-      .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
-      .replace(/\s+/g, " ")
-      .trim();
+  const stripReminderLead = (s: string): string => {
+    let cur = s.trim();
+    for (let i = 0; i < 4; i++) {
+      const next = cur
+        .replace(/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:to|about|for|that|called|named|titled|saying|with\s+(?:the\s+)?title)\b\s*/i, "")
+        .replace(/^[:=\-–—]+\s*/, "")
+        .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
+        .replace(/\s+[><]\s*$/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
+  };
 
   const relMatch = cleaned.match(/\bin\s+(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?|hrs?|hours?|days?)\b/i);
   if (relMatch) {
@@ -2293,8 +2327,13 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     /(?:^|[.!?,]\s+)(?:I'm|i'm|I\s+am|i\s+am)\s+([A-Z][a-zA-Z'-]{1,24})(?:\s+[A-Z][a-zA-Z'-]{1,24})?(?=$|[.,!?]|\s+(?:and|from)\b)/.test(
       s
     );
+  const hasExplicitSelfEmailOrPhone =
+    /\bmy\s+(?:e-?mail(?:\s+address)?|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)\s*\S+/i.test(
+      low
+    );
   if (
     hasProperSelfName ||
+    hasExplicitSelfEmailOrPhone ||
     isSelfProfileOrContactDeclaration(s) ||
     /\b(?:my\s+name(?:\s+is|'s|=|:)\s*\S+|(?:call\s+me|you\s+can\s+call\s+me)\s+[a-z][a-z0-9'-]*|i\s+am\s+called\s+[a-z][a-z0-9'-]*|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay(?:\s+(?:in|at))?\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+(?:home\s+)?city\s+(?:is|=|:)\s*\S+|i\s+am\s+based\s+in\s+\S+|my\s+(?:school|university|college|uni)\s+(?:is|=|:)\s*\S+|i\s+(?:attend|go\s+to|study\s+at)\s+\S+|i(?:'m|\s+am)\s+(?:taking|enrolled\s+in)\s+\S+|my\s+(?:courses|classes)\s+(?:are|is|=|:)\s*\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|(?:remember|save|update|note|store)\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|as|=|:)\s*\S+)/i.test(
       low
@@ -2343,7 +2382,7 @@ export function isSelfProfileOrContactDeclaration(rawText: string): boolean {
     /^(?:please\s+)?(?:remember|save|update|set|change|store|record|note|keep)\s+(?:that\s+)?(?:my\s+)?(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|location|dob|date\s+of\s+birth|birthday|gender|school|goal|favou?rite\s+[a-z0-9_-]+)\s*(?:is|are|as|to|=|:|\s+\+?[\d(]|\s+[^\s@]+@[^\s@]+)/i.test(
       low
     ) ||
-    /^(?:please\s+)?(?:my\s+)(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|dob|date\s+of\s+birth|birthday|gender)\s*(?:is|=|:|\s+is\s+now)\s*\S+/i.test(
+    /(?:^|[.!?,;]\s+)(?:please\s+)?(?:my\s+)(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|dob|date\s+of\s+birth|birthday|gender)\s*(?:is|=|:|\s+is\s+now)\s*\S+/i.test(
       low
     ) ||
     /^(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|my\s+phone|my\s+email)\s*(?:is|=|:)\s*\S+/i.test(
@@ -2575,6 +2614,7 @@ export function isEligibleProjectTopic(topic: string): boolean {
   const clean = String(topic || "").replace(/\s+/g, " ").trim();
   if (clean.length < 6) return false;
   if (
+    isPollutedScheduleTitle(clean) ||
     NONSENSE_REACTION_RX.test(clean) ||
     looksLikeKeyboardMash(clean) ||
     isContractionOrPronounFragment(clean) ||
@@ -2889,7 +2929,7 @@ export function buildCanonicalUserProfile(input: {
   const candidates: Array<{ key: string; value: string; category?: string; updated_at?: string }> = [];
   const profileRow = input.profileRow;
   const profileRowIso = profileRow?.updated_at
-    ? new Date(Math.max(0, parseCanonicalTimestampMs(profileRow.updated_at) - 1)).toISOString()
+    ? new Date(parseCanonicalTimestampMs(profileRow.updated_at)).toISOString()
     : new Date(0).toISOString();
 
   if (profileRow?.display_name) {

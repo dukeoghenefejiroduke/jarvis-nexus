@@ -5,8 +5,10 @@ import {
   canonicalizeFactKey,
   cleanAndDeduplicateFacts,
   gateProfileMemoriesReadTime,
+  isEligibleProjectTopic,
   isHumanProfileKey,
   isOperationalMemoryKey,
+  isPollutedScheduleTitle,
   type QuarantinedFactRecord,
   validateCanonicalFact,
 } from "./invariants.js";
@@ -75,7 +77,7 @@ export class MemoryStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as MemoryRecord[];
       if (Array.isArray(raw)) {
-        this.restoreState(raw, false);
+        this.restoreState(raw, true);
       }
     } catch {
       // ignore corrupted persistence file
@@ -96,6 +98,12 @@ export class MemoryStore {
     }
   }
 
+  private isVoiceCorrectionRecord(key: string, category?: string): boolean {
+    const k = String(key || "").trim().toLowerCase();
+    const cat = String(category || "").trim().toLowerCase();
+    return cat === "voice" || cat === "voice_correction" || k.startsWith("voice_correction_");
+  }
+
   private validateIncomingMemory(
     key: string,
     value: string,
@@ -103,7 +111,16 @@ export class MemoryStore {
   ): { ok: true; key: string; value: string } | { ok: false; reason: string } {
     const cleanKey = String(key || "").trim();
     if (!cleanKey) return { ok: false, reason: "empty_key" };
+    if (this.isVoiceCorrectionRecord(cleanKey, category)) {
+      return { ok: false, reason: "voice_correction_rejected" };
+    }
     if (isOperationalMemoryKey(cleanKey, category)) {
+      if (
+        (cleanKey === "last_session_topic" || cleanKey === "project_topic") &&
+        !isEligibleProjectTopic(String(value ?? ""))
+      ) {
+        return { ok: false, reason: "ineligible_session_topic" };
+      }
       return { ok: true, key: cleanKey, value: String(value ?? "") };
     }
     const res = validateCanonicalFact(cleanKey, value);
@@ -157,6 +174,7 @@ export class MemoryStore {
 
   private passesReadGate(rec: MemoryRecord): boolean {
     if (!rec || typeof rec.key !== "string") return false;
+    if (this.isVoiceCorrectionRecord(rec.key, rec.category)) return false;
     if (isOperationalMemoryKey(rec.key, rec.category) || isShortCounterTestEntry(rec)) return true;
     return validateCanonicalFact(rec.key, rec.value).ok;
   }
@@ -299,10 +317,60 @@ export class MemoryStore {
   cleanLegacyMemories(persist = true): MemoryCleanupStats {
     const operational: MemoryRecord[] = [];
     const factCandidates: MemoryRecord[] = [];
+    const extraQuarantined: QuarantinedFactRecord[] = [];
+    let dirtyOperational = false;
 
     for (const rec of this.memories.values()) {
       if (!rec || typeof rec.key !== "string") continue;
+      if (this.isVoiceCorrectionRecord(rec.key, rec.category)) {
+        dirtyOperational = true;
+        extraQuarantined.push({
+          key: rec.key,
+          value: String(rec.value || "").slice(0, 120),
+          reason: "voice_correction_rejected",
+          updated_at: rec.updated_at || new Date().toISOString(),
+        });
+        continue;
+      }
       if (isOperationalMemoryKey(rec.key, rec.category) || isShortCounterTestEntry(rec)) {
+        if (rec.key === "last_session_topic" || rec.key === "project_topic") {
+          if (!isEligibleProjectTopic(String(rec.value || ""))) {
+            dirtyOperational = true;
+            extraQuarantined.push({
+              key: rec.key,
+              value: String(rec.value || "").slice(0, 120),
+              reason: "ineligible_session_topic",
+              updated_at: rec.updated_at || new Date().toISOString(),
+            });
+            continue;
+          }
+        } else if (rec.key === "recent_projects") {
+          try {
+            const parsed = JSON.parse(String(rec.value || "[]"));
+            if (Array.isArray(parsed)) {
+              const filtered = parsed.filter(
+                (item) => typeof item === "string" && isEligibleProjectTopic(item)
+              );
+              if (filtered.length !== parsed.length) {
+                dirtyOperational = true;
+              }
+              if (filtered.length === 0) {
+                extraQuarantined.push({
+                  key: rec.key,
+                  value: String(rec.value || "").slice(0, 120),
+                  reason: "ineligible_recent_projects",
+                  updated_at: rec.updated_at || new Date().toISOString(),
+                });
+                continue;
+              }
+              operational.push({ ...rec, value: JSON.stringify(filtered) });
+              continue;
+            }
+          } catch {
+            dirtyOperational = true;
+            continue;
+          }
+        }
         operational.push({ ...rec });
       } else {
         factCandidates.push({ ...rec });
@@ -323,17 +391,19 @@ export class MemoryStore {
     }
     this.nextId = maxId + 1;
 
-    if (result.quarantined.length > 0) {
-      this.quarantinedLegacy = [...this.quarantinedLegacy, ...result.quarantined].slice(-200);
+    const totalQuarantined = [...extraQuarantined, ...result.quarantined];
+    if (totalQuarantined.length > 0) {
+      this.quarantinedLegacy = [...this.quarantinedLegacy, ...totalQuarantined].slice(-200);
     }
+    const cleanedTotal = extraQuarantined.length + result.cleanedCount;
     this.cleanupStats = {
-      quarantined: this.cleanupStats.quarantined + result.quarantined.length,
+      quarantined: this.cleanupStats.quarantined + totalQuarantined.length,
       deduplicated: this.cleanupStats.deduplicated + result.deduplicatedCount,
-      cleaned_count: this.cleanupStats.cleaned_count + result.cleanedCount,
+      cleaned_count: this.cleanupStats.cleaned_count + cleanedTotal,
       last_cleaned_at: new Date().toISOString(),
     };
 
-    if (persist && result.cleanedCount > 0) {
+    if (persist && (cleanedTotal > 0 || dirtyOperational)) {
       this.saveToDisk();
     }
     return this.getCleanupStats();
@@ -409,7 +479,7 @@ export class TaskStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as TaskRecord[];
       if (Array.isArray(raw)) {
-        this.restoreState(raw, false);
+        this.restoreState(raw, true);
       }
     } catch {
       // ignore corrupted persistence file
@@ -560,15 +630,59 @@ export class TaskStore {
     return Array.from(this.tasks.values()).map((t) => ({ ...t }));
   }
 
+  cleanLegacyTasks(persist = true): { removed: number; deduplicated: number } {
+    const before = this.tasks.size;
+    let removed = 0;
+    let deduplicated = 0;
+    const retainedCompleted: TaskRecord[] = [];
+    const activeByNormTitle = new Map<string, TaskRecord>();
+
+    for (const t of this.tasks.values()) {
+      if (!t || typeof t.title !== "string" || isPollutedScheduleTitle(t.title)) {
+        removed += 1;
+        continue;
+      }
+      const cleanTitle = t.title.trim();
+      const normStatus = (t.status || "pending").toLowerCase();
+      if (normStatus === "completed" || normStatus === "cancelled") {
+        retainedCompleted.push({ ...t, title: cleanTitle, status: normStatus });
+        continue;
+      }
+      const normTitle = cleanTitle.toLowerCase().replace(/\s+/g, " ");
+      const existing = activeByNormTitle.get(normTitle);
+      if (existing) {
+        deduplicated += 1;
+        if (String(t.updated_at || "") >= String(existing.updated_at || "")) {
+          activeByNormTitle.set(normTitle, { ...t, title: cleanTitle, status: normStatus });
+        }
+      } else {
+        activeByNormTitle.set(normTitle, { ...t, title: cleanTitle, status: normStatus });
+      }
+    }
+
+    this.tasks.clear();
+    let maxId = 0;
+    for (const t of [...retainedCompleted, ...activeByNormTitle.values()]) {
+      this.tasks.set(t.id, t);
+      if (t.id > maxId) maxId = t.id;
+    }
+    this.nextId = maxId + 1;
+    if (persist && (removed > 0 || deduplicated > 0 || this.tasks.size !== before)) {
+      this.saveToDisk();
+    }
+    return { removed, deduplicated };
+  }
+
   restoreState(records: TaskRecord[], persist = true): void {
     this.tasks.clear();
     let maxId = 0;
     for (const r of records) {
+      if (!r || typeof r.id !== "number") continue;
       this.tasks.set(r.id, { ...r });
       if (r.id > maxId) maxId = r.id;
     }
     this.nextId = maxId + 1;
-    if (persist) this.saveToDisk();
+    this.cleanLegacyTasks(persist);
   }
 
   defrag(): { before_count: number; after_count: number; compacted: number } {
@@ -627,7 +741,7 @@ export class ReminderStore {
         fs.readFileSync(this.persistPath, "utf-8")
       ) as ReminderRecord[];
       if (Array.isArray(raw)) {
-        this.restoreState(raw, false);
+        this.restoreState(raw, true);
       }
     } catch {
       // ignore corrupted persistence file
@@ -763,15 +877,66 @@ export class ReminderStore {
     return Array.from(this.reminders.values()).map((r) => ({ ...r }));
   }
 
+  cleanLegacyReminders(persist = true): { removed: number; deduplicated: number } {
+    const before = this.reminders.size;
+    let removed = 0;
+    let deduplicated = 0;
+    const retainedCompleted: ReminderRecord[] = [];
+    const pendingByNormTitle = new Map<string, ReminderRecord>();
+
+    const normalizeTitle = (title: string): string =>
+      title
+        .replace(/\s*\[OVERDUE\s*\/\s*EXPIRED\]\s*/gi, "")
+        .replace(/\s*\[EXPIRED\]\s*/gi, "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ");
+
+    for (const r of this.reminders.values()) {
+      if (!r || typeof r.title !== "string" || isPollutedScheduleTitle(r.title)) {
+        removed += 1;
+        continue;
+      }
+      const cleanTitle = r.title.trim();
+      if (r.status === "completed") {
+        retainedCompleted.push({ ...r, title: cleanTitle });
+        continue;
+      }
+      const normKey = normalizeTitle(cleanTitle);
+      const existing = pendingByNormTitle.get(normKey);
+      if (existing) {
+        deduplicated += 1;
+        if (String(r.updated_at || r.created_at || "") >= String(existing.updated_at || existing.created_at || "")) {
+          pendingByNormTitle.set(normKey, { ...r, title: cleanTitle });
+        }
+      } else {
+        pendingByNormTitle.set(normKey, { ...r, title: cleanTitle });
+      }
+    }
+
+    this.reminders.clear();
+    let maxId = 0;
+    for (const r of [...retainedCompleted, ...pendingByNormTitle.values()]) {
+      this.reminders.set(r.id, r);
+      if (r.id > maxId) maxId = r.id;
+    }
+    this.nextId = maxId + 1;
+    if (persist && (removed > 0 || deduplicated > 0 || this.reminders.size !== before)) {
+      this.saveToDisk();
+    }
+    return { removed, deduplicated };
+  }
+
   restoreState(records: ReminderRecord[], persist = true): void {
     this.reminders.clear();
     let maxId = 0;
     for (const r of records) {
+      if (!r || typeof r.id !== "number") continue;
       this.reminders.set(r.id, { ...r });
       if (r.id > maxId) maxId = r.id;
     }
     this.nextId = maxId + 1;
-    if (persist) this.saveToDisk();
+    this.cleanLegacyReminders(persist);
   }
 
   expireOldReminders(maxOverdueHours = 24): {
