@@ -1779,7 +1779,14 @@ export function createMindscapeApp(options?: {
     const priority = String(req.body?.priority || "medium");
     const status = String(req.body?.status || "pending");
     if (!title) {
-      res.json({ error: "Task title is required." });
+      res.status(400).json({ error: "Task title is required." });
+      return;
+    }
+    if (isPollutedScheduleTitle(title)) {
+      res.status(400).json({
+        status: "rejected_by_memory_gate",
+        error: "Rejected task title by the memory gate; nothing was saved.",
+      });
       return;
     }
     const existing = [
@@ -1912,6 +1919,13 @@ export function createMindscapeApp(options?: {
     const title = String(req.body?.title || "").trim();
     if (!title) {
       res.status(400).json({ error: "Reminder title is required." });
+      return;
+    }
+    if (isPollutedScheduleTitle(title)) {
+      res.status(400).json({
+        status: "rejected_by_memory_gate",
+        error: "Rejected reminder title by the memory gate; nothing was saved.",
+      });
       return;
     }
     try {

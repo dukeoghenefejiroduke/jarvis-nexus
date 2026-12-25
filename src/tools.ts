@@ -17,7 +17,7 @@ import {
   handleCulturalTrending,
 } from "./qloo.js";
 import { getRequiredConfirmationPhrase } from "./hardwareGate.js";
-import { validateCanonicalFact, validateMemoryWriteCandidate } from "./invariants.js";
+import { isPollutedScheduleTitle, validateCanonicalFact, validateMemoryWriteCandidate } from "./invariants.js";
 import { isPublicDemo } from "./security.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore, TimerStore } from "./stores.js";
 import {
@@ -490,9 +490,18 @@ export class ToolRegistry {
             message: "State modification is disabled in Public Demo mode.",
           };
         }
+        const rawTitle = String(args.title || "").trim();
+        if (isPollutedScheduleTitle(rawTitle)) {
+          return {
+            status: "rejected_by_memory_gate",
+            blocked: true,
+            reason: "polluted_schedule_title",
+            message: "Rejected reminder title by the memory gate; nothing was saved.",
+          };
+        }
         try {
           const rec = this.mindscape.reminderStore.createReminder(
-            String(args.title || ""),
+            rawTitle,
             args.due_at ? String(args.due_at) : null,
             args.priority ? String(args.priority) : "medium",
             args.category ? String(args.category) : "general"
@@ -998,19 +1007,35 @@ export class ToolRegistry {
         required: ["title"],
       },
       (args) => {
-        const title = String(args.title || "");
-        const taskId = this.taskStore.createTask(
-          title,
-          String(args.description || ""),
-          String(args.priority || "medium"),
-          "pending",
-          args.due_at ? String(args.due_at) : null
-        );
-        return {
-          status: "success",
-          task_id: taskId,
-          message: `Created task #${taskId}: ${title}`,
-        };
+        const title = String(args.title || "").trim();
+        if (isPollutedScheduleTitle(title)) {
+          return {
+            status: "rejected_by_memory_gate",
+            blocked: true,
+            reason: "polluted_schedule_title",
+            message: "Rejected task title by the memory gate; nothing was saved.",
+          };
+        }
+        try {
+          const taskId = this.taskStore.createTask(
+            title,
+            String(args.description || ""),
+            String(args.priority || "medium"),
+            "pending",
+            args.due_at ? String(args.due_at) : null
+          );
+          return {
+            status: "success",
+            task_id: taskId,
+            message: `Created task #${taskId}: ${title}`,
+          };
+        } catch (err) {
+          return {
+            status: "rejected_by_memory_gate",
+            blocked: true,
+            message: err instanceof Error ? err.message : String(err),
+          };
+        }
       }
     );
 

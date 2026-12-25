@@ -3037,9 +3037,87 @@
         let speechWatchdogTimer = null;
         let speechKeepAliveTimer = null;
         let earpodsModeActive = false;
+        const AUDIO_ECHO_PROFILES = {
+            phone_speaker: {
+                mode: 'phone_speaker',
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+                sidetoneEnabled: false,
+                monitoringGain: 0,
+                bargeInThreshold: 0.055,
+                sustainedFramesRequired: 1,
+                muteMicWhileSpeaking: false,
+                speechEndBlankingMs: 380,
+                toneEndBlankingMs: 800,
+                speakerOutputSubtractionGain: 0.35,
+                echoDetectThreshold: 0.025,
+                echoDuckStep: 0.05,
+                minSpeakerVolume: 0.45,
+                bargeInCooldownMs: 700
+            },
+            earpods: {
+                mode: 'earpods',
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: false,
+                sidetoneEnabled: false,
+                monitoringGain: 0,
+                bargeInThreshold: 0.18,
+                sustainedFramesRequired: 5,
+                muteMicWhileSpeaking: true,
+                speechEndBlankingMs: 1150,
+                toneEndBlankingMs: 1450,
+                speakerOutputSubtractionGain: 0.95,
+                echoDetectThreshold: 0.032,
+                echoDuckStep: 0.12,
+                minSpeakerVolume: 0.35,
+                bargeInCooldownMs: 1400
+            }
+        };
+        let speakerOutputRefRms = 0;
+        let earpodBargeInFrames = 0;
+        let currentSpeakerVolume = 1.0;
+        let lastEchoDuckAt = 0;
+        let activeMicMonitorGainNode = null;
+        let activeToneRefAnalyser = null;
+        let activeToneRefDataArray = null;
         let syncEventSource = null;
         let bridgeWsSocket = null;
         let vaultDbPromise = null;
+
+        function getActiveAudioEchoProfile() {
+            return earpodsModeActive ? AUDIO_ECHO_PROFILES.earpods : AUDIO_ECHO_PROFILES.phone_speaker;
+        }
+
+        function getAudioCaptureConstraints() {
+            const p = getActiveAudioEchoProfile();
+            return {
+                echoCancellation: p.echoCancellation,
+                noiseSuppression: p.noiseSuppression,
+                autoGainControl: p.autoGainControl
+            };
+        }
+
+        async function applyActiveAudioModeToStream() {
+            if (!duplexStream || typeof duplexStream.getAudioTracks !== 'function') return;
+            const constraints = getAudioCaptureConstraints();
+            const tracks = duplexStream.getAudioTracks();
+            for (const track of tracks) {
+                if (track && typeof track.applyConstraints === 'function') {
+                    try { await track.applyConstraints(constraints); } catch {}
+                }
+            }
+            if (activeMicMonitorGainNode && activeMicMonitorGainNode.gain) {
+                activeMicMonitorGainNode.gain.value = 0;
+            }
+            window.__visionAudioEchoState = {
+                profile: getActiveAudioEchoProfile(),
+                currentSpeakerVolume,
+                sidetoneDisabled: true
+            };
+        }
+        window.__visionAudioEchoProfiles = AUDIO_ECHO_PROFILES;
 
         function detectBrowserPlatform() {
             const ua = (navigator.userAgent || '').toLowerCase();
@@ -4457,20 +4535,26 @@
         }
 
         function playHudToneSequence(tones, waveType) {
+            const profile = getActiveAudioEchoProfile();
             systemBeepingNow = true;
             const maxDur = Math.max(...(tones || []).map(t => (t.start || 0) + (t.dur || 0)), 0.2);
-            beepBlankingUntil = Date.now() + Math.round(maxDur * 1000) + 800;
+            beepBlankingUntil = Date.now() + Math.round(maxDur * 1000) + profile.toneEndBlankingMs;
+            speakerOutputRefRms = Math.max(speakerOutputRefRms, 0.08);
             if (hudSfxMuted) {
-                setTimeout(() => { systemBeepingNow = false; }, Math.round(maxDur * 1000) + 200);
+                setTimeout(() => { systemBeepingNow = false; speakerOutputRefRms = 0; }, Math.round(maxDur * 1000) + 200);
                 return;
             }
             try {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtx) {
-                    setTimeout(() => { systemBeepingNow = false; }, Math.round(maxDur * 1000) + 200);
+                    setTimeout(() => { systemBeepingNow = false; speakerOutputRefRms = 0; }, Math.round(maxDur * 1000) + 200);
                     return;
                 }
                 const ctx = new AudioCtx();
+                const refAnalyser = ctx.createAnalyser();
+                refAnalyser.fftSize = 256;
+                activeToneRefAnalyser = refAnalyser;
+                activeToneRefDataArray = new Uint8Array(refAnalyser.fftSize);
                 const now = ctx.currentTime;
                 tones.forEach(t => {
                     const osc = ctx.createOscillator();
@@ -4481,16 +4565,23 @@
                     gain.gain.exponentialRampToValueAtTime(t.gain || 0.06, now + t.start + 0.015);
                     gain.gain.exponentialRampToValueAtTime(0.0001, now + t.start + t.dur);
                     osc.connect(gain);
+                    gain.connect(refAnalyser);
                     gain.connect(ctx.destination);
                     osc.start(now + t.start);
                     osc.stop(now + t.start + t.dur + 0.02);
                 });
                 setTimeout(() => {
                     systemBeepingNow = false;
+                    activeToneRefAnalyser = null;
+                    activeToneRefDataArray = null;
+                    speakerOutputRefRms = 0;
                     try { ctx.close(); } catch {}
                 }, Math.round(maxDur * 1000) + 300);
             } catch {
                 systemBeepingNow = false;
+                activeToneRefAnalyser = null;
+                activeToneRefDataArray = null;
+                speakerOutputRefRms = 0;
             }
         }
 
@@ -4679,11 +4770,7 @@
             try {
                 try {
                     duplexStream = await navigator.mediaDevices.getUserMedia({
-                        audio: {
-                            echoCancellation: true,
-                            noiseSuppression: true,
-                            autoGainControl: true
-                        }
+                        audio: getAudioCaptureConstraints()
                     });
                 } catch (constraintErr) {
                     if (constraintErr && constraintErr.name === 'OverconstrainedError') {
@@ -4695,10 +4782,16 @@
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 audioCtx = new AudioCtx();
                 const source = audioCtx.createMediaStreamSource(duplexStream);
+                // Explicitly disable sidetone/monitoring by holding mic monitor gain at 0 and never routing mic to destination
+                activeMicMonitorGainNode = audioCtx.createGain();
+                activeMicMonitorGainNode.gain.value = 0;
+                source.connect(activeMicMonitorGainNode);
                 vadAnalyser = audioCtx.createAnalyser();
                 vadAnalyser.fftSize = 512;
                 source.connect(vadAnalyser);
                 vadDataArray = new Uint8Array(vadAnalyser.fftSize);
+                earpodBargeInFrames = 0;
+                await applyActiveAudioModeToStream();
 
                 duplexActive = true;
                 duplexStoppingAfterSpeech = false;
@@ -4765,10 +4858,16 @@
                 duplexStream.getTracks().forEach(t => t.stop());
                 duplexStream = null;
             }
+            if (activeMicMonitorGainNode) {
+                try { activeMicMonitorGainNode.disconnect(); } catch {}
+                activeMicMonitorGainNode = null;
+            }
             if (audioCtx) {
                 try { audioCtx.close(); } catch {}
                 audioCtx = null;
             }
+            earpodBargeInFrames = 0;
+            speakerOutputRefRms = 0;
             const fill = document.getElementById('vadFill');
             if (fill) fill.style.width = '0%';
             const meter = document.getElementById('vadMeter');
@@ -4790,25 +4889,78 @@
                 const norm = (vadDataArray[i] - 128) / 128;
                 sumSq += norm * norm;
             }
-            const rms = Math.sqrt(sumSq / vadDataArray.length);
+            const rawMicRms = Math.sqrt(sumSq / vadDataArray.length);
+            const profile = getActiveAudioEchoProfile();
             const now = Date.now();
-            if (systemBeepingNow || now < beepBlankingUntil) {
+            const isSpeakingOrBusy = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
+
+            // Real Web Audio reference tap for app-generated tones + output-envelope estimate during speechSynthesis (browser TTS does not expose raw PCM)
+            let refRms = 0;
+            if (activeToneRefAnalyser && activeToneRefDataArray) {
+                activeToneRefAnalyser.getByteTimeDomainData(activeToneRefDataArray);
+                let refSumSq = 0;
+                for (let j = 0; j < activeToneRefDataArray.length; j++) {
+                    const rn = (activeToneRefDataArray[j] - 128) / 128;
+                    refSumSq += rn * rn;
+                }
+                refRms = Math.sqrt(refSumSq / activeToneRefDataArray.length);
+            } else if (systemBeepingNow) {
+                refRms = Math.max(speakerOutputRefRms, 0.08);
+            } else if (duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking)) {
+                refRms = currentSpeakerVolume * 0.085;
+            }
+            speakerOutputRefRms = refRms;
+
+            // Subtract estimated speaker output from mic input BEFORE Voice Activity Detection
+            const subtracted = refRms * profile.speakerOutputSubtractionGain;
+            const rms = Math.max(0, rawMicRms - subtracted);
+
+            const inSpeechEndBlanking = lastSpeechEndedAt > 0 && (now - lastSpeechEndedAt < profile.speechEndBlankingMs);
+            if (systemBeepingNow || now < beepBlankingUntil || inSpeechEndBlanking) {
+                earpodBargeInFrames = 0;
                 vadRafId = requestAnimationFrame(runVadLoop);
                 return;
             }
             if (!duplexSpeakingNow && !activeChatAbortController) {
+                earpodBargeInFrames = 0;
                 setHudAudioLevel(Math.min(1, rms * 6.0));
             }
             const fill = document.getElementById('vadFill');
             if (fill) {
                 fill.style.width = Math.min(100, Math.round(rms * 420)) + '%';
-                fill.style.background = rms > 0.055 ? 'var(--warning)' : 'var(--success)';
+                fill.style.background = rms >= profile.bargeInThreshold ? 'var(--warning)' : 'var(--success)';
             }
 
-            const isSpeakingOrBusy = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
-            if (rms > 0.055 && isSpeakingOrBusy && now - lastBargeInAt > 700 && !systemBeepingNow && now >= beepBlankingUntil) {
-                lastBargeInAt = now;
-                bargeInInterrupt('vad_barge_in');
+            if (isSpeakingOrBusy) {
+                const exceedsHumanThreshold = rms >= profile.bargeInThreshold;
+                if (exceedsHumanThreshold) {
+                    earpodBargeInFrames++;
+                    if (earpodBargeInFrames >= profile.sustainedFramesRequired && now - lastBargeInAt > profile.bargeInCooldownMs) {
+                        earpodBargeInFrames = 0;
+                        lastBargeInAt = now;
+                        bargeInInterrupt('vad_barge_in');
+                    }
+                } else {
+                    earpodBargeInFrames = 0;
+                    // On echo detection (bleed below loud human interruption), duck speaker volume slightly and KEEP SPEAKING
+                    const echoDetected = (rawMicRms >= profile.echoDetectThreshold || subtracted >= profile.echoDetectThreshold) && rawMicRms > 0.015;
+                    if (echoDetected && (now - lastEchoDuckAt > 650)) {
+                        lastEchoDuckAt = now;
+                        const nextVol = Math.max(profile.minSpeakerVolume, Number((currentSpeakerVolume - profile.echoDuckStep).toFixed(3)));
+                        if (nextVol !== currentSpeakerVolume) {
+                            currentSpeakerVolume = nextVol;
+                            if (window.__ttsQueueController && typeof window.__ttsQueueController.setActiveVolume === 'function') {
+                                window.__ttsQueueController.setActiveVolume(currentSpeakerVolume);
+                            }
+                            window.__visionAudioEchoState = {
+                                profile,
+                                currentSpeakerVolume,
+                                sidetoneDisabled: true,
+                                lastEchoDuckAt
+                            };
+                        }
+                    }
+                }
             }
             vadRafId = requestAnimationFrame(runVadLoop);
         }
@@ -4837,12 +4989,15 @@
                 duplexRecognition.onresult = function(event) {
                     speechRecErrorCount = 0;
                     const now = Date.now();
+                    const profile = getActiveAudioEchoProfile();
+                    const speakingNow = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking);
                     if (
                         systemBeepingNow ||
                         now < beepBlankingUntil ||
-                        duplexSpeakingNow ||
-                        ('speechSynthesis' in window && window.speechSynthesis.speaking) ||
-                        (now - lastSpeechEndedAt < 380)
+                        speakingNow ||
+                        (profile.muteMicWhileSpeaking && speakingNow) ||
+                        (Date.now() - lastSpeechEndedAt < 380) ||
+                        (lastSpeechEndedAt > 0 && now - lastSpeechEndedAt < profile.speechEndBlankingMs)
                     ) {
                         return;
                     }
@@ -11042,7 +11197,7 @@
                 const rawPitch = Number(opts.recommendedPitch) || Number(voiceProfile && voiceProfile.voicePitch) || 1.0;
                 const lockedRate = Math.max(0.85, Math.min(1.25, rawRate));
                 const lockedPitch = Math.max(0.8, Math.min(1.2, rawPitch));
-                const lockedVolume = 1.0;
+                let lockedVolume = typeof currentSpeakerVolume === 'number' ? Math.max(0.35, Math.min(1.0, currentSpeakerVolume)) : 1.0;
                 const maxRetries = typeof opts.maxChunkRetries === 'number' ? Math.max(0, Math.min(1, opts.maxChunkRetries)) : 1;
 
                 active = true;
@@ -11067,7 +11222,7 @@
                             utterance.lang = (lockedVoice && lockedVoice.lang) || (voiceProfile && voiceProfile.lang) || 'en-NG';
                             utterance.rate = lockedRate;
                             utterance.pitch = lockedPitch;
-                            utterance.volume = lockedVolume;
+                            utterance.volume = typeof currentSpeakerVolume === 'number' ? Math.max(0.35, Math.min(1.0, currentSpeakerVolume)) : lockedVolume;
 
                             let settled = false;
                             const watchdogMs = typeof opts.watchdogMsOverride === 'number'
@@ -11156,6 +11311,13 @@
                 cancel,
                 pause,
                 resume,
+                setActiveVolume: (vol) => {
+                    if (typeof vol === 'number' && Number.isFinite(vol)) {
+                        currentSpeakerVolume = Math.max(0.35, Math.min(1.0, vol));
+                    }
+                    return currentSpeakerVolume;
+                },
+                getActiveVolume: () => currentSpeakerVolume,
                 isPaused: () => paused,
                 isSpeaking: () => active,
                 computeChunkWatchdogMs,
@@ -11435,6 +11597,8 @@
                     clearSpeechHighlights();
                     duplexSpeakingNow = false;
                     lastSpeechEndedAt = Date.now();
+                    earpodBargeInFrames = 0;
+                    speakerOutputRefRms = 0;
                     stopSyntheticAudioPulse();
                     syncIdleOrStandbyCoreState();
                     if (onComplete) onComplete();
@@ -12355,20 +12519,23 @@
 
         async function toggleEarPodsMode() {
             earpodsModeActive = !earpodsModeActive;
+            earpodBargeInFrames = 0;
+            currentSpeakerVolume = 1.0;
             const btn = document.getElementById('earpodsModeBtn');
             if (btn) {
                 btn.setAttribute('aria-pressed', earpodsModeActive ? 'true' : 'false');
                 btn.classList.toggle('btn-danger', earpodsModeActive);
                 btn.textContent = earpodsModeActive ? 'EarPods: ON' : 'EarPods Mode';
             }
+            await applyActiveAudioModeToStream();
             if (earpodsModeActive) {
                 await testEarPodsAudioDevices();
                 if (!wakeStandbyActive && !duplexActive && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
                     toggleWakeStandby();
                 }
-                showToast('EarPods Hands-Free active: say "Hey JARVIS" (2-sentence concise replies).');
+                showToast('EarPods Hands-Free active with AEC, sidetone disabled, echo ducking, and extended blanking.');
             } else {
-                showToast('EarPods Hands-Free mode turned off.');
+                showToast('EarPods mode turned off; Phone Speaker echo profile restored.');
             }
         }
 

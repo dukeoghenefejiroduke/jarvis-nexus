@@ -7,8 +7,10 @@ import {
   gateProfileMemoriesReadTime,
   isEligibleProjectTopic,
   isHumanProfileKey,
+  isInstructionOrSelfCheckText,
   isOperationalMemoryKey,
   isPollutedScheduleTitle,
+  isVoiceCorrectionDirective,
   type QuarantinedFactRecord,
   validateCanonicalFact,
 } from "./invariants.js";
@@ -122,6 +124,13 @@ export class MemoryStore {
         return { ok: false, reason: "ineligible_session_topic" };
       }
       return { ok: true, key: cleanKey, value: String(value ?? "") };
+    }
+    if (
+      isInstructionOrSelfCheckText(cleanKey) ||
+      isInstructionOrSelfCheckText(String(value ?? "")) ||
+      isVoiceCorrectionDirective(String(value ?? ""))
+    ) {
+      return { ok: false, reason: "instruction_or_self_check_rejected" };
     }
     const res = validateCanonicalFact(cleanKey, value);
     if (res.ok) {
@@ -519,6 +528,9 @@ export class TaskStore {
         `Invalid priority '${priority}'. Must be one of ${Array.from(VALID_PRIORITIES).join(", ")}`
       );
     }
+    if (isPollutedScheduleTitle(title)) {
+      throw new Error("Rejected task title by memory gate (instruction, prompt fragment, or invalid content).");
+    }
     const now = new Date().toISOString().replace("T", " ").slice(0, 19);
     const id = this.nextId++;
     this.tasks.set(id, {
@@ -560,6 +572,9 @@ export class TaskStore {
     }
     if (!VALID_PRIORITIES.has(newPriority)) {
       throw new Error(`Invalid priority '${fields.priority}'.`);
+    }
+    if (fields.title !== undefined && isPollutedScheduleTitle(fields.title)) {
+      throw new Error("Rejected task title update by memory gate (instruction, prompt fragment, or invalid content).");
     }
 
     const now = new Date().toISOString().replace("T", " ").slice(0, 19);
@@ -771,6 +786,9 @@ export class ReminderStore {
     const cleanTitle = (title || "").trim();
     if (!cleanTitle) {
       throw new Error("Reminder title is required.");
+    }
+    if (isPollutedScheduleTitle(cleanTitle)) {
+      throw new Error("Rejected reminder title by memory gate (instruction, prompt fragment, or invalid content).");
     }
     const now = new Date().toISOString().replace("T", " ").slice(0, 19);
     const normPriority = VALID_PRIORITIES.has(priority.toLowerCase())

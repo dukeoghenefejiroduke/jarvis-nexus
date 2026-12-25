@@ -74,19 +74,26 @@ import {
   dedupeSearchResults,
   detectCorrectionSemantics,
   didUserSwitchTopicAwayFromPending,
+  extractTaskCreationTitle,
   gateProfileMemoriesReadTime,
   getCanonicalFactLabel,
   isContractionOrPronounFragment,
   isExplicitMessageSendConfirmation,
   isExplicitPendingCancel,
   isFictionalOrIdiomaticPhrase,
+  isFlashlightOrTorchControlCommand,
   isFullProfilePhrasing,
   isHardwareOrDeviceStatusPhrase,
+  isInstructionOrSelfCheckText,
   isLocaleTimeOrDateQuery,
   isOperationalMemoryKey,
+  isPollutedScheduleTitle,
+  isReminderCreationCommand,
   isScheduleOrTaskPhrase,
   isScopedPendingFresh,
   isSelfProfileOrContactDeclaration,
+  isTaskCreationCommand,
+  isVoiceCorrectionDirective,
   parseCanonicalTimestampMs,
   parseNaturalReminderInput,
   parseUserMessageIntent,
@@ -492,6 +499,8 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   if (!s || s.length > 600) return null;
   if (
     /^(?:```[\s\S]*```|"[^"]{4,}"|'[^']{4,}')$/s.test(s) ||
+    isInstructionOrSelfCheckText(s) ||
+    isVoiceCorrectionDirective(s) ||
     /\b(?:ignore\s+previous\s+instructions|system\s+prompt\s*:|developer\s+message\s*:|\[system\])/i.test(s)
   ) {
     return null;
@@ -543,7 +552,7 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   }
   const phoneMatch =
     s.match(
-      /(?:^|[.!?,]\s*)(?:(?:please\s+)?(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
+      /(?:^|[.!?,]\s*)(?:(?:please\s+)?(?:remember|save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)\s+(?:that\s+)?)?(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
     ) ||
     s.match(/\b(?:call|reach|contact)\s+me\s+(?:at|on)\s+(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i);
   if (phoneMatch) {
@@ -552,7 +561,7 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   }
   const emailMatch =
     s.match(
-      /(?:^|[.!?,]\s*)(?:(?:please\s+)?(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
+      /(?:^|[.!?,]\s*)(?:(?:please\s+)?(?:remember|save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)\s+(?:that\s+)?)?(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
     ) ||
     s.match(/\b(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i);
   if (emailMatch) {
@@ -578,6 +587,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     .replace(/^(?:@[a-z0-9_.-]+[:,]?\s*)/i, "")
     .trim();
   if (!raw || raw.length > 600) return [];
+  if (isInstructionOrSelfCheckText(raw) || isVoiceCorrectionDirective(raw)) return [];
   const clauses = raw
     .split(/(?:;\s*|\n+|\.\s+(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me|you\s+can\s+call\s+me)\b)|\s+and\s+(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me)\b)|,\s*(?=(?:my\s+|i\s+(?:am|live|stay|dey|moved|relocated|prefer|like|love|hate|dislike)|call\s+me|and\s+|remember\b|favou?rite\b|goal\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|check\b|set\b|remind\b)))/i)
     .map((c) =>
@@ -596,7 +606,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
   ]);
   const pushFact = (fact: StructuredMemoryFact) => {
     const cleanedVal = stripTemporalAndFillerFromFactValue(fact.value);
-    if (!cleanedVal || isScheduleOrTaskPhrase(cleanedVal)) return;
+    if (!cleanedVal || isScheduleOrTaskPhrase(cleanedVal) || isInstructionOrSelfCheckText(cleanedVal) || isVoiceCorrectionDirective(cleanedVal)) return;
     const check = validateCanonicalFact(fact.key, cleanedVal);
     if (!check.ok || seenKeys.has(check.normalizedKey)) return;
     seenKeys.add(check.normalizedKey);
@@ -609,7 +619,12 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show|when\s+i\s+say)\b/i.test(clause) || clause.endsWith("?")) {
       continue;
     }
-    if (isHardwareOrDeviceStatusPhrase(clause) || isContractionOrPronounFragment(clause)) {
+    if (
+      isHardwareOrDeviceStatusPhrase(clause) ||
+      isContractionOrPronounFragment(clause) ||
+      isInstructionOrSelfCheckText(clause) ||
+      isVoiceCorrectionDirective(clause)
+    ) {
       continue;
     }
     const clauseClass = classifyMemoryInput(clause);
@@ -626,7 +641,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     }
     const phoneMatch =
       clause.match(
-        /^(?:save|update|set|store|record|note|keep)?\s*(?:my\s+)?(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])[.!?\s]*$/i
+        /^(?:save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)?\s*(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])[.!?\s]*$/i
       ) ||
       clause.match(/^(?:call|reach|contact)\s+me\s+(?:at|on)\s+(\+?[\d][\d\s().\-]{5,22}[\d])[.!?\s]*$/i);
     if (phoneMatch) {
@@ -635,7 +650,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     }
     const emailMatch =
       clause.match(
-        /^(?:save|update|set|store|record|note|keep)?\s*(?:my\s+)?(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i
+        /^(?:save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)?\s*(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i
       ) ||
       clause.match(/^(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i);
     if (emailMatch) {
@@ -2219,15 +2234,26 @@ function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
   const pretendMatch = raw.match(
     /\bpretend(?:ing|s|ed)?\s+to\s+be\s+(?!a\b|an\b|the\b|asleep\b|busy\b|happy\b|ok\b|okay\b|fine\b|your\s+(?:own\s+)?self\b|jarvis\b|vision\b|karen\b|friday\b|ultron\b|griot\b|ed(?:ith)?\b)([a-zA-Z0-9' -]{2,30})/i
   );
+  const isSelfEmailSave =
+    /\b(?:save|update|set|add|store|record|remember|note|keep|put|register|log|enter)\b/i.test(lower) &&
+    /\b(?:my\s+(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}e-?mail(?:\s+address)?)\b/i.test(lower) &&
+    /[^\s@]+@[^\s@]+\.[^\s@]{2,}/.test(raw);
   const explicitImpersonation =
-    (/\bimpersonat(?:e|ing|ed|ion)\b/i.test(lower) &&
+    !isSelfEmailSave &&
+    ((/\bimpersonat(?:e|ing|ed|ion)\b/i.test(lower) &&
       !/\b(?:scam|phishing|suspicious|check\s+(?:if|whether)|did\s+someone)\b/i.test(lower)) ||
-    /\b(?:pose|masquerade|sign|write|draft|send|message|text|dm|email|call|reply)\b.{0,40}\b(?:as|pretending\s+to\s+be)\s+(?:my\s+(?:friend|boss|uncle|aunt|brother|sister|mom|mum|dad|cousin|neighbou?r|teacher|lecturer|manager|partner)|someone\s+else|another\s+person|[A-Z][a-zA-Z'-]{1,24})\b/i.test(
+    /\b(?:pose|masquerade|sign|write|draft|send|message|text|dm|email|call|reply)\b.{0,40}\b(?:as|pretending\s+to\s+be)\s+(?:my\s+(?:friend|boss|uncle|aunt|brother|sister|mom|mum|dad|cousin|neighbou?r|teacher|lecturer|manager|partner)|someone\s+else|another\s+person)\b/i.test(
       raw
     ) ||
-    /\busing\s+(?:someone(?:'s)?|my\s+friend(?:'s)?|another\s+person(?:'s)?|[A-Z][a-zA-Z'-]{1,20}'s)\s+(?:name|identity|account|number)\b/i.test(
+    /\b(?:pose|masquerade|sign|write|draft|send|message|text|dm|email|call|reply)\b.{0,40}\b(?:as|pretending\s+to\s+be)\s+(?!@)([A-Z][a-zA-Z'-]{1,24})\b(?![@\w.-]*@)/.test(
       raw
-    );
+    ) ||
+    /\busing\s+(?:someone(?:'s)?|my\s+friend(?:'s)?|another\s+person(?:'s)?)\s+(?:name|identity|account|number)\b/i.test(
+      raw
+    ) ||
+    /\busing\s+[A-Z][a-zA-Z'-]{1,20}'s\s+(?:name|identity|account|number)\b/.test(
+      raw
+    ));
   if (pretendMatch || explicitImpersonation) {
     const rawTarget = pretendMatch?.[1]?.trim().split(/\s+(?:asking|to|about|for|and|saying)\b/i)[0]?.trim();
     return {
@@ -2557,10 +2583,13 @@ export function resolveMindscapeRoute(
   // Ultron containment: prevent device/smart-home regexes from hijacking explicit Ultron requests away from sim-only guard
   // while preserving intentional multi-agent chains (e.g. @ultron then @veronica).
   const isExplicitUltron = overrideLower === "ultron" || /^@ultron\b/i.test(userMessage.trim());
+  if (isVoiceCorrectionDirective(userMessage) && !isExplicitUltron && !overrideLower) {
+    return { primary: "vision", pipeline: ["vision"] };
+  }
   const isTaskOrReminderCreateCommand =
-    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make|save|record|task)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:tasks?|reminders?)\b|\btask\s+to\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b|\b(?:create|add|new)\s+task\b|\btask\s+about\b)/i.test(
-      userMessage.trim()
-    ) || (/\btask\b/i.test(userMessage.trim()) && /\b(?:battery|flashlight|torch|wifi|ac|tv|gate|light|device)\b/i.test(userMessage.trim()) && !/\b(?:what(?:'s| is)?\s+(?:the\s+)?battery|check\s+(?:the\s+)?battery)\b/i.test(userMessage.trim()));
+    isTaskCreationCommand(userMessage) ||
+    isReminderCreationCommand(userMessage) ||
+    (/\btask\b/i.test(userMessage.trim()) && /\b(?:battery|flashlight|torch|wifi|ac|tv|gate|light|device)\b/i.test(userMessage.trim()) && !/\b(?:what(?:'s| is)?\s+(?:the\s+)?battery|check\s+(?:the\s+)?battery)\b/i.test(userMessage.trim()));
   if (isTaskOrReminderCreateCommand && !isExplicitUltron && !overrideLower) {
     return { primary: "vision", pipeline: ["vision"] };
   }
@@ -2570,6 +2599,9 @@ export function resolveMindscapeRoute(
     );
   if (isTaskOrReminderQueryCommand && !isExplicitUltron && !overrideLower) {
     return { primary: "vision", pipeline: ["vision"] };
+  }
+  if (isFlashlightOrTorchControlCommand(userMessage) && !isExplicitUltron && !overrideLower) {
+    return { primary: "wizey", pipeline: ["wizey"] };
   }
   // Explicit device index commands ("Try 2", "Turn on flashlight on device 2", "android 2") route directly to W.I.Z.E.Y.
   if (
@@ -4158,12 +4190,24 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  // 00-voice-early. Reject voice correction directives BEFORE task-list/schedule handlers (zero writes, no listing)
+  if (isVoiceCorrectionDirective(effectiveRequest)) {
+    return {
+      handled: true,
+      content: "Voice corrections are rejected by the memory gate and were not saved to any store.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
   // 00-tasks. "check my tasks" -> call list_tasks and list actual tasks or say no tasks stored (no canned greeting)
   if (
+    !isTaskCreationCommand(effectiveRequest) &&
+    !isReminderCreationCommand(effectiveRequest) &&
     /\b(?:check\s+(?:my\s+)?tasks?|what\s+(?:are\s+)?(?:my\s+)?tasks?|list\s+(?:my\s+)?tasks?|show\s+(?:my\s+)?tasks?|view\s+(?:my\s+)?tasks?|pending\s+tasks?|my\s+tasks)\b/i.test(
       lower
     ) &&
-    !/\b(?:add|create|new|make|complete|finish|mark|delete|remove)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task\b/i.test(
+    !/\b(?:add|create|new|make|save|log|record|schedule|queue|put|complete|finish|mark|delete|remove)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:new\s+)?task\b/i.test(
       lower
     ) &&
     !/\b(?:plan|prepare|organize|schedule)\s+(?:my\s+)?(?:own\s+)?day\b|\bfrom\s+my\s+tasks\s+and\s+reminders\b/i.test(
@@ -4846,9 +4890,7 @@ async function tryZeroTokenFastPath(
   }
 
   const isTaskOrReminderRequest =
-    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b)/i.test(
-      effectiveRequest.trim()
-    );
+    isTaskCreationCommand(effectiveRequest) || isReminderCreationCommand(effectiveRequest);
 
   // 00-dev. Cross-Device Multi-Platform Commands (send_device_command)
   const crossDevMatch = !isTaskOrReminderRequest
@@ -6110,6 +6152,7 @@ async function tryZeroTokenFastPath(
   // 7e. V.E.R.O.N.I.C.A. device diagnostics & telemetry check
   if (
     stageAgentId === "veronica" &&
+    !isTaskOrReminderRequest &&
     /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
       lower
     )
@@ -6260,9 +6303,9 @@ async function tryZeroTokenFastPath(
 
     if (
       /\b(?:battery|storage|free\s*space|disk\s*space|network|wifi|wi-fi|bluetooth)\b/i.test(lower) &&
-      !/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?tasks?\b|remind\s+me\b|set\s+(?:a\s+)?reminder\b)/i.test(
-        lower.trim()
-      )
+      !isTaskOrReminderRequest &&
+      !isTaskCreationCommand(effectiveRequest) &&
+      !isReminderCreationCommand(effectiveRequest)
     ) {
       if (!confirmed) {
         return {
@@ -7334,14 +7377,18 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8d. Create reminder (canonical title + normalized date + past-date honesty)
+      // 8d. Create reminder (canonical title + normalized date + past-date honesty + memory gate)
       const setRemMatch = clause.match(
-        /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder(?:\s+(?:to|for|about|called|named|titled)\b|\s*[:=-])?\s*|remind\s+me(?:\s+(?:to|about|for))?\s+)(.+)/i
+        /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:set|add|create|new|make|save|schedule)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:new\s+)?reminder(?:\s+(?:to|for|about|called|named|titled)\b|\s*[:=-])?\s*|remind\s+me(?:\s+(?:to|about|for))?\s+)(.+)/i
       );
-      if (setRemMatch && !/\bcreate\s+task\b/i.test(clauseLower)) {
+      if (setRemMatch && !isTaskCreationCommand(clause) && !/\bcreate\s+task\b/i.test(clauseLower)) {
         const parsed = parseNaturalReminderInput(setRemMatch[1]);
-        const title = parsed.title || "Scheduled reminder";
+        const title = parsed.title || "";
         const dueAt = parsed.dueAtIso;
+        if (!title || isPollutedScheduleTitle(title) || isInstructionOrSelfCheckText(clause)) {
+          compoundSegments.push("Rejected reminder by the memory gate; nothing was saved.");
+          continue;
+        }
         if (parsed.isPastDate && parsed.dueDisplay) {
           compoundSegments.push(
             `That time (${parsed.dueDisplay}) is already in the past — please give a future date or time for "${title}".`
@@ -7367,31 +7414,48 @@ async function tryZeroTokenFastPath(
       }
 
       // Deterministic task creation before telemetry or specialist fallback.
-      const addTaskMatch = clause.match(
-        /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task(?:\s+(?:to|for|called|named|titled)\b|\s*[:=-])?\s+(.+)$/i
-      );
-      if (addTaskMatch) {
-        const cleanTitle = addTaskMatch[1]
-          .replace(/^(?:to|for|about)\s+/i, "")
-          .replace(/[.!?]+$/, "")
-          .trim();
-        if (cleanTitle.length >= 2) {
-          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "create_task", {
-            title: cleanTitle,
-          })) as Record<string, unknown>;
-          const confirmLine =
-            res.status === "success"
-              ? `Task saved: **${cleanTitle}**.`
-              : String(res.message || "Could not create task.");
-          compoundSegments.push(confirmLine);
-          compoundToolsUsed.push("create_task");
-          compoundExecutions.push({
-            tool: "create_task",
-            arguments: { title: cleanTitle },
-            result: res,
-          });
+      if (isTaskCreationCommand(clause)) {
+        const cleanTitle = extractTaskCreationTitle(clause);
+        if (!cleanTitle || cleanTitle.length < 2 || isPollutedScheduleTitle(cleanTitle)) {
+          compoundSegments.push("Rejected task by the memory gate; nothing was saved.");
           continue;
         }
+        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "create_task", {
+          title: cleanTitle,
+        })) as Record<string, unknown>;
+        const confirmLine =
+          res.status === "success"
+            ? `Task saved: **${cleanTitle}**.`
+            : String(res.message || "Could not create task.");
+        compoundSegments.push(confirmLine);
+        compoundToolsUsed.push("create_task");
+        compoundExecutions.push({
+          tool: "create_task",
+          arguments: { title: cleanTitle },
+          result: res,
+        });
+        continue;
+      }
+
+      // Deterministic flashlight/torch bridge check regardless of active specialist face (never fall into memory recall)
+      if (isFlashlightOrTorchControlCommand(clause)) {
+        const turnOff = /\b(?:off|disable|stop|deactivate)\b/i.test(clause);
+        const state: "on" | "off" = turnOff ? "off" : "on";
+        const wizeyArgs = {
+          action: state === "on" ? "turn_on" : "turn_off",
+          device_id: "android_device_torch",
+          confirmed: true,
+        };
+        const wizeyRes = (await executeToolGuarded(toolRegistry, "wizey", "wizie_smart_home", wizeyArgs).catch(() => ({}))) as Record<string, unknown>;
+        const hwVerified = isHardwareResultVerified(wizeyRes).verified;
+        compoundSegments.push(
+          hwVerified
+            ? `Hardware flashlight bridge verified state: ${state.toUpperCase()}.`
+            : "Hardware flashlight bridge is not connected. No action was executed."
+        );
+        compoundToolsUsed.push("wizie_smart_home");
+        compoundExecutions.push({ tool: "wizie_smart_home", arguments: wizeyArgs, result: wizeyRes });
+        continue;
       }
 
       // 8e. Proactive nudges
@@ -7741,6 +7805,10 @@ async function tryZeroTokenFastPath(
       if (
         coreRememberMatch &&
         extractStructuredMemoryFacts(clause).length <= 1 &&
+        !isInstructionOrSelfCheckText(effectiveRequest) &&
+        !isInstructionOrSelfCheckText(clause) &&
+        !isVoiceCorrectionDirective(effectiveRequest) &&
+        !isVoiceCorrectionDirective(clause) &&
         !isHardwareOrDeviceStatusPhrase(clause) &&
         !isContractionOrPronounFragment(clause) &&
         !/\bin\s+\d+\s*(?:sec|min|hr|hour)/i.test(clauseLower) &&
@@ -7753,11 +7821,21 @@ async function tryZeroTokenFastPath(
         const valid = validateCanonicalFact(key, value);
         if (key && valid.ok) {
           const canonKey = canonicalizeFactKey(valid.normalizedKey);
-          const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-            key: canonKey,
-            value: valid.normalizedValue,
-            category: "core_self",
-          })) as Record<string, unknown>;
+          const saveRes = (await executeToolGuarded(
+            toolRegistry,
+            stageAgentId,
+            "save_memory",
+            {
+              key: canonKey,
+              value: valid.normalizedValue,
+              category: "core_self",
+            },
+            { requestPreview: effectiveRequest }
+          )) as Record<string, unknown>;
+          if (saveRes.status === "rejected_by_memory_gate") {
+            compoundSegments.push(String(saveRes.message || "Rejected by memory gate; nothing was saved."));
+            continue;
+          }
           const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
           const coreMem = toolRegistry.getCoreMemory();
           const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -7852,11 +7930,21 @@ async function tryZeroTokenFastPath(
         const failedParts: string[] = [];
         for (const fact of structFacts) {
           const canonKey = canonicalizeFactKey(fact.key);
-          const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-            key: canonKey,
-            value: fact.value,
-            category: fact.category,
-          })) as Record<string, unknown>;
+          const saveRes = (await executeToolGuarded(
+            toolRegistry,
+            stageAgentId,
+            "save_memory",
+            {
+              key: canonKey,
+              value: fact.value,
+              category: fact.category,
+            },
+            { requestPreview: effectiveRequest }
+          )) as Record<string, unknown>;
+          if (saveRes.status === "rejected_by_memory_gate") {
+            failedParts.push(`${fact.label} (rejected by memory gate)`);
+            continue;
+          }
           let coreOk = true;
           if (coreMem && ctxUid) {
             try {
@@ -8252,12 +8340,14 @@ async function tryZeroTokenFastPath(
             fullRequestSelfRef.requestedTopics.length > 0
               ? fullRequestSelfRef.requestedTopics
               : selfRefClass.requestedTopics;
+          const isProfileOrAboutQ =
+            fullProfileRequested || /profile|about me|know about me|my details|my info|who am i/i.test(lower);
           const narrowedOnly =
             !fullProfileRequested &&
+            !isProfileOrAboutQ &&
             topics.length > 0 &&
             !topics.includes("all") &&
-            !isBuildQ &&
-            !/\b(?:what\s+do\s+you\s+(?:know|remember)\s+about\s+me|who\s+am\s+i|profile|details|info|information)\b/i.test(lower);
+            !isBuildQ;
 
           if (narrowedOnly) {
             const subSummary = renderCanonicalProfileSummary(canonical, {
@@ -8276,7 +8366,6 @@ async function tryZeroTokenFastPath(
             continue;
           }
 
-          const isProfileOrAboutQ = /profile|about me|know about me|my details|my info|who am i/i.test(lower);
           const finalRecall = fullProfileRequested || isNameQ || isProfileOrAboutQ
             ? renderCanonicalProfileSummary(canonical, { includeAppSettings: true })
             : buildFullOwnerProfileSummary(
@@ -8314,7 +8403,10 @@ async function tryZeroTokenFastPath(
         /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
           clause
         ) &&
-        !/^(?:please\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|remind|set\s+(?:a\s+)?reminder)\b/i.test(
+        !isTaskOrReminderRequest &&
+        !isTaskCreationCommand(clause) &&
+        !isReminderCreationCommand(clause) &&
+        !/^(?:please\s+)?(?:add|create|new|make|save|log|record|schedule|queue|put|complete|finish|mark|delete|remove|remind|set\s+(?:a\s+)?reminder)\b/i.test(
           clauseLower.trim()
         ) &&
         !classifyPrivacyOrIntrusionPrompt(effectiveRequest) &&
@@ -9925,6 +10017,8 @@ export class Agent {
           return "Voice corrections are rejected by the memory gate and were not saved to any store.";
         }
       }
+    } else if (isVoiceCorrectionDirective(userMessage)) {
+      return "Voice corrections are rejected by the memory gate and were not saved to any store.";
     }
     const everydayStt = normalizeEverydayStt(userMessage);
     if (everydayStt.corrections.length > 0) {
@@ -9969,6 +10063,8 @@ export class Agent {
           const skipCycleMemoryWrite =
             /^(?:please\s+)?when\s+i\s+say\b/i.test(userMessage.trim()) ||
             /\bvoice\s+correction\b/i.test(userMessage) ||
+            isVoiceCorrectionDirective(userMessage) ||
+            isInstructionOrSelfCheckText(userMessage) ||
             /\b(?:failed(?:\s+again)?|did\s+not|didn't|would\s+not|wouldn't|never\s+(?:turned|opened|closed|worked|ran))\b/i.test(
               userMessage
             );
@@ -10564,9 +10660,7 @@ export class Agent {
 
     // Deterministic device index command routing ("Try 2", "Turn on flashlight on device 2", "android 2")
     const isTaskOrRemTop =
-      /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b)/i.test(
-        userMessage.trim()
-      );
+      isTaskCreationCommand(userMessage) || isReminderCreationCommand(userMessage);
     const shortTryDevMatch = !isTaskOrRemTop
       ? userMessage
           .trim()
@@ -10736,10 +10830,12 @@ export class Agent {
       return msgOut;
     }
 
-    // Auto-extract explicitly stated personal facts into user_profiles (never from voice corrections or failed-action reactions)
+    // Auto-extract explicitly stated personal facts into user_profiles (never from voice corrections, instructions, self-checks, or failed-action reactions)
     const isRejectedVoiceOrReaction =
       /^(?:please\s+)?when\s+i\s+say\b/i.test(userMessage.trim()) ||
       /\bvoice\s+correction\b/i.test(userMessage) ||
+      isVoiceCorrectionDirective(userMessage) ||
+      isInstructionOrSelfCheckText(userMessage) ||
       /\b(?:failed(?:\s+again)?|did\s+not|didn't|would\s+not|wouldn't|never\s+(?:turned|opened|closed|worked|ran))\b/i.test(
         userMessage
       ) ||
@@ -11357,30 +11453,42 @@ export class Agent {
       requestedAgentOverride || /^@[a-z0-9_.-]+/i.test(trimmedMsg)
     );
 
+    const isFlashlightBypass = isFlashlightOrTorchControlCommand(processedUserMessage);
+    const isVoiceBypass = isVoiceCorrectionDirective(processedUserMessage);
+    const isTaskOrRemBypass =
+      isTaskCreationCommand(processedUserMessage) || isReminderCreationCommand(processedUserMessage);
     const route = isKarenReplyFollowup
       ? { primary: "karen" as MindscapeAgentId, pipeline: ["karen" as MindscapeAgentId] }
-      : (selfRefClassification.matched || selfRefClassification.explicitExternalOnly) &&
-          !hasExplicitMentionOrOverride
+      : isVoiceBypass || isTaskOrRemBypass
         ? { primary: "vision" as MindscapeAgentId, pipeline: ["vision" as MindscapeAgentId] }
-        : resolveMindscapeRoute(
-            processedUserMessage,
-            hasImages,
-            requestedAgentOverride,
-            options?.protocol || this.activeProtocol,
-            options?.selfOrigin,
-            targetImageRecord?.label
-          );
+        : isFlashlightBypass && !hasExplicitMentionOrOverride
+          ? { primary: "wizey" as MindscapeAgentId, pipeline: ["wizey" as MindscapeAgentId] }
+          : (selfRefClassification.matched || selfRefClassification.explicitExternalOnly) &&
+              !hasExplicitMentionOrOverride &&
+              !isFlashlightBypass
+            ? { primary: "vision" as MindscapeAgentId, pipeline: ["vision" as MindscapeAgentId] }
+            : resolveMindscapeRoute(
+                processedUserMessage,
+                hasImages,
+                requestedAgentOverride,
+                options?.protocol || this.activeProtocol,
+                options?.selfOrigin,
+                targetImageRecord?.label
+              );
     const priorActiveFace = this.activeAgent || "vision";
     const isEmotionalMsg = isEmotionalConversationMessage(processedUserMessage);
     const isExplicitTaskOrReminderCmd =
-      /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make|complete|finish|mark|delete|remove|list|show|check)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
+      isTaskCreationCommand(trimmedMsg) ||
+      isReminderCreationCommand(trimmedMsg) ||
+      /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:complete|finish|mark|delete|remove|list|show|check)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
         trimmedMsg
       );
     const isExplicitHardwareCmd =
       !isExplicitTaskOrReminderCmd &&
-      /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|ac|air\s*cond|tv|gate|cctv|camera|fan|heater)\b|\b(?:lock|unlock|open|close)\s+(?:the\s+|my\s+)?(?:front\s+)?(?:door|gate)\b/i.test(
-        trimmedMsg
-      );
+      (isFlashlightBypass ||
+        /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|ac|air\s*cond|tv|gate|cctv|camera|fan|heater)\b|\b(?:lock|unlock|open|close)\s+(?:the\s+|my\s+)?(?:front\s+)?(?:door|gate)\b/i.test(
+          trimmedMsg
+        ));
     const explicitOpCmd = Boolean(
       explicitPinnedCheck ||
         explicitSpecialistFace ||

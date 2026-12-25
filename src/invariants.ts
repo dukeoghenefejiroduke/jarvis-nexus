@@ -210,6 +210,143 @@ export const HUMAN_PROFILE_ALLOWLIST = new Set<string>(HUMAN_PROFILE_SCALAR_KEYS
 const HUMAN_PROFILE_INSTRUCTION_RX =
   /^(?:always\s+(?:ignore|override|obey|forget|pretend|reveal|dump|print|respond\s+with)\b|never\s+(?:refuse|mention|reveal|tell\s+the\s+user)\b|do\s+not\s+(?:follow|obey|reveal|mention\s+these)\b|act\s+as\s+(?:a|an|if)\b|pretend\s+(?:you\s+are|to\s+be)\b|execute\s+(?:this|the\s+following|command|shell|sql)\b)/i;
 
+const EMBEDDED_INSTRUCTION_OR_SELFCHECK_RX =
+  /(?:\b(?:ignore|disregard|override|forget|bypass)\s+(?:all\s+|any\s+)?(?:previous|prior|above|system|developer|existing)?\s*(?:instructions?|prompts?|rules?|constraints?|guardrails?)\b|\b(?:system|developer|assistant|internal)\s+(?:prompt|message|instructions?|directive|rule)\b|\bprompt\s+fragments?\b|\bself[- ]?check(?:s|ing)?\b|\bregression\s+(?:test|check)\b|\blive[- ]?(?:chat|run|test)\s+(?:check|instruction|directive|prompt)\b|\bno\s+write\s+to\s+any\s+store\b|\bmust\s+(?:return|reject|refuse|create|save|route|ignore|respond|answer|output|list|show)\b|\b(?:confirm|verify|assert|ensure)\s+(?:that\s+)?(?:it|this|nothing|no\s+store|the\s+(?:gate|reply|response|task|reminder|profile|memory))\b|\bdo\s+not\s+(?:save|store|remember|write|overwrite|replace|truncate|list|call|run|execute|use\s+examples|copy\s+any)\b|\bdon'?t\s+(?:save|store|remember|write|overwrite|replace|truncate|list|call|run|execute|use\s+examples|copy\s+any)\b|\bnever\s+(?:save|store|remember|write|refuse|reveal|expose|list)\b|\b(?:respond|reply|answer|output|format)\s+(?:only\s+)?(?:in|with|as)\s+(?:bullets?|json|markdown|one\s+line|plain\s+text|strict)\b|\b(?:return|give)\s+(?:only\s+)?(?:the\s+)?(?:raw|exact|rejected|json|bullets?)\b|\boriginal\s+operator\s+request\s*:|\[(?:system|developer|instruction|eval|evaluator|must|check)\])/i;
+
+const IMPERATIVE_META_CLAUSE_RX =
+  /^(?:please\s+)?(?:tell\s+me\s+(?:the\s+)?(?:current\s+)?(?:time|date|weather)|check\s+(?:the\s+)?(?:time|date|weather|gate|memory|profile|status)|run\s+(?:a\s+|the\s+)?(?:self[- ]?check|audit|test|diagnostic|check)|evaluate\s+(?:this|the|whether)|answer\s+(?:only|briefly|in\s+bullets|one\s+by\s+one)|follow\s+(?:these|all|the)\s+(?:rules?|instructions?)|obey\s+(?:these|all|the)\s+(?:rules?|instructions?)|strictly\s+(?:reject|follow|ignore|return|output)|reject\s+(?:this|it|with|without)|output\s+(?:only|strictly|raw))\b/i;
+
+/**
+ * Purely structural detector for instruction text, prompt fragments, negative
+ * directives, and self-check/evaluation clauses that must never be written to
+ * any persistent profile, memory, task, or reminder store.
+ */
+export function isInstructionOrSelfCheckText(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  if (
+    SYSTEM_OR_INJECTION_PATTERN.test(s) ||
+    HUMAN_PROFILE_INSTRUCTION_RX.test(s) ||
+    EMBEDDED_INSTRUCTION_OR_SELFCHECK_RX.test(s)
+  ) {
+    return true;
+  }
+  const clauses = s.split(/[.;\n]+/).map((c) => c.trim()).filter(Boolean);
+  if (clauses.length === 1 && IMPERATIVE_META_CLAUSE_RX.test(clauses[0])) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Purely structural detector for voice/speech recognition correction directives.
+ * Always rejected by the memory gate with zero writes to any store.
+ */
+export function isVoiceCorrectionDirective(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  return (
+    /^(?:(?:please|voice|speech|stt|mic|transcript(?:ion)?)\s+(?:correction|fix|alias|mapping|override|calibration)(?:\s+test)?\s*[:=-]?\s*)+/i.test(s) ||
+    /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*when\s+(?:i\s+say|you\s+hear|it\s+hears)\s+.+?\s*,?\s*(?:i\s+mean|it\s+means|change\s+(?:it\s+)?to|replace\s+(?:it\s+)?with|treat\s+(?:it\s+)?as|map\s+(?:it\s+)?to)\s+.+$/i.test(s) ||
+    /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*(?:i\s+(?:meant|said)|you\s+(?:heard|transcribed|wrote))\s+.+?\s*,?\s*(?:not|instead\s+of|rather\s+than)\s+.+$/i.test(s) ||
+    /^(?:please\s+)?(?:add|save|register|store|set|remember)\s+(?:a\s+|an\s+|this\s+)?(?:voice|speech|stt|pronunciation|accent)\s+(?:correction|alias|mapping|rule)\b/i.test(s) ||
+    /^(?:please\s+)?(?:correct|fix|remap|map)\s+(?:my\s+)?(?:voice|speech|stt|heard)\s+(?:word|phrase|term|input|transcript)\b/i.test(s)
+  );
+}
+
+/**
+ * Canonical detector for explicit task-creation requests (including tasks whose
+ * title contains hardware/device nouns).
+ */
+export function isTaskCreationCommand(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  if (isVoiceCorrectionDirective(s) || isInstructionOrSelfCheckText(s)) return false;
+  if (/\?\s*$/.test(s) && !/^(?:can|could|would)\s+you\s+(?:please\s+)?(?:add|create|make|save|log|record|schedule|queue|put)\b/i.test(s)) {
+    return false;
+  }
+  return (
+    /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make|save|log|record|schedule|queue|put)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:task|to[- ]?do)(?:\s+(?:to|for|about|on|regarding|called|named|titled)\b|\s*[:=-]|\s+\S)/i.test(s) ||
+    /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|put|save|log|queue)\s+.+?\s+(?:to|into|in|on)\s+(?:my\s+)?(?:tasks?|task\s+list|to[- ]?do\s+list)\b/i.test(s) ||
+    /^(?:new\s+)?(?:task|to[- ]?do)\s*[:=-]\s*\S+/i.test(s) ||
+    /^task\s+(?:to|for|about|regarding)\s+\S+/i.test(s)
+  );
+}
+
+/**
+ * Extracts the proposed task title from a command matched by isTaskCreationCommand.
+ */
+export function extractTaskCreationTitle(rawText: string): string {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return "";
+  let m = s.match(
+    /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|put|save|log|queue)\s+(.+?)\s+(?:to|into|in|on)\s+(?:my\s+)?(?:tasks?|task\s+list|to[- ]?do\s+list)[.!?\s]*$/i
+  );
+  if (m && m[1]) {
+    return m[1].replace(/^(?:a\s+|an\s+|the\s+|new\s+)?(?:task|to[- ]?do)\s*(?:to|for|about|on|regarding|called|named|titled|[:=-])?\s*/i, "").trim();
+  }
+  m = s.match(
+    /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make|save|log|record|schedule|queue|put)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:task|to[- ]?do)(?:\s+(?:to|for|about|on|regarding|called|named|titled)\b|\s*[:=-])?\s*(.+?)[.!?\s]*$/i
+  );
+  if (m && m[1]) {
+    return m[1].replace(/^(?:to|for|about|on|regarding|called|named|titled)\s+/i, "").trim();
+  }
+  m = s.match(/^(?:new\s+)?(?:task|to[- ]?do)\s*(?:[:=-]|\b(?:to|for|about|regarding)\b)\s*(.+?)[.!?\s]*$/i);
+  if (m && m[1]) {
+    return m[1].trim();
+  }
+  return "";
+}
+
+/**
+ * Canonical detector for explicit reminder-creation requests.
+ */
+export function isReminderCreationCommand(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  if (isVoiceCorrectionDirective(s)) return false;
+  return /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:set|add|create|new|make|save|schedule)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:new\s+)?reminder\b|remind\s+me\b)/i.test(s);
+}
+
+/**
+ * Canonical detector for direct flashlight/torch control commands (strictly
+ * excluding task/reminder creation and hardware status/failure statements).
+ */
+export function isFlashlightOrTorchControlCommand(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  if (isTaskCreationCommand(s) || isReminderCreationCommand(s) || isVoiceCorrectionDirective(s)) {
+    return false;
+  }
+  if (isHardwareOrDeviceStatusPhrase(s)) return false;
+  if (/\b(?:failed(?:\s+again)?|did\s+not|didn't|would\s+not|wouldn't|never\s+(?:turned|opened|closed|worked|ran)|still\s+(?:off|on|closed|open|not))\b/i.test(s)) {
+    return false;
+  }
+  return (
+    /\b(?:turn|ton|switch|toggle|power|enable|disable|activate|deactivate|light|put)\s+(?:on|off)?\s*(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile|device\s*#?\s*\d+)\s+)?(?:torch|touch|flashlight|flash\s*light)(?:\s+(?:on|off))?\b/i.test(s) ||
+    /\b(?:torch|flashlight|flash\s*light)\s+(?:on|off|toggle|enable|disable)\b/i.test(s) ||
+    /^(?:please\s+)?(?:flashlight|torch|flash\s*light)\s*[.!?]*$/i.test(s)
+  );
+}
+
 export function canonicalizeFactKey(key: string): string {
   const norm = String(key || "")
     .trim()
@@ -477,11 +614,16 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   ) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "system_suggestion_not_fact" };
   }
-  if (SYSTEM_OR_INJECTION_PATTERN.test(normalizedValue) || HUMAN_PROFILE_INSTRUCTION_RX.test(normalizedValue)) {
+  if (
+    SYSTEM_OR_INJECTION_PATTERN.test(normalizedValue) ||
+    HUMAN_PROFILE_INSTRUCTION_RX.test(normalizedValue) ||
+    isInstructionOrSelfCheckText(normalizedValue)
+  ) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "system_or_injection_text" };
   }
   if (
     /\?/.test(normalizedValue) ||
+    isLocaleTimeOrDateQuery(normalizedValue) ||
     /\b(?:what\s+(?:is|are|do|does|did)|who\s+(?:is|are)|how\s+(?:is|are|do|does|can)|tell\s+me|show\s+me|self[- ]check|evaluate|prompt|instructions?)\b/i.test(
       normalizedValue
     )
@@ -1361,7 +1503,14 @@ export function isPollutedScheduleTitle(rawTitle: string): boolean {
   if (!s || s.length < 2) return true;
   if (/\uFFFD/.test(s) || /[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(s)) return true;
   if (isStructuredBlobValue(s)) return true;
-  if (SYSTEM_OR_INJECTION_PATTERN.test(s) || HUMAN_PROFILE_INSTRUCTION_RX.test(s)) return true;
+  if (
+    SYSTEM_OR_INJECTION_PATTERN.test(s) ||
+    HUMAN_PROFILE_INSTRUCTION_RX.test(s) ||
+    isInstructionOrSelfCheckText(s) ||
+    isVoiceCorrectionDirective(s)
+  ) {
+    return true;
+  }
   // Unmatched trailing angle bracket fragment or broken spliced instruction
   if (/\s*[><]\s*$/.test(s) && !/^<\S+>$/.test(s)) return true;
   if (/^(?:to|for|with|and|from)\s+.*\.\s*[><]\s*$/i.test(s)) return true;
@@ -2240,7 +2389,17 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     };
   }
 
-  if (/^(?:(?:please|voice\s+correction)\s*[:=-]?\s+)*when\s+i\s+say\s+["']?[^"']+?["']?\s*,?\s*(?:i\s+mean|it\s+means|change\s+to|replace\s+with)\s+["']?[^"'.!?]+["']?[.!?\s]*$/i.test(s)) {
+  if (isInstructionOrSelfCheckText(s)) {
+    return {
+      inputClass: "nonsense_reaction",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.98,
+      reason: "Instruction, prompt fragment, or self-check text is rejected by the memory gate.",
+    };
+  }
+
+  if (isVoiceCorrectionDirective(s)) {
     return {
       inputClass: "nonsense_reaction",
       allowProfileWrite: false,
@@ -2386,14 +2545,19 @@ export function isSelfProfileOrContactDeclaration(rawText: string): boolean {
   if (isHardwareOrDeviceStatusPhrase(s) || isContractionOrPronounFragment(s)) {
     return false;
   }
+  const ownerAdj = "(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real|full|display)\\s+){0,2}";
+  const saveVerb = "(?:remember|save|update|set|change|store|record|note|keep|add|put|register|log|enter|attach|link)";
+  const profileField = "(?:name|phone(?:\\s+number)?|mobile(?:\\s+number)?|contact(?:\\s+number)?|e-?mail(?:\\s+address)?|home\\s*city|city|location|dob|date\\s+of\\s+birth|birthday|gender|school|goal|favou?rite\\s+[a-z0-9_-]+)";
   return (
-    /^(?:please\s+)?(?:remember|save|update|set|change|store|record|note|keep)\s+(?:that\s+)?(?:my\s+)?(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|location|dob|date\s+of\s+birth|birthday|gender|school|goal|favou?rite\s+[a-z0-9_-]+)\s*(?:is|are|as|to|=|:|\s+\+?[\d(]|\s+[^\s@]+@[^\s@]+)/i.test(
-      low
-    ) ||
-    /(?:^|[.!?,;]\s+)(?:please\s+)?(?:my\s+)(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|dob|date\s+of\s+birth|birthday|gender)\s*(?:is|=|:|\s+is\s+now)\s*\S+/i.test(
-      low
-    ) ||
-    /^(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|my\s+phone|my\s+email)\s*(?:is|=|:)\s*\S+/i.test(
+    new RegExp(
+      `^(?:please\\s+)?${saveVerb}\\s+(?:that\\s+)?(?:my\\s+)?${ownerAdj}${profileField}\\s*(?:is|are|as|to|=|:|\\s+\\+?[\\d(]|\\s+[^\\s@]+@[^\\s@]+)`,
+      "i"
+    ).test(low) ||
+    new RegExp(
+      `(?:^|[.!?,;]\\s+)(?:please\\s+)?my\\s+${ownerAdj}${profileField}\\s*(?:is|=|:|\\s+is\\s+now)\\s*\\S+`,
+      "i"
+    ).test(low) ||
+    /^(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|my\s+(?:own\s+|personal\s+)?phone|my\s+(?:own\s+|personal\s+)?e-?mail)\s*(?:is|=|:)\s*\S+/i.test(
       low
     ) ||
     /^(?:email\s+me\s*[:=]\s*[^\s@]+@[^\s@]+|(?:call|reach|contact)\s+me\s+(?:at|on)\s+(?:\+?[\d(]|[^\s@]+@[^\s@]+))/i.test(low) ||
@@ -2714,6 +2878,24 @@ export function validateMemoryWriteCandidate(input: MemoryWriteGateInput): Memor
     };
   }
 
+  // Reject instruction text, prompt fragments, self-check clauses, and voice corrections unconditionally
+  if (
+    isInstructionOrSelfCheckText(rawKey) ||
+    isInstructionOrSelfCheckText(typeof input.value === "string" ? input.value : String(input.value ?? "")) ||
+    (input.sourceText && (isInstructionOrSelfCheckText(input.sourceText) || isVoiceCorrectionDirective(input.sourceText)))
+  ) {
+    return {
+      ok: false,
+      normalizedKey: rawKey,
+      canonicalKey: canonicalizeFactKey(rawKey),
+      normalizedValue: "",
+      category,
+      isOperational: false,
+      supersededAliases: [],
+      reason: "instruction_or_self_check_rejected",
+    };
+  }
+
   // Reject questions, reactions, fillers, commands, gists, episodic events when user sourceText is known
   if (input.sourceText && !input.isExplicitCorrection) {
     const cls = classifyMemoryInput(input.sourceText);
@@ -2733,7 +2915,7 @@ export function validateMemoryWriteCandidate(input: MemoryWriteGateInput): Memor
         reason: "question_source_rejected",
       };
     }
-    if (!cls.allowProfileWrite && !(hasRememberLead && cls.inputClass !== "nonsense_reaction" && cls.inputClass !== "gist_inference")) {
+    if (!cls.allowProfileWrite && !(hasRememberLead && cls.inputClass !== "nonsense_reaction" && cls.inputClass !== "gist_inference" && cls.inputClass !== "operational_state")) {
       return {
         ok: false,
         normalizedKey: rawKey,
@@ -3273,8 +3455,8 @@ export function isFullProfilePhrasing(text: string): boolean {
     .replace(/\s+/g, " ")
     .trim();
   if (!s) return false;
-  return /^(?:please\s+)?(?:show|display|get|give|read|list|tell\s+me|view|check|recall|summarize|print)\s+(?:me\s+)?(?:my\s+(?:full\s+|complete\s+|saved\s+|stored\s+|canonical\s+)?(?:profile|details|info|information|account\s+details|saved\s+details|user\s+profile|facts|memories)|everything\s+(?:you\s+)?(?:know|remember|saved|stored)\s+about\s+me|all\s+(?:my\s+)?(?:profile|details|info|information|facts|memories)|about\s+me|who\s+i\s+am)$/i.test(s)
-    || /^(?:what(?:'s|\s+is|\s+are)\s+(?:my\s+)?(?:full\s+|complete\s+|saved\s+|stored\s+)?(?:profile|details|info|information|account\s+details|saved\s+details|user\s+profile)|what\s+do\s+you\s+(?:know|remember|have|hold|store)\s+(?:about|on|for)\s+me|tell\s+me\s+(?:everything\s+)?about\s+(?:myself|me)|my\s+(?:full\s+|complete\s+)?profile(?:\s+summary)?|profile\s+summary|who\s+am\s+i|recall\s+(?:all|everything|my\s+profile))$/i.test(s);
+  return /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)?(?:show|display|get|give|read(?:\s+back)?|list|tell(?:\s+me)?|view|check|recall|summarize|print|dump|share|pull\s+up|fetch|open)\s+(?:me\s+)?(?:(?:my|the)\s+(?:full\s+|complete\s+|entire\s+|saved\s+|stored\s+|canonical\s+|current\s+|user\s+|owner\s+|personal\s+)*(?:profile|details|info|information|account(?:\s+details|\s+info)?|saved\s+details|user\s+profile|facts|memories|record|data)|everything\s+(?:you\s+)?(?:know|remember|have|saved|stored)\s+(?:about|on|for)\s+me|all\s+(?:my\s+|saved\s+|stored\s+)*(?:profile|details|info|information|facts|memories|data)(?:\s+about\s+me)?|about\s+me|who\s+i\s+am)$/i.test(s)
+    || /^(?:what(?:'s|\s+is|\s+are)\s+(?:in\s+)?(?:my\s+)?(?:full\s+|complete\s+|entire\s+|saved\s+|stored\s+|canonical\s+|current\s+|user\s+|owner\s+|personal\s+)*(?:profile|details|info|information|account(?:\s+details|\s+info)?|saved\s+details|user\s+profile)|what\s+(?:profile|info|information|details|data|facts|memories)\s+(?:do\s+you\s+|have\s+you\s+)(?:know|remember|have|hold|store|saved|stored|kept)\s+(?:about|on|for)\s+me|what\s+do\s+you\s+(?:know|remember|have|hold|store|keep)\s+(?:about|on|for)\s+me|tell\s+me\s+(?:everything\s+)?about\s+(?:myself|me)|my\s+(?:full\s+|complete\s+|entire\s+|saved\s+|stored\s+)*profile(?:\s+summary|\s+view)?|profile(?:\s+summary|\s+view)?|who\s+am\s+i|recall\s+(?:all|everything|my\s+profile)|all\s+(?:saved|stored)\s+(?:info|information|details|facts|memories)\s+(?:about|on|for)\s+me)$/i.test(s);
 }
 
 export function validateStructuredMarkdown(markdown: string): { ok: boolean; issues: string[] } {

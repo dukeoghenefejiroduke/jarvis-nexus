@@ -3,6 +3,8 @@ import {
   isContractionOrPronounFragment,
   isEligibleProjectTopic,
   isHardwareOrDeviceStatusPhrase,
+  isInstructionOrSelfCheckText,
+  isVoiceCorrectionDirective,
   validateMemoryWriteCandidate,
 } from "./invariants.js";
 import {
@@ -124,6 +126,8 @@ export class ContextManager {
     // Never extract personal profile facts from pasted system prompts, code blocks, or fully quoted samples
     if (
       /^(?:```[\s\S]*```|"[^"]{4,}"|'[^']{4,}')$/s.test(trimmed) ||
+      isInstructionOrSelfCheckText(trimmed) ||
+      isVoiceCorrectionDirective(trimmed) ||
       /\b(?:ignore\s+previous\s+instructions|system\s+prompt\s*:|developer\s+message\s*:|\[system\]|self-knowledge\s*:)/i.test(trimmed)
     ) {
       return [];
@@ -141,10 +145,13 @@ export class ContextManager {
           s.length > 0 &&
           !s.endsWith("?") &&
           !isHardwareOrDeviceStatusPhrase(s) &&
-          !isContractionOrPronounFragment(s)
+          !isContractionOrPronounFragment(s) &&
+          !isInstructionOrSelfCheckText(s) &&
+          !isVoiceCorrectionDirective(s)
       )
       .join(" ")
       .trim();
+    if (!declarativeText) return [];
 
     const saveValidated = (
       key: string,
@@ -240,7 +247,7 @@ export class ContextManager {
     }
 
     const phoneMatch = declarativeText.match(
-      /(?:^|[.!?]\s+|,\s*)(?:(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
+      /(?:^|[.!?]\s+|,\s*)(?:(?:remember|save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)\s+(?:that\s+)?)?(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
     ) ||
       declarativeText.match(
         /(?:^|[.!?]\s+|,\s*)(?:call|reach|contact)\s+me\s+(?:at|on)\s+(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
@@ -250,7 +257,7 @@ export class ContextManager {
     }
 
     const emailMatch = declarativeText.match(
-      /(?:^|[.!?]\s+|,\s*)(?:(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
+      /(?:^|[.!?]\s+|,\s*)(?:(?:remember|save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)\s+(?:that\s+)?)?(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
     ) ||
       declarativeText.match(
         /(?:^|[.!?]\s+|,\s*)(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i

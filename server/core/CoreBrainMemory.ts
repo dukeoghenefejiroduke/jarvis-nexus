@@ -21,7 +21,9 @@ import {
   canonicalizeFactKey,
   cleanAndDeduplicateFacts,
   gateProfileMemoriesReadTime,
+  isInstructionOrSelfCheckText,
   isRegistryOrOperationalKey,
+  isVoiceCorrectionDirective,
   type QuarantinedFactRecord,
   validateCanonicalFact,
   validateProfileScalar,
@@ -3623,11 +3625,19 @@ export class CoreBrainMemory {
     item: { key: string; value: string; source_face: string; epistemic_tag?: CoreMemoryItem["epistemic_tag"] }
   ): CoreMemoryItem {
     const rawKey = String(item.key || "");
+    const rawVal = String(item.value ?? "");
     if (CoreBrainMemory.isDisallowedCoreRegistryKey(rawKey)) {
       throw new Error("Rejected operational/registry key from core profile memory.");
     }
+    if (
+      isInstructionOrSelfCheckText(rawKey) ||
+      isInstructionOrSelfCheckText(rawVal) ||
+      isVoiceCorrectionDirective(rawVal)
+    ) {
+      throw new Error("Rejected instruction, prompt fragment, or voice correction from core profile memory.");
+    }
     const validated = isRegistryOrOperationalKey(rawKey)
-      ? validateCanonicalFact(rawKey, String(item.value ?? ""))
+      ? validateCanonicalFact(rawKey, rawVal)
       : validateProfileScalar(rawKey, item.value, { allowCustomFactKey: true });
     if (!validated.ok) {
       throw new Error(`Rejected invalid core memory fact (${validated.reason || "invalid_canonical_fact"}).`);
