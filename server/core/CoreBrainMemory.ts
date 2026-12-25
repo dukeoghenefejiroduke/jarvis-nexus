@@ -234,6 +234,8 @@ export interface UserProfileRecord {
   dob: string | null;
   age: number | null;
   home_city: string;
+  phone: string;
+  email: string;
   health_notes: string;
   health_notes_error?: string;
   preferences: Record<string, unknown>;
@@ -408,6 +410,8 @@ export interface CoreUserProfileRawRow {
   gender: string;
   dob: string | null;
   home_city: string;
+  phone?: string;
+  email?: string;
   health_notes: string;
   preferences_json: string;
   updated_at: string;
@@ -808,6 +812,8 @@ export class CoreBrainMemory {
         gender TEXT NOT NULL DEFAULT '',
         dob TEXT,
         home_city TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
         health_notes TEXT NOT NULL DEFAULT '',
         preferences_json TEXT NOT NULL DEFAULT '{}',
         updated_at TEXT NOT NULL,
@@ -900,6 +906,8 @@ export class CoreBrainMemory {
     this.ensureColumn("users", "recovery_code_hash", "TEXT");
     this.ensureColumn("users", "failed_pin_attempts", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("users", "pin_locked_until_ms", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("user_profiles", "phone", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("user_profiles", "email", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("user_devices", "unlinked", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("user_devices", "is_owner_device", "INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("conversation_turns", "user_id", "TEXT NOT NULL DEFAULT ''");
@@ -980,6 +988,7 @@ export class CoreBrainMemory {
     const now = new Date().toISOString();
 
     try {
+      const coreByUser = new Map<string, CoreMemoryItem[]>();
       const rows = this.db
         .prepare("SELECT user_id, core_memories_json FROM core_self")
         .all() as Array<{ user_id: string; core_memories_json: string }>;
@@ -999,27 +1008,50 @@ export class CoreBrainMemory {
           this.db
             .prepare("UPDATE core_self SET core_memories_json = '[]', updated_at = ? WHERE user_id = ?")
             .run(now, row.user_id);
+          coreByUser.set(row.user_id, []);
           continue;
         }
 
         const result = cleanAndDeduplicateFacts(parsed);
+        const cleanList = result.clean.slice(-100);
+        coreByUser.set(row.user_id, cleanList);
         if (result.cleanedCount > 0) {
           totalQuarantined += result.quarantined.length;
           totalDeduplicated += result.deduplicatedCount;
           allQuarantined.push(...result.quarantined);
           this.db
             .prepare("UPDATE core_self SET core_memories_json = ?, updated_at = ? WHERE user_id = ?")
-            .run(JSON.stringify(result.clean.slice(-100)), now, row.user_id);
+            .run(JSON.stringify(cleanList), now, row.user_id);
         }
       }
 
       const profileRows = this.db
-        .prepare("SELECT user_id, display_name, home_city FROM user_profiles")
-        .all() as Array<{ user_id: string; display_name: string; home_city: string }>;
+        .prepare("SELECT user_id, display_name, gender, home_city, phone, email, preferences_json FROM user_profiles")
+        .all() as Array<{
+          user_id: string;
+          display_name: string;
+          gender: string;
+          home_city: string;
+          phone?: string;
+          email?: string;
+          preferences_json?: string;
+        }>;
       for (const pr of profileRows) {
         let cleanName = pr.display_name || "";
+        let cleanGender = pr.gender || "";
         let cleanCity = pr.home_city || "";
+        let cleanPhone = pr.phone || "";
+        let cleanEmail = pr.email || "";
+        let prefsObj: Record<string, unknown> = {};
+        try {
+          prefsObj = JSON.parse(pr.preferences_json || "{}") || {};
+        } catch {
+          prefsObj = {};
+        }
+        if (!cleanPhone && typeof prefsObj.phone === "string") cleanPhone = prefsObj.phone;
+        if (!cleanEmail && typeof prefsObj.email === "string") cleanEmail = prefsObj.email;
         let dirty = false;
+
         if (cleanName && !validateCanonicalFact("operator_name", cleanName).ok) {
           totalQuarantined += 1;
           allQuarantined.push({
@@ -1029,6 +1061,17 @@ export class CoreBrainMemory {
             updated_at: now,
           });
           cleanName = "";
+          dirty = true;
+        }
+        if (cleanGender && !validateCanonicalFact("operator_gender", cleanGender).ok) {
+          totalQuarantined += 1;
+          allQuarantined.push({
+            key: "user_profiles.gender",
+            value: cleanGender.slice(0, 120),
+            reason: validateCanonicalFact("operator_gender", cleanGender).reason || "invalid_gender",
+            updated_at: now,
+          });
+          cleanGender = "";
           dirty = true;
         }
         if (cleanCity && !validateCanonicalFact("home_city", cleanCity).ok) {
@@ -1042,10 +1085,111 @@ export class CoreBrainMemory {
           cleanCity = "";
           dirty = true;
         }
+        if (cleanPhone && !validateCanonicalFact("operator_phone", cleanPhone).ok) {
+          totalQuarantined += 1;
+          allQuarantined.push({
+            key: "user_profiles.phone",
+            value: cleanPhone.slice(0, 120),
+            reason: validateCanonicalFact("operator_phone", cleanPhone).reason || "invalid_phone",
+            updated_at: now,
+          });
+          cleanPhone = "";
+          dirty = true;
+        } else if (cleanPhone && !pr.phone) {
+          dirty = true;
+        }
+        if (cleanEmail && !validateCanonicalFact("operator_email", cleanEmail).ok) {
+          totalQuarantined += 1;
+          allQuarantined.push({
+            key: "user_profiles.email",
+            value: cleanEmail.slice(0, 120),
+            reason: validateCanonicalFact("operator_email", cleanEmail).reason || "invalid_email",
+            updated_at: now,
+          });
+          cleanEmail = "";
+          dirty = true;
+        } else if (cleanEmail && !pr.email) {
+          dirty = true;
+        }
+
+        // Cross-restore valid missing canonical fields from core_self (preserve canonical identity across migrations)
+        const userCoreItems = coreByUser.get(pr.user_id) || [];
+        const findValidCoreVal = (canonKey: string): string => {
+          for (let i = userCoreItems.length - 1; i >= 0; i--) {
+            const item = userCoreItems[i];
+            if (canonicalizeFactKey(item.key) !== canonKey) continue;
+            const v = validateCanonicalFact(canonKey, item.value);
+            if (v.ok) return v.normalizedValue;
+          }
+          return "";
+        };
+        if (!cleanName) {
+          const restored = findValidCoreVal("operator_name");
+          if (restored) {
+            cleanName = restored;
+            dirty = true;
+          }
+        }
+        if (!cleanGender) {
+          const restored = findValidCoreVal("operator_gender");
+          if (restored) {
+            cleanGender = restored;
+            dirty = true;
+          }
+        }
+        if (!cleanCity) {
+          const restored = findValidCoreVal("home_city");
+          if (restored) {
+            cleanCity = restored;
+            dirty = true;
+          }
+        }
+        if (!cleanPhone) {
+          const restored = findValidCoreVal("operator_phone");
+          if (restored) {
+            cleanPhone = restored;
+            dirty = true;
+          }
+        }
+        if (!cleanEmail) {
+          const restored = findValidCoreVal("operator_email");
+          if (restored) {
+            cleanEmail = restored;
+            dirty = true;
+          }
+        }
+
         if (dirty) {
           this.db
-            .prepare("UPDATE user_profiles SET display_name = ?, home_city = ?, updated_at = ? WHERE user_id = ?")
-            .run(cleanName, cleanCity, now, pr.user_id);
+            .prepare(
+              "UPDATE user_profiles SET display_name = ?, gender = ?, home_city = ?, phone = ?, email = ?, updated_at = ? WHERE user_id = ?"
+            )
+            .run(cleanName, cleanGender, cleanCity, cleanPhone, cleanEmail, now, pr.user_id);
+        }
+
+        // Also backfill valid user_profiles scalars into core_self if missing there
+        const backfills: Array<{ key: string; val: string }> = [];
+        if (cleanName && !findValidCoreVal("operator_name")) backfills.push({ key: "operator_name", val: cleanName });
+        if (cleanGender && !findValidCoreVal("operator_gender")) backfills.push({ key: "operator_gender", val: cleanGender });
+        if (cleanCity && !findValidCoreVal("home_city")) backfills.push({ key: "home_city", val: cleanCity });
+        if (cleanPhone && !findValidCoreVal("operator_phone")) backfills.push({ key: "operator_phone", val: cleanPhone });
+        if (cleanEmail && !findValidCoreVal("operator_email")) backfills.push({ key: "operator_email", val: cleanEmail });
+        if (backfills.length > 0) {
+          const merged = [
+            ...userCoreItems,
+            ...backfills.map((b) => ({
+              key: b.key,
+              value: b.val,
+              source_face: "migration_parity",
+              updated_at: now,
+            })),
+          ];
+          const cleanedMerged = cleanAndDeduplicateFacts(merged).clean.slice(-100);
+          this.db
+            .prepare(
+              "INSERT INTO core_self (user_id, core_name, core_values_json, core_memories_json, operator_relationship, updated_at) VALUES (?, 'V.I.S.I.O.N. Mindscape', '[]', ?, 'Trusted partner and unified voice-first assistant', ?) ON CONFLICT(user_id) DO UPDATE SET core_memories_json = excluded.core_memories_json, updated_at = excluded.updated_at"
+            )
+            .run(pr.user_id, JSON.stringify(cleanedMerged), now);
         }
       }
 
@@ -1124,7 +1268,7 @@ export class CoreBrainMemory {
     if (this.isHydratingFromCloud || !this.cloudMirror) return;
     const row = this.db
       .prepare(
-        "SELECT user_id, display_name, gender, dob, home_city, health_notes, preferences_json, updated_at FROM user_profiles WHERE user_id = ?"
+        "SELECT user_id, display_name, gender, dob, home_city, phone, email, health_notes, preferences_json, updated_at FROM user_profiles WHERE user_id = ?"
       )
       .get(userId) as CoreUserProfileRawRow | undefined;
     if (row) this.fireMirror(this.cloudMirror.mirrorUserProfile(row));
@@ -1202,13 +1346,15 @@ export class CoreBrainMemory {
         }
 
         const insertProfile = this.db.prepare(`
-          INSERT INTO user_profiles (user_id, display_name, gender, dob, home_city, health_notes, preferences_json, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO user_profiles (user_id, display_name, gender, dob, home_city, phone, email, health_notes, preferences_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(user_id) DO UPDATE SET
             display_name = excluded.display_name,
             gender = excluded.gender,
             dob = excluded.dob,
             home_city = excluded.home_city,
+            phone = excluded.phone,
+            email = excluded.email,
             health_notes = excluded.health_notes,
             preferences_json = excluded.preferences_json,
             updated_at = excluded.updated_at
@@ -1218,15 +1364,21 @@ export class CoreBrainMemory {
           const rawName = String(p.display_name || "");
           const rawCity = String(p.home_city || "");
           const rawGender = String(p.gender || "");
+          const rawPhone = String(p.phone || "");
+          const rawEmail = String(p.email || "");
           const nameCheck = rawName ? validateCanonicalFact("operator_name", rawName) : null;
           const cityCheck = rawCity ? validateCanonicalFact("home_city", rawCity) : null;
           const genderCheck = rawGender ? validateCanonicalFact("operator_gender", rawGender) : null;
+          const phoneCheck = rawPhone ? validateCanonicalFact("operator_phone", rawPhone) : null;
+          const emailCheck = rawEmail ? validateCanonicalFact("operator_email", rawEmail) : null;
           insertProfile.run(
             String(p.user_id),
             nameCheck?.ok ? nameCheck.normalizedValue : "",
             genderCheck?.ok ? genderCheck.normalizedValue : "",
             p.dob ?? null,
             cityCheck?.ok ? cityCheck.normalizedValue : "",
+            phoneCheck?.ok ? phoneCheck.normalizedValue : "",
+            emailCheck?.ok ? emailCheck.normalizedValue : "",
             encryptHealthNotesAtRest(String(p.health_notes || ""), this.dbPath),
             typeof p.preferences_json === "string" ? p.preferences_json : "{}",
             p.updated_at || new Date().toISOString()
@@ -2668,6 +2820,8 @@ export class CoreBrainMemory {
           gender: string;
           dob: string | null;
           home_city: string;
+          phone?: string;
+          email?: string;
           health_notes: string;
           preferences_json: string;
           updated_at: string;
@@ -2725,9 +2879,13 @@ export class CoreBrainMemory {
     const rawDisplayName = String(row.display_name || "");
     const rawGender = String(row.gender || "");
     const rawHomeCity = String(row.home_city || "");
+    const rawPhone = String(row.phone || (typeof prefs.phone === "string" ? prefs.phone : "") || "");
+    const rawEmail = String(row.email || (typeof prefs.email === "string" ? prefs.email : "") || "");
     const nameGate = rawDisplayName ? validateCanonicalFact("operator_name", rawDisplayName) : null;
     const genderGate = rawGender ? validateCanonicalFact("operator_gender", rawGender) : null;
     const cityGate = rawHomeCity ? validateCanonicalFact("home_city", rawHomeCity) : null;
+    const phoneGate = rawPhone ? validateCanonicalFact("operator_phone", rawPhone) : null;
+    const emailGate = rawEmail ? validateCanonicalFact("operator_email", rawEmail) : null;
     return {
       user_id: row.user_id,
       display_name: nameGate?.ok ? nameGate.normalizedValue : "",
@@ -2735,6 +2893,8 @@ export class CoreBrainMemory {
       dob: row.dob,
       age: CoreBrainMemory.computeExactAge(row.dob),
       home_city: cityGate?.ok ? cityGate.normalizedValue : "",
+      phone: phoneGate?.ok ? phoneGate.normalizedValue : "",
+      email: emailGate?.ok ? emailGate.normalizedValue : "",
       health_notes: resolvedHealthNotes,
       ...(healthNotesWarning ? { health_notes_error: healthNotesWarning } : {}),
       preferences: prefs,
@@ -2749,6 +2909,8 @@ export class CoreBrainMemory {
       gender?: string;
       dob?: string | null;
       home_city?: string;
+      phone?: string;
+      email?: string;
       health_notes?: string;
       preferences?: Record<string, unknown>;
     }
@@ -2812,6 +2974,34 @@ export class CoreBrainMemory {
           : cityValid?.ok
             ? cityValid.normalizedValue
             : existing?.home_city || "";
+    const candidatePhone =
+      patch.phone !== undefined ? String(patch.phone).trim().slice(0, 40) : undefined;
+    const phoneValid =
+      candidatePhone !== undefined && candidatePhone.length > 0
+        ? validateCanonicalFact("operator_phone", candidatePhone)
+        : null;
+    const phone =
+      candidatePhone === undefined
+        ? existing?.phone || ""
+        : candidatePhone === ""
+          ? ""
+          : phoneValid?.ok
+            ? phoneValid.normalizedValue
+            : existing?.phone || "";
+    const candidateEmail =
+      patch.email !== undefined ? String(patch.email).trim().slice(0, 160) : undefined;
+    const emailValid =
+      candidateEmail !== undefined && candidateEmail.length > 0
+        ? validateCanonicalFact("operator_email", candidateEmail)
+        : null;
+    const email =
+      candidateEmail === undefined
+        ? existing?.email || ""
+        : candidateEmail === ""
+          ? ""
+          : emailValid?.ok
+            ? emailValid.normalizedValue
+            : existing?.email || "";
     const rawExistingRow = this.db
       .prepare("SELECT health_notes FROM user_profiles WHERE user_id = ?")
       .get(cleanId) as { health_notes: string } | undefined;
@@ -2826,13 +3016,15 @@ export class CoreBrainMemory {
 
     this.db
       .prepare(`
-        INSERT INTO user_profiles (user_id, display_name, gender, dob, home_city, health_notes, preferences_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO user_profiles (user_id, display_name, gender, dob, home_city, phone, email, health_notes, preferences_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           display_name = excluded.display_name,
           gender = excluded.gender,
           dob = excluded.dob,
           home_city = excluded.home_city,
+          phone = excluded.phone,
+          email = excluded.email,
           health_notes = excluded.health_notes,
           preferences_json = excluded.preferences_json,
           updated_at = excluded.updated_at
@@ -2843,6 +3035,8 @@ export class CoreBrainMemory {
         gender,
         dob,
         homeCity,
+        phone,
+        email,
         storedHealthNotes,
         JSON.stringify(preferences),
         now
@@ -2857,6 +3051,8 @@ export class CoreBrainMemory {
         patch.gender !== undefined ? "gender" : "",
         patch.dob !== undefined ? "dob" : "",
         patch.home_city !== undefined ? "city" : "",
+        patch.phone !== undefined ? "phone" : "",
+        patch.email !== undefined ? "email" : "",
         patch.health_notes !== undefined ? "health_notes" : "",
         patch.preferences !== undefined ? "preferences" : "",
       ]
@@ -3062,7 +3258,12 @@ export class CoreBrainMemory {
     const tx = this.db.transaction(() => {
       this.db
         .prepare(
-          "UPDATE user_profiles SET display_name = '', gender = '', dob = NULL, home_city = '', health_notes = '', preferences_json = '{}', updated_at = ? WHERE user_id = ?"
+          "UPDATE user_profiles SET display_name = '', gender = '', dob = NULL, home_city = '', phone = '', email = '', health_notes = '', preferences_json = '{}', updated_at = ? WHERE user_id = ?"
+        )
+        .run(now, uid);
+      this.db
+        .prepare(
+          "UPDATE core_self SET core_memories_json = '[]', updated_at = ? WHERE user_id = ?"
         )
         .run(now, uid);
       this.db.prepare("DELETE FROM conversation_turns WHERE user_id = ?").run(uid);
@@ -3078,12 +3279,13 @@ export class CoreBrainMemory {
     this.recordAccountAudit({
       userId: uid,
       category: "data_wipe",
-      summary: "All personal profile fields, chat history, CAD, and app settings wiped by user request",
+      summary: "All personal profile fields, core memories, chat history, CAD, and app settings wiped by user request",
     });
     return {
       wiped: true,
       cleared_tables: [
         "user_profiles",
+        "core_self",
         "conversation_turns",
         "spatial_coordinates",
         "cad_assemblies",
@@ -3416,6 +3618,14 @@ export class CoreBrainMemory {
     if (next.length === cur.core_memories.length) return false;
     this.updateCoreSelf(userId, { core_memories: next });
     return true;
+  }
+
+  clearCoreMemories(userId: string): number {
+    const cur = this.getCoreSelf(userId);
+    const count = cur.core_memories.length;
+    if (count === 0) return 0;
+    this.updateCoreSelf(userId, { core_memories: [] });
+    return count;
   }
 
   recallCoreMemories(userId: string, query?: string): CoreMemoryItem[] {

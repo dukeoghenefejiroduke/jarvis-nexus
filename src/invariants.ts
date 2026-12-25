@@ -190,6 +190,8 @@ const WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES = new Set([
 export const HUMAN_PROFILE_SCALAR_KEYS = [
   "operator_name",
   "home_city",
+  "operator_phone",
+  "operator_email",
   "operator_school",
   "operator_courses",
   "favorite_food",
@@ -218,6 +220,24 @@ export function canonicalizeFactKey(key: string): string {
   if (norm === "user_name" || norm === "name" || norm === "display_name") return "operator_name";
   if (norm === "city" || norm === "location" || norm === "operator_location" || norm === "operator_city") {
     return "home_city";
+  }
+  if (
+    norm === "phone" ||
+    norm === "phone_number" ||
+    norm === "mobile" ||
+    norm === "mobile_number" ||
+    norm === "contact_number" ||
+    norm === "operator_phone"
+  ) {
+    return "operator_phone";
+  }
+  if (
+    norm === "email" ||
+    norm === "email_address" ||
+    norm === "e_mail" ||
+    norm === "operator_email"
+  ) {
+    return "operator_email";
   }
   if (norm === "fav_food" || norm === "food" || norm === "operator_favorite_food") {
     return "favorite_food";
@@ -284,13 +304,16 @@ export function isOperationalMemoryKey(key: string, category?: string): boolean 
     cat === "debug" ||
     cat === "telemetry" ||
     cat === "trace" ||
-    cat === "audit"
+    cat === "audit" ||
+    cat === "smart_home" ||
+    cat === "cognitive_core"
   ) {
     return true;
   }
   return (
     k.startsWith("barf_") ||
     k.startsWith("vision_") ||
+    k.startsWith("wizey_") ||
     k.startsWith("voice_correction_") ||
     k.startsWith("project_") ||
     k.startsWith("visual_") ||
@@ -313,6 +336,78 @@ export function isOperationalMemoryKey(key: string, category?: string): boolean 
 export function isRegistryOrOperationalKey(key: string, category?: string): boolean {
   const k = String(key || "").trim().toLowerCase();
   return isOperationalMemoryKey(k, category) || INTERNAL_KEY_PREFIX_RX.test(k);
+}
+
+/**
+ * Detects hardware/device/app state statements (e.g., "torch is off", "my flashlight is not connected",
+ * "wifi is down", "battery is 20%") so they never pollute human profile memory.
+ */
+export function isHardwareOrDeviceStatusPhrase(text: string): boolean {
+  const s = String(text || "").replace(/\s+/g, " ").trim().toLowerCase();
+  if (!s) return false;
+  const hwSubjectRx =
+    /\b(?:torch|flashlight|flash\s*light|camera(?:\s*(?:led|light|indicator|indicator\s+light))?|webcam(?:\s*(?:led|light))?|mic(?:rophone)?|speaker|audio|sound|volume|brightness|screen|display|battery|wifi|wi-fi|bluetooth|hotspot|gps|network|sensor|relay|fan|air\s*cond(?:itioner)?|ac\b|thermostat|light|lamp|door|lock|alarm|bridge|hub|device\s+bridge)\b/i;
+  const hwStatePredicateRx =
+    /\b(?:is|are|was|were|isn't|aren't|ain't|not|no|still|just|got|staying|currently|already|looks?|seems?|feels?)\s+(?:still\s+|currently\s+|not\s+)?(?:on|off|up|down|low|high|full|empty|dead|broken|working|not\s+working|connected|not\s+connected|disconnected|offline|online|blinking|flashing|stuck|frozen|muted|unmuted|locked|unlocked|open|closed|active|inactive|ready|unavailable|missing|draining|charging|\d{1,3}\s*%)\b/i;
+  if (
+    /^(?:(?:please\s+)?(?:remember|note|save|update)\s+(?:that\s+)?)?(?:my\s+|the\s+|this\s+|that\s+|your\s+)?(?:phone(?:'s)?\s+|device(?:'s)?\s+)?(?:torch|flashlight|flash\s*light|camera(?:\s*(?:led|light))?|webcam(?:\s*(?:led|light))?|mic(?:rophone)?|speaker|audio|sound|volume|brightness|screen|display|battery|wifi|wi-fi|bluetooth|hotspot|network|sensor|relay|fan|air\s*cond(?:itioner)?|thermostat|light|lamp|door|lock|alarm|bridge|hub)\s+(?:is|are|was|were|isn't|aren't|no\s+dey|dey|not|got|stays?|looks?|seems?)/i.test(
+      s
+    ) &&
+    (hwStatePredicateRx.test(s) || /\b(?:on|off|offline|online|connected|disconnected|not\s+connected|low|dead|broken|blinking|flashing|down|up|muted|locked|unlocked|\d{1,3}\s*%)[.!?\s]*$/i.test(s))
+  ) {
+    return true;
+  }
+  return hwSubjectRx.test(s) && hwStatePredicateRx.test(s) && !/\b(?:my\s+name|i\s+live|favorite\s+food|my\s+goal|my\s+phone\s+(?:number\s+)?is\s+\+?\d|my\s+email)\b/i.test(s);
+}
+
+/**
+ * Detects conversational pronoun+contraction/verb fragments and slang/reaction fragments
+ * (e.g., "i'm not", "it's off", "that's crazy", "you're right", "didn't work", "no be me", "wait what?!")
+ * so they are rejected before any profile memory write or tool call.
+ */
+export function isContractionOrPronounFragment(text: string): boolean {
+  const s = String(text || "")
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!s) return false;
+  const noPunct = s.replace(/^[.,!?;:~`"'\-\s]+|[.,!?;:~`"'\-\s]+$/g, "").trim();
+  if (!noPunct) return true;
+  if (
+    /^(?:i(?:'m|\s+am)|it(?:'s|\s+is)|that(?:'s|\s+is)|this(?:\s+is)|you(?:'re|\s+are)|we(?:'re|\s+are)|they(?:'re|\s+are)|he(?:'s|\s+is)|she(?:'s|\s+is)|there(?:'s|\s+is)|here(?:'s|\s+is))\s+(?:not|no|off|on|up|down|done|good|fine|ok|okay|cool|nice|crazy|wild|insane|mad|true|right|wrong|false|real|sure|ready|broken|dead|working|failing|stuck|lost|tired|bored|busy|late|early|here|there|weird|funny|sad|bad|hard|easy|impossible|nothing|something|all)\b[.!?\s]*$/i.test(
+      noPunct
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(?:i|you|we|they|he|she|it|that|this)?\s*(?:don'?t|didn'?t|doesn'?t|can'?t|couldn'?t|won'?t|wouldn'?t|shouldn'?t|isn'?t|aren'?t|wasn'?t|weren'?t|ain'?t|haven'?t|hasn'?t|hadn'?t)(?:\s+(?:know|care|think|work|matter|happen|mind|get\s+it|understand|belong|mean\s+that|do\s+that|try|say))?[.!?\s]*$/i.test(
+      noPunct
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(?:wait[,\s]+what|what\s+the|no\s+way|no\s+be(?:\s+(?:so|that|me|small))?|e\s+don\s+happen|e\s+no\s+work|na\s+wah|na\s+so|how\s+come|for\s+real|say\s+what|hold\s+up|hold\s+on|not\s+again|still\s+nothing|nothing\s+happened|didn'?t\s+work|it\s+failed|make\s+sense|you\s+sure|are\s+you\s+sure|i\s+swear|trust\s+me|leave\s+am|forget\s+am|abi\s+na|abeg\s+o+|chai\s+o+|omo\s+o+)[.!?\s]*$/i.test(
+      noPunct
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isPlausiblePhoneNumber(raw: string): boolean {
+  const clean = String(raw || "").trim();
+  if (!clean || !/^\+?[\d][\d\s().\-]{5,22}[\d]$/.test(clean)) return false;
+  const digits = clean.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+export function isPlausibleEmail(raw: string): boolean {
+  const clean = String(raw || "").trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean) && clean.length <= 160;
 }
 
 /**
@@ -345,7 +440,7 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^[,:;\-\s]+|[,;\s]+$/g, "")
-    .replace(/(?<![A-Za-z]\.[A-Za-z])\.\s*$/, "")
+    .replace(/(?<![A-Za-z]\.[A-Za-z])[.!]+\s*$/, "")
     .trim();
 
   if (/\uFFFD/.test(rawStr) && normalizedValue.length < 2) {
@@ -393,6 +488,19 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   ) {
     return { ok: true, normalizedKey, normalizedValue };
   }
+  const canonKey = canonicalizeFactKey(normalizedKey);
+  if (canonKey === "operator_phone") {
+    if (isPlausiblePhoneNumber(normalizedValue)) {
+      return { ok: true, normalizedKey, normalizedValue };
+    }
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_phone_format" };
+  }
+  if (canonKey === "operator_email") {
+    if (isPlausibleEmail(normalizedValue)) {
+      return { ok: true, normalizedKey, normalizedValue };
+    }
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_email_format" };
+  }
   if (/^[\d\s.,+\-*/=()%$€£₦:;#@!?'"`~^&|\\/<>[\]{}]+$/.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "no_alphabetic_content" };
   }
@@ -406,6 +514,10 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   }
   if (/[?!*~^$#@]{3,}/.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "garbled_punctuation" };
+  }
+
+  if (isHardwareOrDeviceStatusPhrase(normalizedValue) || isContractionOrPronounFragment(normalizedValue)) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "reaction_or_device_status" };
   }
 
   const lower = normalizedValue.toLowerCase();
@@ -437,12 +549,13 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey, normalizedValue: "", reason: "incomplete_fragment" };
   }
   if (
-    (normalizedKey === "operator_name" ||
-      normalizedKey === "user_name" ||
-      normalizedKey === "name" ||
-      normalizedKey === "home_city" ||
-      normalizedKey === "favorite_food") &&
+    (canonKey === "operator_name" ||
+      canonKey === "home_city" ||
+      canonKey === "favorite_food") &&
     (WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES.has(lower) ||
+      /\b(?:i'?m|it'?s|that'?s|you'?re|we'?re|they'?re|don'?t|didn'?t|won'?t|can'?t|isn'?t|aren'?t|ain'?t)\b/i.test(
+        lower
+      ) ||
       (tokens.length === 1 &&
         (BARE_STOPWORD_VALUES.has(firstToken) ||
           PLACEHOLDER_VALUES.has(firstToken) ||
@@ -453,7 +566,23 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_identity_value" };
   }
   if (
-    normalizedKey === "goal" &&
+    canonKey === "operator_name" &&
+    (tokens.length > 5 ||
+      normalizedValue.length > 48 ||
+      /^(?:i|you|he|she|it|we|they|my|your|this|that|not|no|yes|off|on)\b/i.test(lower) ||
+      /\b(?:is|are|was|were|am|not|off|on|working|broken|connected|offline|online)\b/i.test(lower))
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_identity_value" };
+  }
+  if (
+    canonKey === "home_city" &&
+    (/\b(?:is|are|was|were|not|off|on|working|broken|connected|offline|online)\b/i.test(lower) ||
+      normalizedValue.length > 72)
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_city_value" };
+  }
+  if (
+    canonKey === "goal" &&
     WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES.has(lower)
   ) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_goal_filler" };
@@ -916,16 +1045,48 @@ const NON_SELF_DOMAIN_EXCLUSION_RX =
   /\b(?:weather|forecast|temperature|rainfall|humidity|news|headline|price\s+of|cost\s+of|btc|bitcoin|exchange\s+rate|tasks?|reminders?|timers?|schedule|morning\s+briefing|battery|storage|free\s+space|disk\s+space|wifi|wi-fi|bluetooth|torch|touch|flashlight|flash\s*light|light|lamp|door|thermostat|ac\b|tv\b|cctv|camera|where(?:'s|\s+is)\s+my\s+(?:own\s+)?(?:phone|handset|device)|3d|cad|stl|mesh|blueprint|scan\s+secrets?|red[- ]?team|snapshot|rollback|defrag|quarantine|heart\s*rate|spo2|steps\s+today|pursue|chase|following\s+me|scam|phishing|how\s+old\s+is\s+(?:someone|anyone)|build\s+(?:a|an|me)|create\s+(?:a|an))\b/i;
 
 const INTERROGATIVE_OR_REQUEST_RX =
-  /(?:^\s*(?:what|who|where|which|how|do\s+you|have\s+you|did\s+i|can\s+you|could\s+you|would\s+you|tell\s+me|show(?:\s+me)?|list|read(?:\s+back)?|display|check|view|recall|recap|give\s+me|pull\s+up)\b|\?\s*$)/i;
+  /(?:^\s*(?:what|who|where|which|how|do\s+you|have\s+you|did\s+i|can\s+you|could\s+you|would\s+you|tell\s+me|show(?:\s+me)?|list|read(?:\s+back)?|display|check|view|recall|recap|give\s+me|pull\s+up|wetin|abeg|yaya|wace|mene|ina|ibo|nibo|ebee|kini|kedu|quel(?:le)?|qué|qual)\b|\?\s*$)/i;
 
 const FIRST_PERSON_SELF_SCOPE_RX =
-  /\b(?:about\s+me|of\s+me|on\s+me|for\s+me|regarding\s+me|who\s+am\s+i|who\s+i\s+am|who\s+is\s+(?:myself|the\s+operator|the\s+user)|(?:info(?:rmation)?|details|facts?|data|records?)\s+(?:you\s+)?(?:have|hold|saved?|stored?)\s+(?:on|about|for)\s+me|my\s+(?:[a-z0-9_-]+\s+){0,2}?(?:profile|identity|data|details|info|information|account|settings?|preferences?|prefs|background|facts?|memories|memory|name|location|home\s*city|city|food|favorite\s+food|goal|likes?|dislikes?|favorites?|courses?|classes?|school|style|records?)|what\s+i\s+(?:told|said|shared|saved|stored))\b/i;
+  /\b(?:about\s+me|of\s+me|on\s+me|for\s+me|regarding\s+me|who\s+am\s+i|who\s+i\s+am|who\s+i\s+be|who\s+is\s+(?:myself|the\s+operator|the\s+user)|where\s+(?:do\s+)?i\s+(?:live|stay|dey\s+stay|be\s+based)|which\s+(?:city|place|town)\s+(?:do\s+)?i\s+(?:live|stay|dey\s+stay)|(?:info(?:rmation)?|details|facts?|data|records?)\s+(?:you\s+)?(?:have|hold|saved?|stored?)\s+(?:on|about|for)\s+me|wetin\s+(?:you\s+)?(?:sabi|know|remember|save|store)\s+(?:about\s+me|for\s+my\s+(?:profile|side))|sunana|sunan\s+na|ina\s+nake\s+zaune|ibo\s+ni\s+mo\s+ngbe|ebee\s+ka\s+m\s+bi|my\s+(?:[a-z0-9_-]+\s+){0,2}?(?:profile|identity|data|details|info|information|account|settings?|preferences?|prefs|background|facts?|memories|memory|name|location|home\s*city|city|phone(?:\s+number)?|number|mobile|email(?:\s+address)?|food|favorite\s+food|goal|likes?|dislikes?|favorites?|courses?|classes?|school|style|records?)|what\s+i\s+(?:told|said|shared|saved|stored))\b/i;
 
 const SELF_CORRECTION_OR_CLARIFICATION_CUE_RX =
   /(?:^\s*(?:no|nope|nah|wait|actually|sorry|correction|meaning|instead|rather|just|only|i\s+mean|i\s+meant)\b|\b(?:i\s+meant|i\s+mean|not\s+that|not\s+(?:online|external)|in\s+this\s+app|stored\s+here|saved\s+here|locally|my\s+own|about\s+me|what\s+about\s+my|and\s+my)\b)/i;
 
 const EXPLICIT_WRITE_DECLARATION_RX =
-  /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:call\s+me|my\s+name\s+is|i\s+am\s+(?!the\b|who\b|based\b)|i\s+live\s+in|i\s+stay\s+in|my\s+favorite\s+food\s+is|my\s+goal\s+is|remember(?:\s+that)?|save\s+(?:that|this|my)|update\s+my|set\s+my|change\s+my|delete\s+my|wipe\s+my)\b/i;
+  /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:call\s+me|my\s+(?:name|phone(?:\s+number)?|mobile(?:\s+number)?|email(?:\s+address)?|home\s*city|city|favorite\s+food|goal|gender|dob|birthday)\s+(?:is|=|:)|i\s+am\s+(?!the\b|who\b|based\b)|i\s+live\s+in|i\s+stay\s+in|i\s+dey\s+stay|my\s+favorite\s+food\s+is|my\s+goal\s+is|remember(?:\s+that)?|save\s+(?:that|this|my)|update\s+my|set\s+my|change\s+my|delete\s+my|wipe\s+my)\b/i;
+
+/**
+ * Rule 3 Locale Routing Parity: Recognizes time/date queries deterministically across
+ * English, Nigerian Pidgin, Hausa, Yoruba, Igbo, French, and Spanish/Portuguese.
+ */
+export function isLocaleTimeOrDateQuery(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!s || /\b(?:remind\s+me|set\s+(?:a\s+)?(?:timer|alarm|reminder)|what\s+time\s+is\s+(?:the\s+)?(?:meeting|flight|class|exam))\b/i.test(s)) {
+    return false;
+  }
+  return (
+    /\b(?:what\s+time\s+is\s+it|what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date)|current\s+(?:time|date)|what\s+day\s+is\s+it|today(?:'s)?\s+date|tell\s+me\s+the\s+(?:time|date)|time\s+check)\b/i.test(
+      s
+    ) ||
+    /\b(?:wetin\s+(?:be|is)(?:\s+the)?\s+(?:time|date|day\s+today)|wetin\s+time\s+(?:be|talk|say)|which\s+(?:time|day)\s+(?:we\s+dey|be\s+today)|tell\s+me\s+time\s+abeg|abeg\s+wetin\s+be\s+(?:the\s+)?(?:time|date)|how\s+far[,.\s]+(?:wetin\s+be\s+)?(?:the\s+)?time)\b/i.test(
+      s
+    ) ||
+    /\b(?:karfe\s+nawa(?:\s+ne)?|ƙarfe\s+nawa(?:\s+ne)?|mene\s+ne\s+lokaci|lokaci\s+yanzu|wace\s+rana\s+ce\s+yau|yau\s+wace\s+rana(?:\s+ce)?|kwanan\s+wata)\b/i.test(
+      s
+    ) ||
+    /\b(?:ago\s+melo(?:\s+ni)?|aago\s+melo(?:\s+ni)?|kini\s+akoko|ojo\s+wo\s+ni\s+oni|elekere\s+ole|kedu\s+oge|ubochi\s+ole)\b/i.test(
+      s
+    ) ||
+    /\b(?:quelle\s+heure\s+est-?il|quel\s+jour\s+(?:sommes-nous|est-on)|qué\s+hora\s+es|qué\s+(?:día|fecha)\s+es\s+hoy|que\s+horas\s+são)\b/i.test(
+      s
+    )
+  );
+}
 
 export interface SelfReferenceClassification {
   matched: boolean;
@@ -950,17 +1111,27 @@ export function hasAffirmativeExternalPlatformOrUrl(text: string): boolean {
 export function extractRequestedSelfTopics(text: string): string[] {
   const lower = String(text || "").toLowerCase();
   const topics: string[] = [];
-  if (/\b(?:name|who\s+am\s+i|who\s+i\s+am|identity|operator)\b/.test(lower)) topics.push("operator_name");
-  if (/\b(?:city|home\s*city|location|live|stay|based)\b/.test(lower)) topics.push("home_city");
+  if (/\b(?:name|who\s+am\s+i|who\s+i\s+am|who\s+i\s+be|identity|operator|sunana|sunan\s+na|oruko\s+mi|aha\s+m)\b/.test(lower)) {
+    topics.push("operator_name");
+  }
+  if (/\b(?:city|home\s*city|location|live|stay|based|dey\s+stay|zaune|ibo\s+ni\s+mo\s+ngbe|ebee\s+ka\s+m\s+bi)\b/.test(lower)) {
+    topics.push("home_city");
+  }
+  if (/\b(?:phone(?:\s+number)?|mobile(?:\s+number)?|telephone|contact\s+number)\b/.test(lower)) {
+    topics.push("operator_phone");
+  }
+  if (/\b(?:email(?:\s+address)?|e-mail)\b/.test(lower)) {
+    topics.push("operator_email");
+  }
   if (/\b(?:food|eat|dish|meal|favorite\s+food)\b/.test(lower)) topics.push("favorite_food");
   if (/\b(?:goal|aim|mission|objective)\b/.test(lower)) topics.push("goal");
   if (/\b(?:like|likes|love|enjoy|favorite|favorites)\b/.test(lower) && !/\bfavorite\s+food\b/.test(lower)) {
     topics.push("operator_likes");
   }
   if (/\b(?:dislike|dislikes|hate)\b/.test(lower)) topics.push("operator_dislikes");
-  if (/\b(?:preference|preferences|prefs|style|settings?)\b/.test(lower)) topics.push("settings");
+  if (/\b(?:preference|preferences|prefs|style|settings?|prefer)\b/.test(lower)) topics.push("settings");
   if (/\b(?:courses?|classes?|school|university)\b/.test(lower)) topics.push("courses");
-  if (/\b(?:all|everything|full|profile|details|info|information|data|about\s+me|what\s+do\s+you\s+know)\b/.test(lower)) {
+  if (/\b(?:all|everything|full|profile|details|info|information|data|about\s+me|what\s+do\s+you\s+know|wetin\s+you\s+(?:sabi|know|remember))\b/.test(lower)) {
     if (!topics.includes("all")) topics.push("all");
   }
   return topics;
@@ -979,7 +1150,7 @@ export function classifySelfReferenceQuery(
   if (!text) {
     return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
   }
-  if (EXPLICIT_WRITE_DECLARATION_RX.test(text)) {
+  if (EXPLICIT_WRITE_DECLARATION_RX.test(text) && !/[?]$/.test(text) && !/\b(?:what|wetin|who|where|tell\s+me|show\s+me|recall)\b/i.test(text)) {
     return { matched: false, explicitExternalOnly: false, inheritedFromClarification: false, requestedTopics: [] };
   }
   if (/\b(?:previous|last)\s+project\b|\breplay\s+(?:my\s+)?project\b/i.test(text)) {
@@ -1005,10 +1176,12 @@ export function classifySelfReferenceQuery(
   const isDirectSelfRef =
     FIRST_PERSON_SELF_SCOPE_RX.test(text) &&
     (INTERROGATIVE_OR_REQUEST_RX.test(text) ||
-      /^(?:my\s+(?:[a-z0-9_-]+\s+){0,2}?(?:profile|details|info|information|settings?|preferences?|prefs|identity|facts?|memories|records?)|about\s+me|who\s+am\s+i)[.!?\s]*$/i.test(
+      /^(?:my\s+(?:[a-z0-9_-]+\s+){0,2}?(?:profile|details|info|information|settings?|preferences?|prefs|identity|facts?|memories|records?|phone(?:\s+number)?|email(?:\s+address)?)|about\s+me|who\s+am\s+i|who\s+i\s+be|wetin\s+be\s+my\s+\S+)[.!?\s]*$/i.test(
         text
       ) ||
-      /\b(?:what|who|where|saved|stored|have\s+on\s+file|know\s+about\s+me|remember\s+about\s+me)\b/i.test(text));
+      /\b(?:what|wetin|who|where|saved|stored|have\s+on\s+file|know\s+about\s+me|sabi\s+about\s+me|remember\s+about\s+me)\b/i.test(
+        text
+      ));
 
   if (isDirectSelfRef) {
     return {
@@ -1259,6 +1432,7 @@ export interface FinalResponseValidationContext {
   explicitScriptRequested?: boolean;
   executedTools?: string[];
   verifiedBridgeDispatched?: boolean;
+  hardwareToolStatuses?: Array<{ tool: string; verified: boolean; status?: string }>;
   confirmedMessageSent?: boolean;
   isOffline?: boolean;
 }
@@ -1318,11 +1492,15 @@ export function validateFinalResponse(
 
   // Fake-state guard: never allow unverified claims that messages were already sent or offline/unconnected devices completed actuation
   const executedTools = new Set((context.executedTools || []).map((t) => String(t).toLowerCase()));
-  const hasHardwareExecution =
-    Boolean(context.verifiedBridgeDispatched) ||
-    executedTools.has("hardware_actuate_device") ||
-    executedTools.has("wizie_smart_home") ||
-    executedTools.has("send_device_command");
+  const hasExplicitHwStatuses =
+    Array.isArray(context.hardwareToolStatuses) && context.hardwareToolStatuses.length > 0;
+  const hasHardwareExecution = hasExplicitHwStatuses
+    ? Boolean(context.verifiedBridgeDispatched) ||
+      context.hardwareToolStatuses!.some((h) => h.verified)
+    : Boolean(context.verifiedBridgeDispatched) ||
+      executedTools.has("hardware_actuate_device") ||
+      executedTools.has("wizie_smart_home") ||
+      executedTools.has("send_device_command");
 
   if (
     !context.confirmedMessageSent &&
@@ -1341,16 +1519,20 @@ export function validateFinalResponse(
 
   if (
     !hasHardwareExecution &&
-    !/\b(?:not\s+executed|no\s+connected|unconnected|attempting\s+in\s+your\s+browser|browser\s+bridge|unavailable|requires\s+confirmation|not\s+configured)\b/i.test(
+    !/\b(?:not\s+executed|no\s+connected|unconnected|attempting\s+in\s+your\s+browser|browser\s+bridge|unavailable|requires\s+confirmation|not\s+configured|awaiting\s+(?:active\s+)?(?:browser\s+)?(?:wake\/)?acknowledg|queued\s+for)\b/i.test(
       text
     ) &&
-    /\b(?:i(?:'ve| have)|just)\s+(?:turned\s+(?:on|off)|locked|unlocked|set\s+(?:the\s+)?(?:volume|brightness)|muted|unmuted|copied\s+.+?\s+to\s+(?:your\s+)?clipboard|vibrated\s+(?:your\s+)?(?:phone|device)|sent\s+(?:a\s+|the\s+)?notification)\b/i.test(
+    (/\b(?:i(?:'ve| have)|just)\s+(?:turned\s+(?:on|off)|switched\s+(?:on|off)|locked|unlocked|set\s+(?:the\s+)?(?:volume|brightness)|muted|unmuted|copied\s+.+?\s+to\s+(?:your\s+)?clipboard|vibrated\s+(?:your\s+)?(?:phone|device)|sent\s+(?:a\s+|the\s+)?notification|executed\s+(?:the\s+)?(?:command|action))\b/i.test(
       text
-    )
+    ) ||
+      (hasExplicitHwStatuses &&
+        /\b(?:torch|flashlight|light|lamp|door|lock|ac|tv|thermostat|volume|brightness)\s+(?:is\s+now|has\s+been|was)\s+(?:turned\s+(?:on|off)|switched\s+(?:on|off)|locked|unlocked|set|muted|unmuted|executed)\b/i.test(
+          text
+        )))
   ) {
     text = text.replace(
-      /\b(?:i(?:'ve| have)|just)\s+(?:turned\s+(?:on|off)|locked|unlocked|set\s+(?:the\s+)?(?:volume|brightness)|muted|unmuted|copied\s+.+?\s+to\s+(?:your\s+)?clipboard|vibrated\s+(?:your\s+)?(?:phone|device)|sent\s+(?:a\s+|the\s+)?notification)[^.!?\n]*[.!?]?/gi,
-      "That control action has not been executed — no connected hardware or verified browser confirmation was completed."
+      /\b(?:(?:i(?:'ve| have)|just)\s+(?:turned\s+(?:on|off)|switched\s+(?:on|off)|locked|unlocked|set\s+(?:the\s+)?(?:volume|brightness)|muted|unmuted|copied\s+.+?\s+to\s+(?:your\s+)?clipboard|vibrated\s+(?:your\s+)?(?:phone|device)|sent\s+(?:a\s+|the\s+)?notification|executed\s+(?:the\s+)?(?:command|action))|(?:torch|flashlight|light|lamp|door|lock|ac|tv|thermostat|volume|brightness)\s+(?:is\s+now|has\s+been|was)\s+(?:turned\s+(?:on|off)|switched\s+(?:on|off)|locked|unlocked|set|muted|unmuted|executed))[^.!?\n]*[.!?]?/gi,
+      "That control action has not been executed — no connected hardware or verified acknowledgment was completed."
     );
   }
 
@@ -1418,9 +1600,9 @@ const FACT_FIELD_META: Array<{ regex: RegExp; key: string; label: string; catego
   { regex: /\b(?:full\s+name|display\s+name|operator\s+name|my\s+name|name)\b/i, key: "operator_name", label: "name", category: "identity" },
   { regex: /\b(?:favou?rite\s+food|fav\s+food|food|dish|meal)\b/i, key: "favorite_food", label: "favorite food", category: "preference" },
   { regex: /\b(?:main\s+goal|current\s+goal|goal|objective|target)\b/i, key: "goal", label: "goal", category: "fact" },
-  { regex: /\b(?:email(?:\s+address)?)\b/i, key: "email", label: "email", category: "identity" },
-  { regex: /\b(?:phone(?:\s+number)?|mobile(?:\s+number)?)\b/i, key: "phone", label: "phone", category: "identity" },
-  { regex: /\b(?:school|university|college|campus)\b/i, key: "school", label: "school", category: "fact" },
+  { regex: /\b(?:email(?:\s+address)?)\b/i, key: "operator_email", label: "email", category: "identity" },
+  { regex: /\b(?:phone(?:\s+number)?|mobile(?:\s+number)?)\b/i, key: "operator_phone", label: "phone", category: "identity" },
+  { regex: /\b(?:school|university|college|campus)\b/i, key: "operator_school", label: "school", category: "fact" },
   { regex: /\b(?:job|occupation|role|profession|work)\b/i, key: "occupation", label: "occupation", category: "fact" },
   { regex: /\b(?:country|nation)\b/i, key: "country", label: "country", category: "fact" },
   { regex: /\b(?:language|tongue)\b/i, key: "language", label: "language", category: "preference" },
@@ -1430,6 +1612,8 @@ export function getCanonicalFactLabel(canonKey: string): string {
   const k = canonicalizeFactKey(canonKey);
   if (k === "home_city") return "home city";
   if (k === "operator_name") return "name";
+  if (k === "operator_phone") return "phone";
+  if (k === "operator_email") return "email";
   if (k === "favorite_food") return "favorite food";
   if (k === "goal") return "goal";
   if (k.startsWith("favorite_")) return k.replace(/_/g, " ");
@@ -1438,7 +1622,7 @@ export function getCanonicalFactLabel(canonKey: string): string {
 
 function getCanonicalFactCategory(canonKey: string): string {
   const k = canonicalizeFactKey(canonKey);
-  if (k === "operator_name" || k === "email" || k === "phone") return "identity";
+  if (k === "operator_name" || k === "operator_email" || k === "operator_phone") return "identity";
   if (k.startsWith("favorite_") || k === "language") return "preference";
   return "fact";
 }
@@ -1880,13 +2064,30 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
   const s = String(rawText || "").replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "").trim();
   const low = s.toLowerCase();
 
-  if (!s || s.length < 2 || NONSENSE_REACTION_RX.test(s) || looksLikeKeyboardMash(s)) {
+  if (
+    !s ||
+    s.length < 2 ||
+    NONSENSE_REACTION_RX.test(s) ||
+    looksLikeKeyboardMash(s) ||
+    isContractionOrPronounFragment(s)
+  ) {
     return {
       inputClass: "nonsense_reaction",
       allowProfileWrite: false,
       allowInferenceWrite: false,
       confidence: 0.95,
-      reason: "Reaction, filler, emoji-only, or gibberish input is never stored.",
+      reason: "Reaction, filler, contraction fragment, emoji-only, or gibberish input is never stored.",
+    };
+  }
+
+  // Reject hardware/device state reports ("remember my torch is off", "flashlight is not connected", "wifi is down")
+  if (isHardwareOrDeviceStatusPhrase(s)) {
+    return {
+      inputClass: "operational_state",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.94,
+      reason: "Hardware/device status statement does not belong in human profile.",
     };
   }
 
@@ -1957,7 +2158,7 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
   // Explicit preference (excluding modal requests like "I would like to..." or "I like to build...")
   if (
     !/\b(?:would\s+like\s+to|like\s+to\s+know|like\s+to\s+build|like\s+a\s+3d)\b/i.test(low) &&
-    /\b(?:my\s+favou?rite\s+[a-z0-9 _-]{2,24}\s+(?:is|are|=|:)\s*\S+|i\s+(?:really\s+)?(?:prefer|like|love|enjoy|hate|dislike|don'?t\s+like|do\s+not\s+like|can'?t\s+stand)\s+\S+|my\s+(?:preferred\s+)?style\s+(?:is|=|:)\s*\S+|always\s+keep\s+responses?\s+\S+|keep\s+(?:answers|replies|explanations)\s+\S+|talk\s+to\s+me\s+\S+|speak\s+in\s+(?:pidgin|english))/i.test(
+    /\b(?:my\s+favou?rite\s+[a-z0-9 _-]{2,24}\s+(?:is|are|=|:)\s*\S+|i\s+(?:really\s+)?(?:prefer|like|love|enjoy|hate|dislike|don'?t\s+like|do\s+not\s+like|can'?t\s+stand)\s+\S+|my\s+(?:preferred\s+)?style\s+(?:is|=|:)\s*\S+|always\s+keep\s+responses?\s+\S+|keep\s+(?:answers|replies|explanations)\s+\S+|talk\s+to\s+me\s+\S+|speak\s+in\s+(?:pidgin|english))\b/i.test(
       low
     )
   ) {
@@ -1970,14 +2171,15 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     };
   }
 
-  // Explicit fact declaration (including Call me <name>, I'm <ProperName>, coursework, and school)
+  // Explicit fact declaration (including Call me <name>, I'm <ProperName>, phone, email, coursework, and school)
   const hasProperSelfName =
     /(?:^|[.!?,]\s+)(?:I'm|i'm|I\s+am|i\s+am)\s+([A-Z][a-zA-Z'-]{1,24})(?:\s+[A-Z][a-zA-Z'-]{1,24})?(?=$|[.,!?]|\s+(?:and|from)\b)/.test(
       s
     );
   if (
     hasProperSelfName ||
-    /\b(?:my\s+name(?:\s+is|'s|=|:)\s*\S+|(?:call\s+me|you\s+can\s+call\s+me)\s+[a-z][a-z0-9'-]*|i\s+am\s+called\s+[a-z][a-z0-9'-]*|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+(?:home\s+)?city\s+(?:is|=|:)\s*\S+|i\s+am\s+based\s+in\s+\S+|my\s+(?:school|university|college|uni)\s+(?:is|=|:)\s*\S+|i\s+(?:attend|go\s+to|study\s+at)\s+\S+|i(?:'m|\s+am)\s+(?:taking|enrolled\s+in)\s+\S+|my\s+(?:courses|classes)\s+(?:are|is|=|:)\s*\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|(?:remember|save|update|note|store)\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|as|=|:)\s*\S+)/i.test(
+    isSelfProfileOrContactDeclaration(s) ||
+    /\b(?:my\s+name(?:\s+is|'s|=|:)\s*\S+|(?:call\s+me|you\s+can\s+call\s+me)\s+[a-z][a-z0-9'-]*|i\s+am\s+called\s+[a-z][a-z0-9'-]*|i\s+(?:live|stay)\s+(?:in|at)\s+\S+|i\s+dey\s+stay(?:\s+(?:in|at))?\s+\S+|i\s+(?:moved|relocated)(?:\s+from\s+\S+)?\s+to\s+\S+|my\s+(?:home\s+)?city\s+(?:is|=|:)\s*\S+|i\s+am\s+based\s+in\s+\S+|my\s+(?:school|university|college|uni)\s+(?:is|=|:)\s*\S+|i\s+(?:attend|go\s+to|study\s+at)\s+\S+|i(?:'m|\s+am)\s+(?:taking|enrolled\s+in)\s+\S+|my\s+(?:courses|classes)\s+(?:are|is|=|:)\s*\S+|my\s+goal(?:\s+is)?\s+\S+|my\s+(?:dob|date\s+of\s+birth|birthday)\s+is\s+\d{4}-\d{2}-\d{2}|i\s+was\s+born\s+on\s+\d{4}-\d{2}-\d{2}|my\s+gender\s+is\s+\S+|(?:remember|save|update|note|store)\s+(?:that\s+)?my\s+[a-z0-9 _-]{2,32}\s+(?:is|are|as|=|:)\s*\S+)/i.test(
       low
     )
   ) {
@@ -1999,6 +2201,42 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
   };
 }
 
+/**
+ * Rule 4: Distinguishes the operator's OWN identity/contact/profile declarations or save commands
+ * (name, phone, email, home city, dob, gender) from outbound third-party messaging drafts.
+ */
+export function isSelfProfileOrContactDeclaration(rawText: string): boolean {
+  const s = String(rawText || "")
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  const low = s.toLowerCase();
+  // Explicit outbound send cues targeting a recipient with a message body stay outbound messages
+  if (
+    /\b(?:send|forward|reply)\s+(?:a\s+|an\s+|the\s+)?(?:message|msg|text|sms|whatsapp|email|mail)\s+(?:to\s+|for\s+)/i.test(low) ||
+    /\bsaying\s+\S+/i.test(low)
+  ) {
+    return false;
+  }
+  if (isHardwareOrDeviceStatusPhrase(s) || isContractionOrPronounFragment(s)) {
+    return false;
+  }
+  return (
+    /^(?:please\s+)?(?:remember|save|update|set|change|store|record|note|keep)\s+(?:that\s+)?(?:my\s+)?(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|location|dob|date\s+of\s+birth|birthday|gender|school|goal|favou?rite\s+[a-z0-9_-]+)\s*(?:is|are|as|to|=|:|\s+\+?[\d(]|\s+[^\s@]+@[^\s@]+)/i.test(
+      low
+    ) ||
+    /^(?:please\s+)?(?:my\s+)(?:full\s+name|display\s+name|name|phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|home\s*city|city|dob|date\s+of\s+birth|birthday|gender)\s*(?:is|=|:|\s+is\s+now)\s*\S+/i.test(
+      low
+    ) ||
+    /^(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?|email(?:\s+address)?|e-mail|my\s+phone|my\s+email)\s*(?:is|=|:)\s*\S+/i.test(
+      low
+    ) ||
+    /^(?:email\s+me\s*[:=]\s*[^\s@]+@[^\s@]+|(?:call|reach|contact)\s+me\s+(?:at|on)\s+(?:\+?[\d(]|[^\s@]+@[^\s@]+))/i.test(low) ||
+    /^(?:i\s+(?:live|stay)\s+(?:in|at)|i\s+dey\s+stay(?:\s+(?:in|at))?|call\s+me)\s+[a-z]/i.test(low)
+  );
+}
+
 // =========================================================================
 // SYSTEM 3: STRICT MESSAGE INTENT PARSER (never invent recipient or body)
 // =========================================================================
@@ -2015,6 +2253,7 @@ export interface ParsedUserMessageIntent {
 export function parseUserMessageIntent(rawClause: string): ParsedUserMessageIntent | null {
   const s = String(rawClause || "").trim().replace(/[.!?]+$/, "");
   if (!s) return null;
+  if (isSelfProfileOrContactDeclaration(s)) return null;
 
   const isMsgLead =
     /^(?:please\s+)?(?:send\s+(?:an?\s+)?(?:message|msg|text|sms|whatsapp(?:\s+message)?|email|mail)|text|sms|whatsapp|email|mail|message)\b/i.test(
@@ -2022,8 +2261,8 @@ export function parseUserMessageIntent(rawClause: string): ParsedUserMessageInte
     );
   if (!isMsgLead) return null;
 
-  // Exclude unrelated uses like "text book", "message board", "email settings"
-  if (/^(?:text\s+book|email\s+(?:settings?|address|check|inbox)|message\s+board)/i.test(s)) {
+  // Exclude unrelated uses like "text book", "message board", "email settings", "email is foo@bar.com", "email: foo@bar.com"
+  if (/^(?:text\s+book|email\s+(?:settings?|address|check|inbox|is\b|me\s*[:=])|email\s*[:=]|message\s+board)/i.test(s)) {
     return null;
   }
 
@@ -2165,6 +2404,8 @@ export function partitionQueueBatchForExecution(prompts: string[]): QueueExecuti
 export const FACT_ALIAS_GROUPS: Record<string, string[]> = {
   operator_name: ["operator_name", "user_name", "name", "display_name"],
   home_city: ["home_city", "city", "location", "operator_location", "operator_city"],
+  operator_phone: ["operator_phone", "phone", "phone_number", "mobile", "mobile_number", "contact_number"],
+  operator_email: ["operator_email", "email", "email_address", "e_mail"],
   favorite_food: ["favorite_food", "fav_food", "food", "operator_favorite_food"],
   goal: ["goal", "main_goal", "operator_goal"],
   operator_preference: [
@@ -2207,16 +2448,23 @@ export interface MemoryWriteGateVerdict {
 
 const OPERATOR_FACT_CAT_RX = /^(?:identity|preference|fact|core_self|profile|course)$/i;
 const OPERATOR_FACT_KEY_RX =
-  /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$|health_notes$)/i;
+  /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|phone$|phone_number$|mobile$|mobile_number$|contact_number$|email$|email_address$|e_mail$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$|health_notes$)/i;
 
 /**
  * Checks whether a chat phrase represents a meaningful project/session topic
- * (rejects reactions, filler, keyboard mash, commands, questions, and hedged gists).
+ * (rejects reactions, filler, keyboard mash, commands, questions, hardware statuses, and hedged gists).
  */
 export function isEligibleProjectTopic(topic: string): boolean {
   const clean = String(topic || "").replace(/\s+/g, " ").trim();
   if (clean.length < 6) return false;
-  if (NONSENSE_REACTION_RX.test(clean) || looksLikeKeyboardMash(clean)) return false;
+  if (
+    NONSENSE_REACTION_RX.test(clean) ||
+    looksLikeKeyboardMash(clean) ||
+    isContractionOrPronounFragment(clean) ||
+    isHardwareOrDeviceStatusPhrase(clean)
+  ) {
+    return false;
+  }
   const cls = classifyMemoryInput(clean);
   if (
     cls.inputClass === "nonsense_reaction" ||
@@ -2482,7 +2730,10 @@ export function buildCanonicalUserProfile(input: {
     home_city?: string;
     gender?: string;
     dob?: string | null;
+    phone?: string;
+    email?: string;
     health_notes?: string;
+    preferences?: Record<string, unknown>;
     updated_at?: string;
   } | null;
   coreMemories?: Array<{ key: string; value: string; updated_at?: string }>;
@@ -2505,6 +2756,18 @@ export function buildCanonicalUserProfile(input: {
   }
   if (profileRow?.home_city) {
     candidates.push({ key: "home_city", value: profileRow.home_city, category: "profile", updated_at: profileRowIso });
+  }
+  const rowPhone =
+    profileRow?.phone ||
+    (typeof profileRow?.preferences?.phone === "string" ? profileRow.preferences.phone : "");
+  if (rowPhone) {
+    candidates.push({ key: "operator_phone", value: rowPhone, category: "profile", updated_at: profileRowIso });
+  }
+  const rowEmail =
+    profileRow?.email ||
+    (typeof profileRow?.preferences?.email === "string" ? profileRow.preferences.email : "");
+  if (rowEmail) {
+    candidates.push({ key: "operator_email", value: rowEmail, category: "profile", updated_at: profileRowIso });
   }
   if (profileRow?.gender) {
     candidates.push({ key: "operator_gender", value: profileRow.gender, category: "profile", updated_at: profileRowIso });
@@ -2633,6 +2896,8 @@ export function renderCanonicalProfileSummary(
     const subLines: string[] = [];
     if (topics.has("operator_name") && f.operator_name) subLines.push(`- **Name:** ${f.operator_name}`);
     if (topics.has("home_city") && f.home_city) subLines.push(`- **Location:** ${f.home_city}`);
+    if (topics.has("operator_phone") && f.operator_phone) subLines.push(`- **Phone:** ${f.operator_phone}`);
+    if (topics.has("operator_email") && f.operator_email) subLines.push(`- **Email:** ${f.operator_email}`);
     if (topics.has("favorite_food") && f.favorite_food) subLines.push(`- **Favorite Food:** ${f.favorite_food}`);
     if (topics.has("goal") && f.goal) subLines.push(`- **Goal:** ${f.goal}`);
     if (topics.has("operator_likes") && f.operator_likes) subLines.push(`- **Likes:** ${f.operator_likes}`);
@@ -2667,6 +2932,8 @@ export function renderCanonicalProfileSummary(
 
   const parts: string[] = [];
   if (f.operator_name) parts.push(`**Name:** ${f.operator_name}`);
+  if (f.operator_phone) parts.push(`**Phone:** ${f.operator_phone}`);
+  if (f.operator_email) parts.push(`**Email:** ${f.operator_email}`);
   if (f.operator_gender) parts.push(`**Gender:** ${f.operator_gender}`);
   if (f.operator_dob) parts.push(`**Date of Birth:** ${f.operator_dob}`);
   if (f.operator_school) parts.push(`**School:** ${f.operator_school}`);
@@ -2748,24 +3015,36 @@ export function didUserSwitchTopicAwayFromPending(
 ): boolean {
   const low = String(userMessage || "").trim().toLowerCase();
   if (!low) return false;
-  // Unrelated clear tool/domain queries supersede an open clarification/draft
+  // Unrelated clear tool/domain queries (including locale time/profile recall) supersede an open clarification/draft
   if (
+    isLocaleTimeOrDateQuery(userMessage) ||
+    classifySelfReferenceQuery(userMessage).matched ||
     /^(?:@[a-z0-9_.-]+\s+)?(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:time|weather|date|news)|check\s+(?:weather|news|tasks?|reminders?|battery|telemetry)|list\s+(?:tasks?|reminders?|memories)|who\s+(?:created|built|made)\s+you|help|emergency|112)\b/i.test(
       low
     )
   ) {
     return true;
   }
+  const isSelfDecl = isSelfProfileOrContactDeclaration(userMessage);
   if (pendingKind === "correction") {
     return /\b(?:build\s+(?:a|an|me)|3d|cad|send\s+(?:whatsapp|email|sms)|turn\s+(?:on|off))\b/i.test(low);
   }
   if (pendingKind === "3d_build") {
-    return /\b(?:send\s+(?:whatsapp|email|sms)|my\s+name\s+is|i\s+live\s+in|turn\s+(?:on|off))\b/i.test(low);
+    return (
+      isSelfDecl ||
+      /\b(?:send\s+(?:whatsapp|email|sms)|my\s+name\s+is|i\s+live\s+in|turn\s+(?:on|off))\b/i.test(low)
+    );
   }
   if (pendingKind === "message_draft") {
-    return /\b(?:build\s+(?:a|an|me)|3d|cad|my\s+name\s+is|i\s+live\s+in|turn\s+(?:on|off)|weather|news|plan\s+(?:my|the)\s+day|morning\s+briefing|tasks?|reminders?|timers?|audit|red[- ]?team|snapshot|diagnose|calculate|compute|convert|find\s+weakness|break\s+in|hack|search\s+(?:for|the\s+web))\b/i.test(
-      low
+    return (
+      isSelfDecl ||
+      /\b(?:build\s+(?:a|an|me)|3d|cad|my\s+name\s+is|i\s+live\s+in|turn\s+(?:on|off)|weather|news|plan\s+(?:my|the)\s+day|morning\s+briefing|tasks?|reminders?|timers?|audit|red[- ]?team|snapshot|diagnose|calculate|compute|convert|find\s+weakness|break\s+in|hack|search\s+(?:for|the\s+web))\b/i.test(
+        low
+      )
     );
+  }
+  if (pendingKind === "hardware_action") {
+    return isSelfDecl || /\b(?:build\s+(?:a|an|me)|3d|cad|send\s+(?:whatsapp|email|sms)|weather|news)\b/i.test(low);
   }
   return false;
 }

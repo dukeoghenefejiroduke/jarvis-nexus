@@ -3903,6 +3903,7 @@ export class MindscapeService {
 
     return {
       status: "success",
+      verified_executed: hardwareConnected,
       core: "W.I.Z.E.Y.",
       gatekeeper: "J.O.C.A.S.T.A.",
       hardware_connected: hardwareConnected,

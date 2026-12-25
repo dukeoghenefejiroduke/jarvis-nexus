@@ -2552,6 +2552,7 @@ export class ToolRegistry {
               });
               return {
                 status: "success",
+                verified_executed: true,
                 delivered: true,
                 acknowledged: true,
                 hardware_connected: true,
@@ -2579,6 +2580,7 @@ export class ToolRegistry {
           if (pollAck?.ok) {
             return {
               status: "success",
+              verified_executed: true,
               delivered: true,
               acknowledged: true,
               hardware_connected: true,
@@ -2598,6 +2600,7 @@ export class ToolRegistry {
 
           return {
             status: "queued_for_android_poll",
+            verified_executed: false,
             delivered: Boolean(queuedCmd),
             acknowledged: false,
             hardware_connected: hwAvailable,
@@ -2807,6 +2810,7 @@ export class ToolRegistry {
             }
             return {
               status: "success",
+              verified_executed: true,
               ack_status: "ack_ok",
               delivered: true,
               hardware_connected: true,
@@ -2822,6 +2826,7 @@ export class ToolRegistry {
             const isTimeout = wsRes.dispatch_mode === "websocket_ack_timeout";
             return {
               status: isTimeout ? "unknown" : "blocked",
+              verified_executed: false,
               ack_status: isTimeout ? "unknown" : "denied",
               delivered: isTimeout,
               hardware_connected: true,
@@ -2871,6 +2876,7 @@ export class ToolRegistry {
             }) ?? 0;
           return {
             status: wsDelivered > 0 ? "dispatched_to_hub_ws" : "hub_node_offline_or_passive",
+            verified_executed: false,
             delivered: wsDelivered > 0,
             hardware_connected: wsDelivered > 0,
             bridge_executed: false,
@@ -2886,6 +2892,7 @@ export class ToolRegistry {
 
         return {
           status: "offline",
+          verified_executed: false,
           delivered: false,
           hardware_connected: false,
           bridge_executed: false,
@@ -3029,6 +3036,7 @@ export class ToolRegistry {
         if (!this.wsHub || !resolvedWs) {
           return {
             status: "offline",
+            verified_executed: false,
             delivered: false,
             target_device: displayDevice,
             command: cmd,
@@ -3052,6 +3060,7 @@ export class ToolRegistry {
         if (!wsResult) {
           return {
             status: "offline",
+            verified_executed: false,
             delivered: false,
             target_device: displayDevice,
             command: cmd,
@@ -3062,6 +3071,7 @@ export class ToolRegistry {
         if (!wsResult.ok) {
           return {
             status: wsResult.dispatch_mode === "permission_denied" ? "permission_denied" : "offline",
+            verified_executed: false,
             delivered: false,
             device_id: wsResult.device_id,
             target_device: displayDevice,
@@ -3076,6 +3086,7 @@ export class ToolRegistry {
 
         return {
           status: "success",
+          verified_executed: true,
           delivered: true,
           executed: true,
           device_id: wsResult.device_id,
@@ -3306,7 +3317,7 @@ export class ToolRegistry {
 
     this.register(
       "update_user_profile",
-      "Update the authenticated user's permanent personal identity profile (display_name, gender, dob, home_city, health_notes, preferences). Detects conflicts (e.g., stored gender vs incoming) and asks which to keep unless confirm_overwrite=true.",
+      "Update the authenticated user's permanent personal identity profile (display_name, gender, dob, home_city, phone, email, health_notes, preferences). Detects conflicts (e.g., stored gender vs incoming) and asks which to keep unless confirm_overwrite=true.",
       {
         type: "object",
         properties: {
@@ -3314,6 +3325,8 @@ export class ToolRegistry {
           gender: { type: "string" },
           dob: { type: "string", description: "Date of birth in YYYY-MM-DD format." },
           home_city: { type: "string" },
+          phone: { type: "string" },
+          email: { type: "string" },
           health_notes: { type: "string" },
           preferences: { type: "object" },
           confirm_overwrite: { type: "boolean", description: "Set true only after user confirms replacing a conflicting existing profile value." },
@@ -3387,6 +3400,30 @@ export class ToolRegistry {
           }
           sanitizedPatch.home_city = v.normalizedValue;
         }
+        if (args.phone !== undefined) {
+          const rawPhone = String(args.phone).trim();
+          if (rawPhone === "") {
+            sanitizedPatch.phone = "";
+          } else {
+            const v = validateCanonicalFact("operator_phone", rawPhone);
+            if (!v.ok) {
+              return { status: "rejected_by_memory_gate", reason: v.reason, message: `Invalid phone (${v.reason}).` };
+            }
+            sanitizedPatch.phone = v.normalizedValue;
+          }
+        }
+        if (args.email !== undefined) {
+          const rawEmail = String(args.email).trim();
+          if (rawEmail === "") {
+            sanitizedPatch.email = "";
+          } else {
+            const v = validateCanonicalFact("operator_email", rawEmail);
+            if (!v.ok) {
+              return { status: "rejected_by_memory_gate", reason: v.reason, message: `Invalid email (${v.reason}).` };
+            }
+            sanitizedPatch.email = v.normalizedValue;
+          }
+        }
         if (args.health_notes !== undefined) {
           const rawHealth = String(args.health_notes).trim();
           if (/^(?:none|no\s+allergies|n\/a)$/i.test(rawHealth)) {
@@ -3410,6 +3447,8 @@ export class ToolRegistry {
           gender?: string;
           dob?: string | null;
           home_city?: string;
+          phone?: string;
+          email?: string;
           health_notes?: string;
           preferences?: Record<string, unknown>;
         });
@@ -3417,7 +3456,7 @@ export class ToolRegistry {
           status: "success",
           profile: updated,
           saved_fields: Object.keys(sanitizedPatch),
-          message: `Saved profile for ${updated.display_name || "user"} (name: ${updated.display_name || "—"}, gender: ${updated.gender || "—"}, city: ${updated.home_city || "—"}).`,
+          message: `Saved profile for ${updated.display_name || "user"} (name: ${updated.display_name || "—"}, gender: ${updated.gender || "—"}, city: ${updated.home_city || "—"}, phone: ${updated.phone || "—"}, email: ${updated.email || "—"}).`,
         };
       }
     );

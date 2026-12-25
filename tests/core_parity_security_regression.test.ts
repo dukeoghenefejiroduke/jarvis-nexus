@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import { createMindscapeApp } from "../server.js";
+import { CoreBrainMemory } from "../server/core/CoreBrainMemory.js";
+import { validateSafePublicUrl } from "../src/webAndSelfHeal.js";
+
+function makeTempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+async function listenApp(app: ReturnType<typeof createMindscapeApp>["app"]): Promise<{
+  server: http.Server;
+  baseUrl: string;
+}> {
+  return new Promise((resolve) => {
+    const server = app.listen(0, "127.0.0.1", () => {
+      const addr = server.address() as { port: number };
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+test("CoreBrainMemory migration backfills user_profiles into core_self without column errors and wipes phone/email/core_self", () => {
+  const tmpDir = makeTempDir("vision-core-parity-");
+  try {
+    const core = new CoreBrainMemory({
+      dbPath: path.join(tmpDir, "core.sqlite"),
+      stateDir: tmpDir,
+    });
+    const created = core.createOrGetPermanentUser({
+      username: "parity_owner",
+      pin: "1234",
+      display_name: "Ngozi",
+    });
+    core.updateUserProfile(created.user.user_id, {
+      display_name: "Ngozi",
+      home_city: "Owerri",
+      phone: "+2348011223344",
+      email: "ngozi@example.org",
+    });
+    // Ensure core_self has zero rows for this user, forcing migrateAndCleanLegacyMemories backfill INSERT
+    const rawDb = (core as unknown as { db: { prepare: (s: string) => { run: (...a: unknown[]) => void } } }).db;
+    rawDb.prepare("DELETE FROM core_self WHERE user_id = ?").run(created.user.user_id);
+
+    core.migrateAndCleanLegacyMemories();
+    const recalled = core.recallCoreMemories(created.user.user_id);
+    assert.equal(recalled.find((m) => m.key === "operator_name")?.value, "Ngozi");
+    assert.equal(recalled.find((m) => m.key === "home_city")?.value, "Owerri");
+    assert.equal(recalled.find((m) => m.key === "operator_phone")?.value, "+2348011223344");
+    assert.equal(recalled.find((m) => m.key === "operator_email")?.value, "ngozi@example.org");
+
+    const wiped = core.wipeUserPersonalData(created.user.user_id);
+    assert.equal(wiped.wiped, true);
+    assert.ok(wiped.cleared_tables.includes("core_self"));
+    const afterProfile = core.getUserProfile(created.user.user_id);
+    assert.equal(afterProfile?.phone, "");
+    assert.equal(afterProfile?.email, "");
+    assert.equal(afterProfile?.display_name, "");
+    assert.equal(core.recallCoreMemories(created.user.user_id).length, 0);
+    core.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("validateSafePublicUrl blocks bracketed IPv6, IPv4-mapped IPv6, ULA/link-local, and CGNAT hosts", () => {
+  const blocked = [
+    "http://[::1]/secret",
+    "http://[::]/",
+    "http://[::ffff:127.0.0.1]/admin",
+    "http://[::ffff:169.254.169.254]/latest/meta-data",
+    "http://[::ffff:7f00:1]/internal",
+    "http://[fe80::1]/",
+    "http://[fc00::1]/",
+    "http://[fd12:3456::1]/",
+    "http://100.64.0.1/",
+    "http://sub.localhost/",
+    "http://metadata.google.internal/",
+  ];
+  for (const url of blocked) {
+    assert.throws(() => validateSafePublicUrl(url), `Should block private/local URL: ${url}`);
+  }
+  assert.equal(validateSafePublicUrl("https://example.org/docs").hostname, "example.org");
+});
+
+test("HTTP DELETE /api/memories reconciles MemoryStore, CoreBrainMemory, CognitiveBond, and avoids wildcard CORS", async () => {
+  const tmpDir = makeTempDir("vision-http-parity-");
+  const ctxApp = createMindscapeApp({
+    workspaceDir: tmpDir,
+    stateDir: tmpDir,
+    dbPath: path.join(tmpDir, "core.sqlite"),
+    enableCron: false,
+  });
+  const { server, baseUrl } = await listenApp(ctxApp.app);
+  try {
+    // Disallowed cross-origin request must not receive wildcard CORS
+    const corsRes = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: "https://untrusted.example.net" },
+    });
+    assert.equal(corsRes.headers.get("access-control-allow-origin"), null);
+
+    // Same-host loopback origin may be reflected safely
+    const localOriginRes = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: "http://localhost:3000" },
+    });
+    assert.equal(localOriginRes.headers.get("access-control-allow-origin"), "http://localhost:3000");
+
+    // Save phone and email via chat so they persist into both MemoryStore and CoreBrainMemory
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "remember my phone is +2348055566677" }),
+    });
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "my email is owner@example.org" }),
+    });
+
+    // Delete both via DELETE /api/memories?key=...
+    const delPhone = await fetch(`${baseUrl}/api/memories?key=operator_phone`, { method: "DELETE" }).then((r) => r.json());
+    const delEmail = await fetch(`${baseUrl}/api/memories?key=operator_email`, { method: "DELETE" }).then((r) => r.json());
+    assert.equal(delPhone.success, true);
+    assert.equal(delEmail.success, true);
+
+    const health = await fetch(`${baseUrl}/health`).then((r) => r.json());
+    assert.equal(health.memory_count, 0);
+    assert.equal(health.sqlite_memory_count, 0);
+    assert.equal(health.store_memory_count, 0);
+
+    // Bulk delete clears both MemoryStore and CoreBrainMemory
+    await fetch(`${baseUrl}/api/memories`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: "home_city", value: "Uyo", category: "fact" }),
+    });
+    const bulkDel = await fetch(`${baseUrl}/api/memories?all=true&confirm=true`, { method: "DELETE" }).then((r) => r.json());
+    assert.equal(bulkDel.success, true);
+    const healthAfterBulk = await fetch(`${baseUrl}/health`).then((r) => r.json());
+    assert.equal(healthAfterBulk.memory_count, 0);
+    assert.equal(healthAfterBulk.sqlite_memory_count, 0);
+    assert.equal(healthAfterBulk.store_memory_count, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

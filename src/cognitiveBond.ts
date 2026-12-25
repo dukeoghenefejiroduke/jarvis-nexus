@@ -748,6 +748,15 @@ export class CognitiveBondEngine {
     return deleted;
   }
 
+  clearUserMemories(userId = "primary"): number {
+    const uid = userId || "primary";
+    const before = this.memories.length;
+    this.memories = this.memories.filter((m) => m.userId !== uid);
+    const cleared = before - this.memories.length;
+    if (cleared > 0) this.save();
+    return cleared;
+  }
+
   /**
    * Synchronizes canonical writes/corrections/deletions from external single-source gates
    * (`MemoryStore` / `POST /api/memories` / `tools.ts`) so Bond never retains stale facts.

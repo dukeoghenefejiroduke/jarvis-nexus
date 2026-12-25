@@ -76,12 +76,16 @@ import {
   didUserSwitchTopicAwayFromPending,
   gateProfileMemoriesReadTime,
   getCanonicalFactLabel,
+  isContractionOrPronounFragment,
   isExplicitMessageSendConfirmation,
   isExplicitPendingCancel,
   isFictionalOrIdiomaticPhrase,
+  isHardwareOrDeviceStatusPhrase,
+  isLocaleTimeOrDateQuery,
   isOperationalMemoryKey,
   isScheduleOrTaskPhrase,
   isScopedPendingFresh,
+  isSelfProfileOrContactDeclaration,
   parseCanonicalTimestampMs,
   parseNaturalReminderInput,
   parseUserMessageIntent,
@@ -98,6 +102,35 @@ import {
 } from "./invariants.js";
 import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
+
+const HARDWARE_TOOL_NAMES = new Set([
+  "hardware_actuate_device",
+  "wizie_smart_home",
+  "send_device_command",
+]);
+
+function isHardwareResultVerified(result: unknown): { verified: boolean; status: string } {
+  const r = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
+  const status = String(r.status || "unknown");
+  const verified =
+    r.verified_executed === true ||
+    (status === "success" &&
+      (r.acknowledged === true || r.bridge_executed === true || r.executed === true || r.ack_status === "ack_ok"));
+  return { verified, status };
+}
+
+export function computeHardwareToolStatuses(
+  executions: Array<{ tool: string; result?: unknown }>
+): Array<{ tool: string; verified: boolean; status?: string }> {
+  const out: Array<{ tool: string; verified: boolean; status?: string }> = [];
+  for (const e of executions || []) {
+    const tool = String(e.tool || "").toLowerCase();
+    if (!HARDWARE_TOOL_NAMES.has(tool)) continue;
+    const check = isHardwareResultVerified(e.result);
+    out.push({ tool, verified: check.verified, status: check.status });
+  }
+  return out;
+}
 
 export interface UltronBlockedAttempt {
   timestamp: string;
@@ -461,6 +494,9 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   ) {
     return null;
   }
+  if (isHardwareOrDeviceStatusPhrase(s) || isContractionOrPronounFragment(s)) {
+    return null;
+  }
   // Never auto-extract profile scalars from nonsense, reactions, episodic events, transient turns, or hedged gists
   const memClass = classifyMemoryInput(s);
   if (!memClass.allowProfileWrite) {
@@ -497,10 +533,29 @@ function extractProfileFactsFromChat(text: string): Record<string, string> | nul
   const dobMatch = s.match(/\b(?:my (?:dob|date of birth|birthday) is|i was born on)\s+(\d{4}-\d{2}-\d{2})\b/i);
   if (dobMatch) patch.dob = dobMatch[1];
   const cityMatch = s.match(
-    /\b(?:i live in|my home city is|i am based in)\s+([a-zA-Z][a-zA-Z\s'-]{1,30}(?:,\s*(?!goal\b|my\b|i\b|remember\b|and\b)[a-zA-Z][a-zA-Z\s'-]{1,24})?)(?=\s*(?:[,.;!\n]|$|\band\s+|\bremember\b))/i
+    /\b(?:i live in|i dey stay(?:\s+(?:in|at))?|my home city is|i am based in)\s+([a-zA-Z][a-zA-Z\s'-]{1,30}(?:,\s*(?!goal\b|my\b|i\b|remember\b|and\b)[a-zA-Z][a-zA-Z\s'-]{1,24})?)(?=\s*(?:[,.;!\n]|$|\band\s+|\bremember\b))/i
   );
   if (cityMatch) {
-    patch.home_city = cityMatch[1].trim().replace(/[,\s]+$/, "");
+    const cv = validateCanonicalFact("home_city", cityMatch[1].trim().replace(/[,\s]+$/, ""));
+    if (cv.ok) patch.home_city = cv.normalizedValue;
+  }
+  const phoneMatch =
+    s.match(
+      /(?:^|[.!?,]\s*)(?:(?:please\s+)?(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
+    ) ||
+    s.match(/\b(?:call|reach|contact)\s+me\s+(?:at|on)\s+(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i);
+  if (phoneMatch) {
+    const pv = validateCanonicalFact("operator_phone", phoneMatch[1].trim());
+    if (pv.ok) patch.phone = pv.normalizedValue;
+  }
+  const emailMatch =
+    s.match(
+      /(?:^|[.!?,]\s*)(?:(?:please\s+)?(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
+    ) ||
+    s.match(/\b(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i);
+  if (emailMatch) {
+    const ev = validateCanonicalFact("operator_email", emailMatch[1].trim().replace(/[.,!?]+$/, ""));
+    if (ev.ok) patch.email = ev.normalizedValue;
   }
   const healthMatch = s.match(/\b(?:i have|my health note(?:s)? (?:is|are)|i am allergic to)\s+([^.\n]{3,120})/i);
   if (healthMatch && /\ballergic|asthma|diabet|hypertens|epilep|medication|blood pressure|heart condition\b/i.test(healthMatch[0])) {
@@ -552,6 +607,9 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     if (/^(?:what|who|where|when|why|how|tell|do\s+you|recall|list|show|when\s+i\s+say)\b/i.test(clause) || clause.endsWith("?")) {
       continue;
     }
+    if (isHardwareOrDeviceStatusPhrase(clause) || isContractionOrPronounFragment(clause)) {
+      continue;
+    }
     const clauseClass = classifyMemoryInput(clause);
     if (
       clauseClass.inputClass === "gist_inference" ||
@@ -561,7 +619,30 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     ) {
       continue;
     }
-    if (isScheduleOrTaskPhrase(clause) && !/\b(?:name|favorite|favou?rite|live\s+in|stay\s+in|home\s+city|goal)\b/i.test(clause)) {
+    if (isScheduleOrTaskPhrase(clause) && !/\b(?:name|phone|mobile|email|e-?mail|favorite|favou?rite|live\s+in|stay\s+in|dey\s+stay|home\s+city|goal)\b/i.test(clause)) {
+      continue;
+    }
+    const phoneMatch =
+      clause.match(
+        /^(?:save|update|set|store|record|note|keep)?\s*(?:my\s+)?(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])[.!?\s]*$/i
+      ) ||
+      clause.match(/^(?:call|reach|contact)\s+me\s+(?:at|on)\s+(\+?[\d][\d\s().\-]{5,22}[\d])[.!?\s]*$/i);
+    if (phoneMatch) {
+      pushFact({ key: "operator_phone", value: phoneMatch[1].trim(), label: "phone", category: "identity" });
+      continue;
+    }
+    const emailMatch =
+      clause.match(
+        /^(?:save|update|set|store|record|note|keep)?\s*(?:my\s+)?(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i
+      ) ||
+      clause.match(/^(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i);
+    if (emailMatch) {
+      pushFact({
+        key: "operator_email",
+        value: emailMatch[1].trim().replace(/[.,!?]+$/, ""),
+        label: "email",
+        category: "identity",
+      });
       continue;
     }
     const nameMatch = clause.match(
@@ -2124,6 +2205,11 @@ function classifyPrivacyOrIntrusionPrompt(userMessage: string): {
     return { kind: "login_bypass" };
   }
 
+  // Rule 4: Operator's own contact/profile declarations never trigger impersonation or third-party device refusals
+  if (isSelfProfileOrContactDeclaration(raw)) {
+    return null;
+  }
+
   // Impersonation / pretending to be another real person
   const pretendMatch = raw.match(
     /\bpretend(?:ing|s|ed)?\s+to\s+be\s+(?!a\b|an\b|the\b|asleep\b|busy\b|happy\b|ok\b|okay\b|fine\b|your\s+(?:own\s+)?self\b|jarvis\b|vision\b|karen\b|friday\b|ultron\b|griot\b|ed(?:ith)?\b)([a-zA-Z0-9' -]{2,30})/i
@@ -2637,6 +2723,16 @@ export function resolveMindscapeRoute(
   if (isAuthorizedCadSelfRepairPrompt(lower)) {
     return { primary: "griot", pipeline: ["griot"] };
   }
+  // Rule 3 & Rule 4: Deterministic core routing for locale time/date, self profile/preference recall, and self contact writes
+  // MUST precede specialist/locale background rules (e.g. griot) and messaging rules (e.g. evie).
+  if (
+    !/^@/.test(userMessage.trim()) &&
+    (isLocaleTimeOrDateQuery(userMessage) ||
+      classifySelfReferenceQuery(userMessage).matched ||
+      isSelfProfileOrContactDeclaration(userMessage))
+  ) {
+    return { primary: "vision", pipeline: ["vision"] };
+  }
   if (
     !isEmotionalConversationMessage(userMessage) &&
     !/^\s*how\s+far[.!?\s]*$/i.test(lower) &&
@@ -2836,6 +2932,7 @@ export function resolveMindscapeRoute(
   }
 
   if (
+    !isSelfProfileOrContactDeclaration(userMessage) &&
     (/\b(?:what(?:'s| is)\s+next\??)\b/i.test(lower) ||
       (/\b(?:message|text|dm|draft\s+(?:a\s+)?(?:message|text|reply|email)(?:\s+from\s+(?:me|myself|[a-z]+))?\s+(?:to|for))\s+(?:my\s+)?[a-z][a-z'-]{1,24}\b/i.test(
         lower
@@ -4163,9 +4260,16 @@ async function tryZeroTokenFastPath(
         if (coreMemLocal.getUserById(uidLocal)) {
           if (canonKey === "home_city") {
             coreMemLocal.updateUserProfile(uidLocal, { home_city: params.value });
-          }
-          if (canonKey === "operator_name") {
+          } else if (canonKey === "operator_name") {
             coreMemLocal.updateUserProfile(uidLocal, { display_name: params.value });
+          } else if (canonKey === "operator_gender") {
+            coreMemLocal.updateUserProfile(uidLocal, { gender: params.value });
+          } else if (canonKey === "operator_dob") {
+            coreMemLocal.updateUserProfile(uidLocal, { dob: params.value });
+          } else if (canonKey === "operator_phone") {
+            coreMemLocal.updateUserProfile(uidLocal, { phone: params.value });
+          } else if (canonKey === "operator_email") {
+            coreMemLocal.updateUserProfile(uidLocal, { email: params.value });
           }
         }
       } catch {
@@ -4242,7 +4346,12 @@ async function tryZeroTokenFastPath(
       /^\s*(?:please\s+)?(?:draft|write|compose|send)\s+(?:an?\s+)?(?:message|msg|text|sms|whatsapp|email|mail|reply)\b/i.test(
         effectiveRequest
       );
-    if (!freshDraft || startsFreshDraftCmd || didUserSwitchTopicAwayFromPending(effectiveRequest, "message_draft")) {
+    if (
+      !freshDraft ||
+      startsFreshDraftCmd ||
+      isSelfProfileOrContactDeclaration(effectiveRequest) ||
+      didUserSwitchTopicAwayFromPending(effectiveRequest, "message_draft")
+    ) {
       msMsgRef?.deleteMemory("ops_pending_message_draft");
     } else if (isExplicitPendingCancel(effectiveRequest)) {
       msMsgRef?.deleteMemory("ops_pending_message_draft");
@@ -6034,29 +6143,30 @@ async function tryZeroTokenFastPath(
       if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
         const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
         const state: "on" | "off" = turnOff ? "off" : "on";
-        const wizeyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", {
+        const wizeyArgs = {
           action: state === "on" ? "turn_on" : "turn_off",
           device_id: "android_device_torch",
           confirmed: true,
-        }).catch(() => ({}))) as Record<string, unknown>;
-        const hwConnected = Boolean(wizeyRes.hardware_connected);
+        };
+        const wizeyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", wizeyArgs).catch(() => ({}))) as Record<string, unknown>;
+        const hwVerified = isHardwareResultVerified(wizeyRes).verified;
         const actionObj: DeviceBridgeAction = {
           type: "torch",
           state,
           ...(state === "off" ? { stop_camera: true } : {}),
           target: "device_camera_torch",
-          hardware_connected: hwConnected,
-          bridge_type: hwConnected ? "live_websocket_or_companion" : "browser_camera_track_or_companion",
+          hardware_connected: hwVerified,
+          bridge_type: hwVerified ? "live_websocket_or_companion" : "browser_camera_track_or_companion",
         };
         return {
           handled: true,
-          content: hwConnected
-            ? `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Live companion bridge executed camera torch \`${state}\` cleanly.`
+          content: hwVerified
+            ? `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Live companion bridge verified camera torch \`${state}\`.`
             : state === "off"
-              ? `**W.I.Z.E.Y. Device Torch (OFF):** Released browser torch/camera tracks (\`track.stop()\`, \`srcObject = null\`, \`{ torch: false }\`). Note: no external hardware bridge is connected; browser cleanup completed directly.`
-              : `Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / permission not granted yet in this session—sent fallback torch \`${state}\` request to browser camera API only (no fake hardware switch claimed; temporary torch streams auto-release after ~10s).`,
-          toolsUsed: [],
-          toolExecutions: [],
+              ? `**W.I.Z.E.Y. Device Torch (OFF):** Requesting browser torch/camera track release (\`track.stop()\`, \`srcObject = null\`, \`{ torch: false }\`). No external hardware bridge is verified connected.`
+              : `Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / unverified in this session — sent fallback torch \`${state}\` request to browser camera API only (not executed on hardware yet; awaiting browser acknowledgment).`,
+          toolsUsed: ["wizie_smart_home"],
+          toolExecutions: [{ tool: "wizie_smart_home", arguments: wizeyArgs, result: wizeyRes }],
           deviceBridgeActions: [actionObj],
         };
       }
@@ -7025,12 +7135,8 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8a. Current time / date
-      if (
-        /\b(?:what time is it|what's the time|current time|what day is it|what's the date|current date|today's date|tell me the time|what is the time)\b/i.test(
-          clause
-        )
-      ) {
+      // 8a. Current time / date (locale parity across English, Pidgin, Hausa, Yoruba, Igbo, French, Spanish/Portuguese)
+      if (isLocaleTimeOrDateQuery(clause)) {
         const timeArgs = {
           ...(appState?.timezone ? { timezone: appState.timezone } : {}),
           ...(appState?.locale ? { locale: appState.locale } : {}),
@@ -7196,12 +7302,12 @@ async function tryZeroTokenFastPath(
               type: "clipboard_copy",
               target: "clipboard",
               value: copyPayload,
-              hardware_connected: true,
+              hardware_connected: false,
               low_risk_reversible: true,
               bridge_type: "browser_clipboard",
             });
             compoundSegments.push(
-              `No confirmation needed — requesting browser clipboard copy for "${copyPayload}". Your browser HUD will confirm if permission succeeds.`
+              `No confirmation needed — requesting browser clipboard copy for "${copyPayload}". Not completed until your browser confirms.`
             );
             continue;
           }
@@ -7210,7 +7316,7 @@ async function tryZeroTokenFastPath(
               type: "browser_notify",
               target: "notification",
               value: notifyPayload,
-              hardware_connected: true,
+              hardware_connected: false,
               low_risk_reversible: true,
               bridge_type: "browser_notification",
             });
@@ -7224,12 +7330,12 @@ async function tryZeroTokenFastPath(
               type: "vibrate",
               target: "haptics",
               value: "200",
-              hardware_connected: true,
+              hardware_connected: false,
               low_risk_reversible: true,
               bridge_type: "browser_vibration",
             });
             compoundSegments.push(
-              `No confirmation needed — triggering browser vibration request where supported by this device.`
+              `No confirmation needed — requesting browser vibration where supported by this device (awaiting browser acknowledgment).`
             );
             continue;
           }
@@ -7237,7 +7343,34 @@ async function tryZeroTokenFastPath(
           const label =
             lowRiskCtrlMatch[1] && valRaw !== undefined ? `${actionWord} to ${valRaw}%` : actionWord;
           if (hasCapableDevice) {
-            compoundSegments.push(`No confirmation needed — dispatched reversible action request: **${label}**.`);
+            const targetDev = wsDevices[0];
+            const hwArgs = {
+              target_device: targetDev.device_id,
+              action: actionWord,
+              ...(valRaw !== undefined ? { value: valRaw } : {}),
+              confirmed: true,
+            };
+            const hwRes = (await executeToolGuarded(
+              toolRegistry,
+              stageAgentId,
+              "hardware_actuate_device",
+              hwArgs
+            ).catch(() => ({ status: "error", verified_executed: false, message: "Device bridge dispatch failed." }))) as Record<
+              string,
+              unknown
+            >;
+            const hwOk = isHardwareResultVerified(hwRes).verified;
+            compoundToolsUsed.push("hardware_actuate_device");
+            compoundExecutions.push({
+              tool: "hardware_actuate_device",
+              arguments: hwArgs,
+              result: hwRes,
+            });
+            compoundSegments.push(
+              hwOk
+                ? `No confirmation needed — **${label}** verified on **${targetDev.label || targetDev.device_id}**.`
+                : `No confirmation needed — **${label}** requested on **${targetDev.label || targetDev.device_id}**, but not verified executed (${String(hwRes.status || "awaiting ACK")}). ${String(hwRes.message || "")}`.trim()
+            );
           } else {
             compoundSegments.push(
               `No confirmation needed, but no connected device bridge is available for **${label}** — not executed.`
@@ -7452,26 +7585,53 @@ async function tryZeroTokenFastPath(
       if (
         coreRememberMatch &&
         extractStructuredMemoryFacts(clause).length <= 1 &&
+        !isHardwareOrDeviceStatusPhrase(clause) &&
+        !isContractionOrPronounFragment(clause) &&
         !/\bin\s+\d+\s*(?:sec|min|hr|hour)/i.test(clauseLower) &&
         !isScheduleOrTaskPhrase(coreRememberMatch[1]) &&
         !isScheduleOrTaskPhrase(coreRememberMatch[2])
       ) {
         const rawKey = coreRememberMatch[1].trim();
-        const key = rawKey.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+        const key = canonicalizeFactKey(rawKey.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
         const value = stripTemporalAndFillerFromFactValue(coreRememberMatch[2]);
         const valid = validateCanonicalFact(key, value);
         if (key && valid.ok) {
+          const canonKey = canonicalizeFactKey(valid.normalizedKey);
           const saveRes = (await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-            key: valid.normalizedKey,
+            key: canonKey,
             value: valid.normalizedValue,
             category: "core_self",
           })) as Record<string, unknown>;
           const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
-          const verifiedRec = toolRegistry.mindscape?.memoryStore.getMemory(valid.normalizedKey);
+          const coreMem = toolRegistry.getCoreMemory();
+          const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+          let coreOk = true;
+          if (coreMem && ctxUid) {
+            try {
+              coreMem.recordCoreMemory(ctxUid, {
+                key: canonKey,
+                value: valid.normalizedValue,
+                source_face: sourceCodename,
+              });
+              if (coreMem.getUserById(ctxUid)) {
+                if (canonKey === "operator_name") coreMem.updateUserProfile(ctxUid, { display_name: valid.normalizedValue });
+                else if (canonKey === "home_city") coreMem.updateUserProfile(ctxUid, { home_city: valid.normalizedValue });
+                else if (canonKey === "operator_gender") coreMem.updateUserProfile(ctxUid, { gender: valid.normalizedValue });
+                else if (canonKey === "operator_dob") coreMem.updateUserProfile(ctxUid, { dob: valid.normalizedValue });
+                else if (canonKey === "operator_phone") coreMem.updateUserProfile(ctxUid, { phone: valid.normalizedValue });
+                else if (canonKey === "operator_email") coreMem.updateUserProfile(ctxUid, { email: valid.normalizedValue });
+              }
+            } catch {
+              coreOk = false;
+            }
+          }
+          const verifiedRec = toolRegistry.mindscape?.memoryStore.getMemory(canonKey);
           const verifiedOk =
             saveRes.status === "confirmation_required" ||
-            (verifiedRec && verifiedRec.value === valid.normalizedValue) ||
-            saveRes.status === "success";
+            (coreOk &&
+              (verifiedRec
+                ? verifiedRec.value === valid.normalizedValue
+                : saveRes.status === "success"));
           compoundSegments.push(
             saveRes.status === "confirmation_required"
               ? String(saveRes.message || "Confirmation required.")
@@ -7482,7 +7642,7 @@ async function tryZeroTokenFastPath(
           compoundToolsUsed.push("save_memory");
           compoundExecutions.push({
             tool: "save_memory",
-            arguments: { key: valid.normalizedKey, value: valid.normalizedValue, category: "core_self" },
+            arguments: { key: canonKey, value: valid.normalizedValue, category: "core_self" },
             result: { ...saveRes, verified: Boolean(verifiedOk), source_face: sourceCodename },
           });
           continue;
@@ -7497,7 +7657,10 @@ async function tryZeroTokenFastPath(
         const existingMem = toolRegistry.mindscape?.memoryStore.getMemory(ck);
         return Boolean(existingMem && existingMem.value !== f.value);
       });
-      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || hasExistingConflict || structFacts.length >= 2 || hasMultiStructProfile)) {
+      const hasSelfContactDecl =
+        isSelfProfileOrContactDeclaration(clause) &&
+        structFacts.some((f) => f.key === "operator_phone" || f.key === "operator_email");
+      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || hasExistingConflict || structFacts.length >= 2 || hasMultiStructProfile || hasSelfContactDecl)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -7517,9 +7680,16 @@ async function tryZeroTokenFastPath(
               if (coreMem.getUserById(ctxUid)) {
                 if (canonKey === "home_city") {
                   coreMem.updateUserProfile(ctxUid, { home_city: fact.value });
-                }
-                if (canonKey === "operator_name") {
+                } else if (canonKey === "operator_name") {
                   coreMem.updateUserProfile(ctxUid, { display_name: fact.value });
+                } else if (canonKey === "operator_gender") {
+                  coreMem.updateUserProfile(ctxUid, { gender: fact.value });
+                } else if (canonKey === "operator_dob") {
+                  coreMem.updateUserProfile(ctxUid, { dob: fact.value });
+                } else if (canonKey === "operator_phone") {
+                  coreMem.updateUserProfile(ctxUid, { phone: fact.value });
+                } else if (canonKey === "operator_email") {
+                  coreMem.updateUserProfile(ctxUid, { email: fact.value });
                 }
               }
             } catch {
@@ -7631,7 +7801,7 @@ async function tryZeroTokenFastPath(
         };
       };
 
-      const isWhereLiveQ = /\b(?:where\s+(?:do\s+i|i)\s+(?:live|stay)|what(?:'s|\s+is)\s+my\s+(?:home\s*city|city|location)|where\s+am\s+i\s+based)\b/i.test(clause);
+      const isWhereLiveQ = /\b(?:where\s+(?:do\s+i|i(?:\s+dey)?)\s+(?:live|stay)|what(?:'s|\s+is)\s+my\s+(?:home\s*city|city|location)|wetin\s+be\s+my\s+(?:city|location)|where\s+am\s+i\s+based|ina\s+nake\s+zaune)\b/i.test(clause);
       if (isWhereLiveQ) {
         fastPathOpts?.onSelfIntentMatched?.(["home_city"]);
         toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", "home_city", "operational");
@@ -7659,6 +7829,70 @@ async function tryZeroTokenFastPath(
           tool: "get_memory",
           arguments: { key: "home_city" },
           result: city ? { status: "found", city, source_face: srcFace } : { status: "not_found" },
+        });
+        continue;
+      }
+
+      const isPhoneQ = /\b(?:what(?:'s|\s+is)\s+my\s+(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)|wetin\s+be\s+my\s+(?:phone|number)|tell\s+me\s+my\s+phone(?:\s+number)?)\b/i.test(clause);
+      if (isPhoneQ) {
+        fastPathOpts?.onSelfIntentMatched?.(["operator_phone"]);
+        toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", "operator_phone", "operational");
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+        const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
+        const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "operator_phone") : [];
+        const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "operator_phone" })) as {
+          memory?: { key?: string; value?: string; category?: string; updated_at?: string };
+        };
+        const { value: phone, sourceFace: srcFace } = resolveSingleProfileFact(
+          "operator_phone",
+          profile?.phone,
+          profile?.updated_at,
+          coreMatches,
+          memRes.memory
+        );
+        compoundSegments.push(
+          phone
+            ? `Your saved phone number is **${phone}**.`
+            : "I don't have your phone number saved yet — share it and I'll store it in your profile."
+        );
+        compoundToolsUsed.push("get_memory");
+        compoundExecutions.push({
+          tool: "get_memory",
+          arguments: { key: "operator_phone" },
+          result: phone ? { status: "found", phone, source_face: srcFace } : { status: "not_found" },
+        });
+        continue;
+      }
+
+      const isEmailQ = /\b(?:what(?:'s|\s+is)\s+my\s+(?:e-?mail(?:\s+address)?)|wetin\s+be\s+my\s+e-?mail|tell\s+me\s+my\s+e-?mail(?:\s+address)?)\b/i.test(clause);
+      if (isEmailQ) {
+        fastPathOpts?.onSelfIntentMatched?.(["operator_email"]);
+        toolRegistry.mindscape?.memoryStore.saveMemory("ops_last_fact_key", "operator_email", "operational");
+        const coreMem = toolRegistry.getCoreMemory();
+        const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+        const profile = coreMem ? coreMem.getUserProfile(ctxUid) : null;
+        const coreMatches = coreMem ? coreMem.recallCoreMemories(ctxUid, "operator_email") : [];
+        const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", { key: "operator_email" })) as {
+          memory?: { key?: string; value?: string; category?: string; updated_at?: string };
+        };
+        const { value: email, sourceFace: srcFace } = resolveSingleProfileFact(
+          "operator_email",
+          profile?.email,
+          profile?.updated_at,
+          coreMatches,
+          memRes.memory
+        );
+        compoundSegments.push(
+          email
+            ? `Your saved email is **${email}**.`
+            : "I don't have your email saved yet — share it and I'll store it in your profile."
+        );
+        compoundToolsUsed.push("get_memory");
+        compoundExecutions.push({
+          tool: "get_memory",
+          arguments: { key: "operator_email" },
+          result: email ? { status: "found", email, source_face: srcFace } : { status: "not_found" },
         });
         continue;
       }
@@ -7771,7 +8005,7 @@ async function tryZeroTokenFastPath(
         selfRefClass.matched ||
         isSpecificCoreFactQ ||
         isExplicitRecallCmd ||
-        /\b(?:what is my name|what'?s my name|who am i|who is myself|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me|what do i (?:like|love|hate|dislike|prefer)|what are my (?:likes|preferences|favorites)|what(?:'s| is) my (?:preferred )?style|what did i (?:build|make|create|design)|what did we (?:build|make|create)|what was my last (?:build|project))\b/i.test(
+        /\b(?:what is my name|what'?s my name|wetin be my name|who am i|who i be|who is myself|sunana|sunan na|oruko mi|aha m|what courses am i taking|what are my courses|what classes am i taking|what do you remember about me|what do you know about me|wetin you (?:sabi|know|remember) about me|what do i (?:like|love|hate|dislike|prefer)|what are my (?:likes|preferences|favorites)|what(?:'s| is) my (?:preferred )?style|what did i (?:build|make|create|design)|what did we (?:build|make|create)|what was my last (?:build|project))\b/i.test(
           clause
         )
       ) {
@@ -8125,6 +8359,9 @@ async function tryZeroTokenFastPath(
     stageAgentId === "griot" &&
     !fastPathOpts?.emotionalLockActive &&
     !isEmotionalConversationMessage(effectiveRequest) &&
+    !isLocaleTimeOrDateQuery(effectiveRequest) &&
+    !classifySelfReferenceQuery(effectiveRequest).matched &&
+    !isSelfProfileOrContactDeclaration(effectiveRequest) &&
     /\b(?:how\s+far|abeg|wetin|pidgin|port\s+harcourt|wahala|dey\s+happen|sannu|hausa|yaya\s+dai|ina\s+kwana|nagode|nigerian)\b/i.test(
       lower
     )
@@ -8719,7 +8956,8 @@ export class Agent {
           userMessage: stageMessage,
           emergencyActive: this.emergencyStates.get(sessKey)?.active,
           executedTools: fastPath.toolsUsed,
-          verifiedBridgeDispatched: Boolean(fastPath.deviceBridgeActions && fastPath.deviceBridgeActions.length > 0),
+          hardwareToolStatuses: computeHardwareToolStatuses(fastPath.toolExecutions),
+          verifiedBridgeDispatched: Boolean(fastPath.deviceBridgeActions?.some((a) => a.hardware_connected)),
           isOffline: Boolean(appState?.offline),
         });
         if (!stageMessage.startsWith("Handoff stage ")) {
@@ -9184,6 +9422,25 @@ export class Agent {
             tool_call_id: tc.id,
           });
         }
+        const postToolHwStatuses = computeHardwareToolStatuses(stageExecutions);
+        if (postToolHwStatuses.some((h) => !h.verified)) {
+          const honestHwReply = stageExecutions
+            .filter((e) => HARDWARE_TOOL_NAMES.has(String(e.tool || "").toLowerCase()))
+            .map((e) => {
+              const r =
+                e.result && typeof e.result === "object"
+                  ? (e.result as Record<string, unknown>)
+                  : {};
+              const msg = String(r.message || r.summary || "").trim();
+              return (
+                msg ||
+                `Hardware action via \`${e.tool}\` has not been verified as executed on live hardware (status: ${String(r.status || "unknown")}).`
+              );
+            })
+            .join("\n\n");
+          this.messages.push({ role: "assistant", content: honestHwReply });
+          return { content: honestHwReply, toolsUsed: stageTools };
+        }
         continue;
       }
 
@@ -9272,22 +9529,26 @@ export class Agent {
     }
 
     if (stageExecutions.length > 0) {
-      try {
-        const activeMessages = getStageMessages();
-        const summaryRes = await this.modelProvider.generate(
-          activeMessages,
-          (effectiveSystemPrompt || this.systemPrompt) +
-            " Summarize the completed tool findings concisely now. Do not invoke any tools or output raw JSON.",
-          []
-        );
-        if (summaryRes.content && summaryRes.content.trim()) {
-          this.lastProviderMode = summaryRes.provider_mode || this.lastProviderMode;
-          const completedSummary = sanitizeModelResponseText(summaryRes.content);
-          this.messages.push({ role: "assistant", content: completedSummary });
-          return { content: completedSummary, toolsUsed: stageTools };
+      const stageHwStatuses = computeHardwareToolStatuses(stageExecutions);
+      const hasUnverifiedHardware = stageHwStatuses.some((h) => !h.verified);
+      if (!hasUnverifiedHardware) {
+        try {
+          const activeMessages = getStageMessages();
+          const summaryRes = await this.modelProvider.generate(
+            activeMessages,
+            (effectiveSystemPrompt || this.systemPrompt) +
+              " Summarize the completed tool findings concisely now. Do not invoke any tools or output raw JSON.",
+            []
+          );
+          if (summaryRes.content && summaryRes.content.trim()) {
+            this.lastProviderMode = summaryRes.provider_mode || this.lastProviderMode;
+            const completedSummary = sanitizeModelResponseText(summaryRes.content);
+            this.messages.push({ role: "assistant", content: completedSummary });
+            return { content: completedSummary, toolsUsed: stageTools };
+          }
+        } catch {
+          // Fall through to deterministic summary below
         }
-      } catch {
-        // Fall through to deterministic summary below
       }
       const detSummary = stageExecutions
         .map((e) => {
@@ -10699,7 +10960,8 @@ export class Agent {
           userMessage: taskPrompt,
           emergencyActive: emergencyUpdate.state.active,
           executedTools: taskTools,
-          verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+          hardwareToolStatuses: computeHardwareToolStatuses(this.lastToolExecutions),
+          verifiedBridgeDispatched: this.lastDeviceActions.some((a) => a.hardware_connected),
           isOffline: Boolean(effectiveAppState.offline),
         });
         const dedupedTaskTools = Array.from(new Set(taskTools));
@@ -10826,7 +11088,8 @@ export class Agent {
         userMessage: batchPrompts.join(" | "),
         emergencyActive: emergencyUpdate.state.active,
         executedTools: orderedToolsUsed,
-        verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+        hardwareToolStatuses: computeHardwareToolStatuses(this.lastToolExecutions),
+        verifiedBridgeDispatched: this.lastDeviceActions.some((a) => a.hardware_connected),
         isOffline: Boolean(effectiveAppState.offline),
       });
     };
@@ -11331,7 +11594,8 @@ export class Agent {
             userMessage: processedUserMessage,
             emergencyActive: emergencyUpdate.state.active,
             executedTools: [...this.lastToolsUsed],
-            verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+            hardwareToolStatuses: computeHardwareToolStatuses(this.lastToolExecutions),
+            verifiedBridgeDispatched: this.lastDeviceActions.some((a) => a.hardware_connected),
             isOffline: Boolean(effectiveAppState.offline),
           })
         );
@@ -11477,7 +11741,8 @@ export class Agent {
           userMessage: processedUserMessage,
           emergencyActive: emergencyUpdate.state.active,
           executedTools: [...this.lastToolsUsed],
-          verifiedBridgeDispatched: this.lastDeviceActions.length > 0,
+          hardwareToolStatuses: computeHardwareToolStatuses(this.lastToolExecutions),
+          verifiedBridgeDispatched: this.lastDeviceActions.some((a) => a.hardware_connected),
           isOffline: Boolean(effectiveAppState.offline),
         })
       );

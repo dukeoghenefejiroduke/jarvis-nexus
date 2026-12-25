@@ -649,12 +649,9 @@ export function createMindscapeApp(options?: {
         .filter((m) => m.key && m.value);
       if (memRecords.length > 0) {
         memoryStore.restoreState(memRecords, true);
-      } else {
-        memoryStore.cleanLegacyMemories(true);
       }
-    } else {
-      memoryStore.cleanLegacyMemories(true);
     }
+    memoryStore.cleanLegacyMemories(true);
 
     const primaryTasks = persistentCoordinator.readAll("tasks");
     if (primaryTasks.length > 0) {
@@ -827,8 +824,28 @@ export function createMindscapeApp(options?: {
           return;
         }
       }
-    } else {
-      res.setHeader("Access-Control-Allow-Origin", "*");
+    } else if (reqOrigin) {
+      const host = String(req.headers["x-forwarded-host"] || req.get("host") || "")
+        .split(",")[0]
+        .trim()
+        .toLowerCase();
+      let allowReflected = false;
+      try {
+        const parsedOrigin = new URL(reqOrigin);
+        const originHost = parsedOrigin.host.toLowerCase();
+        const originHostname = parsedOrigin.hostname.toLowerCase();
+        allowReflected = Boolean(
+          (host && originHost === host) ||
+          originHostname === "localhost" ||
+          originHostname === "127.0.0.1"
+        );
+      } catch {
+        allowReflected = false;
+      }
+      if (allowReflected) {
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+      }
     }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     res.setHeader(
@@ -1489,8 +1506,14 @@ export function createMindscapeApp(options?: {
     }
     const targetKey = gate.normalizedKey;
     const targetValue = gate.normalizedValue;
+    const memUser = resolveActiveUserForRequest(req);
+    const uid = memUser.user?.user_id || "primary";
     for (const alias of gate.supersededAliases) {
       memoryStore.deleteMemory(alias);
+      coreMemory.deleteCoreMemory(uid, alias);
+      if (uid !== "primary") coreMemory.deleteCoreMemory("primary", alias);
+      agent.getCognitiveBond().deleteMemory(uid, alias);
+      if (uid !== "primary") agent.getCognitiveBond().deleteMemory("primary", alias);
     }
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
@@ -1512,17 +1535,42 @@ export function createMindscapeApp(options?: {
       return;
     }
     const ok = memoryStore.saveMemory(targetKey, targetValue, category);
-    if (ok) {
-      const memUser = resolveActiveUserForRequest(req);
+    const verifiedMem = memoryStore.getMemory(targetKey);
+    const readBackOk = Boolean(ok && verifiedMem && verifiedMem.value === targetValue);
+    if (readBackOk) {
       agent.getCognitiveBond().syncCanonicalFact({
-        userId: memUser.user?.user_id || "primary",
+        userId: uid,
         key: targetKey,
         value: targetValue,
         category,
       });
+      try {
+        coreMemory.recordCoreMemory(uid, {
+          key: targetKey,
+          value: targetValue,
+          source_face: "api_memories",
+        });
+      } catch {
+        // Non-fatal if key is excluded from core_self (e.g. operational keys)
+      }
+      if (memUser.user && coreMemory.getUserById(memUser.user.user_id)) {
+        const canon = canonicalizeFactKey(targetKey);
+        if (canon === "operator_name") coreMemory.updateUserProfile(memUser.user.user_id, { display_name: targetValue });
+        else if (canon === "home_city") coreMemory.updateUserProfile(memUser.user.user_id, { home_city: targetValue });
+        else if (canon === "operator_gender") coreMemory.updateUserProfile(memUser.user.user_id, { gender: targetValue });
+        else if (canon === "operator_dob") coreMemory.updateUserProfile(memUser.user.user_id, { dob: targetValue });
+        else if (canon === "operator_phone") coreMemory.updateUserProfile(memUser.user.user_id, { phone: targetValue });
+        else if (canon === "operator_email") coreMemory.updateUserProfile(memUser.user.user_id, { email: targetValue });
+      }
       await syncStoresToPersistence();
     }
-    res.json({ success: ok, key: targetKey, ...(primaryRes ? { persistence: primaryRes } : {}) });
+    res.json({
+      success: readBackOk,
+      persisted: readBackOk,
+      key: targetKey,
+      value: verifiedMem?.value ?? null,
+      ...(primaryRes ? { persistence: primaryRes } : {}),
+    });
   });
 
   app.delete("/api/memories", async (req: Request, res: Response) => {
@@ -1546,20 +1594,66 @@ export function createMindscapeApp(options?: {
         });
         return;
       }
+      const memUser = resolveActiveUserForRequest(req);
+      const uid = memUser.user?.user_id || "primary";
       const deletedCount = memoryStore.listMemories().length;
+      const coreCleared =
+        coreMemory.clearCoreMemories(uid) +
+        (uid !== "primary" ? coreMemory.clearCoreMemories("primary") : 0);
+      const bondCleared =
+        agent.getCognitiveBond().clearUserMemories(uid) +
+        (uid !== "primary" ? agent.getCognitiveBond().clearUserMemories("primary") : 0);
+      if (memUser.user && coreMemory.getUserById(memUser.user.user_id)) {
+        coreMemory.updateUserProfile(memUser.user.user_id, {
+          display_name: "",
+          gender: "",
+          dob: null,
+          home_city: "",
+          phone: "",
+          email: "",
+        });
+      }
       memoryStore.clearAll();
       await syncStoresToPersistence();
       auditManager.recordEvent("security_governance", "memory_bulk_delete", {
         cleared: deletedCount,
+        core_cleared: coreCleared,
+        bond_cleared: bondCleared,
         confirmed: true,
       });
-      res.json({ success: true, cleared: deletedCount });
+      res.json({ success: true, cleared: deletedCount, core_cleared: coreCleared, bond_cleared: bondCleared });
       return;
     }
-    const key = String(req.query.key || "");
+    const key = String(req.query.key || "").trim();
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
     }
+    const deleteEverywhere = (targetKey: string): boolean => {
+      const memUser = resolveActiveUserForRequest(req);
+      const uid = memUser.user?.user_id || "primary";
+      const canon = canonicalizeFactKey(targetKey);
+      let anyDeleted = memoryStore.deleteMemory(targetKey);
+      if (canon && canon !== targetKey) {
+        anyDeleted = memoryStore.deleteMemory(canon) || anyDeleted;
+      }
+      anyDeleted = coreMemory.deleteCoreMemory(uid, targetKey) || anyDeleted;
+      if (uid !== "primary") {
+        anyDeleted = coreMemory.deleteCoreMemory("primary", targetKey) || anyDeleted;
+      }
+      anyDeleted = agent.getCognitiveBond().deleteMemory(uid, targetKey) || anyDeleted;
+      if (uid !== "primary") {
+        anyDeleted = agent.getCognitiveBond().deleteMemory("primary", targetKey) || anyDeleted;
+      }
+      if (memUser.user && coreMemory.getUserById(memUser.user.user_id)) {
+        if (canon === "operator_name") coreMemory.updateUserProfile(memUser.user.user_id, { display_name: "" });
+        else if (canon === "home_city") coreMemory.updateUserProfile(memUser.user.user_id, { home_city: "" });
+        else if (canon === "operator_gender") coreMemory.updateUserProfile(memUser.user.user_id, { gender: "" });
+        else if (canon === "operator_dob") coreMemory.updateUserProfile(memUser.user.user_id, { dob: null });
+        else if (canon === "operator_phone") coreMemory.updateUserProfile(memUser.user.user_id, { phone: "" });
+        else if (canon === "operator_email") coreMemory.updateUserProfile(memUser.user.user_id, { email: "" });
+      }
+      return anyDeleted;
+    };
     if (key && primaryAdapter) {
       const delRes = await persistentCoordinator.delete("memory", key);
       if (!delRes.ok) {
@@ -1572,21 +1666,13 @@ export function createMindscapeApp(options?: {
         });
         return;
       }
-      const ok = memoryStore.deleteMemory(key);
-      if (ok) {
-        const memUser = resolveActiveUserForRequest(req);
-        agent.getCognitiveBond().deleteMemory(memUser.user?.user_id || "primary", key);
-        await syncStoresToPersistence();
-      }
+      const ok = deleteEverywhere(key);
+      if (ok) await syncStoresToPersistence();
       res.json({ success: ok, persistence: delRes });
       return;
     }
-    const ok = key ? memoryStore.deleteMemory(key) : false;
-    if (ok) {
-      const memUser = resolveActiveUserForRequest(req);
-      agent.getCognitiveBond().deleteMemory(memUser.user?.user_id || "primary", key);
-      await syncStoresToPersistence();
-    }
+    const ok = key ? deleteEverywhere(key) : false;
+    if (ok) await syncStoresToPersistence();
     res.json({ success: ok });
   });
 
@@ -2788,6 +2874,8 @@ export function createMindscapeApp(options?: {
         ...(req.body?.gender !== undefined ? { gender: String(req.body.gender) } : {}),
         ...(req.body?.dob !== undefined ? { dob: req.body.dob ? String(req.body.dob) : null } : {}),
         ...(req.body?.home_city !== undefined ? { home_city: String(req.body.home_city) } : {}),
+        ...(req.body?.phone !== undefined ? { phone: String(req.body.phone) } : {}),
+        ...(req.body?.email !== undefined ? { email: String(req.body.email) } : {}),
         ...(req.body?.health_notes !== undefined ? { health_notes: String(req.body.health_notes) } : {}),
         ...(req.body?.preferences && typeof req.body.preferences === "object"
           ? { preferences: req.body.preferences as Record<string, unknown> }
@@ -2812,7 +2900,44 @@ export function createMindscapeApp(options?: {
         return;
       }
       const updated = coreMemory.updateUserProfile(resolved.user.user_id, profilePatch);
-      res.json({ status: "success", profile: updated, ...(primaryRes ? { persistence: primaryRes } : {}) });
+      const scalarMirrors: Array<[string, string | null | undefined, string, boolean]> = [
+        ["operator_name", updated.display_name, "identity", req.body?.display_name !== undefined],
+        ["operator_gender", updated.gender, "identity", req.body?.gender !== undefined],
+        ["operator_dob", updated.dob, "identity", req.body?.dob !== undefined],
+        ["home_city", updated.home_city, "fact", req.body?.home_city !== undefined],
+        ["operator_phone", updated.phone, "identity", req.body?.phone !== undefined],
+        ["operator_email", updated.email, "identity", req.body?.email !== undefined],
+      ];
+      for (const [mKey, mVal, mCat, wasPatched] of scalarMirrors) {
+        if (mVal && String(mVal).trim()) {
+          const cleanM = String(mVal).trim();
+          memoryStore.saveMemory(mKey, cleanM, mCat);
+          coreMemory.recordCoreMemory(resolved.user.user_id, {
+            key: mKey,
+            value: cleanM,
+            source_face: "api_profile",
+          });
+        } else if (wasPatched) {
+          memoryStore.deleteMemory(mKey);
+          coreMemory.deleteCoreMemory(resolved.user.user_id, mKey);
+          coreMemory.deleteCoreMemory("primary", mKey);
+          agent.getCognitiveBond().deleteMemory(resolved.user.user_id, mKey);
+          agent.getCognitiveBond().deleteMemory("primary", mKey);
+        }
+      }
+      const verifiedProfile = coreMemory.getUserProfile(resolved.user.user_id) || updated;
+      res.json({
+        status: "success",
+        verified: true,
+        profile: verifiedProfile,
+        canonical_profile: buildCanonicalUserProfile({
+          profileRow: verifiedProfile,
+          coreMemories: coreMemory.recallCoreMemories(resolved.user.user_id),
+          storeMemories: memoryStore.listMemories(),
+          appSettings: coreMemory.getAppSettings(resolved.user.user_id),
+        }),
+        ...(primaryRes ? { persistence: primaryRes } : {}),
+      });
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
     }
@@ -3025,6 +3150,11 @@ export function createMindscapeApp(options?: {
       }
     }
     const wipeRes = coreMemory.wipeUserPersonalData(resolved.user.user_id);
+    coreMemory.clearCoreMemories("primary");
+    agent.getCognitiveBond().clearUserMemories(resolved.user.user_id);
+    if (resolved.user.user_id !== "primary") {
+      agent.getCognitiveBond().clearUserMemories("primary");
+    }
     memoryStore.clearAll();
     taskStore.clearAll();
     reminderStore.clearAll();
@@ -4825,6 +4955,14 @@ export function createMindscapeApp(options?: {
     } catch {
       // Non-fatal if key is excluded from core_self
     }
+    if (resolved.user && coreMemory.getUserById(resolved.user.user_id)) {
+      if (canonKey === "operator_name") coreMemory.updateUserProfile(resolved.user.user_id, { display_name: cleanVal });
+      else if (canonKey === "home_city") coreMemory.updateUserProfile(resolved.user.user_id, { home_city: cleanVal });
+      else if (canonKey === "operator_gender") coreMemory.updateUserProfile(resolved.user.user_id, { gender: cleanVal });
+      else if (canonKey === "operator_dob") coreMemory.updateUserProfile(resolved.user.user_id, { dob: cleanVal });
+      else if (canonKey === "operator_phone") coreMemory.updateUserProfile(resolved.user.user_id, { phone: cleanVal });
+      else if (canonKey === "operator_email") coreMemory.updateUserProfile(resolved.user.user_id, { email: cleanVal });
+    }
     if (memSaved) await syncStoresToPersistence();
     res.json({ status: "success", entry: out.entry });
   });
@@ -4839,15 +4977,27 @@ export function createMindscapeApp(options?: {
     const uid = resolved.user?.user_id || "primary";
     const targetKey = String(req.params.key || "");
     const canonKey = canonicalizeFactKey(targetKey);
-    const deleted = agent.getCognitiveBond().deleteMemory(uid, targetKey);
+    const deleted =
+      agent.getCognitiveBond().deleteMemory(uid, targetKey) ||
+      (uid !== "primary" ? agent.getCognitiveBond().deleteMemory("primary", targetKey) : false);
     let memDeleted = memoryStore.deleteMemory(targetKey) || memoryStore.deleteMemory(canonKey);
     for (const mem of memoryStore.listMemories()) {
       if (canonicalizeFactKey(mem.key) === canonKey) {
         if (memoryStore.deleteMemory(mem.key)) memDeleted = true;
       }
     }
-    const coreDeleted = coreMemory.deleteCoreMemory(uid, targetKey);
-    if (memDeleted) await syncStoresToPersistence();
+    const coreDeleted =
+      coreMemory.deleteCoreMemory(uid, targetKey) ||
+      (uid !== "primary" ? coreMemory.deleteCoreMemory("primary", targetKey) : false);
+    if (resolved.user && coreMemory.getUserById(resolved.user.user_id)) {
+      if (canonKey === "operator_name") coreMemory.updateUserProfile(resolved.user.user_id, { display_name: "" });
+      else if (canonKey === "home_city") coreMemory.updateUserProfile(resolved.user.user_id, { home_city: "" });
+      else if (canonKey === "operator_gender") coreMemory.updateUserProfile(resolved.user.user_id, { gender: "" });
+      else if (canonKey === "operator_dob") coreMemory.updateUserProfile(resolved.user.user_id, { dob: null });
+      else if (canonKey === "operator_phone") coreMemory.updateUserProfile(resolved.user.user_id, { phone: "" });
+      else if (canonKey === "operator_email") coreMemory.updateUserProfile(resolved.user.user_id, { email: "" });
+    }
+    if (memDeleted || coreDeleted) await syncStoresToPersistence();
     res.json({ status: "success", deleted: deleted || memDeleted || coreDeleted });
   });
 

@@ -1,6 +1,8 @@
 import { FileManager, WorkspaceFileInfo } from "./fileManager.js";
 import {
+  isContractionOrPronounFragment,
   isEligibleProjectTopic,
+  isHardwareOrDeviceStatusPhrase,
   validateMemoryWriteCandidate,
 } from "./invariants.js";
 import {
@@ -133,7 +135,14 @@ export class ContextManager {
     // while pure questions, reactions, filler, commands, episodic events, and hedged gists never write profile facts.
     const declarativeText = trimmed
       .split(/(?<=[.!?])\s+|\n+/)
-      .filter((s) => s.trim().length > 0 && !s.trim().endsWith("?"))
+      .map((s) => s.trim())
+      .filter(
+        (s) =>
+          s.length > 0 &&
+          !s.endsWith("?") &&
+          !isHardwareOrDeviceStatusPhrase(s) &&
+          !isContractionOrPronounFragment(s)
+      )
       .join(" ")
       .trim();
 
@@ -224,10 +233,30 @@ export class ContextManager {
     }
 
     const locationMatch = declarativeText.match(
-      /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:live|stay)\s+in|i'?m\s+from|my\s+city\s+is|location\s+is)\s+([^.!?\n,]{2,45})/i
+      /(?:^|[.!?]\s+|,\s*)(?:i\s+(?:live|stay)\s+(?:in|at)|i\s+dey\s+stay(?:\s+(?:in|at))?|i'?m\s+from|my\s+(?:home\s+)?city\s+(?:is|=|:)|location\s+is)\s+([^.!?\n,]{2,45})/i
     );
     if (locationMatch) {
       saveValidated("home_city", locationMatch[1], "fact", locationMatch[0]);
+    }
+
+    const phoneMatch = declarativeText.match(
+      /(?:^|[.!?]\s+|,\s*)(?:(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:phone(?:\s+number)?|mobile(?:\s+number)?|contact(?:\s+number)?)\s*(?:is|are|as|to|=|:)?\s*(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
+    ) ||
+      declarativeText.match(
+        /(?:^|[.!?]\s+|,\s*)(?:call|reach|contact)\s+me\s+(?:at|on)\s+(\+?[\d][\d\s().\-]{5,22}[\d])(?=[.!?,]|\s|$)/i
+      );
+    if (phoneMatch) {
+      saveValidated("operator_phone", phoneMatch[1].trim(), "identity", phoneMatch[0]);
+    }
+
+    const emailMatch = declarativeText.match(
+      /(?:^|[.!?]\s+|,\s*)(?:(?:remember|save|update|set|store|record|note|keep)\s+(?:that\s+)?)?(?:my\s+)?(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
+    ) ||
+      declarativeText.match(
+        /(?:^|[.!?]\s+|,\s*)(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})/i
+      );
+    if (emailMatch) {
+      saveValidated("operator_email", emailMatch[1].trim().replace(/[.,!?]+$/, ""), "identity", emailMatch[0]);
     }
 
     const favFoodMatch = declarativeText.match(
@@ -422,7 +451,15 @@ export class ContextManager {
     const rememberMatch = declarativeText.match(
       /(?:^|[.!?]\s+)(?:please\s+)?(?:remember\s+(?:that\s+)?|note\s+that\s+|save\s+(?:this\s+)?fact\s*:\s*)([^.!?\n]{4,160})/i
     );
-    if (rememberMatch && !/\b(?:last\s+project|what\s+did)\b/i.test(rememberMatch[1])) {
+    if (
+      rememberMatch &&
+      !/\b(?:last\s+project|what\s+did)\b/i.test(rememberMatch[1]) &&
+      !isHardwareOrDeviceStatusPhrase(rememberMatch[1]) &&
+      !isContractionOrPronounFragment(rememberMatch[1]) &&
+      !/^(?:my\s+)?(?:name|phone|mobile|contact|email|e-?mail|home\s*city|city|location|dob|birthday|gender|favou?rite\s+food|goal|school)\b/i.test(
+        rememberMatch[1].trim()
+      )
+    ) {
       const factBody = rememberMatch[1].trim();
       const slug = factBody.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "note";
       const key = `user_fact_${slug}`;

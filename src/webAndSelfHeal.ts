@@ -2,31 +2,57 @@ import { attachSearchMetadata } from "./epistemic.js";
 import { FileManager } from "./fileManager.js";
 import { MindscapeService } from "./mindscape.js";
 
+function isPrivateIpv4Tuple(a: number, b: number): boolean {
+  return (
+    a === 10 ||
+    a === 127 ||
+    a === 0 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+  const h = hostname.toLowerCase().replace(/^\[+|\]+$/g, "").replace(/\.+$/, "");
   if (
+    !h ||
     h === "localhost" ||
     h === "127.0.0.1" ||
     h === "0.0.0.0" ||
     h === "::1" ||
+    h === "::" ||
+    h === "0:0:0:0:0:0:0:1" ||
+    h === "0:0:0:0:0:0:0:0" ||
     h.endsWith(".local") ||
-    h.endsWith(".internal")
+    h.endsWith(".internal") ||
+    h.endsWith(".localhost")
   ) {
     return true;
   }
   const ipv4Match = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
     const [, a, b] = ipv4Match.map(Number);
-    if (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    ) {
-      return true;
-    }
+    if (isPrivateIpv4Tuple(a, b)) return true;
+  }
+  // IPv6 Unique Local (fc00::/7) and Link-Local (fe80::/10)
+  if (/^(?:fc|fd|fe8|fe9|fea|feb)[0-9a-f]{0,2}:/i.test(h)) {
+    return true;
+  }
+  // IPv4-mapped IPv6 in dotted form (::ffff:127.0.0.1) or hex form (::ffff:7f00:1)
+  const v4MappedDotted = h.match(/^(?:0:)*::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i) ||
+    h.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i);
+  if (v4MappedDotted) {
+    const [, a, b] = v4MappedDotted.map(Number);
+    if (isPrivateIpv4Tuple(a, b)) return true;
+  }
+  const v4MappedHex = h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (v4MappedHex) {
+    const hi = parseInt(v4MappedHex[1], 16);
+    const a = (hi >> 8) & 0xff;
+    const b = hi & 0xff;
+    if (isPrivateIpv4Tuple(a, b)) return true;
   }
   return false;
 }

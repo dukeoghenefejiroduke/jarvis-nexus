@@ -40,7 +40,7 @@ function isOperatorFactKeyOrCategory(key: string, category?: string): boolean {
   ) {
     return true;
   }
-  return /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$)/.test(
+  return /^(?:operator_|user_fact_|home_city$|favorite_food$|goal$|user_name$|name$|location$|city$|phone$|phone_number$|mobile$|mobile_number$|contact_number$|email$|email_address$|e_mail$|school$|courses$|likes$|dislikes$|preference$|preferences$|style$|preferred_style$|gender$|dob$|display_name$|health_notes$)/.test(
     k
   );
 }
