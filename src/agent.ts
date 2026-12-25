@@ -2558,10 +2558,17 @@ export function resolveMindscapeRoute(
   // while preserving intentional multi-agent chains (e.g. @ultron then @veronica).
   const isExplicitUltron = overrideLower === "ultron" || /^@ultron\b/i.test(userMessage.trim());
   const isTaskOrReminderCreateCommand =
-    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?tasks?\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b)/i.test(
+    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make|save|record)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?tasks?\b|\btask\s+to\b|remind\s+me\b|(?:set|add|create|make)\s+(?:a\s+|an\s+|the\s+)?reminder\b)/i.test(
       userMessage.trim()
     );
   if (isTaskOrReminderCreateCommand && !isExplicitUltron && !overrideLower) {
+    return { primary: "vision", pipeline: ["vision"] };
+  }
+  const isTaskOrReminderQueryCommand =
+    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:list|show|check|view)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
+      userMessage.trim()
+    );
+  if (isTaskOrReminderQueryCommand && !isExplicitUltron && !overrideLower) {
     return { primary: "vision", pipeline: ["vision"] };
   }
   // Explicit device index commands ("Try 2", "Turn on flashlight on device 2", "android 2") route directly to W.I.Z.E.Y.
