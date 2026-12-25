@@ -5886,6 +5886,13 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
     setTimeout(() => process.exit(0), 1500).unref();
   };
 
+  process.on("unhandledRejection", (reason) => {
+    console.error("[SERVER] Unhandled promise rejection:", reason instanceof Error ? reason.message : reason);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("[SERVER] Uncaught exception:", err instanceof Error ? err.message : String(err));
+  });
+
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
 }

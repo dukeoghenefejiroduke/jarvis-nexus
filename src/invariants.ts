@@ -2838,15 +2838,24 @@ function formatCanonicalBuildEntry(p: {
       lowerName.includes("cabin")
     ) {
       dims = `width 12.0m x depth 10.0m x height 6.0m`;
-    } else if (lowerName.includes("table")) {
-      dims = `width 1.20m x depth 0.80m x height 0.75m`;
     } else if (dims) {
-      dims = `width ${dims} x depth ${dims} x height ${dims}`;
+      if (/\b(?:width|depth|height|radius|diameter)\b/i.test(dims) || /\s+x\s+/i.test(dims)) {
+        dims = dims
+          .replace(/\b(width|height|depth|radius|diameter)\s+\1\b/gi, "$1")
+          .replace(/\s+/g, " ")
+          .trim();
+      } else {
+        dims = `width ${dims} x depth ${dims} x height ${dims}`;
+      }
     } else {
       dims = `width 0.45m x depth 0.45m x height 0.85m`;
     }
   }
 
+  dims = dims
+    .replace(/\b(width|height|depth|radius|diameter)\s+\1\b/gi, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
   const fileStr = p.filename ? ` — \`${p.filename}\`` : "";
   return `**${name}** (${dims})${fileStr}`;
 }

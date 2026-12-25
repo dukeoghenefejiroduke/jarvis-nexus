@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>V.I.S.I.O.N. Mindscape</title>
-    <meta name="description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, adaptive multi-agent routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta name="description" content="Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
     <meta property="og:title" content="V.I.S.I.O.N. Mindscape">
-    <meta property="og:description" content="Autonomous multi-agent and multimodal assistant platform with live holographic core, adaptive multi-agent routing, full-duplex voice barge-in, and pure-software simulations.">
+    <meta property="og:description" content="Autonomous 10-AI multi-agent and multimodal assistant platform with Groq and Gemini routing, full-duplex voice barge-in, and pure-software simulations.">
     <meta name="theme-color" content="#070b14">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13833,10 +13833,12 @@
 
             window.addEventListener('error', (ev) => {
                 const detail = ev?.error?.message || ev?.message || 'Unhandled HUD script error';
+                if (/resizeobserver|aborted|abort\s*error|script\s*error/i.test(detail)) return;
                 showHudRuntimeError(detail);
             });
             window.addEventListener('unhandledrejection', (ev) => {
                 const reason = ev?.reason?.message || String(ev?.reason || 'Unhandled promise rejection');
+                if (/resizeobserver|abort|notallowederror|the\s+play\(\)\s+request|user\s+gesture/i.test(reason)) return;
                 showHudRuntimeError(reason);
             });
 
