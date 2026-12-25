@@ -171,11 +171,27 @@ test("HTTP chat handles whitespace, clean reminder titles, task CRUD with teleme
     assert.match(String(wsRes.error || wsRes.response || ""), /Please provide a message/i);
 
     const capsRes = await post("what can you do");
-    assert.match(String(capsRes.response || ""), /Connected Tools/i);
+    assert.match(String(capsRes.response || ""), /- \*\*Registered Tools:\*\*/i);
+    assert.doesNotMatch(String(capsRes.response || ""), /\|.*\|/);
     assert.doesNotMatch(String(capsRes.response || ""), /OFFLINE MODE ACTIVE/i);
 
-    // Sticky wizey turn followed immediately by preference + favorite saves
-    await post("turn on the flashlight");
+    const torchRes = await post("turn on the flashlight");
+    assert.equal(String(torchRes.response || "").trim(), "Hardware flashlight bridge is not connected. No action was executed.");
+
+    const voiceRes = await post("when i say touch i mean torch");
+    assert.match(String(voiceRes.response || ""), /rejected by the memory gate/i);
+    const voiceMems = await fetch(`${baseUrl}/api/memories`).then((r) => r.json());
+    assert.ok(!(voiceMems.memories || []).some((m: { key: string }) => m.key.startsWith("voice_correction_")));
+
+    const reactRes = await post("didn't turn on");
+    assert.match(String(reactRes.response || ""), /Nothing was saved/i);
+    assert.doesNotMatch(String(reactRes.response || ""), /which saved detail|what should i update|new value/i);
+
+    const reactClauseRes = await post("still off, that did not work");
+    assert.match(String(reactClauseRes.response || ""), /Nothing was saved/i);
+    const reactMems = await fetch(`${baseUrl}/api/memories`).then((r) => r.json());
+    assert.ok(!(reactMems.memories || []).some((m: { key: string }) => m.key === "occupation"));
+
     const prefRes = await post("remember my room preference is cool and quiet");
     assert.doesNotMatch(String(prefRes.response || ""), /OFFLINE MODE ACTIVE/i);
     assert.match(String(prefRes.response || ""), /Saved: room preference is cool and quiet/i);
@@ -195,14 +211,30 @@ test("HTTP chat handles whitespace, clean reminder titles, task CRUD with teleme
 
     const remRes = await post("remind me in 2 hours to check the inverter");
     assert.match(String(remRes.response || ""), /check the inverter/i);
+    const politeRemRes = await post("can you remind me to calibrate sensor array");
+    assert.match(String(politeRemRes.response || ""), /Reminder saved: \*\*calibrate sensor array\*\*/i);
     const remsList = await fetch(`${baseUrl}/api/reminders`).then((r) => r.json());
     assert.equal(remsList.reminders?.[0]?.title, "check the inverter");
+    assert.equal(remsList.reminders?.[1]?.title, "calibrate sensor array");
 
     const taskRes = await post("add task test inverter battery");
     assert.match(String(taskRes.response || ""), /Task saved: \*\*test inverter battery\*\*/i);
     assert.doesNotMatch(String(taskRes.response || ""), /Telemetry — Power/i);
+    const politeTaskRes = await post("please add a task to check battery telemetry tomorrow");
+    assert.match(String(politeTaskRes.response || ""), /Task saved: \*\*check battery telemetry tomorrow\*\*/i);
+    assert.doesNotMatch(String(politeTaskRes.response || ""), /Permission Confirmation Required/i);
     const tasksList = await fetch(`${baseUrl}/api/tasks`).then((r) => r.json());
     assert.equal(tasksList.tasks?.[0]?.title, "test inverter battery");
+    assert.equal(tasksList.tasks?.[1]?.title, "check battery telemetry tomorrow");
+
+    const selfCheckRes = await post("check app state and health");
+    assert.match(String(selfCheckRes.response || ""), /- \*\*Mode:\*\*/i);
+    assert.doesNotMatch(String(selfCheckRes.response || ""), /OFFLINE MODE ACTIVE|\|.*\|/i);
+
+    const multiRes = await post("1. What is 2 + 2?\n2. What is 3 + 3?\n3. What is 4 + 4?\n4. What is 5 + 5?");
+    assert.match(String(multiRes.response || ""), /\*\*Completed \(4\):\*\*\n\n\*\*Task 1/i);
+    assert.match(String(multiRes.response || ""), /Task 4/i);
+    assert.doesNotMatch(String(multiRes.response || ""), /CONTINUE/i);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true });

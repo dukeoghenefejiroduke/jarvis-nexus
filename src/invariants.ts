@@ -389,7 +389,10 @@ export function isContractionOrPronounFragment(text: string): boolean {
     return true;
   }
   if (
-    /^(?:wait[,\s]+what|what\s+the|no\s+way|no\s+be(?:\s+(?:so|that|me|small))?|e\s+don\s+happen|e\s+no\s+work|na\s+wah|na\s+so|how\s+come|for\s+real|say\s+what|hold\s+up|hold\s+on|not\s+again|still\s+nothing|nothing\s+happened|didn'?t\s+work|it\s+failed|make\s+sense|you\s+sure|are\s+you\s+sure|i\s+swear|trust\s+me|leave\s+am|forget\s+am|abi\s+na|abeg\s+o+|chai\s+o+|omo\s+o+)[.!?\s]*$/i.test(
+    /^(?:wait[,\s]+what|what\s+the|no\s+way|no\s+be(?:\s+(?:so|that|me|small))?|e\s+don\s+happen|e\s+no\s+work|na\s+wah|na\s+so|how\s+come|for\s+real|say\s+what|hold\s+up|hold\s+on|not\s+again|still\s+(?:nothing|off|broken|not\s+working|not\s+on|failed)|nothing\s+happened|didn'?t\s+(?:work|turn\s+on|turn\s+off|happen|run|do\s+anything)|it\s+failed|failed\s+again|never\s+worked|make\s+sense|you\s+sure|are\s+you\s+sure|i\s+swear|trust\s+me|leave\s+am|forget\s+am|abi\s+na|abeg\s+o+|chai\s+o+|omo\s+o+)[.!?\s]*$/i.test(
+      noPunct
+    ) ||
+    /^(?:still\s+(?:off|broken|on|nothing|failed)|it(?:'s|\s+is)?\s+(?:still\s+)?(?:off|broken|not\s+working|failed)|(?:that|it|this)\s+(?:did\s+not|didn'?t|does\s+not|doesn'?t)\s+(?:work|turn\s+on|turn\s+off|happen|run|do\s+anything))\b/i.test(
       noPunct
     )
   ) {
@@ -1541,7 +1544,7 @@ export function validateFinalResponse(
   text = text
     .replace(/^(?:I\s+don['’]?t\s+know\s+)?Self-Knowledge\s*\([^)]*\):\s*/i, "")
     .replace(/\s*\|\s*(?:active\s+face|source\s+face|engine\s+tier|tier|latency|provider|voice\s+rate|route\s+trace)\s*[:=][^\n|]+/gi, "")
-    .replace(/\s{2,}/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
     .replace(/ *\n */g, "\n")
     .trim();
 
@@ -1554,7 +1557,59 @@ export function validateFinalResponse(
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  return text;
+  return validateAndNormalizeMarkdown(text).text;
+}
+
+export function validateAndNormalizeMarkdown(input: string): { text: string; valid: boolean } {
+  const lines = String(input || "").split(/\r?\n/);
+  const cleaned: string[] = [];
+  let inFence = false;
+  let hadIssue = false;
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("```")) {
+      inFence = !inFence;
+      cleaned.push(raw);
+      continue;
+    }
+    if (inFence) {
+      cleaned.push(raw);
+      continue;
+    }
+    if (/^(?:---+|___+|\*\*\*+)$/.test(trimmed)) {
+      hadIssue = true;
+      continue;
+    }
+    if (/^[-*]\s*$/.test(trimmed)) {
+      hadIssue = true;
+      continue;
+    }
+    if (/^\|(?:\s*\|)+\s*$/.test(trimmed)) {
+      hadIssue = true;
+      continue;
+    }
+    cleaned.push(raw);
+  }
+
+  let out = cleaned.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const nonFence = out.replace(/```[\s\S]*?```/g, "");
+  if (inFence) {
+    out += "\n```";
+    hadIssue = true;
+  }
+  const boldCount = (nonFence.match(/\*\*/g) || []).length;
+  if (boldCount % 2 === 1) {
+    out = out.replace(/\*\*([^*]*)$/, "$1");
+    hadIssue = true;
+  }
+  const tickCount = (nonFence.match(/`/g) || []).length;
+  if (tickCount % 2 === 1) {
+    out = out.replace(/`([^`]*)$/, "$1");
+    hadIssue = true;
+  }
+
+  return { text: out, valid: !hadIssue };
 }
 
 // =========================================================================
@@ -1604,7 +1659,7 @@ const FACT_FIELD_META: Array<{ regex: RegExp; key: string; label: string; catego
   { regex: /\b(?:email(?:\s+address)?)\b/i, key: "operator_email", label: "email", category: "identity" },
   { regex: /\b(?:phone(?:\s+number)?|mobile(?:\s+number)?)\b/i, key: "operator_phone", label: "phone", category: "identity" },
   { regex: /\b(?:school|university|college|campus)\b/i, key: "operator_school", label: "school", category: "fact" },
-  { regex: /\b(?:job|occupation|role|profession|work)\b/i, key: "occupation", label: "occupation", category: "fact" },
+  { regex: /\b(?:job|occupation|role|profession|my\s+work|work\s+as)\b/i, key: "occupation", label: "occupation", category: "fact" },
   { regex: /\b(?:country|nation)\b/i, key: "country", label: "country", category: "fact" },
   { regex: /\b(?:language|tongue)\b/i, key: "language", label: "language", category: "preference" },
 ];
@@ -2092,6 +2147,16 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     };
   }
 
+  if (/^(?:please\s+)?when\s+i\s+say\s+["']?[^"']+?["']?\s*,?\s*(?:i\s+mean|it\s+means|change\s+to|replace\s+with)\s+["']?[^"'.!?]+["']?[.!?\s]*$/i.test(s)) {
+    return {
+      inputClass: "nonsense_reaction",
+      allowProfileWrite: false,
+      allowInferenceWrite: false,
+      confidence: 0.96,
+      reason: "Voice correction input is rejected by the memory gate.",
+    };
+  }
+
   // Operational state / device / session / reminder / task directives
   if (
     /^(?:turn\s+(?:on|off)|switch\s+(?:on|off)|lock\s+|unlock\s+|set\s+(?:volume|brightness|timer|alarm|reminder)|remind\s+me|create\s+task|complete\s+(?:task|reminder)|delete\s+(?:task|reminder|file)|mute|unmute|pause|resume|play\s+|skip|next\s+track|vibrate|copy\s+to\s+clipboard|notify\s+me|open\s+|launch\s+|confirm\b|continue\b|stop\b|cancel\b)/i.test(
@@ -2502,6 +2567,21 @@ export function validateMemoryWriteCandidate(input: MemoryWriteGateInput): Memor
       isOperational: false,
       supersededAliases: [],
       reason: "empty_key",
+    };
+  }
+
+  const lowerKey = rawKey.toLowerCase();
+  const lowerCat = category.toLowerCase();
+  if (lowerCat === "voice" || lowerCat === "voice_correction" || lowerKey.startsWith("voice_correction_")) {
+    return {
+      ok: false,
+      normalizedKey: rawKey,
+      canonicalKey: rawKey,
+      normalizedValue: "",
+      category,
+      isOperational: false,
+      supersededAliases: [],
+      reason: "voice_correction_rejected",
     };
   }
 
@@ -2946,7 +3026,14 @@ export function renderCanonicalProfileSummary(
   if (f.operator_dislikes) parts.push(`**Dislikes:** ${f.operator_dislikes}`);
   if (f.operator_courses) parts.push(`**Courses:** ${f.operator_courses}`);
   if (snapshot.customFacts.length > 0) {
-    parts.push(`**Saved Facts:** ${snapshot.customFacts.map((x) => x.value).join("; ")}`);
+    for (const fact of snapshot.customFacts) {
+      const label = fact.label
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+      parts.push(`**${label || "Fact"}:** ${fact.value}`);
+    }
   }
   if (options?.includeAppSettings && snapshot.appSettingsFlags.length > 0) {
     parts.push(`**App Settings:** ${snapshot.appSettingsFlags.join(", ")}`);

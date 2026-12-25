@@ -192,31 +192,19 @@ test("queue preserves exact task order, CONTINUE resume, deduped tools, and vali
     const qBody = (await qRes.json()) as Record<string, unknown>;
     const qText = String(qBody.response || "");
 
-    assert.match(qText, /Queue Mode \(Tasks 1–3 of 4\)/i);
+    assert.match(qText, /\*\*Completed \(4\):\*\*/i);
     assert.match(qText, /Task 1[\s\S]*emerald/i);
     assert.match(qText, /Task 2[\s\S]*emerald/i);
     assert.match(qText, /Task 3[\s\S]*13/);
+    assert.match(qText, /Task 4[\s\S]*19/);
     assert.doesNotMatch(qText, /\|\s*(?:active face|tier|latency)\s*:/i);
+    assert.doesNotMatch(qText, /CONTINUE/i);
 
     const handoffs = (qBody.handoffs || []) as Array<{ toolsUsed?: string[] }>;
     for (const h of handoffs) {
       const list = h.toolsUsed || [];
       assert.equal(new Set(list).size, list.length, "handoff toolsUsed must be deduplicated");
     }
-
-    const cRes = await fetch(`${baseUrl}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: "CONTINUE",
-        session_id: "live_audit_queue",
-      }),
-    });
-    assert.equal(cRes.status, 200);
-    const cBody = (await cRes.json()) as Record<string, unknown>;
-    const cText = String(cBody.response || "");
-    assert.match(cText, /Task 4[\s\S]*19/);
-    assert.match(cText, /All 4 queued tasks complete/i);
 
     // Validator strips debug tails & fake consciousness claims unconditionally
     const cleaned = validateFinalResponse(

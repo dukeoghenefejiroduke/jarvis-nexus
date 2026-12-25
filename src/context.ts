@@ -467,22 +467,7 @@ export class ContextManager {
       saveValidated(key, factBody, "fact", rememberMatch[0]);
     }
 
-    const accentFixMatch = declarativeText.match(
-      /\bwhen\s+i\s+say\s+["']?([^"'\n,]{2,40})["']?\s+(?:i\s+mean|it\s+means|change\s+to|replace\s+with)\s+["']?([^"'\n.!?]{2,40})["']?/i
-    ) ||
-      declarativeText.match(
-        /\bi\s+(?:meant|actually\s+said)\s+["']?([^"'\n,]{2,40})["']?\s+not\s+["']?([^"'\n.!?]{2,40})["']?/i
-      );
-    if (accentFixMatch) {
-      const isReverseOrder = /^i\s+(?:meant|actually\s+said)/i.test(accentFixMatch[0]);
-      const heard = (isReverseOrder ? accentFixMatch[2] : accentFixMatch[1]).trim();
-      const intended = (isReverseOrder ? accentFixMatch[1] : accentFixMatch[2]).trim();
-      if (heard && intended && heard.toLowerCase() !== intended.toLowerCase()) {
-        const key = `voice_correction_${heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24)}`;
-        this.memoryStore.saveMemory(key, JSON.stringify({ heard, intended }), "voice_correction");
-        savedKeys.push(key);
-      }
-    }
+    // Voice corrections are rejected by the memory gate and never written to any store.
 
     // Track interaction count for progressive onboarding -> familiarity
     const turnsRec = this.memoryStore.getMemory("relationship_turns");

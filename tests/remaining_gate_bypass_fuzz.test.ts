@@ -382,12 +382,11 @@ test("Fuzz 4: End-to-end live chat sequence CI across noise gate, corrections, q
     const q1 = await chat(
       "1. Actually I moved to Akure, not Ibadan\n2. What is my name?\n3. What do you know about me?\n4. What time is it?"
     );
+    assert.match(q1.response, /\*\*Completed \(4\):\*\*/i);
     assert.match(q1.response, /Akure/i);
     assert.match(q1.response, /Tunde/i);
-    assert.match(q1.response, /CONTINUE/i);
-
-    const q2 = await chat("CONTINUE");
-    assert.match(q2.response, /Africa\/Lagos/i);
+    assert.match(q1.response, /Africa\/Lagos/i);
+    assert.doesNotMatch(q1.response, /CONTINUE/i);
     assert.equal(appBundle.memoryStore.getMemory("home_city")?.value, "Akure");
 
     // Turn 5: @vision conversational turn stays natural (no OFFLINE MODE KEY DUMP)

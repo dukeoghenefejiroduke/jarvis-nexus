@@ -194,13 +194,14 @@ test("VISION v7 Behavioral Rules 1-10: empty DB honesty, instant save, calm paus
     assert.ok(oversizedCad.printer_bed_split.total_printable_parts > 1);
     assert.ok(oversizedCad.build_steps.length <= 4);
 
-    // Rule #1: Accent correction persistence + application
+    // Voice correction endpoint rejects writes under memory gate
     const corrRes = await fetch(`${baseUrl}/api/voice/correction`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ spoken: "blok", corrected: "block" }),
     }).then((r) => r.json());
-    assert.equal(corrRes.status, "success");
+    assert.equal(corrRes.status, "rejected");
+    assert.equal(corrRes.stored, false);
 
     const corrChat = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",

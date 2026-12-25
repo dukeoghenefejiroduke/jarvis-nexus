@@ -435,8 +435,8 @@ test("Cross-device Fix 3 & 4: PC-to-Android flashlight routes to bound_device/an
   assert.match(hudSrc, /<form onsubmit="return false"[^>]*>[\s\S]{0,160}id="ownerPinInput"/);
   assert.match(hudSrc, /<form onsubmit="return false">[\s\S]{0,160}id="lockOverlayPinInput"/);
   assert.match(hudSrc, /async setRemoteTorch\(wantOn\)/);
-  assert.match(hudSrc, /facingMode:\s*'environment'/);
-  assert.match(hudSrc, /applyConstraints\(\{\s*advanced:\s*\[\{\s*torch:\s*true\s*\}\]\s*\}\)/);
+  assert.doesNotMatch(hudSrc, /applyConstraints\(\{\s*advanced:\s*\[\{\s*torch:\s*true\s*\}\]\s*\}\)/);
+  assert.match(hudSrc, /Hardware flashlight bridge is not connected\. No action was executed\./);
   assert.match(hudSrc, /msg\.type === 'DEVICE_COMMAND'/);
 
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-xdev2-ws-"));
@@ -447,7 +447,7 @@ test("Cross-device Fix 3 & 4: PC-to-Android flashlight routes to bound_device/an
   const receivedWsCommands: Array<Record<string, unknown>> = [];
   let androidWs: WebSocket | null = null;
   try {
-    // 1. Unconfirmed turn on android flashlight -> confirmation_required for bound_device/android (NEVER Workshop Ambient Lights)
+    // 1. Unbridged android flashlight fails closed immediately with zero camera fallback
     const gateRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -461,11 +461,10 @@ test("Cross-device Fix 3 & 4: PC-to-Android flashlight routes to bound_device/an
     };
     assert.equal(gateJson.active_agent, "wizey");
     assert.equal(/Workshop Ambient Lights/i.test(gateJson.response), false);
-    assert.match(gateJson.response, /bound_device\/android/);
-    assert.match(gateJson.response, /android_torch_on/);
+    assert.match(gateJson.response, /Hardware flashlight bridge is not connected\. No action was executed\./i);
     const gateExec = gateJson.tool_activity.find((t) => t.tool === "hardware_actuate_device");
     assert.ok(gateExec);
-    assert.equal(gateExec.result?.status, "confirmation_required");
+    assert.equal(gateExec.result?.status, "unavailable");
 
     // 2. Connect live Android WS client listening for DEVICE_COMMAND
     androidWs = new WebSocket(`ws://127.0.0.1:${port}/ws/bridge`);

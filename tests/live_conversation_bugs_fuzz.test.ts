@@ -99,7 +99,8 @@ test("LIVE-FUZZ-2: Canonical short creator/purpose/protocol, registry-truth capa
     const srv = await startHttp(ctx.app);
     try {
       const caps = await sendChat(srv.baseUrl, "what real tools do you have?");
-      assert.match(caps.displayText, /Connected Tools \(\d+ registered\)/i);
+      assert.match(caps.displayText, /- \*\*Registered Tools:\*\* \d+/i);
+      assert.doesNotMatch(caps.displayText, /^\|.*\|$/m);
       assert.match(caps.displayText, /video/i);
       assert.doesNotMatch(caps.displayText, /text-only mode/i);
 

@@ -1026,11 +1026,12 @@ export class CoreBrainMemory {
       }
 
       const profileRows = this.db
-        .prepare("SELECT user_id, display_name, gender, home_city, phone, email, preferences_json FROM user_profiles")
+        .prepare("SELECT user_id, display_name, gender, dob, home_city, phone, email, preferences_json FROM user_profiles")
         .all() as Array<{
           user_id: string;
           display_name: string;
           gender: string;
+          dob?: string | null;
           home_city: string;
           phone?: string;
           email?: string;
@@ -1167,17 +1168,24 @@ export class CoreBrainMemory {
             .run(cleanName, cleanGender, cleanCity, cleanPhone, cleanEmail, now, pr.user_id);
         }
 
-        // Also backfill valid user_profiles scalars into core_self if missing there
-        const backfills: Array<{ key: string; val: string }> = [];
-        if (cleanName && !findValidCoreVal("operator_name")) backfills.push({ key: "operator_name", val: cleanName });
-        if (cleanGender && !findValidCoreVal("operator_gender")) backfills.push({ key: "operator_gender", val: cleanGender });
-        if (cleanCity && !findValidCoreVal("home_city")) backfills.push({ key: "home_city", val: cleanCity });
-        if (cleanPhone && !findValidCoreVal("operator_phone")) backfills.push({ key: "operator_phone", val: cleanPhone });
-        if (cleanEmail && !findValidCoreVal("operator_email")) backfills.push({ key: "operator_email", val: cleanEmail });
-        if (backfills.length > 0) {
+        // Synchronize valid user_profiles scalars into core_self so both stores match canonically.
+        const profileRowAny = pr as Record<string, unknown>;
+        const cleanDob = String(profileRowAny.dob || "").trim();
+        const canonicalSyncPairs: Array<{ key: string; val: string }> = [];
+        if (cleanName) canonicalSyncPairs.push({ key: "operator_name", val: cleanName });
+        if (cleanGender) canonicalSyncPairs.push({ key: "operator_gender", val: cleanGender });
+        if (cleanDob && /^\d{4}-\d{2}-\d{2}$/.test(cleanDob)) canonicalSyncPairs.push({ key: "operator_dob", val: cleanDob });
+        if (cleanCity) canonicalSyncPairs.push({ key: "home_city", val: cleanCity });
+        if (cleanPhone) canonicalSyncPairs.push({ key: "operator_phone", val: cleanPhone });
+        if (cleanEmail) canonicalSyncPairs.push({ key: "operator_email", val: cleanEmail });
+
+        const syncKeys = new Set(canonicalSyncPairs.map((p) => p.key));
+        const needsSync = canonicalSyncPairs.some((p) => findValidCoreVal(p.key) !== p.val);
+        if (needsSync) {
+          const retained = userCoreItems.filter((item) => !syncKeys.has(canonicalizeFactKey(item.key)));
           const merged = [
-            ...userCoreItems,
-            ...backfills.map((b) => ({
+            ...retained,
+            ...canonicalSyncPairs.map((b) => ({
               key: b.key,
               value: b.val,
               source_face: "migration_parity",

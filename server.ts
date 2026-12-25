@@ -3729,23 +3729,12 @@ export function createMindscapeApp(options?: {
     res.json({ status: "success", corrections });
   });
 
-  app.post("/api/voice/correction", async (req: Request, res: Response) => {
-    if (isPublicDemo()) {
-      res.status(403).json({ error: "Voice correction saving is disabled in Public Demo mode." });
-      return;
-    }
-    const heard = String(req.body?.heard || req.body?.spoken || "").trim();
-    const intended = String(req.body?.intended || req.body?.corrected || "").trim();
-    if (!heard || !intended) {
-      res.status(400).json({ status: "error", message: "Both heard/spoken and intended/corrected phrases are required." });
-      return;
-    }
-    const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32) || "fix";
-    const key = `voice_correction_${slug}`;
-    memoryStore.saveMemory(key, `${heard} => ${intended}`, "voice");
-    await syncStoresToPersistence();
-    engineHealthTracker.recordSuccess("voice", 0);
-    res.json({ status: "success", key, heard, intended });
+  app.post("/api/voice/correction", (_req: Request, res: Response) => {
+    res.status(422).json({
+      status: "rejected",
+      stored: false,
+      message: "Voice corrections are rejected by the memory gate and are not saved to any store.",
+    });
   });
 
   app.get("/api/home/state", (_req: Request, res: Response) => {

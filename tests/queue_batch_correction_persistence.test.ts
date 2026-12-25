@@ -133,32 +133,26 @@ test("Queue Persistence (Live HTTP): correction in Batch 1 persists across same 
       ].join("\n");
 
       const b1 = await postChat(app1.baseUrl, batch1Prompt);
-      assert.match(b1.response, /Queue Mode \(Tasks 1–3 of 6\)/i);
+      assert.match(b1.response, /\*\*Completed \(6\):\*\*/i);
       assert.match(b1.response, /updated and verified/i);
       assert.doesNotMatch(b1.response, /Saved voice correction/i, "Aux voice message must NEVER replace fact confirmation");
       assert.match(b1.response, /swallow/i);
       assert.match(b1.response, /Abuja/i);
       assert.doesNotMatch(b1.response, /Your favorite food is \*\*rice\*\*/i);
-      assert.match(b1.response, /CONTINUE/i);
+      assert.doesNotMatch(b1.response, /CONTINUE/i);
+      assert.doesNotMatch(b1.response, /Lagos/i);
+      assert.doesNotMatch(b1.response, /\b(?:rice|pasta)\b/i);
+      assert.match(b1.response, /launch prototype/i);
+      assert.doesNotMatch(
+        b1.response,
+        /vision_pending_queue|vision_queue_outcomes|ops_last_fact_key|voice_correction_/i,
+        "Operational/queue/debug keys must never appear in profile output"
+      );
       assert.ok(
         (b1.tool_activity || []).some((t) => t.tool === "save_memory"),
         `Expected save_memory propagated in tool_activity, got ${JSON.stringify(b1.tool_activity)}`
       );
       assert.equal(app1.ctx.memoryStore.getMemory("voice_correction_rice"), null);
-
-      // Batch 2 via CONTINUE (Tasks 4–6) MUST read the NEW corrected values, stale nowhere
-      const b2 = await postChat(app1.baseUrl, "CONTINUE");
-      assert.match(b2.response, /Queue Mode \(Tasks 4–6 of 6\)/i);
-      assert.match(b2.response, /Abuja/i);
-      assert.doesNotMatch(b2.response, /Lagos/i);
-      assert.match(b2.response, /swallow/i);
-      assert.doesNotMatch(b2.response, /\b(?:rice|pasta)\b/i);
-      assert.match(b2.response, /launch prototype/i);
-      assert.doesNotMatch(
-        b2.response,
-        /vision_pending_queue|vision_queue_outcomes|ops_last_fact_key|voice_correction_/i,
-        "Operational/queue/debug keys must never appear in profile output"
-      );
 
       // Verify clean typed separation of Projects & Builds from human profile fields
       await postChat(app1.baseUrl, "build a 3D chair 45cm");

@@ -163,14 +163,13 @@ test("Bug 2: 'Try 2' and 'Turn on flashlight on device 2' never hit web_search a
     });
     assert.match(rejectedGeneric, /confirm torch on/i);
 
-    // Specific phrase without any Android client ACK -> honest queued message after 2s wait
-    const queuedReply = await agent.chat("confirm torch on", {
+    // Specific phrase without any Android client ACK -> honest failure without fake success
+    const failedReply = await agent.chat("confirm torch on", {
       userId: env.user.user_id,
       sessionId: "sess1",
     });
-    assert.match(queuedReply, /Command queued for Device #2/i);
-    assert.match(queuedReply, /awaiting active browser wake\/acknowledgment/i);
-    assert.doesNotMatch(queuedReply, /Flashlight is now active/i);
+    assert.match(failedReply, /did not acknowledge|not connected/i);
+    assert.doesNotMatch(failedReply, /Flashlight is now active|Command queued/i);
   } finally {
     env.coreMemory.close();
     fs.rmSync(env.dir, { recursive: true, force: true });

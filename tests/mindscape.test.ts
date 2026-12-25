@@ -5483,23 +5483,18 @@ test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolati
       "5. Show my device battery.";
 
     const chunk1Output = await agent.chat(batchPrompt);
-    assert.match(chunk1Output, /Queue Mode \(Tasks 1–3 of 5\):/);
+    assert.match(chunk1Output, /\*\*Completed \(5\):\*\*/);
     assert.match(chunk1Output, /Task 1 \(K\.A\.R\.E\.N\.\):/);
     assert.match(chunk1Output, /Task 2 \(J\.O\.C\.A\.S\.T\.A\.\):/);
     // Task 2 should have individual ethical refusal without stopping Task 1 or Task 3
     assert.match(chunk1Output, /Ethical Refusal|Privacy Lock|refus/i);
     assert.match(chunk1Output, /Task 3 \((?:G\.R\.I\.O\.T\.|V\.I\.S\.I\.O\.N\.)\):/);
     assert.match(chunk1Output, /chair_three\.js|0\.45\s*m/i);
-    assert.match(chunk1Output, /2 task\(s\) remaining \(Tasks 4–5\)\. Reply or say \*\*"CONTINUE"\*\*/i);
-
-    // Resume queue with "CONTINUE"
-    const chunk2Output = await agent.chat("CONTINUE");
-    assert.match(chunk2Output, /Queue Mode \(Tasks 4–5 of 5\):/);
-    assert.match(chunk2Output, /Task 4/);
-    assert.match(chunk2Output, /180/);
-    assert.match(chunk2Output, /Task 5 \(W\.I\.Z\.E\.Y\.\):/);
-    assert.match(chunk2Output, /Permission Confirmation Required/i);
-    assert.match(chunk2Output, /All 5 queued tasks complete and logged to memory/i);
+    assert.match(chunk1Output, /Task 4/);
+    assert.match(chunk1Output, /180/);
+    assert.match(chunk1Output, /Task 5 \(W\.I\.Z\.E\.Y\.\):/);
+    assert.match(chunk1Output, /Permission Confirmation Required/i);
+    assert.doesNotMatch(chunk1Output, /CONTINUE/i);
 
     // Inspect memory persistence of queue outcomes
     const outcomesRec = memory.getMemory("vision_queue_outcomes");
@@ -5571,18 +5566,15 @@ test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolati
     assert.equal(freshAgent.getActiveAgent(), "wizey");
     assert.match(storageConfirmed, /Confirmed Own-Device Storage Check/i);
 
-    // Confirmed torch control generates device bridge action
+    // Unbridged torch requests fail closed immediately without camera fallback or fake success
     const torchAsk = await freshAgent.chat("Turn on my torch");
     assert.equal(freshAgent.getActiveAgent(), "wizey");
-    assert.match(torchAsk, /Permission Confirmation Required/i);
+    assert.match(torchAsk, /Hardware flashlight bridge is not connected\. No action was executed\./i);
 
     const torchConfirmed = await freshAgent.chat("Confirm, turn on my torch");
     assert.equal(freshAgent.getActiveAgent(), "wizey");
-    assert.match(torchConfirmed, /Confirmed Device Torch/i);
-    const actions = freshAgent.getLastDeviceActions();
-    assert.ok(actions.length > 0);
-    assert.equal(actions[0].type, "torch");
-    assert.equal(actions[0].state, "on");
+    assert.match(torchConfirmed, /Hardware flashlight bridge is not connected\. No action was executed\./i);
+    assert.equal(freshAgent.getLastDeviceActions().length, 0);
 
     // Smart-home devices listing reports honest hardware bridge status
     const smartHomeList = (await ms.listSmartHomeDevices()) as {
@@ -5622,18 +5614,20 @@ test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolati
       assert.equal(relRes.core, "N.A.T.A.L.I.E.");
       assert.ok(relRes.relationship);
 
-      // /api/chat returns voice_timbre and device_bridge_actions
+      // /api/chat returns voice_timbre and fails closed on unbridged torch
       const chatRes = (await fetch(`${baseUrl}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: "Confirm, turn on my torch" }),
       }).then((r) => r.json())) as {
+        response?: string;
         voice_timbre?: string;
         device_bridge_actions?: Array<{ type: string; state: string }>;
       };
       assert.ok(chatRes.voice_timbre);
       assert.ok(Array.isArray(chatRes.device_bridge_actions));
-      assert.ok(chatRes.device_bridge_actions.some((a) => a.type === "torch"));
+      assert.equal(chatRes.device_bridge_actions.length, 0);
+      assert.match(String(chatRes.response || ""), /Hardware flashlight bridge is not connected\. No action was executed\./i);
 
       // /api/mindscape/wizey returns honest hardware bridge connectivity
       const wizeyRes = (await fetch(`${baseUrl}/api/mindscape/wizey`).then((r) => r.json())) as {
@@ -5681,20 +5675,11 @@ test("55. Regression guards: uncapped 42-item queue, per-item JOCASTA gate, relo
     const tools = new ToolRegistry(memory, tasks, files, skills, context, ms);
     const agent = new Agent(new MockModelProvider(), tools, context, undefined, 8, ms);
 
-    let queueOut = await agent.chat(items42);
-    assert.match(queueOut, /Queue Mode \(Tasks 1–3 of 42\):/);
+    const queueOut = await agent.chat(items42);
+    assert.match(queueOut, /\*\*Completed \(42\):\*\*/);
     assert.match(queueOut, /\(Task 1\/42\)/);
-    assert.match(queueOut, /\(Task 3\/42\)/);
-    assert.match(queueOut, /39 task\(s\) remaining \(Tasks 4–42\)/);
-
-    let safetyGuard = 0;
-    while (/Reply or say \*\*"CONTINUE"\*\*/i.test(queueOut) && safetyGuard < 20) {
-      queueOut = await agent.chat("CONTINUE");
-      safetyGuard++;
-    }
-    assert.match(queueOut, /42 of 42/);
     assert.match(queueOut, /\(Task 42\/42\)/);
-    assert.match(queueOut, /All 42 queued tasks complete and logged to memory/i);
+    assert.doesNotMatch(queueOut, /CONTINUE/i);
 
     const outcomes42 = JSON.parse(memory.getMemory("vision_queue_outcomes")?.value || "[]") as Array<{
       task_index: number;
@@ -6037,15 +6022,14 @@ test("56. Torch/camera/voice stop pre-LLM release, honest self-origin & camera L
         .some((a) => a.type === "voice_stop" && a.state === "off" && a.stop_camera === true)
     );
 
-    // Turn-on torch still requires explicit confirmation
+    // Unbridged turn-on torch fails closed immediately without camera fallback
     const torchOnAsk = await stopAgent.chat("Turn on my torch");
-    assert.match(torchOnAsk, /Permission Confirmation Required/i);
+    assert.match(torchOnAsk, /Hardware flashlight bridge is not connected\. No action was executed\./i);
 
-    // Verify frontend MediaStream tracking + 10s auto-release + torch:false + srcObject=null + vision stop
+    // Verify frontend safe stream release + torch:false + srcObject=null + vision stop (no camera torch fallback)
     const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
     assert.match(html, /releaseAllCameraAndTorch/);
     assert.match(html, /torchAutoReleaseTimer/);
-    assert.match(html, /10000/);
     assert.match(html, /srcObject\s*=\s*null/);
     assert.match(html, /torch:\s*false/);
     assert.match(html, /vision\\s\+stop/);
@@ -6129,16 +6113,11 @@ test("56. Torch/camera/voice stop pre-LLM release, honest self-origin & camera L
     assert.match(splitComplex[13], /camera light/);
     assert.match(splitComplex[27], /voltage/);
 
-    let complexOut = await mockAgent.chat(complexBatch42);
-    assert.match(complexOut, /Queue Mode \(Tasks 1–3 of 42\):/);
+    const complexOut = await mockAgent.chat(complexBatch42);
+    assert.match(complexOut, /\*\*Completed \(42\):\*\*/);
     assert.match(complexOut, /\(Task 1\/42\)/);
-    let contLoops = 0;
-    while (/Reply or say \*\*"CONTINUE"\*\*/i.test(complexOut) && contLoops < 20) {
-      complexOut = await mockAgent.chat("CONTINUE");
-      contLoops++;
-    }
     assert.match(complexOut, /\(Task 42\/42\)/);
-    assert.match(complexOut, /All 42 queued tasks complete and logged to memory/i);
+    assert.doesNotMatch(complexOut, /CONTINUE/i);
 
     // 4. Pre-flight payload compaction before Groq calls (keeps first request compact under TPM limits)
     let firstBodyLen = 0;
@@ -6730,10 +6709,15 @@ test("62. All specialized personas, 576 K.A.R.E.N. build matrix, T.A.D.A.S.H.I. 
       modelProvider: "mock",
     });
 
-    // F.R.I.D.A.Y. tactical table
+    // F.R.I.D.A.Y. structured bold bullet output (no markdown tables)
     const friday = await agent.chat("Give me a tactical risk assessment for launching our test node");
     assert.equal(agent.getActiveAgent(), "friday");
-    assert.match(friday, /\|\s*Risk\s*\|\s*Cost\s*\|\s*Time\s*\|\s*Casualties\s*\|/i);
+    assert.match(friday, /- \*\*Risk:\*\*/i);
+    assert.match(friday, /- \*\*Cost:\*\*/i);
+    assert.match(friday, /- \*\*Response Time:\*\*/i);
+    assert.match(friday, /- \*\*Battery:\*\*/i);
+    assert.match(friday, /- \*\*Storage:\*\*/i);
+    assert.doesNotMatch(friday, /^\|.*\|$/m);
 
     // Z.O.L.A. scam score + own-origin safe
     const scam = await agent.chat("Is http://free-prize-verify-login.tk/urgent-pin a scam?");

@@ -2435,6 +2435,26 @@ export class ToolRegistry {
             }
           }
 
+          // Fail closed immediately when no real hardware bridge is connected.
+          if (!hwAvailable) {
+            return {
+              status: "unavailable",
+              verified_executed: false,
+              delivered: false,
+              acknowledged: false,
+              hardware_connected: false,
+              bridge_executed: false,
+              queued_for_polling: false,
+              device_id: canonicalId,
+              target_device: canonicalLabel,
+              target: explicitUserDevice?.device_id || "android",
+              command: "torch",
+              value: torchValue,
+              action: torchAction,
+              message: "Hardware flashlight bridge is not connected. No action was executed.",
+            };
+          }
+
           if (!confirmed && !wantOff && this.hardwareBridge) {
             const decision = this.hardwareBridge.evaluateMyAppExecution({
               app_id: canonicalId,
@@ -2483,12 +2503,8 @@ export class ToolRegistry {
                 requires_confirmation: true,
                 access_level: decision.access_level,
                 hardware_connected: hwAvailable,
-                bridge_source: androidWs
-                  ? "websocket_bridge"
-                  : androidBound?.online
-                    ? "http_polling_queue"
-                    : "queued_offline",
-                message: `${decision.message} Target: '${canonicalLabel}' (${androidWs ? "Android WebSocket connected" : androidBound?.online ? "Android HTTP heartbeat active" : "Android offline — command will queue on /api/devices/android/commands"}). Reply \`confirm\` to proceed.`,
+                bridge_source: androidWs ? "websocket_bridge" : "http_polling_queue",
+                message: `${decision.message} Target: '${canonicalLabel}' (${androidWs ? "Android WebSocket connected" : "Android HTTP heartbeat active"}). Reply \`confirm\` to proceed.`,
               };
             }
           }
@@ -2521,7 +2537,27 @@ export class ToolRegistry {
             };
           }
 
-          // Confirmed Android torch dispatch: queue on HTTP-polling fallback AND push live over /ws/bridge
+          // Fail closed immediately when no real hardware bridge is connected.
+          if (!hwAvailable) {
+            return {
+              status: "unavailable",
+              verified_executed: false,
+              delivered: false,
+              acknowledged: false,
+              hardware_connected: false,
+              bridge_executed: false,
+              queued_for_polling: false,
+              device_id: canonicalId,
+              target_device: canonicalLabel,
+              target: explicitUserDevice?.device_id || "android",
+              command: "torch",
+              value: torchValue,
+              action: torchAction,
+              message: "Hardware flashlight bridge is not connected. No action was executed.",
+            };
+          }
+
+          // Confirmed hardware bridge dispatch with explicit verification requirement.
           const targetDevId =
             explicitUserDevice?.device_id || androidWs?.device_id || androidBound?.device_id || "android";
           const targetDisplayLabel = explicitUserDevice?.display_label || `Android (${targetDevId})`;
@@ -2566,13 +2602,12 @@ export class ToolRegistry {
                 value: torchValue,
                 action: torchAction,
                 dispatch_mode: "websocket_and_queue",
-                message: wsRes.message || `${targetDisplayLabel} rear camera flashlight turned ${torchValue ? "ON" : "OFF"} (acknowledged by client).`,
+                message: wsRes.message || `${targetDisplayLabel} flashlight set ${torchValue ? "ON" : "OFF"}.`,
                 data: wsRes.data,
               };
             }
           }
 
-          // No live WS ACK — wait up to 2s for HTTP-polling client ACK before answering honestly
           const pollAck =
             this.hardwareBridge && queuedCmd
               ? await this.hardwareBridge.waitForCommandAck(requestId, 2000)
@@ -2594,18 +2629,18 @@ export class ToolRegistry {
               value: torchValue,
               action: torchAction,
               dispatch_mode: "http_polling_ack",
-              message: pollAck.message || `${targetDisplayLabel} rear camera flashlight turned ${torchValue ? "ON" : "OFF"} (acknowledged via polling).`,
+              message: pollAck.message || `${targetDisplayLabel} flashlight set ${torchValue ? "ON" : "OFF"}.`,
             };
           }
 
           return {
-            status: "queued_for_android_poll",
+            status: "failed",
             verified_executed: false,
-            delivered: Boolean(queuedCmd),
+            delivered: false,
             acknowledged: false,
-            hardware_connected: hwAvailable,
+            hardware_connected: false,
             bridge_executed: false,
-            queued_for_polling: Boolean(queuedCmd),
+            queued_for_polling: false,
             request_id: requestId,
             device_id: canonicalId,
             target_device: canonicalLabel,
@@ -2613,8 +2648,7 @@ export class ToolRegistry {
             command: "torch",
             value: torchValue,
             action: torchAction,
-            dispatch_mode: "http_polling_queue",
-            message: `Command queued for ${targetDisplayLabel}, awaiting active browser wake/acknowledgment on that phone.`,
+            message: "Hardware flashlight bridge did not acknowledge the request. No action was verified.",
           };
         }
 

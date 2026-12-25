@@ -84,9 +84,8 @@ test("BUG-04: Nigerian English/Pidgin STT correction map and 'I said X not Y' re
   const ctx = createMindscapeApp({ stateDir: tmpDir, workspaceDir: tmpDir });
   try {
     const reply = await ctx.agent.chat("I said check my tasks not tax");
-    assert.match(reply, /Saved voice correction/i);
-    assert.match(reply, /tasks/i);
-    assert.ok(ctx.memoryStore.getMemory("voice_correction_tax"));
+    assert.match(reply, /rejected by the memory gate|not saved/i);
+    assert.equal(ctx.memoryStore.getMemory("voice_correction_tax"), null);
   } finally {
     ctx.systemWatchdog.stop();
     ctx.hardwareBridge.stop();

@@ -166,10 +166,10 @@ test("Memory Correction Rule (Live HTTP): correction beats aux voice learning an
       assert.match(recallFood.response, /swallow/i);
       assert.doesNotMatch(recallFood.response, /\b(?:rice|beans)\b/i);
 
-      // Aux voice learning STILL works separately when NOT correcting a stored fact
+      // Voice correction statements must be rejected with zero writes to any store
       const rVoice = await postChat(app.baseUrl, "I said check my tasks not tax");
-      assert.match(rVoice.response, /Saved voice correction/i);
-      assert.ok(app.ctx.memoryStore.getMemory("voice_correction_tax"));
+      assert.match(rVoice.response, /rejected by the memory gate|not saved/i);
+      assert.equal(app.ctx.memoryStore.getMemory("voice_correction_tax"), null);
     } finally {
       await app.close();
     }
@@ -199,10 +199,10 @@ test("Memory Correction Rule (Live HTTP): ambiguous correction clarifies once wi
       assert.equal(app.ctx.memoryStore.getMemory("home_city")?.value, "Calabar");
       assert.equal(app.ctx.memoryStore.getMemory("ops_pending_correction_key"), null);
 
-      // Missing key AND value ("that's wrong")
+      // Reaction rejected with zero write and no profile correction prompt
       const c3 = await postChat(app.baseUrl, "that's wrong");
-      assert.match(c3.response, /which saved detail|what is the new value/i);
-      assert.doesNotMatch(c3.response, /updated and verified/i);
+      assert.match(c3.response, /nothing was saved/i);
+      assert.doesNotMatch(c3.response, /which saved detail|what is the new value|updated and verified/i);
     } finally {
       await app.close();
     }

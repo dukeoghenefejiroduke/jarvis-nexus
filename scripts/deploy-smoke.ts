@@ -170,29 +170,19 @@ export async function runDeploySmoke(
     });
     const qBody = (await qRes.json()) as Record<string, unknown>;
     const qReply = String(qBody.response || "");
-    const hasBatch1 =
+    const allCompleteInOneReply =
       qRes.ok &&
-      /Queue Mode \(Tasks 1–3 of 4\)/i.test(qReply) &&
+      /Completed \(4\)/i.test(qReply) &&
       /Task 1/i.test(qReply) &&
       /Task 2/i.test(qReply) &&
-      /Task 3/i.test(qReply);
-
-    const cRes = await fetch(`${base}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: "CONTINUE",
-        session_id: "deploy_smoke_queue",
-      }),
-    });
-    const cBody = (await cRes.json()) as Record<string, unknown>;
-    const cReply = String(cBody.response || "");
-    const hasBatch2 = cRes.ok && /Task 4/i.test(cReply) && /All 4 queued tasks complete/i.test(cReply);
+      /Task 3/i.test(qReply) &&
+      /Task 4/i.test(qReply) &&
+      !/CONTINUE/i.test(qReply);
     checks.push({
       name: "queue_and_continue_smoke",
-      ok: hasBatch1 && hasBatch2,
-      status: cRes.status,
-      detail: `batch1=${hasBatch1}, batch2=${hasBatch2}`,
+      ok: allCompleteInOneReply,
+      status: qRes.status,
+      detail: `single_reply_complete=${allCompleteInOneReply}`,
     });
   } catch (err) {
     checks.push({ name: "queue_and_continue_smoke", ok: false, detail: err instanceof Error ? err.message : String(err) });

@@ -11187,66 +11187,9 @@
                     this.torchAutoReleaseTimer = null;
                 }
                 if (!wantOn) {
-                    try {
-                        if (this.torchTrack && typeof this.torchTrack.applyConstraints === 'function') {
-                            await this.torchTrack.applyConstraints({ advanced: [{ torch: false }] });
-                        }
-                    } catch {}
-                    try {
-                        if (this.torchStream && typeof this.torchStream.getTracks === 'function') {
-                            this.torchStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
-                        }
-                        if (this.torchTrack) {
-                            try { this.torchTrack.stop(); } catch {}
-                        }
-                    } catch {}
-                    if (window.__visionMediaStreams && this.torchStream) {
-                        window.__visionMediaStreams.delete(this.torchStream);
-                    }
-                    this.torchTrack = null;
-                    this.torchStream = null;
-                    showToast('Remote flashlight turned OFF.');
-                    return { ok: true, message: `Android rear camera flashlight turned OFF on ${currentDeviceId}.` };
+                    await this.releaseAllCameraAndTorch('torch off');
                 }
-                try {
-                    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                        return { ok: false, message: 'Camera torch API unavailable in this browser.' };
-                    }
-                    const stream = (this.torchStream && this.torchStream.active)
-                        ? this.torchStream
-                        : registerVisionMediaStream(
-                            await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
-                        );
-                    const track = stream.getVideoTracks()[0];
-                    if (!track) {
-                        stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
-                        return { ok: false, message: 'No rear camera video track found.' };
-                    }
-                    const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
-                    if (caps && 'torch' in caps && !caps.torch) {
-                        stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
-                        if (window.__visionMediaStreams) window.__visionMediaStreams.delete(stream);
-                        this.torchStream = null;
-                        this.torchTrack = null;
-                        return { ok: false, message: 'Device rear camera does not expose hardware torch control.' };
-                    }
-                    await track.applyConstraints({ advanced: [{ torch: true }] });
-                    this.torchStream = stream;
-                    this.torchTrack = track;
-                    showToast('Remote flashlight turned ON.');
-                    return { ok: true, message: `Android rear camera flashlight turned ON on ${currentDeviceId}.` };
-                } catch (err) {
-                    const detail = err && err.message ? err.message : 'permission denied or unsupported';
-                    try {
-                        if (this.torchStream) {
-                            this.torchStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
-                        }
-                    } catch {}
-                    this.torchStream = null;
-                    this.torchTrack = null;
-                    showToast(`Torch error: ${detail}`);
-                    return { ok: false, message: `Torch failed on ${currentDeviceId}: ${detail}` };
-                }
+                return { ok: false, message: 'Hardware flashlight bridge is not connected. No action was executed.' };
             },
             async executeActions(actions) {
                 if (!Array.isArray(actions) || actions.length === 0) return;
@@ -11262,44 +11205,8 @@
                             await this.releaseAllCameraAndTorch('torch off');
                             continue;
                         }
-                        try {
-                            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                                showToast('Camera torch API unavailable in this browser.');
-                                continue;
-                            }
-                            if (this.torchAutoReleaseTimer) {
-                                clearTimeout(this.torchAutoReleaseTimer);
-                                this.torchAutoReleaseTimer = null;
-                            }
-                            const stream = this.torchStream || registerVisionMediaStream(
-                                await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
-                            );
-                            const track = stream.getVideoTracks()[0];
-                            const caps = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() : {};
-                            if (!track || !caps || !caps.torch) {
-                                stream.getTracks().forEach(t => {
-                                    try { t.stop(); } catch {}
-                                });
-                                if (window.__visionMediaStreams) window.__visionMediaStreams.delete(stream);
-                                this.torchStream = null;
-                                this.torchTrack = null;
-                                showToast('Hardware torch control unsupported here; temporary camera stream released immediately.');
-                                continue;
-                            }
-                            await track.applyConstraints({ advanced: [{ torch: true }] });
-                            this.torchStream = stream;
-                            this.torchTrack = track;
-                            // Auto-release temporary torch stream after 10s unless explicit live feed owns activeMediaStream
-                            this.torchAutoReleaseTimer = setTimeout(() => {
-                                if (!activeMediaStream || activeMediaStream !== this.torchStream) {
-                                    this.releaseAllCameraAndTorch('temp torch auto-released after 10s');
-                                }
-                            }, 10000);
-                            showToast('Device camera torch turned ON (auto-releases in ~10s).');
-                        } catch {
-                            await this.releaseAllCameraAndTorch();
-                            showToast('Camera torch permission denied or unsupported on this device.');
-                        }
+                        showToast('Hardware flashlight bridge is not connected. No action was executed.');
+                        continue;
                     } else if (act.type === 'bluetooth_scan') {
                         if (!navigator.bluetooth || typeof navigator.bluetooth.requestDevice !== 'function') {
                             showToast('Web Bluetooth API is unavailable in this browser.');

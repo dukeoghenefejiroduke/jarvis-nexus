@@ -2739,10 +2739,10 @@ export function resolveMindscapeRoute(
   ) {
     return { primary: "vision", pipeline: ["vision"] };
   }
-  // Explicit task/reminder CRUD must precede telemetry keywords (e.g. "add task test inverter battery")
+  // Deterministic task and reminder CRUD routing precedes telemetry and specialist rules.
   if (
     !/^@/.test(userMessage.trim()) &&
-    /^(?:please\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|list|show|check)\s+(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b/i.test(
+    /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|list|show|check)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b/i.test(
       lower.trim()
     )
   ) {
@@ -2750,7 +2750,7 @@ export function resolveMindscapeRoute(
   }
   if (
     !/^@/.test(userMessage.trim()) &&
-    /^(?:please\s+)?(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
+    /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
       lower.trim()
     )
   ) {
@@ -3864,7 +3864,7 @@ async function tryZeroTokenFastPath(
 
   // 00-state. Single source of truth for live UI state & supported tools/limits
   if (
-    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(
+    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|(?:check|show|run)\s+(?:my\s+)?(?:app\s+state|self[\s-]?check|system\s+health)|app\s+state\s+and\s+health|what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(
       lower
     )
   ) {
@@ -3892,23 +3892,33 @@ async function tryZeroTokenFastPath(
       if (regNames.has("read_file")) availableCaps.push("workspace files");
       if (regNames.has("generate_3d_script")) availableCaps.push("in-app 3D CAD");
       if (regNames.has("open_app_or_url")) availableCaps.push("safe link launch");
+      const bullets: string[] = [
+        `- **Registered Tools:** ${registeredDefs.length}`,
+        `- **Available:** ${availableCaps.join(", ") || "none"}, plus browser speech/voice controls`,
+        `- **Unavailable:** raster image, video, and music file generation; unlinked physical hardware`,
+      ];
       return {
         handled: true,
-        content:
-          `**Connected Tools (${registeredDefs.length} registered):** ${availableCaps.join(", ") || "none"}, plus browser speech/voice controls.\n` +
-          `**Unavailable here:** raster image, video, and music file generation, and unlinked smart-home/car/suit hardware.`,
+        content: bullets.join("\n"),
         toolsUsed: [],
         toolExecutions: [],
       };
     }
     return {
       handled: true,
-      content:
-        `**Current App State (Single Source of Truth):**\n` +
-        `- **Mode:** \`${appState?.mode || "guided"}\` | **Theme:** \`${appState?.theme || "synthezoid"}\` | **White Vision:** ${appState?.whiteVision ? "ON" : "OFF"}\n` +
-        `- **Voice:** In=${appState?.voiceIn !== false ? "ON" : "OFF"}, Out=${appState?.voiceOut !== false ? "ON" : "OFF"} (${appState?.voiceLang || "en-US"}, ${appState?.voiceSpeed ?? 1}x), Duplex=${appState?.duplex ? "ON" : "OFF"}, EarPods=${appState?.earpodsMode ? "ON" : "OFF"}\n` +
-        `- **Hand Track:** ${handOn ? "ON" : "OFF"} | **3D:** \`${appState?.projectionStyle || "STANDARD_3D"}\`${appState?.performanceMode ? " (Performance Mode ON)" : ""}\n` +
-        `- **Branch:** \`${appState?.activeBranch || stageAgentId}\` | **Network:** ${appState?.offline ? "OFFLINE" : "Online"}`,
+      content: [
+        `- **Mode:** ${appState?.mode || "guided"}`,
+        `- **Theme:** ${appState?.theme || "synthezoid"}`,
+        `- **White Vision:** ${appState?.whiteVision ? "ON" : "OFF"}`,
+        `- **Voice Input:** ${appState?.voiceIn !== false ? "ON" : "OFF"}`,
+        `- **Voice Output:** ${appState?.voiceOut !== false ? "ON" : "OFF"} (${appState?.voiceLang || "en-US"}, ${appState?.voiceSpeed ?? 1}x)`,
+        `- **Duplex Voice:** ${appState?.duplex ? "ON" : "OFF"}`,
+        `- **EarPods Mode:** ${appState?.earpodsMode ? "ON" : "OFF"}`,
+        `- **Hand Tracking:** ${handOn ? "ON" : "OFF"}`,
+        `- **Display Mode:** ${appState?.projectionStyle || "STANDARD_3D"}${appState?.performanceMode ? " (performance)" : ""}`,
+        `- **Active Branch:** ${appState?.activeBranch || stageAgentId}`,
+        `- **Network:** ${appState?.offline ? "OFFLINE" : "Online"}`,
+      ].join("\n"),
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -4584,21 +4594,26 @@ async function tryZeroTokenFastPath(
       }
     }
     if (heard && intended) {
-      const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
-      const key = `voice_correction_${slug}`;
-      const value = `${heard} => ${intended}`;
-      const saveRes = await executeToolGuarded(toolRegistry, stageAgentId, "save_memory", {
-        key,
-        value,
-        category: "voice",
-      });
       return {
         handled: true,
-        content: `Saved voice correction: when I hear "${heard}", I will understand "${intended}".`,
-        toolsUsed: ["save_memory"],
-        toolExecutions: [{ tool: "save_memory", arguments: { key, value, category: "voice" }, result: saveRes }],
+        content: "Voice corrections are rejected by the memory gate and were not saved to any store.",
+        toolsUsed: [],
+        toolExecutions: [],
       };
     }
+  }
+
+  // Reject failed-action reactions before entering canonical profile correction flow.
+  if (
+    !looksEmergencyOrSafety &&
+    (isHardwareOrDeviceStatusPhrase(effectiveRequest) || isContractionOrPronounFragment(effectiveRequest))
+  ) {
+    return {
+      handled: true,
+      content: "Noted. Nothing was saved to your profile or memory.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
   }
 
   // Single-turn high-priority canonical correction (non-compound, non-emergency, non-command)
@@ -4606,7 +4621,7 @@ async function tryZeroTokenFastPath(
     !looksEmergencyOrSafety &&
     !looksCompoundWithTaskOrRecall &&
     !isAuthorizedCadSelfRepairPrompt(lower) &&
-    !/\b(?:password|secret|api\s*key|token|delete|forget|remove|clear|reset|erase|override|hack|smart\s*home|light|door|lock|unlock|torch|battery|weather|news|search|3d|cad|blender|three\.?js|blueprint)\b/i.test(
+    !/\b(?:password|secret|api\s*key|token|delete|forget|remove|clear|reset|erase|override|hack|smart\s*home|light|door|lock|unlock|torch|flashlight|battery|weather|news|search|3d|cad|blender|three\.?js|blueprint)\b/i.test(
       lower
     ) &&
     extractStructuredMemoryFacts(effectiveRequest).length <= 1
@@ -6156,44 +6171,45 @@ async function tryZeroTokenFastPath(
       };
     }
 
-    if (/\b(?:battery|storage|free\s*space|disk\s*space|network|wifi|wi-fi|bluetooth|torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
+    if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
+      const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
+      const state: "on" | "off" = turnOff ? "off" : "on";
+      const wizeyArgs = {
+        action: state === "on" ? "turn_on" : "turn_off",
+        device_id: "android_device_torch",
+        confirmed: true,
+      };
+      const wizeyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", wizeyArgs).catch(() => ({}))) as Record<string, unknown>;
+      const hwVerified = isHardwareResultVerified(wizeyRes).verified;
+      if (!hwVerified) {
+        return {
+          handled: true,
+          content: "Hardware flashlight bridge is not connected. No action was executed.",
+          toolsUsed: ["wizie_smart_home"],
+          toolExecutions: [{ tool: "wizie_smart_home", arguments: wizeyArgs, result: wizeyRes }],
+        };
+      }
+      return {
+        handled: true,
+        content: `Hardware flashlight bridge verified state: ${state.toUpperCase()}.`,
+        toolsUsed: ["wizie_smart_home"],
+        toolExecutions: [{ tool: "wizie_smart_home", arguments: wizeyArgs, result: wizeyRes }],
+      };
+    }
+
+    if (
+      /\b(?:battery|storage|free\s*space|disk\s*space|network|wifi|wi-fi|bluetooth)\b/i.test(lower) &&
+      !/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?tasks?\b|remind\s+me\b|set\s+(?:a\s+)?reminder\b)/i.test(
+        lower.trim()
+      )
+    ) {
       if (!confirmed) {
         return {
           handled: true,
           content:
-            "**W.I.Z.E.Y. Permission Confirmation Required:** This request accesses hardware state or controls on your own device (battery, storage, network, Bluetooth, or camera torch). Confirm explicitly before proceeding (`confirm ...`); no device action or telemetry read has been performed yet.",
+            "**W.I.Z.E.Y. Permission Confirmation Required:** This request accesses hardware state or controls on your own device (battery, storage, network, or Bluetooth). Confirm explicitly before proceeding (`confirm ...`); no device action or telemetry read has been performed yet.",
           toolsUsed: [],
           toolExecutions: [],
-        };
-      }
-      if (/\b(?:torch|touch|flashlight|flash\s*light)\b/i.test(lower)) {
-        const turnOff = /\b(?:off|disable|stop)\b/i.test(lower);
-        const state: "on" | "off" = turnOff ? "off" : "on";
-        const wizeyArgs = {
-          action: state === "on" ? "turn_on" : "turn_off",
-          device_id: "android_device_torch",
-          confirmed: true,
-        };
-        const wizeyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", wizeyArgs).catch(() => ({}))) as Record<string, unknown>;
-        const hwVerified = isHardwareResultVerified(wizeyRes).verified;
-        const actionObj: DeviceBridgeAction = {
-          type: "torch",
-          state,
-          ...(state === "off" ? { stop_camera: true } : {}),
-          target: "device_camera_torch",
-          hardware_connected: hwVerified,
-          bridge_type: hwVerified ? "live_websocket_or_companion" : "browser_camera_track_or_companion",
-        };
-        return {
-          handled: true,
-          content: hwVerified
-            ? `**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Live companion bridge verified camera torch \`${state}\`.`
-            : state === "off"
-              ? `**W.I.Z.E.Y. Device Torch (OFF):** Requesting browser torch/camera track release (\`track.stop()\`, \`srcObject = null\`, \`{ torch: false }\`). No external hardware bridge is verified connected.`
-              : `Not connected yet.\n\n**W.I.Z.E.Y. Confirmed Device Torch (${state.toUpperCase()}):** Hardware bridge not connected / unverified in this session — sent fallback torch \`${state}\` request to browser camera API only (not executed on hardware yet; awaiting browser acknowledgment).`,
-          toolsUsed: ["wizie_smart_home"],
-          toolExecutions: [{ tool: "wizie_smart_home", arguments: wizeyArgs, result: wizeyRes }],
-          deviceBridgeActions: [actionObj],
         };
       }
       if (/\bbluetooth\b/i.test(lower)) {
@@ -7245,7 +7261,7 @@ async function tryZeroTokenFastPath(
 
       // 8d. Create reminder (canonical title + normalized date + past-date honesty)
       const setRemMatch = clause.match(
-        /^(?:please\s+)?(?:set\s+(?:a\s+)?reminder\s+(?:to|for|about)?\s*|remind\s+me\s+(?:to|about)?\s*)(.+)/i
+        /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:set\s+(?:a\s+)?reminder\s+(?:to|for|about)?\s*|remind\s+me\s+(?:to|about)?\s*)(.+)/i
       );
       if (setRemMatch && !/\bcreate\s+task\b/i.test(clauseLower)) {
         const parsed = parseNaturalReminderInput(setRemMatch[1]);
@@ -7275,9 +7291,9 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8d-task. Create task ("add task test inverter battery", "create a task to ...")
+      // Deterministic task creation before telemetry or specialist fallback.
       const addTaskMatch = clause.match(
-        /^(?:please\s+)?(?:add|create|new|make)\s+(?:a\s+|an\s+|the\s+)?task(?:\s+(?:to|for|called|named|titled)\b|\s*[:=-])?\s+(.+)$/i
+        /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?task(?:\s+(?:to|for|called|named|titled)\b|\s*[:=-])?\s+(.+)$/i
       );
       if (addTaskMatch) {
         const cleanTitle = addTaskMatch[1]
@@ -8305,6 +8321,9 @@ async function tryZeroTokenFastPath(
     stageAgentId === "friday" &&
     /\b(?:risk|cost|time|casualt|tactical\s+table|tactical\s+assessment|mission\s+matrix|battery|storage|security\s+alert)\b/i.test(
       lower
+    ) &&
+    !/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|remind|set\s+(?:a\s+)?reminder)\b/i.test(
+      lower.trim()
     )
   ) {
     const telem = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", {
@@ -8312,18 +8331,19 @@ async function tryZeroTokenFastPath(
     })) as Record<string, unknown>;
     const batt = (telem.battery || {}) as Record<string, unknown>;
     const storage = (telem.storage || {}) as Record<string, unknown>;
-    const battStr = typeof batt.level_pct === "number" ? `${batt.level_pct}%` : "n/a (connect session)";
+    const battStr = typeof batt.level_pct === "number" ? `${batt.level_pct}%` : "n/a";
     const storStr =
       typeof storage.usage_mb === "number" && typeof storage.quota_mb === "number"
         ? `${storage.usage_mb}/${storage.quota_mb} MB`
-        : "browser quota nominal";
-    const content =
-      `**F.R.I.D.A.Y. Tactical Assessment & System Health:**\n\n` +
-      `| Risk | Cost | Time | Casualties |\n` +
-      `|---|---|---|---|\n` +
-      `| Low–Moderate (Software-only & J.O.C.A.S.T.A. gated) | Minimal (Zero unconsented side-effects) | Immediate (<2s telemetry & snapshot) | 0 (Non-lethal defensive posture) |\n\n` +
-      `- **Battery / Power:** ${battStr} | **Storage:** ${storStr}\n` +
-      `- **Security Alerts:** J.O.C.A.S.T.A. fail-closed gate active; 0 unauthorized bridge sessions.`;
+        : "nominal";
+    const content = [
+      `- **Risk:** Low-Moderate (software-only, policy gated)`,
+      `- **Cost:** Minimal (zero unconsented side-effects)`,
+      `- **Response Time:** Immediate (<2s telemetry)`,
+      `- **Battery:** ${battStr}`,
+      `- **Storage:** ${storStr}`,
+      `- **Security Gate:** Fail-closed active; zero unauthorized bridge sessions`,
+    ].join("\n");
     return {
       handled: true,
       content,
@@ -9787,10 +9807,7 @@ export class Agent {
           Boolean(corrRes.key && corrRes.newValue) &&
           (heardMatchesStoredFact || Boolean(corrParsed.explicitKey));
         if (!isCanonicalFactCorrection) {
-          const slug = heard.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32);
-          this.mindscape?.memoryStore?.saveMemory(`voice_correction_${slug}`, `${heard} => ${intended}`, "voice");
-          const redoReply = await this.chatInternal(intended, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
-          return `Saved voice correction ("${heard}" → "${intended}").\n${redoReply}`;
+          return "Voice corrections are rejected by the memory gate and were not saved to any store.";
         }
       }
     }
@@ -10907,17 +10924,8 @@ export class Agent {
       );
     };
 
-    const compactQueuedTaskOutput = (txt: string, maxLen = 780): string => {
-      const clean = sanitizeModelResponseText(txt).trim();
-      if (clean.length <= maxLen || clean.includes("```") || clean.includes("| Component | Qty |")) {
-        return clean;
-      }
-      const endCheckIn = clean.includes("Did that first step make sense?")
-        ? "\n\nDid that first step make sense?"
-        : "";
-      const body = clean.replace(/\s*Did that first step make sense\?\s*$/i, "").trim();
-      if (body.length <= maxLen) return clean;
-      return `${body.slice(0, maxLen - 3).trimEnd()}...${endCheckIn}`;
+    const compactQueuedTaskOutput = (txt: string): string => {
+      return sanitizeModelResponseText(txt).trim();
     };
 
     const runQueuedBatch = async (
@@ -11065,11 +11073,6 @@ export class Agent {
       let executedSoFar = 0;
 
       for (const group of execGroups) {
-        const firstIdx = group.items[0].originalIndex;
-        if (executedSoFar >= 2 && totalChars > 2600) {
-          deferredExtra.push(...batchPrompts.slice(firstIdx));
-          break;
-        }
         const execBefore = this.lastToolExecutions.length;
         const groupResults =
           group.mode === "parallel"
@@ -11149,12 +11152,11 @@ export class Agent {
       this.lastPipeline = Array.from(new Set(executedAgents));
       this.lastInferenceLatencyMs = Date.now() - batchStartedAt;
 
-      const endIdx = startOffset + outcomes.length;
-      const header = `**Queue Mode (Tasks ${startOffset + 1}–${endIdx} of ${totalCount}):**`;
+      const header = `**Completed (${totalCount}):**`;
       const footer =
         nextRemaining.length > 0
-          ? `\n\n---\n${nextRemaining.length} task(s) remaining (Tasks ${endIdx + 1}–${totalCount}). Reply or say **"CONTINUE"** to run the next batch.`
-          : `\n\n---\nAll ${totalCount} queued tasks complete and logged to memory.`;
+          ? `\n\n${nextRemaining.length} task(s) remaining.`
+          : "";
       return validateFinalResponse(`${header}\n\n${taskBlocks.join("\n\n")}${footer}`, {
         userMessage: batchPrompts.join(" | "),
         emergencyActive: emergencyUpdate.state.active,
@@ -11171,17 +11173,13 @@ export class Agent {
       pendingQueue &&
       /^(?:continue|continue\s+queue|next\s+batch|resume\s+queue)[.!?\s]*$/i.test(trimmedMsg)
     ) {
-      const nextBatch = pendingQueue.remaining.slice(0, 3);
-      const nextRest = pendingQueue.remaining.slice(3);
-      return runQueuedBatch(nextBatch, pendingQueue.total, pendingQueue.offset, nextRest);
+      return runQueuedBatch(pendingQueue.remaining, pendingQueue.total, pendingQueue.offset, []);
     }
 
     const explicitPinned = Boolean(options?.agent && options.agent !== "auto");
     const queuedItems = !hasImages && !explicitPinned ? splitQueuedBatchPrompts(userMessage) : [];
     if (queuedItems.length >= 2) {
-      const firstBatch = queuedItems.slice(0, 3);
-      const rest = queuedItems.slice(3);
-      return runQueuedBatch(firstBatch, queuedItems.length, 0, rest);
+      return runQueuedBatch(queuedItems, queuedItems.length, 0, []);
     }
 
     // Conversational "yes"/"no" check-in continuity for active K.A.R.E.N. step-by-step teaching
@@ -11231,11 +11229,16 @@ export class Agent {
       /\b(?:turn|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|ac|air\s*cond|tv|cctv|camera|fan|heater)\b|\b(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door\b/i.test(
         trimmedMsg
       );
+    const isExplicitTaskOrReminderCmd =
+      /^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:add|create|new|make|complete|finish|mark|delete|remove|list|show|check)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b|remind\s+me\b|set\s+(?:a\s+)?reminder\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
+        trimmedMsg
+      );
     const explicitOpCmd = Boolean(
       explicitPinnedCheck ||
         explicitSpecialistFace ||
         /^@[a-z0-9_.-]+/i.test(trimmedMsg) ||
-        isExplicitHardwareCmd
+        isExplicitHardwareCmd ||
+        isExplicitTaskOrReminderCmd
     );
     const allowSupportEntry =
       (route.primary === "vision" || route.primary === "karen") && priorActiveFace !== "karen";
@@ -11245,7 +11248,7 @@ export class Agent {
       explicitOperatorCommand: explicitOpCmd,
       clearIntentChange: route.primary !== priorActiveFace,
       emergencyLockActive: Boolean(emergencyUpdate.state.active),
-      pendingActionActive: Boolean(currentSessionState?.pending_action),
+      pendingActionActive: Boolean(currentSessionState?.pending_action) && !isExplicitTaskOrReminderCmd,
       safetyClosureLockActive: Boolean(currentSessionState?.safety_closure_lock),
       emotionalConversation:
         !isExplicitHardwareCmd &&
