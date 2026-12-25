@@ -11142,12 +11142,41 @@
         window.mindscapeHardwareBridge = window.mindscapeHardwareBridge || {
             torchTrack: null,
             torchStream: null,
-            torchAutoReleaseTimer: null,
-            async releaseAllCameraAndTorch(reason) {
-                if (this.torchAutoReleaseTimer) {
-                    clearTimeout(this.torchAutoReleaseTimer);
-                    this.torchAutoReleaseTimer = null;
+            torchState: 'off',
+            getNativeBridge() {
+                const candidate = window.VisionNativeBridge || window.AndroidBridge || null;
+                if (candidate && typeof candidate.executeControl === 'function') return candidate;
+                return null;
+            },
+            async dispatchLocalControl(action, value) {
+                const nativeBridge = this.getNativeBridge();
+                if (!nativeBridge) {
+                    const isFlashlight = action === 'flashlight_on' || action === 'flashlight_off';
+                    return {
+                        ok: false,
+                        status: 'bridge_not_connected',
+                        message: isFlashlight
+                            ? 'Hardware flashlight bridge is not connected. No action was executed.'
+                            : 'Local hardware bridge is not connected. No action was executed.',
+                    };
                 }
+                const rawResult = await nativeBridge.executeControl(JSON.stringify({ action, value }));
+                const parsed = typeof rawResult === 'string' ? JSON.parse(rawResult) : rawResult;
+                if (!parsed || parsed.ok !== true) {
+                    return {
+                        ok: false,
+                        status: 'failed',
+                        message: (parsed && parsed.message) || 'Local device bridge rejected the command.',
+                    };
+                }
+                return {
+                    ok: true,
+                    status: 'executed',
+                    state: parsed.state || null,
+                    message: parsed.message || 'Executed on local device.',
+                };
+            },
+            async releaseAllCameraAndTorch(reason) {
                 const tracksToStop = new Set();
                 if (this.torchTrack) tracksToStop.add(this.torchTrack);
                 if (this.torchStream && typeof this.torchStream.getTracks === 'function') {
@@ -11164,11 +11193,6 @@
                     }
                 }
                 for (const t of tracksToStop) {
-                    try {
-                        if (t && t.kind === 'video' && typeof t.applyConstraints === 'function') {
-                            await t.applyConstraints({ advanced: [{ torch: false }] });
-                        }
-                    } catch {}
                     try { if (t) t.stop(); } catch {}
                 }
                 if (window.__visionMediaStreams && this.torchStream) {
@@ -11179,17 +11203,39 @@
                 stopLiveMediaStream();
                 const strip = document.getElementById('mediaStrip');
                 if (strip && !attachedImageData) strip.classList.remove('visible');
-                if (reason) showToast(`Camera & torch released (${reason}).`);
+                if (reason) showToast(`Camera stream released (${reason}).`);
             },
             async setRemoteTorch(wantOn) {
-                if (this.torchAutoReleaseTimer) {
-                    clearTimeout(this.torchAutoReleaseTimer);
-                    this.torchAutoReleaseTimer = null;
+                const result = await this.dispatchLocalControl(wantOn ? 'flashlight_on' : 'flashlight_off', Boolean(wantOn));
+                if (result.ok && result.state && typeof result.state.flashlight === 'string') {
+                    this.torchState = result.state.flashlight;
                 }
-                if (!wantOn) {
-                    await this.releaseAllCameraAndTorch('torch off');
+                return result;
+            },
+            async setLocalVolume(level) {
+                return this.dispatchLocalControl('set_volume', Number(level));
+            },
+            async setLocalBrightness(level) {
+                return this.dispatchLocalControl('set_brightness', Number(level));
+            },
+            async triggerLocalVibration(pattern) {
+                if (this.getNativeBridge()) {
+                    return this.dispatchLocalControl('vibrate', pattern);
                 }
-                return { ok: false, message: 'Hardware flashlight bridge is not connected. No action was executed.' };
+                if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    const accepted = navigator.vibrate(pattern || 120);
+                    return {
+                        ok: Boolean(accepted),
+                        status: accepted ? 'executed' : 'failed',
+                        state: { vibrated: Boolean(accepted) },
+                        message: accepted ? 'Device vibration triggered.' : 'Device vibration request rejected.',
+                    };
+                }
+                return {
+                    ok: false,
+                    status: 'bridge_not_connected',
+                    message: 'Local hardware bridge is not connected. No action was executed.',
+                };
             },
             async executeActions(actions) {
                 if (!Array.isArray(actions) || actions.length === 0) return;
@@ -11201,11 +11247,16 @@
                     }
                     if (act.type === 'torch') {
                         const wantOn = act.state === 'on';
-                        if (!wantOn) {
-                            await this.releaseAllCameraAndTorch('torch off');
-                            continue;
-                        }
-                        showToast('Hardware flashlight bridge is not connected. No action was executed.');
+                        const res = await this.setRemoteTorch(wantOn);
+                        showToast(res.message || (res.ok ? `Flashlight state: ${this.torchState}` : 'Local hardware bridge is not connected. No action was executed.'));
+                        continue;
+                    } else if (act.type === 'volume') {
+                        const res = await this.setLocalVolume(act.value);
+                        showToast(res.message || 'Local hardware bridge is not connected. No action was executed.');
+                        continue;
+                    } else if (act.type === 'brightness') {
+                        const res = await this.setLocalBrightness(act.value);
+                        showToast(res.message || 'Local hardware bridge is not connected. No action was executed.');
                         continue;
                     } else if (act.type === 'bluetooth_scan') {
                         if (!navigator.bluetooth || typeof navigator.bluetooth.requestDevice !== 'function') {
@@ -11248,15 +11299,8 @@
                             showToast(`Notification (in-app): ${noteText}`);
                         }
                     } else if (act.type === 'vibrate') {
-                        try {
-                            if (navigator.vibrate && navigator.vibrate([180, 60, 180])) {
-                                showToast('Device vibration triggered.');
-                            } else {
-                                showToast('Vibration API unsupported or silent on this browser.');
-                            }
-                        } catch {
-                            showToast('Vibration API unsupported on this browser.');
-                        }
+                        const res = await this.triggerLocalVibration(act.value);
+                        showToast(res.message || 'Local hardware bridge is not connected. No action was executed.');
                     }
                 }
             }

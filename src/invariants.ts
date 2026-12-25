@@ -499,6 +499,9 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_phone_format" };
   }
   if (canonKey === "operator_email") {
+    if (/(?:^test[._+-]?[^@]*@|@(?:test|invalid|localhost)\b)/i.test(normalizedValue.trim())) {
+      return { ok: false, normalizedKey, normalizedValue: "", reason: "test_or_placeholder_value" };
+    }
     if (isPlausibleEmail(normalizedValue)) {
       return { ok: true, normalizedKey, normalizedValue };
     }
@@ -589,6 +592,59 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     WAKE_OR_CONVERSATIONAL_IDENTITY_VALUES.has(lower)
   ) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_goal_filler" };
+  }
+  if (
+    HUMAN_PROFILE_ALLOWLIST.has(canonKey) &&
+    /^(?:test(?:[\s_-]*(?:value|user|data|entry|profile|item|account|\d+)?)?|dummy(?:\s+\w+)?|sample(?:\s+\w+)?|placeholder|temp(?:orary)?|asdf+|qwerty+|foo|bar|baz|lorem\s+ipsum)$/i.test(
+      normalizedValue.trim()
+    )
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "test_or_placeholder_value" };
+  }
+  if (/^say_i_/i.test(normalizedKey) || /^say\s+i\s+/i.test(normalizedValue)) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "echoed_directive_not_fact" };
+  }
+  if (
+    canonKey === "operator_likes" ||
+    canonKey === "operator_dislikes" ||
+    canonKey === "operator_preference"
+  ) {
+    const rawParts = normalizedValue
+      .split(/\s*(?:,|;|\|)\s*/)
+      .map((p) => p.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    const dedupedParts: string[] = [];
+    const seenParts = new Set<string>();
+    for (const part of rawParts) {
+      if (
+        /^(?:and|or|but|so|with|for|of|to|in|at|on|by|from|that|this|which|like|because|really|very|also|you|say)\b/i.test(
+          part
+        ) ||
+        /\b(?:and|or|but|with|for|of|to|in|at|on|by|from|the|a|an|my|your|that|this|you)$/i.test(part) ||
+        /[—–]|what\s+i\s+can\s+do|pull\s+up\s+my|generate\s+a\s+reminder/i.test(part)
+      ) {
+        continue;
+      }
+      const partKey = part.toLowerCase().replace(/[^a-z0-9 ]+/g, "").replace(/\s+/g, " ").trim();
+      if (!partKey || partKey.length < 2) continue;
+      if (seenParts.has(partKey)) continue;
+      seenParts.add(partKey);
+      dedupedParts.push(part);
+    }
+    if (dedupedParts.length === 0) {
+      return { ok: false, normalizedKey, normalizedValue: "", reason: "fragmented_preference_or_like" };
+    }
+    normalizedValue = dedupedParts.join(", ");
+    const repeatedPhraseMatch = normalizedValue.match(/\b([a-z0-9]+(?:\s+[a-z0-9]+){1,4})\s+\1\b/i);
+    if (repeatedPhraseMatch) {
+      normalizedValue = normalizedValue.replace(repeatedPhraseMatch[0], repeatedPhraseMatch[1]).replace(/\s+/g, " ").trim();
+    }
+  }
+  if (
+    /^test(?:[\s_-]*(?:value|user|data|entry|profile|item|account|\d+))$/i.test(normalizedValue) ||
+    /^test_/.test(normalizedKey)
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "test_or_placeholder_value" };
   }
 
   return { ok: true, normalizedKey, normalizedValue };
@@ -1295,6 +1351,15 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
     return { title: "", dueAtIso: null, dueDisplay: null, isPastDate: false, hasExplicitDate: false };
   }
 
+  const stripReminderLead = (s: string): string =>
+    s
+      .trim()
+      .replace(/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:to|about|for|that|called|named|titled)\s+/i, "")
+      .replace(/^[:=\-–—]+\s*/, "")
+      .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
   const relMatch = cleaned.match(/\bin\s+(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?|hrs?|hours?|days?)\b/i);
   if (relMatch) {
     const amount = Number(relMatch[1]);
@@ -1307,13 +1372,7 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
           ? 60_000
           : 1000;
     const target = new Date(now.getTime() + amount * mult);
-    const title = cleaned
-      .replace(relMatch[0], "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/^(?:to|about|for)\s+/i, "")
-      .replace(/\s+(?:to|about|for)$/i, "")
-      .trim();
+    const title = stripReminderLead(cleaned.replace(relMatch[0], ""));
     return {
       title: title || "Scheduled reminder",
       dueAtIso: target.toISOString(),
@@ -1330,12 +1389,7 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
     const mm = isoMatch[3] ? isoMatch[3].padStart(2, "0") : "00";
     const candidate = new Date(`${dateStr}T${hh}:${mm}:00Z`);
     const valid = !Number.isNaN(candidate.getTime());
-    const title = cleaned
-      .replace(isoMatch[0], "")
-      .replace(/^(?:to|about|for)\s+/i, "")
-      .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const title = stripReminderLead(cleaned.replace(isoMatch[0], ""));
     return {
       title: title || "Scheduled reminder",
       dueAtIso: valid ? candidate.toISOString() : null,
@@ -1367,12 +1421,9 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
     if (passedToday) target.setDate(target.getDate() + 1);
     let stripped = cleaned;
     if (timeMatch) stripped = stripped.replace(timeMatch[0], "");
-    stripped = stripped
-      .replace(/\b(?:tomorrow|tonight|this\s+evening|this\s+afternoon|this\s+morning)\b/gi, "")
-      .replace(/^(?:to|about|for)\s+/i, "")
-      .replace(/\s+(?:on|by|at|for|to|about)$/i, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    stripped = stripReminderLead(
+      stripped.replace(/\b(?:tomorrow|tonight|this\s+evening|this\s+afternoon|this\s+morning)\b/gi, "")
+    );
     return {
       title: stripped || "Scheduled reminder",
       dueAtIso: target.toISOString(),
@@ -1383,7 +1434,7 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
   }
 
   return {
-    title: cleaned.replace(/^(?:to|about|for)\s+/i, "").trim(),
+    title: stripReminderLead(cleaned),
     dueAtIso: null,
     dueDisplay: null,
     isPastDate: false,
@@ -2147,7 +2198,7 @@ export function classifyMemoryInput(rawText: string): MemoryInputClassification 
     };
   }
 
-  if (/^(?:please\s+)?when\s+i\s+say\s+["']?[^"']+?["']?\s*,?\s*(?:i\s+mean|it\s+means|change\s+to|replace\s+with)\s+["']?[^"'.!?]+["']?[.!?\s]*$/i.test(s)) {
+  if (/^(?:(?:please|voice\s+correction)\s*[:=-]?\s+)*when\s+i\s+say\s+["']?[^"']+?["']?\s*,?\s*(?:i\s+mean|it\s+means|change\s+to|replace\s+with)\s+["']?[^"'.!?]+["']?[.!?\s]*$/i.test(s)) {
     return {
       inputClass: "nonsense_reaction",
       allowProfileWrite: false,
@@ -2859,6 +2910,26 @@ export function buildCanonicalUserProfile(input: {
   if (profileRow?.health_notes) {
     candidates.push({ key: "operator_health_notes", value: profileRow.health_notes, category: "profile", updated_at: profileRowIso });
   }
+  const prefs = profileRow?.preferences;
+  if (prefs && typeof prefs === "object") {
+    const prefMappings: Array<[string, string]> = [
+      ["goal", "goal"],
+      ["favorite_food", "favorite_food"],
+      ["likes", "operator_likes"],
+      ["operator_likes", "operator_likes"],
+      ["dislikes", "operator_dislikes"],
+      ["operator_dislikes", "operator_dislikes"],
+      ["communication_style", "communication_style"],
+      ["preference", "operator_preference"],
+      ["operator_preference", "operator_preference"],
+    ];
+    for (const [srcKey, canonPrefKey] of prefMappings) {
+      const rawVal = prefs[srcKey];
+      if (typeof rawVal === "string" && rawVal.trim()) {
+        candidates.push({ key: canonPrefKey, value: rawVal.trim(), category: "profile", updated_at: profileRowIso });
+      }
+    }
+  }
 
   for (const cm of input.coreMemories || []) {
     if (cm && cm.key && cm.value) {
@@ -3136,6 +3207,61 @@ export function didUserSwitchTopicAwayFromPending(
   }
   return false;
 }
+
+export function isFullProfilePhrasing(text: string): boolean {
+  const s = String(text || "")
+    .trim()
+    .replace(/^@[a-z0-9_.-]+[:,]?\s*/i, "")
+    .replace(/[.!?]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return false;
+  return /^(?:please\s+)?(?:show|display|get|give|read|list|tell\s+me|view|check|recall|summarize|print)\s+(?:me\s+)?(?:my\s+(?:full\s+|complete\s+|saved\s+|stored\s+|canonical\s+)?(?:profile|details|info|information|account\s+details|saved\s+details|user\s+profile|facts|memories)|everything\s+(?:you\s+)?(?:know|remember|saved|stored)\s+about\s+me|all\s+(?:my\s+)?(?:profile|details|info|information|facts|memories)|about\s+me|who\s+i\s+am)$/i.test(s)
+    || /^(?:what(?:'s|\s+is|\s+are)\s+(?:my\s+)?(?:full\s+|complete\s+|saved\s+|stored\s+)?(?:profile|details|info|information|account\s+details|saved\s+details|user\s+profile)|what\s+do\s+you\s+(?:know|remember|have|hold|store)\s+(?:about|on|for)\s+me|tell\s+me\s+(?:everything\s+)?about\s+(?:myself|me)|my\s+(?:full\s+|complete\s+)?profile(?:\s+summary)?|profile\s+summary|who\s+am\s+i|recall\s+(?:all|everything|my\s+profile))$/i.test(s);
+}
+
+export function validateStructuredMarkdown(markdown: string): { ok: boolean; issues: string[] } {
+  const issues: string[] = [];
+  const raw = String(markdown || "");
+  if (!raw.trim()) {
+    return { ok: false, issues: ["empty_content"] };
+  }
+  const lines = raw.split(/\r?\n/);
+  let bulletCount = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (/^\|.*\|$/.test(trimmed) || /^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) {
+      issues.push(`table_syntax_line_${i + 1}`);
+      continue;
+    }
+    if (/^(?:[-*_]{3,}|={3,})$/.test(trimmed)) {
+      issues.push(`stray_separator_line_${i + 1}`);
+      continue;
+    }
+    if (/^[-*]\s*$/.test(trimmed)) {
+      issues.push(`empty_bullet_line_${i + 1}`);
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      bulletCount += 1;
+      const body = trimmed.replace(/^[-*]\s+/, "");
+      const boldMatch = body.match(/^\*\*([^*:]+)(?::\*\*|\*\*:)\s*(.*)$/);
+      if (!boldMatch) {
+        issues.push(`missing_bold_label_line_${i + 1}`);
+      } else if (!boldMatch[2].trim()) {
+        issues.push(`empty_value_line_${i + 1}`);
+      }
+      continue;
+    }
+    issues.push(`non_bullet_line_${i + 1}`);
+  }
+  if (bulletCount === 0) {
+    issues.push("no_bullets");
+  }
+  return { ok: issues.length === 0, issues };
+}
+
 
 
 

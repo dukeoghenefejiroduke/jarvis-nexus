@@ -59,7 +59,7 @@ export type ConnectedAppId =
 
 export interface BoundDeviceRecord {
   device_id: string;
-  account_id: "owner_primary";
+  account_id: string;
   platform: DevicePlatform;
   label: string;
   capabilities: string[];
@@ -676,7 +676,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
     if (this.mongoConnected && this.devicesCollection) {
       try {
         await this.devicesCollection.updateOne(
-          { device_id: record.device_id, account_id: "owner_primary" },
+          { device_id: record.device_id, account_id: record.account_id },
           { $set: record },
           { upsert: true }
         );
@@ -1128,6 +1128,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
 
   async registerOrUpdateDevice(input: {
     device_id: string;
+    owner_id?: string;
     platform?: string;
     label?: string;
     capabilities?: string[];
@@ -1144,9 +1145,20 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       .slice(0, 48);
     const now = new Date().toISOString();
     const existing = this.devicesMap.get(cleanId);
+    const requestedOwner = input.owner_id ? String(input.owner_id).trim().slice(0, 80) : "";
+    if (
+      existing &&
+      requestedOwner &&
+      existing.account_id &&
+      existing.account_id !== "owner_primary" &&
+      existing.account_id !== requestedOwner
+    ) {
+      throw new Error("Device ID is already registered to a different owner.");
+    }
+    const resolvedOwner = requestedOwner || existing?.account_id || "owner_primary";
     const record: BoundDeviceRecord = {
       device_id: cleanId || `device_${crypto.randomBytes(3).toString("hex")}`,
-      account_id: "owner_primary",
+      account_id: resolvedOwner,
       platform: normalizeDevicePlatform(input.platform || existing?.platform || input.label),
       label: ((input.label || existing?.label || cleanId).trim() || cleanId).slice(0, 64),
       capabilities: Array.isArray(input.capabilities)

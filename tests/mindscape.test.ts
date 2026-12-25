@@ -6026,12 +6026,12 @@ test("56. Torch/camera/voice stop pre-LLM release, honest self-origin & camera L
     const torchOnAsk = await stopAgent.chat("Turn on my torch");
     assert.match(torchOnAsk, /Hardware flashlight bridge is not connected\. No action was executed\./i);
 
-    // Verify frontend safe stream release + torch:false + srcObject=null + vision stop (no camera torch fallback)
+    // Verify frontend safe stream release + srcObject=null + vision stop + no auto-timeout camera torch fallback
     const html = fs.readFileSync(path.join(process.cwd(), "public", "index.html"), "utf-8");
     assert.match(html, /releaseAllCameraAndTorch/);
-    assert.match(html, /torchAutoReleaseTimer/);
+    assert.doesNotMatch(html, /torchAutoReleaseTimer/);
+    assert.match(html, /getNativeBridge/);
     assert.match(html, /srcObject\s*=\s*null/);
-    assert.match(html, /torch:\s*false/);
     assert.match(html, /vision\\s\+stop/);
 
     // 2. Honest self-identity: own origin never flagged as scam/phishing; camera LED explained honestly

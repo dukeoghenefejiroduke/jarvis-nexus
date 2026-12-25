@@ -309,36 +309,81 @@ export class ToolRegistry {
   }
 
   private registerDefaultTools(): void {
+    const resolveDefaultTimezone = (): string => {
+      const candidate = String(process.env.MINDSCAPE_TIMEZONE || "").trim() || "Africa/Lagos";
+      try {
+        new Intl.DateTimeFormat("en-NG", { timeZone: candidate }).format(new Date());
+        return candidate;
+      } catch {
+        return "Africa/Lagos";
+      }
+    };
+    const defaultTimezone = resolveDefaultTimezone();
+    const defaultLocale = String(process.env.MINDSCAPE_LOCALE || "").trim() || "en-NG";
+
     this.register(
       "get_current_time",
-      "Get the current date and time.",
-      { type: "object", properties: {}, required: [] },
-      () => {
+      "Get the current date and time in the active timezone (defaults to Africa/Lagos).",
+      {
+        type: "object",
+        properties: {
+          timezone: { type: "string", description: "Optional IANA timezone override." },
+          locale: { type: "string", description: "Optional BCP-47 locale override." },
+        },
+        required: [],
+      },
+      (args) => {
         const now = new Date();
+        let tz = String(args?.timezone || "").trim() || defaultTimezone;
+        let safeLocale = String(args?.locale || "").trim() || defaultLocale;
+        try {
+          new Intl.DateTimeFormat("en-NG", { timeZone: tz }).format(now);
+        } catch {
+          tz = defaultTimezone;
+        }
+        try {
+          new Intl.DateTimeFormat(safeLocale).format(now);
+        } catch {
+          safeLocale = defaultLocale;
+        }
+        const parts = new Intl.DateTimeFormat("en-GB", {
+          timeZone: tz,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).formatToParts(now);
+        const pick = (type: string) => parts.find((p) => p.type === type)?.value || "00";
+        const hh = pick("hour") === "24" ? "00" : pick("hour");
+        const formattedLocal = `${pick("year")}-${pick("month")}-${pick("day")} ${hh}:${pick("minute")}:${pick("second")}`;
         return {
           iso: now.toISOString(),
-          formatted: now.toISOString().replace("T", " ").slice(0, 19),
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+          formatted: formattedLocal,
+          timezone: tz,
+          locale: safeLocale,
         };
       }
     );
 
     this.register(
       "get_time_context",
-      "Get rich local & UTC time context including date, weekday, timezone, and time-of-day period.",
+      "Get rich local time context including date, weekday, timezone (defaults to Africa/Lagos), and time-of-day period.",
       {
         type: "object",
         properties: {
-          timezone: { type: "string", description: "Optional IANA timezone (e.g. Africa/Lagos, America/New_York)." },
-          locale: { type: "string", description: "Optional BCP-47 locale (e.g. en-NG, en-GB, en-US)." },
+          timezone: { type: "string", description: "Optional IANA timezone override." },
+          locale: { type: "string", description: "Optional BCP-47 locale override." },
         },
         required: [],
       },
       (args) => {
         const now = new Date();
-        const fallbackTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        const fallbackTz = defaultTimezone;
         let tz = String(args?.timezone || "").trim() || fallbackTz;
-        const locale = String(args?.locale || "").trim() || "en-US";
+        const locale = String(args?.locale || "").trim() || defaultLocale;
         const validateTz = (candidate: string): string => {
           try {
             new Intl.DateTimeFormat(locale, { timeZone: candidate }).format(now);
@@ -352,7 +397,7 @@ export class ToolRegistry {
         try {
           new Intl.DateTimeFormat(safeLocale).format(now);
         } catch {
-          safeLocale = "en-US";
+          safeLocale = defaultLocale;
         }
         const hourPart = new Intl.DateTimeFormat("en-US", {
           timeZone: tz,
@@ -3014,6 +3059,10 @@ export class ToolRegistry {
             type: "boolean",
             description: "Explicit owner permission confirmation (required for camera_on, camera_off, lock).",
           },
+          owner_id: {
+            type: "string",
+            description: "Optional owner identifier used to isolate device routing.",
+          },
         },
         required: ["target_device", "command"],
       },
@@ -3028,6 +3077,7 @@ export class ToolRegistry {
         const rawTarget = String(args.target_device || args.device || "").trim() || "PC";
         const cmd = String(args.command || args.action || "").trim().toLowerCase();
         const confirmed = Boolean(args.confirmed);
+        const ownerId = args.owner_id ? String(args.owner_id).trim() : undefined;
         const rawPayload = args.payload_text || args.message;
         const payloadText = rawPayload ? String(rawPayload).slice(0, 500) : undefined;
 
@@ -3066,7 +3116,10 @@ export class ToolRegistry {
         }
 
         const boundDevices = this.mongoPersistence?.listDevices() || [];
-        const resolvedWs = this.wsHub?.findTargetDevice(rawTarget) || null;
+        const scopedBoundDevices = ownerId
+          ? boundDevices.filter((d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId)
+          : boundDevices;
+        const resolvedWs = this.wsHub?.findTargetDevice(rawTarget, ownerId) || null;
         if (!this.wsHub || !resolvedWs) {
           return {
             status: "offline",
@@ -3074,7 +3127,7 @@ export class ToolRegistry {
             delivered: false,
             target_device: displayDevice,
             command: cmd,
-            known_bound_devices: boundDevices.map((d) => ({
+            known_bound_devices: scopedBoundDevices.map((d) => ({
               device_id: d.device_id,
               platform: d.platform,
               label: d.label,
@@ -3086,6 +3139,7 @@ export class ToolRegistry {
 
         const wsResult = await this.wsHub.sendCommand({
           device_id: resolvedWs.device_id,
+          ...(ownerId ? { owner_id: ownerId } : {}),
           action: cmd,
           params: payloadText ? { payload_text: payloadText } : undefined,
           timeoutMs: 2500,

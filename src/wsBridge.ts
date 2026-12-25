@@ -5,10 +5,15 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 
 export interface LiveBridgeDeviceRegistration {
   device_id: string;
+  owner_id?: string;
+  name?: string;
+  room?: string;
   label?: string;
   type?: string;
+  device_role?: "local_device" | "remote_device" | "home_hub";
   platform?: string;
   capabilities?: string[];
+  state?: Record<string, unknown>;
   permission_tier?: "read" | "confirm_required" | "owner_trusted";
   permission_granted?: boolean;
   bridge_type?: string;
@@ -25,8 +30,14 @@ export interface BridgeCommandResult {
 
 export interface WizeyBridgeHooks {
   onDeviceOnline?: (reg: LiveBridgeDeviceRegistration) => void;
-  onDeviceOffline?: (deviceId: string) => void;
+  onDeviceOffline?: (deviceId: string, ownerId?: string) => void;
   onDeviceTelemetry?: (deviceId: string, telemetry: Record<string, unknown>) => void;
+  onStateSync?: (payload: {
+    device_id: string;
+    owner_id?: string;
+    state?: Record<string, unknown>;
+    devices?: Array<Record<string, unknown>>;
+  }) => void;
 }
 
 interface ConnectedBridgeSocket {
@@ -141,10 +152,12 @@ export class WizeyWebSocketBridgeHub {
     this.keepaliveTimer.unref?.();
   }
 
-  getConnectedDevices(): Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> {
+  getConnectedDevices(ownerId?: string): Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> {
+    const cleanOwner = ownerId ? String(ownerId).trim() : "";
     const out: Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> = [];
     for (const c of this.clients.values()) {
       if (c.ws.readyState !== WebSocket.OPEN && c.ws.readyState !== WebSocket.CONNECTING) continue;
+      if (cleanOwner && c.registration.owner_id && c.registration.owner_id !== cleanOwner) continue;
       out.push({
         ...c.registration,
         online: true,
@@ -191,19 +204,54 @@ export class WizeyWebSocketBridgeHub {
     };
   }
 
-  isDeviceConnected(deviceId: string): boolean {
-    return Boolean(this.findTargetDevice(deviceId));
+  isDeviceConnected(deviceId: string, ownerId?: string): boolean {
+    return Boolean(this.findTargetDevice(deviceId, ownerId));
   }
 
-  findTargetDevice(query: string): LiveBridgeDeviceRegistration | null {
+  findHomeHubForOwner(ownerId: string): LiveBridgeDeviceRegistration | null {
+    const cleanOwner = String(ownerId || "").trim();
+    if (!cleanOwner) return null;
+    for (const c of this.clients.values()) {
+      if (c.ws.readyState !== WebSocket.OPEN) continue;
+      if (c.registration.owner_id !== cleanOwner) continue;
+      const isHub =
+        c.registration.device_role === "home_hub" ||
+        (Array.isArray(c.registration.capabilities) && c.registration.capabilities.includes("home_hub")) ||
+        c.registration.type === "home_hub";
+      if (isHub) return c.registration;
+    }
+    return null;
+  }
+
+  findTargetDevice(query: string, ownerId?: string): LiveBridgeDeviceRegistration | null {
     const q = (query || "").trim().toLowerCase();
+    const cleanOwner = ownerId ? String(ownerId).trim() : "";
     if (!q) return null;
 
+    const ownerAllowed = (reg: LiveBridgeDeviceRegistration): boolean => {
+      if (!cleanOwner) return true;
+      if (!reg.owner_id) return cleanOwner === "owner_primary";
+      return reg.owner_id === cleanOwner;
+    };
+
     const exact = this.clients.get(q);
-    if (exact && exact.ws.readyState === WebSocket.OPEN) return exact.registration;
+    if (exact && exact.ws.readyState === WebSocket.OPEN && ownerAllowed(exact.registration)) {
+      return exact.registration;
+    }
+
+    const matchNameExact = (reg: LiveBridgeDeviceRegistration): boolean => {
+      const regName = String(reg.name || reg.label || "").trim().toLowerCase();
+      return Boolean(regName) && regName === q;
+    };
+
+    for (const c of this.clients.values()) {
+      if (c.ws.readyState === WebSocket.OPEN && ownerAllowed(c.registration) && matchNameExact(c.registration)) {
+        return c.registration;
+      }
+    }
 
     const matchAlias = (reg: LiveBridgeDeviceRegistration): boolean => {
-      const hay = `${reg.device_id} ${reg.label || ""} ${reg.type || ""} ${reg.platform || ""}`.toLowerCase();
+      const hay = `${reg.device_id} ${reg.name || ""} ${reg.label || ""} ${reg.type || ""} ${reg.platform || ""}`.toLowerCase();
       if (hay.includes(q)) return true;
       if (q === "pc" || q === "desktop" || q === "laptop" || q === "computer") {
         return /\b(pc|windows|mac|macos|linux|desktop|laptop|workstation)\b/i.test(hay);
@@ -226,7 +274,7 @@ export class WizeyWebSocketBridgeHub {
     };
 
     for (const c of this.clients.values()) {
-      if (c.ws.readyState === WebSocket.OPEN && matchAlias(c.registration)) {
+      if (c.ws.readyState === WebSocket.OPEN && ownerAllowed(c.registration) && matchAlias(c.registration)) {
         return c.registration;
       }
     }
@@ -252,15 +300,48 @@ export class WizeyWebSocketBridgeHub {
 
   async sendCommand(input: {
     device_id: string;
+    owner_id?: string;
     action: string;
     value?: number;
     params?: Record<string, unknown>;
     timeoutMs?: number;
   }): Promise<BridgeCommandResult | null> {
-    const resolved = this.findTargetDevice(input.device_id);
-    const norm = resolved ? resolved.device_id.trim().toLowerCase() : input.device_id.trim().toLowerCase();
+    const rawTarget = input.device_id.trim().toLowerCase();
+    const directClient = this.clients.get(rawTarget);
+    if (
+      input.owner_id &&
+      directClient &&
+      directClient.ws.readyState === WebSocket.OPEN &&
+      directClient.registration.owner_id &&
+      directClient.registration.owner_id !== input.owner_id
+    ) {
+      return {
+        ok: false,
+        device_id: rawTarget,
+        action: input.action,
+        dispatch_mode: "permission_denied",
+        message: "Command rejected: target device belongs to a different owner.",
+      };
+    }
+
+    const resolved = this.findTargetDevice(input.device_id, input.owner_id);
+    const norm = resolved ? resolved.device_id.trim().toLowerCase() : rawTarget;
     const client = this.clients.get(norm);
     if (!client || client.ws.readyState !== WebSocket.OPEN) return null;
+
+    if (
+      input.owner_id &&
+      client.registration.owner_id &&
+      client.registration.owner_id !== input.owner_id
+    ) {
+      return {
+        ok: false,
+        device_id: norm,
+        action: input.action,
+        dispatch_mode: "permission_denied",
+        message: "Command rejected: target device belongs to a different owner.",
+      };
+    }
 
     if (client.registration.permission_granted === false) {
       return {
@@ -300,6 +381,7 @@ export class WizeyWebSocketBridgeHub {
 
   async sendDeviceCommand(input: {
     target: string;
+    owner_id?: string;
     command: string;
     value?: unknown;
     action?: string;
@@ -307,10 +389,42 @@ export class WizeyWebSocketBridgeHub {
     requestId?: string;
     timeoutMs?: number;
   }): Promise<BridgeCommandResult | null> {
-    const resolved = this.findTargetDevice(input.target);
-    const norm = resolved ? resolved.device_id.trim().toLowerCase() : input.target.trim().toLowerCase();
+    const rawTarget = input.target.trim().toLowerCase();
+    const directClient = this.clients.get(rawTarget);
+    if (
+      input.owner_id &&
+      directClient &&
+      directClient.ws.readyState === WebSocket.OPEN &&
+      directClient.registration.owner_id &&
+      directClient.registration.owner_id !== input.owner_id
+    ) {
+      return {
+        ok: false,
+        device_id: rawTarget,
+        action: input.action || input.command,
+        dispatch_mode: "permission_denied",
+        message: "Command rejected: target device belongs to a different owner.",
+      };
+    }
+
+    const resolved = this.findTargetDevice(input.target, input.owner_id);
+    const norm = resolved ? resolved.device_id.trim().toLowerCase() : rawTarget;
     const client = this.clients.get(norm);
     if (!client || client.ws.readyState !== WebSocket.OPEN) return null;
+
+    if (
+      input.owner_id &&
+      client.registration.owner_id &&
+      client.registration.owner_id !== input.owner_id
+    ) {
+      return {
+        ok: false,
+        device_id: norm,
+        action: input.action || input.command,
+        dispatch_mode: "permission_denied",
+        message: "Command rejected: target device belongs to a different owner.",
+      };
+    }
 
     if (client.registration.permission_granted === false) {
       return {
@@ -451,6 +565,31 @@ export class WizeyWebSocketBridgeHub {
         }
 
         if (msgType === "register" && typeof msg.device_id === "string") {
+          const cleanRegId = msg.device_id
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]+/g, "_")
+            .slice(0, 48);
+          const ownerId =
+            typeof msg.owner_id === "string" && msg.owner_id.trim()
+              ? msg.owner_id.trim().slice(0, 80)
+              : undefined;
+          const existingSocket = this.clients.get(cleanRegId);
+          if (
+            existingSocket &&
+            existingSocket.ws !== ws &&
+            existingSocket.ws.readyState === WebSocket.OPEN &&
+            existingSocket.registration.owner_id &&
+            ownerId &&
+            existingSocket.registration.owner_id !== ownerId
+          ) {
+            sendWsJson(ws, {
+              type: "error",
+              code: "OWNER_MISMATCH",
+              message: "Device ID is already registered to a different owner.",
+            });
+            return;
+          }
           const devType =
             typeof msg.platform === "string"
               ? msg.platform.slice(0, 32)
@@ -459,14 +598,29 @@ export class WizeyWebSocketBridgeHub {
                 : typeof msg.kind === "string"
                   ? msg.kind.slice(0, 32)
                   : "device";
+          const deviceRole =
+            msg.device_role === "local_device" ||
+            msg.device_role === "remote_device" ||
+            msg.device_role === "home_hub"
+              ? msg.device_role
+              : undefined;
+          const reportedState =
+            msg.state && typeof msg.state === "object" && !Array.isArray(msg.state)
+              ? (msg.state as Record<string, unknown>)
+              : undefined;
           registerClient({
             device_id: msg.device_id,
+            ...(ownerId ? { owner_id: ownerId } : {}),
+            ...(typeof msg.name === "string" && msg.name.trim() ? { name: msg.name.trim().slice(0, 64) } : {}),
+            ...(typeof msg.room === "string" && msg.room.trim() ? { room: msg.room.trim().slice(0, 64) } : {}),
             label: typeof msg.label === "string" ? msg.label.slice(0, 64) : undefined,
             type: devType,
+            ...(deviceRole ? { device_role: deviceRole } : {}),
             platform: devType,
             capabilities: Array.isArray(msg.capabilities)
               ? msg.capabilities.slice(0, 16).map((c) => String(c).slice(0, 32))
               : [],
+            ...(reportedState ? { state: reportedState } : {}),
             permission_tier:
               msg.permission_tier === "read" ||
               msg.permission_tier === "owner_trusted" ||
@@ -483,8 +637,59 @@ export class WizeyWebSocketBridgeHub {
               label: typeof msg.label === "string" ? msg.label.slice(0, 64) : undefined,
             });
           }
+          if (activeDeviceId && (reportedState || Array.isArray(msg.devices))) {
+            this.hooks.onStateSync?.({
+              device_id: activeDeviceId,
+              owner_id: ownerId,
+              state: reportedState,
+              devices: Array.isArray(msg.devices)
+                ? (msg.devices as Array<Record<string, unknown>>)
+                : undefined,
+            });
+          }
           sendWsJson(ws, {
             type: "registered",
+            ok: true,
+            device_id: activeDeviceId,
+            ...(ownerId ? { owner_id: ownerId } : {}),
+            timestamp: new Date().toISOString(),
+          });
+          return;
+        }
+
+        if (msgType === "state_sync" && activeDeviceId) {
+          const client = this.clients.get(activeDeviceId);
+          const ownerId =
+            typeof msg.owner_id === "string" && msg.owner_id.trim()
+              ? msg.owner_id.trim().slice(0, 80)
+              : client?.registration.owner_id;
+          if (client && client.registration.owner_id && ownerId && client.registration.owner_id !== ownerId) {
+            sendWsJson(ws, {
+              type: "error",
+              code: "OWNER_MISMATCH",
+              message: "State sync rejected due to owner mismatch.",
+            });
+            return;
+          }
+          const syncedState =
+            msg.state && typeof msg.state === "object" && !Array.isArray(msg.state)
+              ? (msg.state as Record<string, unknown>)
+              : undefined;
+          if (client && syncedState) {
+            client.registration.state = { ...(client.registration.state || {}), ...syncedState };
+            client.lastHeartbeatAt = new Date().toISOString();
+            client.isAlive = true;
+          }
+          this.hooks.onStateSync?.({
+            device_id: activeDeviceId,
+            owner_id: ownerId,
+            state: syncedState,
+            devices: Array.isArray(msg.devices)
+              ? (msg.devices as Array<Record<string, unknown>>)
+              : undefined,
+          });
+          sendWsJson(ws, {
+            type: "state_sync_ack",
             ok: true,
             device_id: activeDeviceId,
             timestamp: new Date().toISOString(),
@@ -562,8 +767,9 @@ export class WizeyWebSocketBridgeHub {
       if (activeDeviceId) {
         const current = this.clients.get(activeDeviceId);
         if (current && current.ws === ws) {
+          const ownerId = current.registration.owner_id;
           this.clients.delete(activeDeviceId);
-          this.hooks.onDeviceOffline?.(activeDeviceId);
+          this.hooks.onDeviceOffline?.(activeDeviceId, ownerId);
         }
       }
     };

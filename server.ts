@@ -44,6 +44,7 @@ import {
   validateCanonicalFact,
   validateMemoryWriteCandidate,
 } from "./src/invariants.js";
+import { HomeHubRegistry } from "./src/homeHub.js";
 import { ObservabilityTracker } from "./src/observability.js";
 import {
   getMindscapeAgentMeta,
@@ -382,6 +383,7 @@ export function createMindscapeApp(options?: {
   );
   const sseClients = new Set<Response>();
   let wsHub!: WizeyWebSocketBridgeHub;
+  let homeHub!: HomeHubRegistry;
   let hardwareBridge!: HardwareSyncBridge;
 
   const broadcastSync = (eventName: string, payload: Record<string, unknown>) => {
@@ -414,8 +416,9 @@ export function createMindscapeApp(options?: {
         void mongoPersistence
           .registerOrUpdateDevice({
             device_id: reg.device_id,
+            ...(reg.owner_id ? { owner_id: reg.owner_id } : {}),
             platform: reg.platform,
-            label: reg.label,
+            label: reg.name || reg.label,
             capabilities: reg.capabilities,
             online: true,
             permission_granted: reg.permission_granted,
@@ -423,9 +426,10 @@ export function createMindscapeApp(options?: {
           .then((device) => broadcastSync("devices_update", { device }))
           .catch(() => undefined);
       },
-      onDeviceOffline: (deviceId) => {
+      onDeviceOffline: (deviceId, ownerId) => {
         mindscape.markLiveBridgeDeviceOffline(deviceId);
         hardwareBridge?.markBoundDeviceOffline(deviceId);
+        homeHub?.markHubOffline(deviceId, ownerId);
         void mongoPersistence
           .markDeviceOffline(deviceId)
           .then(() => broadcastSync("devices_update", { device_id: deviceId, online: false }))
@@ -458,8 +462,28 @@ export function createMindscapeApp(options?: {
             .catch(() => undefined);
         }
       },
+      onStateSync: (payload) => {
+        if (payload.owner_id && Array.isArray(payload.devices)) {
+          homeHub?.reconcileHubStateSync({
+            owner_id: payload.owner_id,
+            hub_device_id: payload.device_id,
+            devices: payload.devices.map((d) => ({
+              device_id: typeof d.device_id === "string" ? d.device_id : undefined,
+              name: typeof d.name === "string" ? d.name : undefined,
+              type: typeof d.type === "string" ? d.type : undefined,
+              room: typeof d.room === "string" ? d.room : undefined,
+              state:
+                d.state && typeof d.state === "object" && !Array.isArray(d.state)
+                  ? (d.state as Record<string, unknown>)
+                  : {},
+              online: d.online !== false,
+            })),
+          });
+        }
+      },
     },
   });
+  homeHub = new HomeHubRegistry({ memoryStore, wsHub });
   mindscape.attachBridgeHub(wsHub);
   const toolRegistry = new ToolRegistry(
     memoryStore,
@@ -3363,13 +3387,27 @@ export function createMindscapeApp(options?: {
     });
   });
 
-  app.get("/api/devices", (_req: Request, res: Response) => {
+  app.get("/api/devices", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const callerOwnerId =
+      resolved.user?.user_id ||
+      String(req.query.owner_id || req.headers["x-vision-owner-id"] || "").trim() ||
+      undefined;
+    const allDevices = mongoPersistence.listDevices();
+    const scopedDevices = callerOwnerId
+      ? allDevices.filter(
+          (d) =>
+            !d.account_id ||
+            d.account_id === "owner_primary" ||
+            d.account_id === callerOwnerId
+        )
+      : allDevices;
     res.json({
       status: "success",
       devices_collection: "devices",
       persistence_mode: mongoPersistence.getPersistenceMode(),
-      devices: mongoPersistence.listDevices(),
-      ws_connected_devices: wsHub.getConnectedDevices(),
+      devices: scopedDevices,
+      ws_connected_devices: wsHub.getConnectedDevices(callerOwnerId),
       ws_bridge_path: "/ws/bridge",
     });
   });
@@ -3381,7 +3419,26 @@ export function createMindscapeApp(options?: {
     }
     try {
       assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
       const deviceId = String(req.body?.device_id || "").trim();
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
       if (!deviceId) {
         res.status(400).json({ status: "error", message: "device_id is required." });
         return;
@@ -3389,10 +3446,30 @@ export function createMindscapeApp(options?: {
       if (persistenceReadyPromise) {
         await persistenceReadyPromise.catch(() => undefined);
       }
+      const existingDev = mongoPersistence
+        .listDevices()
+        .find((d) => d.device_id === deviceId.toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48));
+      if (
+        existingDev &&
+        existingDev.account_id &&
+        existingDev.account_id !== "owner_primary" &&
+        existingDev.account_id !== ownerId
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Device ID is already registered to a different owner.",
+        });
+        return;
+      }
       const devicePayload = {
         device_id: deviceId,
+        owner_id: ownerId,
         platform: req.body?.platform ? String(req.body.platform) : undefined,
-        label: req.body?.label ? String(req.body.label) : undefined,
+        label: req.body?.name
+          ? String(req.body.name)
+          : req.body?.label
+            ? String(req.body.label)
+            : undefined,
         capabilities: Array.isArray(req.body?.capabilities)
           ? req.body.capabilities.map(String)
           : undefined,
@@ -3438,8 +3515,132 @@ export function createMindscapeApp(options?: {
       res.json({
         status: "success",
         device,
-        devices: mongoPersistence.listDevices(),
+        owner_id: ownerId,
+        devices: mongoPersistence.listDevices().filter(
+          (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
+        ),
         ...(primaryRes ? { persistence: primaryRes } : {}),
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/devices/local/control", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Device controls are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          executed: false,
+          verified_readback: false,
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const deviceId = String(req.body?.device_id || req.body?.name || "").trim();
+      const action = String(req.body?.action || "").trim().toLowerCase();
+      const allowedActions = new Set([
+        "flashlight_on",
+        "flashlight_off",
+        "set_volume",
+        "set_brightness",
+        "vibrate",
+        "read_state",
+      ]);
+      if (!allowedActions.has(action)) {
+        res.status(400).json({
+          status: "error",
+          executed: false,
+          message: "Unsupported local device control action.",
+        });
+        return;
+      }
+      const target = deviceId
+        ? wsHub.findTargetDevice(deviceId, ownerId)
+        : wsHub.getConnectedDevices(ownerId).find((d) => d.device_role === "local_device") || null;
+      if (!target) {
+        const crossOwnerMatch = deviceId
+          ? wsHub.getConnectedDevices().find(
+              (d) =>
+                (d.device_id.toLowerCase() === deviceId.toLowerCase() ||
+                  (d.name || "").toLowerCase() === deviceId.toLowerCase()) &&
+                d.owner_id &&
+                d.owner_id !== ownerId
+            )
+          : null;
+        if (crossOwnerMatch) {
+          res.status(403).json({
+            status: "forbidden",
+            executed: false,
+            verified_readback: false,
+            message: "Access denied: device belongs to a different owner.",
+          });
+          return;
+        }
+        res.status(503).json({
+          status: "bridge_not_connected",
+          executed: false,
+          verified_readback: false,
+          message: "Local hardware bridge is not connected. No action was executed.",
+        });
+        return;
+      }
+      const execRes = await wsHub.sendCommand({
+        device_id: target.device_id,
+        owner_id: ownerId,
+        action,
+        ...(req.body?.value !== undefined ? { value: Number(req.body.value) } : {}),
+        timeoutMs: Math.max(200, Math.min(Number(req.body?.timeout_ms) || 4000, 15_000)),
+      });
+      if (!execRes || !execRes.ok) {
+        res.status(execRes?.dispatch_mode === "permission_denied" ? 403 : 502).json({
+          status: execRes?.dispatch_mode === "permission_denied" ? "forbidden" : "failed",
+          executed: false,
+          verified_readback: false,
+          message: execRes?.message || "Local device bridge did not acknowledge the command.",
+        });
+        return;
+      }
+      const readRes = await wsHub.sendCommand({
+        device_id: target.device_id,
+        owner_id: ownerId,
+        action: "read_state",
+        timeoutMs: Math.max(200, Math.min(Number(req.body?.timeout_ms) || 4000, 15_000)),
+      });
+      if (!readRes || !readRes.ok || !readRes.data) {
+        res.status(502).json({
+          status: "failed",
+          executed: true,
+          verified_readback: false,
+          message: "Local command dispatched, but reading back device state failed.",
+        });
+        return;
+      }
+      res.json({
+        status: "executed",
+        executed: true,
+        verified_readback: true,
+        device_id: target.device_id,
+        action,
+        state: readRes.data.state && typeof readRes.data.state === "object" ? readRes.data.state : readRes.data,
+        message: execRes.message,
       });
     } catch (err) {
       res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
@@ -3476,11 +3677,63 @@ export function createMindscapeApp(options?: {
   app.post("/api/devices/command", async (req: Request, res: Response) => {
     try {
       assertSafeMongoValue(req.body || {});
-      const device = String(req.body?.device || req.body?.target_device || req.body?.device_id || "pc").trim();
+      const resolvedAuth = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolvedAuth.user &&
+        isFullyAuthenticatedSession(resolvedAuth) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolvedAuth.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          executed: false,
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const callerOwnerId =
+        (resolvedAuth.user && isFullyAuthenticatedSession(resolvedAuth) ? resolvedAuth.user.user_id : "") ||
+        requestedOwnerId ||
+        resolvedAuth.user?.user_id ||
+        "owner_primary";
+      const device = String(req.body?.device || req.body?.target_device || req.body?.name || req.body?.device_id || "pc").trim();
       const action = String(req.body?.action || req.body?.command || "show").trim();
       const payload = req.body?.payload_text ?? req.body?.message;
       const confirmationText =
         req.body?.confirmation_text ?? req.body?.confirmationPhrase ?? req.body?.confirm_phrase;
+      const targetNorm = device.toLowerCase();
+      const allLiveWs = wsHub.getConnectedDevices();
+      const crossOwnerWs = allLiveWs.find(
+        (d) =>
+          (d.device_id.toLowerCase() === targetNorm || (d.name || "").toLowerCase() === targetNorm) &&
+          d.owner_id &&
+          d.owner_id !== callerOwnerId
+      );
+      if (crossOwnerWs) {
+        res.status(403).json({
+          status: "forbidden",
+          executed: false,
+          message: "Access denied: target device belongs to a different owner.",
+        });
+        return;
+      }
+      const persistedTarget = mongoPersistence
+        .listDevices()
+        .find((d) => d.device_id.toLowerCase() === targetNorm || d.label.toLowerCase() === targetNorm);
+      if (
+        persistedTarget &&
+        persistedTarget.account_id &&
+        persistedTarget.account_id !== "owner_primary" &&
+        persistedTarget.account_id !== callerOwnerId
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          executed: false,
+          message: "Access denied: target device belongs to a different owner.",
+        });
+        return;
+      }
       const actionKind = resolveHardwareActionKind(action);
       if (actionKind !== "custom") {
         const phraseCheck = verifySpecificConfirmationPhrase(
@@ -3516,6 +3769,7 @@ export function createMindscapeApp(options?: {
                 {
                   target_device: device,
                   command: action,
+                  owner_id: callerOwnerId,
                   payload_text: payload ? String(payload) : undefined,
                   confirmed: actionKind !== "custom" ? true : Boolean(req.body?.confirmed),
                 },
@@ -3735,6 +3989,151 @@ export function createMindscapeApp(options?: {
       stored: false,
       message: "Voice corrections are rejected by the memory gate and are not saved to any store.",
     });
+  });
+
+  app.get("/api/home/devices", (req: Request, res: Response) => {
+    const resolved = resolveActiveUserForRequest(req);
+    const requestedOwnerId = String(req.query.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+    if (
+      resolved.user &&
+      isFullyAuthenticatedSession(resolved) &&
+      requestedOwnerId &&
+      requestedOwnerId !== resolved.user.user_id
+    ) {
+      res.status(403).json({
+        status: "forbidden",
+        message: "Access denied: owner identifier does not match active session.",
+      });
+      return;
+    }
+    const ownerId =
+      (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+      requestedOwnerId ||
+      resolved.user?.user_id ||
+      "owner_primary";
+    res.json({
+      status: "success",
+      owner_id: ownerId,
+      hub_connected: Boolean(wsHub.findHomeHubForOwner(ownerId)),
+      devices: homeHub.listDevices(ownerId),
+    });
+  });
+
+  app.post("/api/home/devices/register", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Home device registration is disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const reg = homeHub.registerDevice({
+        owner_id: ownerId,
+        hub_device_id: req.body?.hub_device_id ? String(req.body.hub_device_id) : undefined,
+        device_id: req.body?.device_id ? String(req.body.device_id) : undefined,
+        name: String(req.body?.name || ""),
+        type: String(req.body?.type || ""),
+        room: String(req.body?.room || ""),
+        state:
+          req.body?.state && typeof req.body.state === "object" && !Array.isArray(req.body.state)
+            ? (req.body.state as Record<string, unknown>)
+            : undefined,
+        online: req.body?.online !== undefined ? Boolean(req.body.online) : true,
+      });
+      if (!reg.ok) {
+        res.status(reg.statusCode || 400).json({ status: "error", message: reg.error });
+        return;
+      }
+      res.json({
+        status: "success",
+        device: reg.device,
+        devices: homeHub.listDevices(ownerId),
+      });
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
+  });
+
+  app.post("/api/home/hub/command", async (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Home hub controls are disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      assertSafeMongoValue(req.body || {});
+      const resolved = resolveActiveUserForRequest(req);
+      const requestedOwnerId = String(req.body?.owner_id || req.headers["x-vision-owner-id"] || "").trim();
+      if (
+        resolved.user &&
+        isFullyAuthenticatedSession(resolved) &&
+        requestedOwnerId &&
+        requestedOwnerId !== resolved.user.user_id
+      ) {
+        res.status(403).json({
+          status: "forbidden",
+          executed: false,
+          verified_readback: false,
+          message: "Access denied: owner identifier does not match active session.",
+        });
+        return;
+      }
+      const ownerId =
+        (resolved.user && isFullyAuthenticatedSession(resolved) ? resolved.user.user_id : "") ||
+        requestedOwnerId ||
+        resolved.user?.user_id ||
+        "owner_primary";
+      const sessionId = String(req.body?.session_id || req.headers["x-vision-session-id"] || "default").trim();
+      const outcome = await homeHub.executeCommand({
+        owner_id: ownerId,
+        session_id: sessionId,
+        device_id: req.body?.device_id ? String(req.body.device_id) : undefined,
+        name: req.body?.name ? String(req.body.name) : undefined,
+        room: req.body?.room ? String(req.body.room) : undefined,
+        action: String(req.body?.action || "status"),
+        params:
+          req.body?.params && typeof req.body.params === "object" && !Array.isArray(req.body.params)
+            ? (req.body.params as Record<string, unknown>)
+            : undefined,
+        confirmed: Boolean(req.body?.confirmed),
+        confirmation_id: req.body?.confirmation_id ? String(req.body.confirmation_id) : undefined,
+        timeoutMs: req.body?.timeout_ms ? Number(req.body.timeout_ms) : undefined,
+      });
+      const httpCode =
+        outcome.status === "executed" || outcome.status === "read_only"
+          ? 200
+          : outcome.status === "confirmation_required"
+            ? 202
+            : outcome.status === "forbidden"
+              ? 403
+              : outcome.status === "not_found"
+                ? 404
+                : outcome.status === "ambiguous"
+                  ? 409
+                  : outcome.status === "offline" || outcome.status === "bridge_not_connected"
+                    ? 503
+                    : 502;
+      res.status(httpCode).json(outcome);
+    } catch (err) {
+      res.status(400).json({ status: "error", message: safeExceptionMessage(err) });
+    }
   });
 
   app.get("/api/home/state", (_req: Request, res: Response) => {
@@ -4053,10 +4452,15 @@ export function createMindscapeApp(options?: {
       ? `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
       : String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
 
-    const clientAppState =
+    const rawClientAppState =
       req.body?.app_state && typeof req.body.app_state === "object"
         ? (req.body.app_state as AppStatePromptContext)
         : undefined;
+    const clientAppState: AppStatePromptContext = {
+      ...(rawClientAppState || {}),
+      timezone: rawClientAppState?.timezone || "Africa/Lagos",
+      locale: rawClientAppState?.locale || "en-NG",
+    };
     const isOfflineClient = Boolean(req.body?.offline ?? clientAppState?.offline);
 
     const responseText = await agent.chat(
