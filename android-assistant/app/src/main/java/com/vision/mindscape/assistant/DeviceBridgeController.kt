@@ -51,6 +51,11 @@ class DeviceBridgeController(
     private val random = SecureRandom()
     @Volatile
     private var torchEnabled = false
+    private val torchCallbackRegistered = AtomicBoolean(false)
+    @Volatile
+    private var lastTorchReadbackAt = 0L
+    @Volatile
+    private var torchReadbackCameraId: String? = null
 
     fun getDeviceSignature(): String = getOrCreateDeviceSignature(context)
 
@@ -150,7 +155,12 @@ class DeviceBridgeController(
         return result.toString()
     }
 
-    fun executeAction(action: String, confirmed: Boolean, message: String? = null): JSONObject {
+    fun executeAction(
+        action: String,
+        confirmed: Boolean,
+        message: String? = null,
+        params: JSONObject? = null
+    ): JSONObject {
         if (!confirmed) {
             return JSONObject().apply {
                 put("ok", false)
@@ -161,24 +171,46 @@ class DeviceBridgeController(
             }
         }
 
+        val parsedValue = params?.let {
+            when {
+                it.has("level_pct") -> it.optInt("level_pct", -1).takeIf { v -> v >= 0 }
+                it.has("percent") -> it.optInt("percent", -1).takeIf { v -> v >= 0 }
+                it.has("volume_pct") -> it.optInt("volume_pct", -1).takeIf { v -> v >= 0 }
+                it.has("brightness_pct") -> it.optInt("brightness_pct", -1).takeIf { v -> v >= 0 }
+                it.has("value") -> it.optInt("value", -1).takeIf { v -> v >= 0 }
+                else -> null
+            }
+        }
+
         return when (action) {
             "turn_on", "torch_on", "flashlight_on", "android_torch_on" -> setTorchState(true)
             "turn_off", "torch_off", "flashlight_off", "android_torch_off" -> setTorchState(false)
+            "set_volume", "volume", "android_volume" -> setVolumePercent(parsedValue)
+            "set_brightness", "brightness", "android_brightness" -> setBrightnessPercent(parsedValue)
+            "vibrate", "vibration", "android_vibrate" -> {
+                val ms = params?.optLong("duration_ms", 250L) ?: 250L
+                triggerVibration(ms)
+            }
+            "airplane_mode_status", "get_airplane_mode" -> readAirplaneModeState(false)
+            "airplane_mode", "airplane_mode_on", "airplane_mode_off", "toggle_airplane_mode" -> readAirplaneModeState(true)
             "notify", "notification", "android_notify" -> showRemoteNotification(message ?: "Remote V.I.S.I.O.N. alert")
             "status", "battery", "audio_status", "android_telemetry" -> {
                 val battery = readBatteryTelemetry()
                 val audio = readAudioTelemetry()
+                val airplane = readAirplaneModeState(false).optJSONObject("data")?.optBoolean("airplane_mode", false) ?: false
                 JSONObject().apply {
                     put("ok", true)
                     put("status", "success")
+                    put("verified_readback", true)
                     put("action", action)
-                    put("message", "Android telemetry read (battery ${battery.first}%, volume ${audio.first}%).")
+                    put("message", "Android telemetry read (battery ${battery.first}%, volume ${audio.first}%, airplane ${if (airplane) "ON" else "OFF"}).")
                     put("data", JSONObject().apply {
                         put("torch_on", torchEnabled)
                         put("battery_pct", battery.first)
                         put("charging", battery.second)
                         put("volume_pct", audio.first)
                         put("muted", audio.second)
+                        put("airplane_mode", airplane)
                     })
                 }
             }
@@ -229,6 +261,33 @@ class DeviceBridgeController(
         }
     }
 
+    private fun ensureTorchCallbackRegistered(cameraManager: CameraManager) {
+        if (torchCallbackRegistered.compareAndSet(false, true)) {
+            try {
+                cameraManager.registerTorchCallback(
+                    object : CameraManager.TorchCallback() {
+                        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                            torchEnabled = enabled
+                            lastTorchReadbackAt = System.currentTimeMillis()
+                            if (enabled || torchReadbackCameraId == cameraId) {
+                                torchReadbackCameraId = cameraId
+                            }
+                        }
+
+                        override fun onTorchModeUnavailable(cameraId: String) {
+                            if (torchReadbackCameraId == cameraId) {
+                                torchReadbackCameraId = null
+                            }
+                        }
+                    },
+                    null
+                )
+            } catch (_: Exception) {
+                torchCallbackRegistered.set(false)
+            }
+        }
+    }
+
     private fun setTorchState(enable: Boolean): JSONObject {
         if (!hasPermission(Manifest.permission.CAMERA)) {
             return JSONObject().apply {
@@ -240,6 +299,7 @@ class DeviceBridgeController(
         }
         return try {
             val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            ensureTorchCallbackRegistered(cameraManager)
             val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
                 val chars = cameraManager.getCameraCharacteristics(id)
                 chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
@@ -251,20 +311,221 @@ class DeviceBridgeController(
                     put("message", "No hardware camera flash unit detected on this Android device.")
                 }
             }
+            val beforeTs = System.currentTimeMillis()
             cameraManager.setTorchMode(cameraId, enable)
-            torchEnabled = enable
+            var observed = false
+            val deadline = beforeTs + 1500L
+            while (System.currentTimeMillis() < deadline) {
+                if (lastTorchReadbackAt >= beforeTs && torchEnabled == enable) {
+                    observed = true
+                    break
+                }
+                try {
+                    Thread.sleep(50L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+            if (!observed) {
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("status", "readback_unverified")
+                    put("verified_readback", false)
+                    put("action", if (enable) "android_torch_on" else "android_torch_off")
+                    put("message", "Flashlight command was sent, but OS TorchCallback read-back did not confirm the requested state.")
+                    put("data", JSONObject().put("torch_on", torchEnabled).put("verified_readback", false))
+                }
+            }
             JSONObject().apply {
                 put("ok", true)
                 put("status", "success")
+                put("verified_readback", true)
                 put("action", if (enable) "android_torch_on" else "android_torch_off")
-                put("message", "Android hardware flashlight turned ${if (enable) "ON" else "OFF"}.")
-                put("data", JSONObject().put("torch_on", enable))
+                put("message", "Android hardware flashlight verified ${if (torchEnabled) "ON" else "OFF"} (no timeout, no camera stream).")
+                put("data", JSONObject().put("torch_on", torchEnabled).put("verified_readback", true))
             }
         } catch (ex: Exception) {
             JSONObject().apply {
                 put("ok", false)
                 put("status", "error")
+                put("verified_readback", false)
                 put("message", "Failed to toggle Android flashlight: ${ex.message ?: "hardware error"}")
+            }
+        }
+    }
+
+    private fun setVolumePercent(targetPct: Int?): JSONObject {
+        return try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return JSONObject().apply {
+                    put("ok", false)
+                    put("status", "error")
+                    put("verified_readback", false)
+                    put("message", "AudioManager unavailable.")
+                }
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val clampedPct = (targetPct ?: ((audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / max)).coerceIn(0, 100)
+            val desiredIndex = Math.round((clampedPct / 100.0) * max).toInt().coerceIn(0, max)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, desiredIndex, 0)
+            val actualIndex = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val actualPct = (actualIndex * 100) / max
+            JSONObject().apply {
+                put("ok", true)
+                put("status", "success")
+                put("verified_readback", true)
+                put("action", "set_volume")
+                put("message", "Android media volume read back at $actualPct%.")
+                put("data", JSONObject().apply {
+                    put("volume_pct", actualPct)
+                    put("volume_index", actualIndex)
+                    put("volume_max", max)
+                    put("muted", actualIndex == 0)
+                    put("verified_readback", true)
+                })
+            }
+        } catch (ex: Exception) {
+            JSONObject().apply {
+                put("ok", false)
+                put("status", "error")
+                put("verified_readback", false)
+                put("message", "Failed to set Android volume: ${ex.message ?: "hardware error"}")
+            }
+        }
+    }
+
+    private fun setBrightnessPercent(targetPct: Int?): JSONObject {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !android.provider.Settings.System.canWrite(context)) {
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("status", "permission_required")
+                    put("verified_readback", false)
+                    put("action", "set_brightness")
+                    put("message", "WRITE_SETTINGS permission is not granted on Android. No brightness change was executed.")
+                }
+            }
+            val resolver = context.contentResolver
+            val currentRaw = android.provider.Settings.System.getInt(resolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128)
+            val clampedPct = (targetPct ?: ((currentRaw * 100) / 255)).coerceIn(0, 100)
+            val desiredRaw = Math.round((clampedPct / 100.0) * 255.0).toInt().coerceIn(0, 255)
+            android.provider.Settings.System.putInt(
+                resolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            android.provider.Settings.System.putInt(
+                resolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                desiredRaw
+            )
+            val actualRaw = android.provider.Settings.System.getInt(resolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, -1)
+            val actualPct = if (actualRaw >= 0) (actualRaw * 100) / 255 else -1
+            JSONObject().apply {
+                put("ok", actualRaw >= 0)
+                put("status", if (actualRaw >= 0) "success" else "readback_unverified")
+                put("verified_readback", actualRaw >= 0)
+                put("action", "set_brightness")
+                put("message", "Android screen brightness read back at $actualPct%.")
+                put("data", JSONObject().apply {
+                    put("brightness_pct", actualPct)
+                    put("brightness_raw", actualRaw)
+                    put("verified_readback", actualRaw >= 0)
+                })
+            }
+        } catch (ex: Exception) {
+            JSONObject().apply {
+                put("ok", false)
+                put("status", "error")
+                put("verified_readback", false)
+                put("message", "Failed to set Android brightness: ${ex.message ?: "hardware error"}")
+            }
+        }
+    }
+
+    private fun triggerVibration(durationMs: Long): JSONObject {
+        return try {
+            val safeMs = durationMs.coerceIn(50L, 1500L)
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) {
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("status", "unsupported")
+                    put("verified_readback", false)
+                    put("action", "vibrate")
+                    put("message", "No vibrator hardware is available on this device.")
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(
+                    android.os.VibrationEffect.createOneShot(
+                        safeMs,
+                        android.os.VibrationEffect.DEFAULT_AMPLITUDE
+                    )
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(safeMs)
+            }
+            JSONObject().apply {
+                put("ok", true)
+                put("status", "success")
+                put("verified_readback", false)
+                put("action", "vibrate")
+                put("message", "Vibration pulse dispatched (${safeMs}ms). Android does not provide a hardware vibration state read-back.")
+                put("data", JSONObject().apply {
+                    put("duration_ms", safeMs)
+                    put("dispatched", true)
+                    put("verified_readback", false)
+                })
+            }
+        } catch (ex: Exception) {
+            JSONObject().apply {
+                put("ok", false)
+                put("status", "error")
+                put("verified_readback", false)
+                put("message", "Failed to trigger vibration: ${ex.message ?: "hardware error"}")
+            }
+        }
+    }
+
+    private fun readAirplaneModeState(requestedToggle: Boolean): JSONObject {
+        return try {
+            val isOn = android.provider.Settings.Global.getInt(
+                context.contentResolver,
+                android.provider.Settings.Global.AIRPLANE_MODE_ON,
+                0
+            ) == 1
+            JSONObject().apply {
+                put("ok", !requestedToggle)
+                put("status", if (requestedToggle) "os_restricted" else "success")
+                put("verified_readback", true)
+                put("action", "airplane_mode")
+                put(
+                    "message",
+                    if (requestedToggle) {
+                        "Android blocks non-system apps from toggling Airplane Mode. Current OS state read back: ${if (isOn) "ON" else "OFF"}."
+                    } else {
+                        "Android Airplane Mode state read back: ${if (isOn) "ON" else "OFF"}."
+                    }
+                )
+                put("data", JSONObject().apply {
+                    put("airplane_mode", isOn)
+                    put("verified_readback", true)
+                    put("os_restricted_toggle", requestedToggle)
+                })
+            }
+        } catch (ex: Exception) {
+            JSONObject().apply {
+                put("ok", false)
+                put("status", "error")
+                put("verified_readback", false)
+                put("message", "Failed to read Airplane Mode state: ${ex.message ?: "unknown error"}")
             }
         }
     }
@@ -345,7 +606,8 @@ class DeviceBridgeController(
             val reqId = item.optString("request_id", item.optString("id", ""))
             val cmd = item.optString("action", item.optString("command", "")).trim().lowercase()
             val message = item.optString("message", item.optString("text", ""))
-            val res = executeAction(cmd, confirmed = true, message = message.ifBlank { null })
+            val cmdParams = item.optJSONObject("params")
+            val res = executeAction(cmd, confirmed = true, message = message.ifBlank { null }, params = cmdParams)
             sendCommandAck(deviceId, reqId, cmd, res)
         }
     }
@@ -423,7 +685,7 @@ class DeviceBridgeController(
                 put("device_signature", sig)
                 put("label", "Android Companion (${Build.MODEL})")
                 put("device_type", "android_phone")
-                put("capabilities", JSONArray(listOf("turn_on", "turn_off", "android_torch_on", "android_torch_off", "torch", "battery", "audio_status", "notify")))
+                put("capabilities", JSONArray(listOf("turn_on", "turn_off", "android_torch_on", "android_torch_off", "torch", "set_volume", "volume", "set_brightness", "brightness", "vibrate", "vibration", "airplane_mode", "read_state", "battery", "audio_status", "notify")))
                 put("permission_tier", "confirm_required")
                 put("permission_granted", hasPermission(Manifest.permission.CAMERA))
                 put("bridge_type", "android_websocket")
@@ -444,7 +706,8 @@ class DeviceBridgeController(
                             val reqId = msg.optString("request_id")
                             val action = msg.optString("action")
                             val note = msg.optString("message", "")
-                            val res = executeAction(action, confirmed = true, message = note.ifBlank { null })
+                            val wsParams = msg.optJSONObject("params")
+                            val res = executeAction(action, confirmed = true, message = note.ifBlank { null }, params = wsParams)
                             val ack = JSONObject().apply {
                                 put("type", "ack")
                                 put("request_id", reqId)

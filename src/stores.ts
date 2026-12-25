@@ -744,9 +744,64 @@ export function isReminderExpired(dueAt: string | null): boolean {
 export class ReminderStore {
   private reminders = new Map<number, ReminderRecord>();
   private nextId = 1;
+  private lastReminderId = 0;
 
   constructor(private persistPath?: string) {
+    this.loadCounterFromDisk();
     this.loadFromDisk();
+  }
+
+  private getCounterPath(): string | null {
+    return this.persistPath ? `${this.persistPath}.counter.json` : null;
+  }
+
+  private loadCounterFromDisk(): void {
+    const counterPath = this.getCounterPath();
+    if (!counterPath || !fs.existsSync(counterPath)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(counterPath, "utf-8")) as {
+        last_reminder_id?: unknown;
+      };
+      const val = Number(parsed?.last_reminder_id);
+      if (Number.isInteger(val) && val > this.lastReminderId) {
+        this.lastReminderId = val;
+        this.nextId = Math.max(this.nextId, this.lastReminderId + 1);
+      }
+    } catch {
+      // ignore corrupted counter metadata
+    }
+  }
+
+  private saveCounterToDisk(): void {
+    const counterPath = this.getCounterPath();
+    if (!counterPath) return;
+    try {
+      fs.mkdirSync(path.dirname(counterPath), { recursive: true });
+      fs.writeFileSync(
+        counterPath,
+        JSON.stringify({ last_reminder_id: this.lastReminderId }, null, 2),
+        "utf-8"
+      );
+    } catch {
+      // ignore counter write errors
+    }
+  }
+
+  private bumpMonotonicFloor(candidateId: number): void {
+    if (Number.isInteger(candidateId) && candidateId > this.lastReminderId) {
+      this.lastReminderId = candidateId;
+      this.nextId = Math.max(this.nextId, this.lastReminderId + 1);
+      this.saveCounterToDisk();
+    }
+  }
+
+  peekNextId(): number {
+    const maxExisting = Math.max(
+      0,
+      ...Array.from(this.reminders.keys()),
+      ...Array.from(this.reminders.values()).map((r) => r.id)
+    );
+    return Math.max(this.lastReminderId, maxExisting, this.nextId - 1) + 1;
   }
 
   private loadFromDisk(): void {
@@ -772,6 +827,7 @@ export class ReminderStore {
         JSON.stringify(this.exportState(), null, 2),
         "utf-8"
       );
+      this.saveCounterToDisk();
     } catch {
       // ignore disk write errors
     }
@@ -794,15 +850,9 @@ export class ReminderStore {
     const normPriority = VALID_PRIORITIES.has(priority.toLowerCase())
       ? priority.toLowerCase()
       : "medium";
-    const normTitle = cleanTitle.toLowerCase().replace(/\s+/g, " ");
-
-    const maxExisting = Math.max(
-      0,
-      ...Array.from(this.reminders.keys()),
-      ...Array.from(this.reminders.values()).map((r) => r.id)
-    );
-    this.nextId = Math.max(this.nextId, maxExisting + 1);
-    const id = this.nextId++;
+    const id = this.peekNextId();
+    this.lastReminderId = id;
+    this.nextId = id + 1;
     const rec: ReminderRecord = {
       id,
       title: cleanTitle,
@@ -925,7 +975,8 @@ export class ReminderStore {
       this.reminders.set(r.id, r);
       if (r.id > maxId) maxId = r.id;
     }
-    this.nextId = maxId + 1;
+    this.bumpMonotonicFloor(maxId);
+    this.nextId = Math.max(this.nextId, this.lastReminderId + 1);
     if (persist && (removed > 0 || deduplicated > 0 || this.reminders.size !== before)) {
       this.saveToDisk();
     }
@@ -940,7 +991,8 @@ export class ReminderStore {
       this.reminders.set(r.id, { ...r });
       if (r.id > maxId) maxId = r.id;
     }
-    this.nextId = maxId + 1;
+    this.bumpMonotonicFloor(maxId);
+    this.nextId = Math.max(this.nextId, this.lastReminderId + 1);
     this.cleanLegacyReminders(persist);
   }
 

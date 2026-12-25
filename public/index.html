@@ -4477,6 +4477,14 @@
         }
 
         function bargeInInterrupt(reason) {
+            if (
+                reason !== 'manual_stop' &&
+                reason !== 'voice_input' &&
+                reason !== 'replay' &&
+                (systemBeepingNow || Date.now() < beepBlankingUntil)
+            ) {
+                return;
+            }
             cancelScheduledChatScroll();
             activeSpeechSessionId++;
             duplexSpeakingNow = false;

@@ -91,6 +91,8 @@ export class WizeyWebSocketBridgeHub {
   private readonly pendingCommands = new Map<
     string,
     {
+      deviceId: string;
+      action: string;
       resolve: (res: BridgeCommandResult) => void;
       timer: NodeJS.Timeout;
     }
@@ -152,12 +154,35 @@ export class WizeyWebSocketBridgeHub {
     this.keepaliveTimer.unref?.();
   }
 
+  private cancelPendingCommandsForDevice(deviceId: string, reason: string): number {
+    const norm = String(deviceId || "").trim().toLowerCase();
+    if (!norm) return 0;
+    let cancelled = 0;
+    for (const [reqId, pending] of this.pendingCommands.entries()) {
+      if (pending.deviceId !== norm) continue;
+      clearTimeout(pending.timer);
+      this.pendingCommands.delete(reqId);
+      pending.resolve({
+        ok: false,
+        device_id: norm,
+        action: pending.action,
+        dispatch_mode: reason,
+        message:
+          reason === "device_reconnected"
+            ? `Device '${norm}' reconnected; stale pending command was cancelled and requires fresh confirmation.`
+            : `Device '${norm}' went offline before executing command; nothing was executed.`,
+      });
+      cancelled += 1;
+    }
+    return cancelled;
+  }
+
   getConnectedDevices(ownerId?: string): Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> {
     const cleanOwner = ownerId ? String(ownerId).trim() : "";
     const out: Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> = [];
     for (const c of this.clients.values()) {
       if (c.ws.readyState !== WebSocket.OPEN && c.ws.readyState !== WebSocket.CONNECTING) continue;
-      if (cleanOwner && c.registration.owner_id && c.registration.owner_id !== cleanOwner) continue;
+      if (cleanOwner && c.registration.owner_id !== cleanOwner) continue;
       out.push({
         ...c.registration,
         online: true,
@@ -230,7 +255,6 @@ export class WizeyWebSocketBridgeHub {
 
     const ownerAllowed = (reg: LiveBridgeDeviceRegistration): boolean => {
       if (!cleanOwner) return true;
-      if (!reg.owner_id) return cleanOwner === "owner_primary";
       return reg.owner_id === cleanOwner;
     };
 
@@ -244,15 +268,17 @@ export class WizeyWebSocketBridgeHub {
       return Boolean(regName) && regName === q;
     };
 
+    const exactNameMatches: LiveBridgeDeviceRegistration[] = [];
     for (const c of this.clients.values()) {
       if (c.ws.readyState === WebSocket.OPEN && ownerAllowed(c.registration) && matchNameExact(c.registration)) {
-        return c.registration;
+        exactNameMatches.push(c.registration);
       }
     }
+    if (exactNameMatches.length === 1) return exactNameMatches[0];
+    if (exactNameMatches.length > 1) return null;
 
     const matchAlias = (reg: LiveBridgeDeviceRegistration): boolean => {
       const hay = `${reg.device_id} ${reg.name || ""} ${reg.label || ""} ${reg.type || ""} ${reg.platform || ""}`.toLowerCase();
-      if (hay.includes(q)) return true;
       if (q === "pc" || q === "desktop" || q === "laptop" || q === "computer") {
         return /\b(pc|windows|mac|macos|linux|desktop|laptop|workstation)\b/i.test(hay);
       }
@@ -270,15 +296,16 @@ export class WizeyWebSocketBridgeHub {
       }
       if (q === "android") return hay.includes("android");
       if (q === "ios" || q === "iphone") return /\b(ios|iphone)\b/i.test(hay);
-      return false;
+      return hay.includes(q);
     };
 
+    const aliasMatches: LiveBridgeDeviceRegistration[] = [];
     for (const c of this.clients.values()) {
       if (c.ws.readyState === WebSocket.OPEN && ownerAllowed(c.registration) && matchAlias(c.registration)) {
-        return c.registration;
+        aliasMatches.push(c.registration);
       }
     }
-    return null;
+    return aliasMatches.length === 1 ? aliasMatches[0] : null;
   }
 
   broadcastSyncEvent(eventName: string, data: Record<string, unknown>): number {
@@ -312,7 +339,6 @@ export class WizeyWebSocketBridgeHub {
       input.owner_id &&
       directClient &&
       directClient.ws.readyState === WebSocket.OPEN &&
-      directClient.registration.owner_id &&
       directClient.registration.owner_id !== input.owner_id
     ) {
       return {
@@ -329,11 +355,7 @@ export class WizeyWebSocketBridgeHub {
     const client = this.clients.get(norm);
     if (!client || client.ws.readyState !== WebSocket.OPEN) return null;
 
-    if (
-      input.owner_id &&
-      client.registration.owner_id &&
-      client.registration.owner_id !== input.owner_id
-    ) {
+    if (input.owner_id && client.registration.owner_id !== input.owner_id) {
       return {
         ok: false,
         device_id: norm,
@@ -366,7 +388,7 @@ export class WizeyWebSocketBridgeHub {
         });
       }, input.timeoutMs ?? 2500);
 
-      this.pendingCommands.set(requestId, { resolve, timer });
+      this.pendingCommands.set(requestId, { deviceId: norm, action: input.action, resolve, timer });
       client.sendJson({
         type: "command",
         request_id: requestId,
@@ -395,7 +417,6 @@ export class WizeyWebSocketBridgeHub {
       input.owner_id &&
       directClient &&
       directClient.ws.readyState === WebSocket.OPEN &&
-      directClient.registration.owner_id &&
       directClient.registration.owner_id !== input.owner_id
     ) {
       return {
@@ -450,7 +471,7 @@ export class WizeyWebSocketBridgeHub {
         });
       }, input.timeoutMs ?? 2500);
 
-      this.pendingCommands.set(requestId, { resolve, timer });
+      this.pendingCommands.set(requestId, { deviceId: norm, action: input.action || input.command, resolve, timer });
       client.sendJson({
         type: "DEVICE_COMMAND",
         target: input.target,
@@ -499,6 +520,7 @@ export class WizeyWebSocketBridgeHub {
         isAlive: true,
         sendJson: (payload) => sendWsJson(ws, payload),
       };
+      this.cancelPendingCommandsForDevice(cleanId, "device_reconnected");
       this.clients.set(cleanId, entry);
       this.hooks.onDeviceOnline?.(entry.registration);
     };
@@ -769,6 +791,7 @@ export class WizeyWebSocketBridgeHub {
         if (current && current.ws === ws) {
           const ownerId = current.registration.owner_id;
           this.clients.delete(activeDeviceId);
+          this.cancelPendingCommandsForDevice(activeDeviceId, "device_offline");
           this.hooks.onDeviceOffline?.(activeDeviceId, ownerId);
         }
       }
@@ -858,7 +881,7 @@ export class WizeyWebSocketBridgeHub {
     const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
     const c = this.clients.get(key) || this.clients.get(deviceId.trim().toLowerCase());
     if (!c) return false;
-    if (ownerId && c.registration.owner_id && c.registration.owner_id !== "owner_primary" && c.registration.owner_id !== ownerId) {
+    if (ownerId && c.registration.owner_id !== ownerId) {
       return false;
     }
     c.registration.label = clean;
@@ -870,10 +893,11 @@ export class WizeyWebSocketBridgeHub {
     const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
     const c = this.clients.get(key) || this.clients.get(deviceId.trim().toLowerCase());
     if (!c) return false;
-    if (ownerId && c.registration.owner_id && c.registration.owner_id !== "owner_primary" && c.registration.owner_id !== ownerId) {
+    if (ownerId && c.registration.owner_id !== ownerId) {
       return false;
     }
     this.clients.delete(c.deviceId);
+    this.cancelPendingCommandsForDevice(c.deviceId, "device_offline");
     try {
       c.ws.close(1000, "device_removed");
     } catch {

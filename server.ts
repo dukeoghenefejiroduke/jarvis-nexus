@@ -409,6 +409,7 @@ export function createMindscapeApp(options?: {
         mindscape.registerLiveBridgeDevice(reg);
         hardwareBridge?.registerBoundDevice({
           deviceId: reg.device_id,
+          ...(reg.owner_id ? { ownerId: reg.owner_id } : {}),
           platform: reg.platform,
           label: reg.label,
           capabilities: reg.capabilities,
@@ -519,6 +520,10 @@ export function createMindscapeApp(options?: {
     resolvedCoreDbPath ? { dbPath: resolvedCoreDbPath } : { stateDir: resolvedStateDir }
   );
   coreMemory.attachCloudMirror(mongoPersistence);
+  coreMemory.purgeAllPollutedData();
+  memoryStore.cleanLegacyMemories(true);
+  taskStore.cleanLegacyTasks(true);
+  reminderStore.cleanLegacyReminders(true);
   hardwareBridge = new HardwareSyncBridge({
     coreMemory,
     wsHub,
@@ -725,6 +730,7 @@ export function createMindscapeApp(options?: {
       }
     }
     reminderStore.cleanLegacyReminders(true);
+    coreMemory.purgeAllPollutedData();
   };
 
   let persistenceReadyPromise: Promise<void> | null = null;
@@ -1826,7 +1832,7 @@ export function createMindscapeApp(options?: {
       await syncStoresToPersistence();
       res.json({ task_id: taskId, ...(primaryRes ? { persistence: primaryRes } : {}) });
     } catch (err) {
-      res.json({ error: safeExceptionMessage(err) });
+      res.status(500).json({ persisted: false, error: safeExceptionMessage(err) });
     }
   });
 
@@ -1935,7 +1941,7 @@ export function createMindscapeApp(options?: {
       const dueAt = req.body?.due_at ? String(req.body.due_at) : null;
       const priority = req.body?.priority ? String(req.body.priority) : "medium";
       const category = req.body?.category ? String(req.body.category) : "general";
-      const nextRemId = Math.max(0, ...reminderStore.listReminders().map((r) => r.id)) + 1;
+      const nextRemId = reminderStore.peekNextId();
       const primaryRes = await writePrimarySafe("reminders", `rem_${nextRemId}`, {
         id: nextRemId,
         title,
@@ -1958,7 +1964,7 @@ export function createMindscapeApp(options?: {
       await syncStoresToPersistence();
       res.json({ status: "success", reminder, ...(primaryRes ? { persistence: primaryRes } : {}) });
     } catch (err) {
-      res.status(400).json({ error: safeExceptionMessage(err) });
+      res.status(500).json({ persisted: false, error: safeExceptionMessage(err) });
     }
   });
 
@@ -2701,6 +2707,8 @@ export function createMindscapeApp(options?: {
         });
         return;
       }
+      wsHub.removeConnectedDevice(targetDeviceId, resolved.user.user_id);
+      hardwareBridge.markBoundDeviceOffline(targetDeviceId);
       if (targetDeviceId === resolved.device.device_id) {
         clearRecoveryCookie(req, res);
       }
@@ -3514,11 +3522,10 @@ export function createMindscapeApp(options?: {
       undefined;
     const allDevices = mongoPersistence.listDevices();
     const scopedDevices = callerOwnerId
-      ? allDevices.filter(
-          (d) =>
-            !d.account_id ||
-            d.account_id === "owner_primary" ||
-            d.account_id === callerOwnerId
+      ? allDevices.filter((d) =>
+          resolved.user
+            ? d.account_id === callerOwnerId
+            : !d.account_id || d.account_id === "owner_primary" || d.account_id === callerOwnerId
         )
       : allDevices;
     res.json({
@@ -3622,6 +3629,7 @@ export function createMindscapeApp(options?: {
       const device = await mongoPersistence.registerOrUpdateDevice(devicePayload);
       hardwareBridge.registerBoundDevice({
         deviceId: device.device_id,
+        ownerId,
         platform: device.platform,
         label: device.label,
         capabilities: device.capabilities,
@@ -3635,8 +3643,10 @@ export function createMindscapeApp(options?: {
         status: "success",
         device,
         owner_id: ownerId,
-        devices: mongoPersistence.listDevices().filter(
-          (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
+        devices: mongoPersistence.listDevices().filter((d) =>
+          resolved.user
+            ? d.account_id === ownerId
+            : !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
         ),
         ...(primaryRes ? { persistence: primaryRes } : {}),
       });
@@ -3689,6 +3699,7 @@ export function createMindscapeApp(options?: {
       wsHub.renameConnectedDevice(deviceId, newName, ownerId);
       hardwareBridge.registerBoundDevice({
         deviceId: out.device.device_id,
+        ownerId,
         platform: out.device.platform,
         label: out.device.label,
         capabilities: out.device.capabilities,
@@ -3703,8 +3714,10 @@ export function createMindscapeApp(options?: {
       res.json({
         status: "success",
         device: out.device,
-        devices: mongoPersistence.listDevices().filter(
-          (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
+        devices: mongoPersistence.listDevices().filter((d) =>
+          resolved.user
+            ? d.account_id === ownerId
+            : !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
         ),
       });
     } catch (err) {
@@ -3760,8 +3773,10 @@ export function createMindscapeApp(options?: {
       res.json({
         status: "success",
         removed: out.removed,
-        devices: mongoPersistence.listDevices().filter(
-          (d) => !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
+        devices: mongoPersistence.listDevices().filter((d) =>
+          resolved.user
+            ? d.account_id === ownerId
+            : !d.account_id || d.account_id === "owner_primary" || d.account_id === ownerId
         ),
       });
     } catch (err) {

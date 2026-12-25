@@ -2928,20 +2928,70 @@ export class CoreBrainMemory {
     const rawHomeCity = String(row.home_city || "");
     const rawPhone = String(row.phone || (typeof prefs.phone === "string" ? prefs.phone : "") || "");
     const rawEmail = String(row.email || (typeof prefs.email === "string" ? prefs.email : "") || "");
-    const nameGate = rawDisplayName ? validateCanonicalFact("operator_name", rawDisplayName) : null;
-    const genderGate = rawGender ? validateCanonicalFact("operator_gender", rawGender) : null;
-    const cityGate = rawHomeCity ? validateCanonicalFact("home_city", rawHomeCity) : null;
-    const phoneGate = rawPhone ? validateCanonicalFact("operator_phone", rawPhone) : null;
-    const emailGate = rawEmail ? validateCanonicalFact("operator_email", rawEmail) : null;
+    const isPollutedScalar = (v: string): boolean =>
+      Boolean(v) && (isInstructionOrSelfCheckText(v) || isVoiceCorrectionDirective(v));
+    const nameGate = rawDisplayName && !isPollutedScalar(rawDisplayName)
+      ? validateCanonicalFact("operator_name", rawDisplayName)
+      : null;
+    const genderGate = rawGender && !isPollutedScalar(rawGender)
+      ? validateCanonicalFact("operator_gender", rawGender)
+      : null;
+    const cityGate = rawHomeCity && !isPollutedScalar(rawHomeCity)
+      ? validateCanonicalFact("home_city", rawHomeCity)
+      : null;
+    const phoneGate = rawPhone && !isPollutedScalar(rawPhone)
+      ? validateCanonicalFact("operator_phone", rawPhone)
+      : null;
+    const emailGate = rawEmail && !isPollutedScalar(rawEmail)
+      ? validateCanonicalFact("operator_email", rawEmail)
+      : null;
+    const cleanDisplayName = nameGate?.ok ? nameGate.normalizedValue : "";
+    const cleanGender = genderGate?.ok ? genderGate.normalizedValue : "";
+    const cleanHomeCity = cityGate?.ok ? cityGate.normalizedValue : "";
+    const cleanPhone = phoneGate?.ok ? phoneGate.normalizedValue : "";
+    const cleanEmail = emailGate?.ok ? emailGate.normalizedValue : "";
+    let prefsDirty = false;
+    for (const [pk, pv] of Object.entries(prefs)) {
+      if (typeof pv === "string" && (isInstructionOrSelfCheckText(pk) || isPollutedScalar(pv))) {
+        delete prefs[pk];
+        prefsDirty = true;
+      }
+    }
+    if (
+      cleanDisplayName !== rawDisplayName ||
+      cleanGender !== rawGender ||
+      cleanHomeCity !== rawHomeCity ||
+      cleanPhone !== String(row.phone || "") ||
+      cleanEmail !== String(row.email || "") ||
+      prefsDirty
+    ) {
+      try {
+        this.db
+          .prepare(
+            "UPDATE user_profiles SET display_name = ?, gender = ?, home_city = ?, phone = ?, email = ?, preferences_json = ? WHERE user_id = ?"
+          )
+          .run(
+            cleanDisplayName,
+            cleanGender,
+            cleanHomeCity,
+            cleanPhone,
+            cleanEmail,
+            JSON.stringify(prefs),
+            row.user_id
+          );
+      } catch {
+        // ignore read-time scrub write errors
+      }
+    }
     return {
       user_id: row.user_id,
-      display_name: nameGate?.ok ? nameGate.normalizedValue : "",
-      gender: genderGate?.ok ? genderGate.normalizedValue : "",
+      display_name: cleanDisplayName,
+      gender: cleanGender,
       dob: row.dob,
       age: CoreBrainMemory.computeExactAge(row.dob),
-      home_city: cityGate?.ok ? cityGate.normalizedValue : "",
-      phone: phoneGate?.ok ? phoneGate.normalizedValue : "",
-      email: emailGate?.ok ? emailGate.normalizedValue : "",
+      home_city: cleanHomeCity,
+      phone: cleanPhone,
+      email: cleanEmail,
       health_notes: resolvedHealthNotes,
       ...(healthNotesWarning ? { health_notes_error: healthNotesWarning } : {}),
       preferences: prefs,
@@ -3683,10 +3733,142 @@ export class CoreBrainMemory {
     return count;
   }
 
+  purgeAllPollutedData(): { profiles_scrubbed: number; memories_removed: number } {
+    let profilesScrubbed = 0;
+    let memoriesRemoved = 0;
+    const isPollutedVal = (v: unknown): boolean =>
+      typeof v === "string" &&
+      Boolean(v.trim()) &&
+      (isInstructionOrSelfCheckText(v) || isVoiceCorrectionDirective(v));
+    try {
+      const profileRows = this.db
+        .prepare("SELECT user_id, display_name, gender, home_city, phone, email, preferences_json FROM user_profiles")
+        .all() as Array<{
+        user_id: string;
+        display_name: string;
+        gender: string;
+        home_city: string;
+        phone?: string;
+        email?: string;
+        preferences_json: string;
+      }>;
+      for (const row of profileRows) {
+        let prefs: Record<string, unknown> = {};
+        try {
+          prefs = JSON.parse(row.preferences_json || "{}");
+        } catch {
+          prefs = {};
+        }
+        const rawDisplayName = String(row.display_name || "");
+        const rawGender = String(row.gender || "");
+        const rawHomeCity = String(row.home_city || "");
+        const rawPhone = String(row.phone || "");
+        const rawEmail = String(row.email || "");
+        const cleanDisplayName =
+          rawDisplayName && !isPollutedVal(rawDisplayName) && validateCanonicalFact("operator_name", rawDisplayName).ok
+            ? validateCanonicalFact("operator_name", rawDisplayName).normalizedValue
+            : "";
+        const cleanGender =
+          rawGender && !isPollutedVal(rawGender) && validateCanonicalFact("operator_gender", rawGender).ok
+            ? validateCanonicalFact("operator_gender", rawGender).normalizedValue
+            : "";
+        const cleanHomeCity =
+          rawHomeCity && !isPollutedVal(rawHomeCity) && validateCanonicalFact("home_city", rawHomeCity).ok
+            ? validateCanonicalFact("home_city", rawHomeCity).normalizedValue
+            : "";
+        const cleanPhone =
+          rawPhone && !isPollutedVal(rawPhone) && validateCanonicalFact("operator_phone", rawPhone).ok
+            ? validateCanonicalFact("operator_phone", rawPhone).normalizedValue
+            : "";
+        const cleanEmail =
+          rawEmail && !isPollutedVal(rawEmail) && validateCanonicalFact("operator_email", rawEmail).ok
+            ? validateCanonicalFact("operator_email", rawEmail).normalizedValue
+            : "";
+        let prefsDirty = false;
+        for (const [pk, pv] of Object.entries(prefs)) {
+          if (isInstructionOrSelfCheckText(pk) || isPollutedVal(pv)) {
+            delete prefs[pk];
+            prefsDirty = true;
+          }
+        }
+        if (
+          cleanDisplayName !== rawDisplayName ||
+          cleanGender !== rawGender ||
+          cleanHomeCity !== rawHomeCity ||
+          cleanPhone !== rawPhone ||
+          cleanEmail !== rawEmail ||
+          prefsDirty
+        ) {
+          this.db
+            .prepare(
+              "UPDATE user_profiles SET display_name = ?, gender = ?, home_city = ?, phone = ?, email = ?, preferences_json = ? WHERE user_id = ?"
+            )
+            .run(
+              cleanDisplayName,
+              cleanGender,
+              cleanHomeCity,
+              cleanPhone,
+              cleanEmail,
+              JSON.stringify(prefs),
+              row.user_id
+            );
+          profilesScrubbed += 1;
+        }
+      }
+    } catch {
+      // non-fatal scrub
+    }
+    try {
+      const coreRows = this.db
+        .prepare("SELECT user_id, core_memories_json FROM core_self")
+        .all() as Array<{ user_id: string; core_memories_json: string }>;
+      for (const row of coreRows) {
+        let items: CoreMemoryItem[] = [];
+        try {
+          const parsed = JSON.parse(row.core_memories_json || "[]");
+          items = Array.isArray(parsed) ? (parsed as CoreMemoryItem[]) : [];
+        } catch {
+          items = [];
+        }
+        const cleaned = items.filter(
+          (m) =>
+            m &&
+            typeof m.key === "string" &&
+            !CoreBrainMemory.isDisallowedCoreRegistryKey(m.key) &&
+            !isInstructionOrSelfCheckText(m.key) &&
+            !isPollutedVal(m.value) &&
+            validateCanonicalFact(m.key, String(m.value || "")).ok
+        );
+        if (cleaned.length !== items.length) {
+          memoriesRemoved += items.length - cleaned.length;
+          this.db
+            .prepare("UPDATE core_self SET core_memories_json = ? WHERE user_id = ?")
+            .run(JSON.stringify(cleaned), row.user_id);
+        }
+      }
+    } catch {
+      // non-fatal scrub
+    }
+    return { profiles_scrubbed: profilesScrubbed, memories_removed: memoriesRemoved };
+  }
+
   recallCoreMemories(userId: string, query?: string): CoreMemoryItem[] {
     const cur = this.getCoreSelf(userId);
-    const gated = gateProfileMemoriesReadTime(cur.core_memories);
-    const scalarProjectExtras = cur.core_memories.filter(
+    const cleanedPersisted = cur.core_memories.filter(
+      (m) =>
+        m &&
+        typeof m.key === "string" &&
+        !CoreBrainMemory.isDisallowedCoreRegistryKey(m.key) &&
+        !isInstructionOrSelfCheckText(m.key) &&
+        !isInstructionOrSelfCheckText(String(m.value || "")) &&
+        !isVoiceCorrectionDirective(String(m.value || "")) &&
+        validateCanonicalFact(m.key, String(m.value || "")).ok
+    );
+    if (cleanedPersisted.length !== cur.core_memories.length) {
+      this.updateCoreSelf(userId, { core_memories: cleanedPersisted });
+    }
+    const gated = gateProfileMemoriesReadTime(cleanedPersisted);
+    const scalarProjectExtras = cleanedPersisted.filter(
       (m) =>
         m &&
         typeof m.key === "string" &&

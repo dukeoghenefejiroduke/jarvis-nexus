@@ -83,6 +83,7 @@ export interface PreFlightCheckResult {
 
 export interface BoundDeviceTelemetryRecord {
   device_id: string;
+  owner_id?: string;
   platform: string;
   label: string;
   device_number?: number;
@@ -110,6 +111,7 @@ export interface BoundDeviceTelemetryRecord {
 export interface QueuedDeviceCommand {
   request_id: string;
   type: "DEVICE_COMMAND";
+  owner_id?: string;
   target: string;
   device_id: string;
   command: string;
@@ -231,10 +233,11 @@ export class HardwareSyncBridge {
   }
 
   getSnapshot(userId = "") {
+    const cleanOwner = String(userId || "").trim() || undefined;
     return {
       hub: this.latestHubTelemetry,
       wearable: this.latestWearableSync,
-      bound_devices: this.listBoundDevices(),
+      bound_devices: this.listBoundDevices(cleanOwner),
       hardware_states: this.coreMemory.listHardwareStates(userId),
       myapps_permissions: this.coreMemory.listMyAppPermissions(userId),
       pending_confirmations: this.getPendingConfirmations(),
@@ -251,6 +254,7 @@ export class HardwareSyncBridge {
       protocol: rec.platform,
       status: rec.online ? "online" : "offline",
       metrics: {
+        ...(rec.owner_id ? { owner_id: rec.owner_id } : {}),
         platform: rec.platform,
         device_number: rec.device_number,
         battery: rec.battery,
@@ -265,19 +269,43 @@ export class HardwareSyncBridge {
     });
   }
 
-  listBoundDevices(): BoundDeviceTelemetryRecord[] {
-    return Array.from(this.boundDevices.values()).map((d) => ({
-      ...d,
-      capabilities: [...d.capabilities],
-      ...(d.capability_flags ? { capability_flags: { ...d.capability_flags } } : {}),
-      battery: { ...d.battery },
-      network: { ...d.network },
-      storage: { ...d.storage },
-    }));
+  listBoundDevices(ownerId?: string): BoundDeviceTelemetryRecord[] {
+    const cleanOwner = ownerId ? String(ownerId).trim() : "";
+    return Array.from(this.boundDevices.values())
+      .filter((d) => (!cleanOwner ? true : d.owner_id === cleanOwner))
+      .map((d) => ({
+        ...d,
+        capabilities: [...d.capabilities],
+        ...(d.capability_flags ? { capability_flags: { ...d.capability_flags } } : {}),
+        battery: { ...d.battery },
+        network: { ...d.network },
+        storage: { ...d.storage },
+      }));
+  }
+
+  clearPendingCommandsForDevice(deviceId: string): number {
+    const cleanId = sanitizeDeviceKey(deviceId);
+    if (!cleanId) return 0;
+    let cleared = 0;
+    const direct = this.commandQueue.get(cleanId);
+    if (direct) {
+      cleared += direct.length;
+      this.commandQueue.delete(cleanId);
+    }
+    for (const [key, list] of this.commandQueue.entries()) {
+      const remaining = list.filter((c) => c.device_id !== cleanId);
+      if (remaining.length !== list.length) {
+        cleared += list.length - remaining.length;
+        if (remaining.length === 0) this.commandQueue.delete(key);
+        else this.commandQueue.set(key, remaining);
+      }
+    }
+    return cleared;
   }
 
   registerBoundDevice(input: {
     deviceId: string;
+    ownerId?: string;
     platform?: string;
     label?: string;
     deviceNumber?: number;
@@ -289,10 +317,15 @@ export class HardwareSyncBridge {
     const cleanId = sanitizeDeviceKey(input.deviceId);
     if (!cleanId) return null;
     const existing = this.boundDevices.get(cleanId);
+    const ownerId = input.ownerId ? String(input.ownerId).trim() : existing?.owner_id;
     const platform = normalizePlatformAlias(input.platform || existing?.platform, `${cleanId} ${input.label || ""}`);
     const now = new Date().toISOString();
+    if (existing && !existing.online && input.online !== false) {
+      this.clearPendingCommandsForDevice(cleanId);
+    }
     const record: BoundDeviceTelemetryRecord = {
       device_id: cleanId,
+      ...(ownerId ? { owner_id: ownerId } : {}),
       platform,
       device_number: input.deviceNumber ?? existing?.device_number,
       label: (input.label || existing?.label || `${platform.toUpperCase()} (${cleanId})`).slice(0, 64),
@@ -313,6 +346,7 @@ export class HardwareSyncBridge {
     if (input.telemetry && typeof input.telemetry === "object") {
       return this.updateBoundDeviceTelemetry(cleanId, {
         ...input.telemetry,
+        ...(ownerId ? { owner_id: ownerId } : {}),
         platform,
         label: record.label,
       });
@@ -323,6 +357,7 @@ export class HardwareSyncBridge {
   markBoundDeviceOffline(deviceId: string): void {
     const cleanId = sanitizeDeviceKey(deviceId);
     if (!cleanId) return;
+    this.clearPendingCommandsForDevice(cleanId);
     const existing = this.boundDevices.get(cleanId);
     if (!existing) return;
     this.persistBoundDeviceRecord({
@@ -418,8 +453,13 @@ export class HardwareSyncBridge {
           : {}),
     };
 
+    const nextOwnerId =
+      typeof payload.owner_id === "string" && payload.owner_id.trim()
+        ? payload.owner_id.trim()
+        : existing?.owner_id;
     const record: BoundDeviceTelemetryRecord = {
       device_id: cleanId,
+      ...(nextOwnerId ? { owner_id: nextOwnerId } : {}),
       platform,
       device_number: existing?.device_number,
       label:
@@ -481,8 +521,10 @@ export class HardwareSyncBridge {
     return hay.includes(q);
   }
 
-  getBoundDeviceTelemetry(targetQuery: string): BoundDeviceTelemetryRecord | null {
+  getBoundDeviceTelemetry(targetQuery: string, ownerId?: string): BoundDeviceTelemetryRecord | null {
+    const cleanOwner = ownerId ? String(ownerId).trim() : "";
     const candidates = Array.from(this.boundDevices.values())
+      .filter((d) => (!cleanOwner ? true : d.owner_id === cleanOwner))
       .filter((d) => this.matchesTargetAlias(d, targetQuery))
       .sort((a, b) => {
         const aHasBatt = a.battery.level_pct !== null ? 1 : 0;
@@ -510,6 +552,7 @@ export class HardwareSyncBridge {
           : {}) as Record<string, unknown>;
         return {
           device_id: h.device_id,
+          ...(typeof m.owner_id === "string" && m.owner_id ? { owner_id: m.owner_id } : {}),
           platform: String(m.platform || h.protocol || "web"),
           label: h.label,
           capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [],
@@ -542,6 +585,7 @@ export class HardwareSyncBridge {
           },
         } satisfies BoundDeviceTelemetryRecord;
       })
+      .filter((d) => (!cleanOwner ? true : d.owner_id === cleanOwner))
       .filter((d) => this.matchesTargetAlias(d, targetQuery))
       .sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
 
@@ -588,10 +632,10 @@ export class HardwareSyncBridge {
 
     const boundMatch =
       (userDeviceMatch && this.boundDevices.get(userDeviceMatch.device_id)) ||
-      this.getBoundDeviceTelemetry(userDeviceMatch?.device_id || q);
+      this.getBoundDeviceTelemetry(userDeviceMatch?.device_id || q, input.userId);
     const wsMatch =
-      (userDeviceMatch && this.wsHub?.findTargetDevice(userDeviceMatch.device_id)) ||
-      this.wsHub?.findTargetDevice(q);
+      (userDeviceMatch && this.wsHub?.findTargetDevice(userDeviceMatch.device_id, input.userId)) ||
+      this.wsHub?.findTargetDevice(q, input.userId);
 
     const hwStates = this.coreMemory.listHardwareStates(input.userId || "");
     const hwMatch =
@@ -723,6 +767,7 @@ export class HardwareSyncBridge {
 
   enqueueDeviceCommand(input: {
     target: string;
+    ownerId?: string;
     deviceId?: string;
     command: string;
     value?: unknown;
@@ -733,11 +778,13 @@ export class HardwareSyncBridge {
   }): QueuedDeviceCommand {
     const targetNorm = normalizePlatformAlias(input.target);
     const key = sanitizeDeviceKey(input.deviceId || targetNorm) || targetNorm;
+    const ownerId = input.ownerId ? String(input.ownerId).trim() : this.boundDevices.get(key)?.owner_id;
     const requestId =
       input.requestId || `req_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
     const cmd: QueuedDeviceCommand = {
       request_id: requestId,
       type: "DEVICE_COMMAND",
+      ...(ownerId ? { owner_id: ownerId } : {}),
       target: targetNorm,
       device_id: key,
       command: String(input.command || "").trim().slice(0, 48),
@@ -755,51 +802,35 @@ export class HardwareSyncBridge {
     return cmd;
   }
 
-  pollDeviceCommands(deviceIdOrPlatform: string): QueuedDeviceCommand[] {
+  pollDeviceCommands(deviceIdOrPlatform: string, ownerId?: string): QueuedDeviceCommand[] {
     const cleanId = sanitizeDeviceKey(deviceIdOrPlatform);
     if (!cleanId) return [];
     const devRec = this.boundDevices.get(cleanId);
-    const platform = normalizePlatformAlias(devRec?.platform, cleanId);
-    const keysToCheck = Array.from(new Set([cleanId, platform]));
+    const callerOwner = ownerId ? String(ownerId).trim() : devRec?.owner_id || "";
     const out: QueuedDeviceCommand[] = [];
     const seen = new Set<string>();
     const now = Date.now();
 
-    for (const key of keysToCheck) {
-      const list = this.commandQueue.get(key) || [];
-      const kept: QueuedDeviceCommand[] = [];
-      for (const cmd of list) {
-        if (cmd.delivered || cmd.expires_at_ms <= now) continue;
-        cmd.delivered = true;
-        if (!seen.has(cmd.request_id)) {
-          seen.add(cmd.request_id);
-          out.push({ ...cmd });
-        }
+    const list = this.commandQueue.get(cleanId) || [];
+    const kept: QueuedDeviceCommand[] = [];
+    for (const cmd of list) {
+      if (cmd.delivered || cmd.expires_at_ms <= now) continue;
+      if (callerOwner && cmd.owner_id && cmd.owner_id !== callerOwner) {
+        kept.push(cmd);
+        continue;
       }
-      if (kept.length === 0) this.commandQueue.delete(key);
-      else this.commandQueue.set(key, kept);
-    }
-
-    // Also match any command queued under a generic alias that matches this device (e.g. queued to android_xxx while polled by android)
-    for (const [key, list] of this.commandQueue.entries()) {
-      if (keysToCheck.includes(key)) continue;
-      const matches =
-        (platform === "android" && key.startsWith("android")) ||
-        (cleanId === "android" && key.startsWith("android")) ||
-        (platform === "windows" && (key === "pc" || key.startsWith("windows")));
-      if (!matches) continue;
-      const remaining: QueuedDeviceCommand[] = [];
-      for (const cmd of list) {
-        if (cmd.delivered || cmd.expires_at_ms <= now) continue;
-        cmd.delivered = true;
-        if (!seen.has(cmd.request_id)) {
-          seen.add(cmd.request_id);
-          out.push({ ...cmd });
-        }
+      if (cmd.owner_id && !callerOwner) {
+        kept.push(cmd);
+        continue;
       }
-      if (remaining.length === 0) this.commandQueue.delete(key);
-      else this.commandQueue.set(key, remaining);
+      cmd.delivered = true;
+      if (!seen.has(cmd.request_id)) {
+        seen.add(cmd.request_id);
+        out.push({ ...cmd });
+      }
     }
+    if (kept.length === 0) this.commandQueue.delete(cleanId);
+    else this.commandQueue.set(cleanId, kept);
 
     return out;
   }

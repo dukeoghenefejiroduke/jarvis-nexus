@@ -456,6 +456,13 @@ export class HomeHubRegistry {
 
     if (isSecurityApertureDevice(dev)) {
       let approved = false;
+      const canonicalizeParams = (obj: Record<string, unknown>): string => {
+        const sorted: Record<string, unknown> = {};
+        for (const k of Object.keys(obj).sort()) {
+          sorted[k] = obj[k];
+        }
+        return JSON.stringify(sorted);
+      };
       if (input.confirmed && input.confirmation_id) {
         const pending = this.pendingConfirmations.get(input.confirmation_id);
         if (
@@ -463,7 +470,8 @@ export class HomeHubRegistry {
           pending.owner_id === ownerId &&
           pending.session_id === sessionId &&
           pending.device_id === dev.device_id &&
-          pending.action === action
+          pending.action === action &&
+          canonicalizeParams(pending.params) === canonicalizeParams(params)
         ) {
           approved = true;
           this.pendingConfirmations.delete(input.confirmation_id);
