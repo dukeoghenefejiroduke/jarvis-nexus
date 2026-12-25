@@ -3032,6 +3032,8 @@
         let lastSpokenNudgeKey = '';
         let lastBargeInAt = 0;
         let lastSpeechEndedAt = 0;
+        let systemBeepingNow = false;
+        let beepBlankingUntil = 0;
         let speechWatchdogTimer = null;
         let speechKeepAliveTimer = null;
         let earpodsModeActive = false;
@@ -4455,10 +4457,19 @@
         }
 
         function playHudToneSequence(tones, waveType) {
-            if (hudSfxMuted) return;
+            systemBeepingNow = true;
+            const maxDur = Math.max(...(tones || []).map(t => (t.start || 0) + (t.dur || 0)), 0.2);
+            beepBlankingUntil = Date.now() + Math.round(maxDur * 1000) + 800;
+            if (hudSfxMuted) {
+                setTimeout(() => { systemBeepingNow = false; }, Math.round(maxDur * 1000) + 200);
+                return;
+            }
             try {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (!AudioCtx) return;
+                if (!AudioCtx) {
+                    setTimeout(() => { systemBeepingNow = false; }, Math.round(maxDur * 1000) + 200);
+                    return;
+                }
                 const ctx = new AudioCtx();
                 const now = ctx.currentTime;
                 tones.forEach(t => {
@@ -4474,8 +4485,13 @@
                     osc.start(now + t.start);
                     osc.stop(now + t.start + t.dur + 0.02);
                 });
-                setTimeout(() => { try { ctx.close(); } catch {} }, 550);
-            } catch {}
+                setTimeout(() => {
+                    systemBeepingNow = false;
+                    try { ctx.close(); } catch {}
+                }, Math.round(maxDur * 1000) + 300);
+            } catch {
+                systemBeepingNow = false;
+            }
         }
 
         function playHudActivationChime() {
@@ -4775,6 +4791,11 @@
                 sumSq += norm * norm;
             }
             const rms = Math.sqrt(sumSq / vadDataArray.length);
+            const now = Date.now();
+            if (systemBeepingNow || now < beepBlankingUntil) {
+                vadRafId = requestAnimationFrame(runVadLoop);
+                return;
+            }
             if (!duplexSpeakingNow && !activeChatAbortController) {
                 setHudAudioLevel(Math.min(1, rms * 6.0));
             }
@@ -4784,9 +4805,8 @@
                 fill.style.background = rms > 0.055 ? 'var(--warning)' : 'var(--success)';
             }
 
-            const now = Date.now();
             const isSpeakingOrBusy = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
-            if (rms > 0.055 && isSpeakingOrBusy && now - lastBargeInAt > 700) {
+            if (rms > 0.055 && isSpeakingOrBusy && now - lastBargeInAt > 700 && !systemBeepingNow && now >= beepBlankingUntil) {
                 lastBargeInAt = now;
                 bargeInInterrupt('vad_barge_in');
             }
@@ -4816,10 +4836,13 @@
                 };
                 duplexRecognition.onresult = function(event) {
                     speechRecErrorCount = 0;
+                    const now = Date.now();
                     if (
+                        systemBeepingNow ||
+                        now < beepBlankingUntil ||
                         duplexSpeakingNow ||
                         ('speechSynthesis' in window && window.speechSynthesis.speaking) ||
-                        (Date.now() - lastSpeechEndedAt < 380)
+                        (now - lastSpeechEndedAt < 380)
                     ) {
                         return;
                     }
@@ -4828,12 +4851,12 @@
                         const transcript = last[0].transcript.trim();
                         const conf = typeof last[0].confidence === 'number' ? last[0].confidence : 1;
                         if (transcript) {
-                            bargeInInterrupt('speech_final');
                             if (conf > 0 && conf < 0.65) {
                                 updateVoiceSttDiag({ transcript, confidence: conf, rejected: true });
                                 promptLowConfidenceSpeech(transcript, conf, 'duplex');
                                 return;
                             }
+                            bargeInInterrupt('speech_final');
                             handleVoiceTranscript(transcript, 'duplex', conf);
                         } else {
                             updateVoiceSttDiag({ transcript: '', confidence: conf, rejected: true });

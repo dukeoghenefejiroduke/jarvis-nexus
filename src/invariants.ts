@@ -480,6 +480,14 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
   if (SYSTEM_OR_INJECTION_PATTERN.test(normalizedValue) || HUMAN_PROFILE_INSTRUCTION_RX.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "system_or_injection_text" };
   }
+  if (
+    /\?/.test(normalizedValue) ||
+    /\b(?:what\s+(?:is|are|do|does|did)|who\s+(?:is|are)|how\s+(?:is|are|do|does|can)|tell\s+me|show\s+me|self[- ]check|evaluate|prompt|instructions?)\b/i.test(
+      normalizedValue
+    )
+  ) {
+    return { ok: false, normalizedKey, normalizedValue: "", reason: "question_or_self_check_instruction" };
+  }
   if (/^https?:\/\/\S+$/i.test(normalizedValue)) {
     return { ok: false, normalizedKey, normalizedValue: "", reason: "bare_url" };
   }
@@ -500,7 +508,7 @@ export function validateCanonicalFact(key: string, value: string): CanonicalFact
     return { ok: false, normalizedKey, normalizedValue: "", reason: "invalid_phone_format" };
   }
   if (canonKey === "operator_email") {
-    if (/(?:^test[._+-]?[^@]*@|@(?:test|invalid|localhost)\b)/i.test(normalizedValue.trim())) {
+    if (/(?:^test[._+-]?[^@]*@|@(?:test|invalid|localhost)(?:\.[a-z]{2,})?$)/i.test(normalizedValue.trim()) && !/example\.(?:test|com|org)$/i.test(normalizedValue.trim())) {
       return { ok: false, normalizedKey, normalizedValue: "", reason: "test_or_placeholder_value" };
     }
     if (isPlausibleEmail(normalizedValue)) {
