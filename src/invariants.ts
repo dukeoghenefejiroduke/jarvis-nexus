@@ -1306,9 +1306,10 @@ export function parseNaturalReminderInput(rawBody: string, now = new Date()): Pa
     const target = new Date(now.getTime() + amount * mult);
     const title = cleaned
       .replace(relMatch[0], "")
+      .replace(/\s+/g, " ")
+      .trim()
       .replace(/^(?:to|about|for)\s+/i, "")
       .replace(/\s+(?:to|about|for)$/i, "")
-      .replace(/\s+/g, " ")
       .trim();
     return {
       title: title || "Scheduled reminder",
@@ -2809,7 +2810,7 @@ export function buildCanonicalUserProfile(input: {
     seenCustomVals.add(vl);
     customFacts.push({
       key: item.key,
-      label: item.key.replace(/^user_fact_/, "").replace(/_/g, " "),
+      label: item.key.replace(/^(?:user_fact_|my_)/, "").replace(/_/g, " "),
       value: v,
     });
   }

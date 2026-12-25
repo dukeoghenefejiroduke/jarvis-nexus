@@ -149,3 +149,63 @@ test("HTTP DELETE /api/memories reconciles MemoryStore, CoreBrainMemory, Cogniti
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("HTTP chat handles whitespace, clean reminder titles, task CRUD with telemetry keywords, post-wizey preference/favorite saves, and capabilities summary", async () => {
+  const tmpDir = makeTempDir("vision-chat-regression-");
+  const ctxApp = createMindscapeApp({
+    workspaceDir: tmpDir,
+    stateDir: tmpDir,
+    dbPath: path.join(tmpDir, "core.sqlite"),
+    enableCron: false,
+  });
+  const { server, baseUrl } = await listenApp(ctxApp.app);
+  try {
+    const post = async (message: string) =>
+      fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message }),
+      }).then((r) => r.json());
+
+    const wsRes = await post("     ");
+    assert.match(String(wsRes.error || wsRes.response || ""), /Please provide a message/i);
+
+    const capsRes = await post("what can you do");
+    assert.match(String(capsRes.response || ""), /Connected Tools/i);
+    assert.doesNotMatch(String(capsRes.response || ""), /OFFLINE MODE ACTIVE/i);
+
+    // Sticky wizey turn followed immediately by preference + favorite saves
+    await post("turn on the flashlight");
+    const prefRes = await post("remember my room preference is cool and quiet");
+    assert.doesNotMatch(String(prefRes.response || ""), /OFFLINE MODE ACTIVE/i);
+    assert.match(String(prefRes.response || ""), /Saved: room preference is cool and quiet/i);
+
+    const foodRes = await post("my favorite food is jollof rice");
+    assert.doesNotMatch(String(foodRes.response || ""), /OFFLINE MODE ACTIVE/i);
+    assert.match(String(foodRes.response || ""), /jollof rice/i);
+
+    const memsRes = await fetch(`${baseUrl}/api/memories`).then((r) => r.json());
+    const memKeys = (memsRes.memories || []).map((m: { key: string }) => m.key);
+    assert.ok(memKeys.includes("room_preference"), `Expected room_preference, got ${memKeys.join(",")}`);
+    assert.ok(!memKeys.includes("my_room_preference"), "Should not store my_room_preference");
+    assert.ok(!memKeys.some((k: string) => k.startsWith("user_fact_my_room_preference")), "Should not duplicate as user_fact_my_*");
+
+    const recallRoom = await post("what is my room preference");
+    assert.match(String(recallRoom.response || ""), /your room preference is \*\*cool and quiet\*\*/i);
+
+    const remRes = await post("remind me in 2 hours to check the inverter");
+    assert.match(String(remRes.response || ""), /check the inverter/i);
+    const remsList = await fetch(`${baseUrl}/api/reminders`).then((r) => r.json());
+    assert.equal(remsList.reminders?.[0]?.title, "check the inverter");
+
+    const taskRes = await post("add task test inverter battery");
+    assert.match(String(taskRes.response || ""), /Task saved: \*\*test inverter battery\*\*/i);
+    assert.doesNotMatch(String(taskRes.response || ""), /Telemetry — Power/i);
+    const tasksList = await fetch(`${baseUrl}/api/tasks`).then((r) => r.json());
+    assert.equal(tasksList.tasks?.[0]?.title, "test inverter battery");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

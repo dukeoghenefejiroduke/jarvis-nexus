@@ -11601,7 +11601,6 @@
         function renderMarkdown(text, mdOptions) {
             if (!text) return '';
             const strText = String(text).trim();
-            if (strText.startsWith('<div')) return strText;
             const cleanedText = String(text)
                 .replace(/```(?:html?|xml)?\s*<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
                 .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
@@ -11616,6 +11615,25 @@
             let tableRows = [];
             let inCode = false;
             let codeLines = [];
+
+            const formatInline = (raw) => {
+                let out = escapeHtml(raw)
+                    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+                        const rawUrl = url.replace(/&amp;/g, '&');
+                        return isSafeHttpUrl(rawUrl)
+                            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`
+                            : `${label} (${url})`;
+                    })
+                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                    .replace(/`([^`]+)`/g, '<code>$1</code>');
+                if ((out.match(/`/g) || []).length % 2 === 1) {
+                    out = out.replace(/`([^`]*)$/, '<code>$1</code>');
+                }
+                if ((out.match(/\*\*/g) || []).length % 2 === 1) {
+                    out = out.replace(/\*\*([^*]*)$/, '<strong>$1</strong>');
+                }
+                return out;
+            };
 
             for (let i = 0; i < lines.length; i++) {
                 const rawLine = lines[i];
@@ -11654,31 +11672,21 @@
                     tableRows = [];
                 }
 
-                if (line.startsWith('#### ')) { htmlLines.push(`<h4>${escapeHtml(line.substring(5))}</h4>`); continue; }
-                if (line.startsWith('### ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(4))}</h3>`); continue; }
-                if (line.startsWith('## ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(3))}</h3>`); continue; }
-                if (line.startsWith('# ')) { htmlLines.push(`<h3>${escapeHtml(line.substring(2))}</h3>`); continue; }
+                if (/^(?:---+|___+|\*\*\*+)$/.test(line)) {
+                    htmlLines.push('<hr style="border:none; border-top:1px solid var(--border-subtle, rgba(255,255,255,0.12)); margin:8px 0;">');
+                    continue;
+                }
+                if (line.startsWith('#### ')) { htmlLines.push(`<h4>${formatInline(line.substring(5))}</h4>`); continue; }
+                if (line.startsWith('### ')) { htmlLines.push(`<h3>${formatInline(line.substring(4))}</h3>`); continue; }
+                if (line.startsWith('## ')) { htmlLines.push(`<h3>${formatInline(line.substring(3))}</h3>`); continue; }
+                if (line.startsWith('# ')) { htmlLines.push(`<h3>${formatInline(line.substring(2))}</h3>`); continue; }
 
                 const isBullet = /^[-*]\s+/.test(line);
+                const isOrdered = /^\d+\.\s+/.test(line);
                 const cleanLine = isBullet ? line.replace(/^[-*]\s+/, '• ') : line;
-                let formatted = escapeHtml(cleanLine)
-                    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
-                        const rawUrl = url.replace(/&amp;/g, '&');
-                        return isSafeHttpUrl(rawUrl)
-                            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`
-                            : `${label} (${url})`;
-                    })
-                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                    .replace(/`([^`]+)`/g, '<code>$1</code>');
+                const formatted = formatInline(cleanLine);
 
-                if ((formatted.match(/`/g) || []).length % 2 === 1) {
-                    formatted = formatted.replace(/`([^`]*)$/, '<code>$1</code>');
-                }
-                if ((formatted.match(/\*\*/g) || []).length % 2 === 1) {
-                    formatted = formatted.replace(/\*\*([^*]*)$/, '<strong>$1</strong>');
-                }
-
-                htmlLines.push(formatted === '' ? '<br>' : `<div${isBullet ? ' style="padding-left:10px;"' : ''}>${formatted}</div>`);
+                htmlLines.push(formatted === '' ? '<br>' : `<div${(isBullet || isOrdered) ? ' style="padding-left:10px;"' : ''}>${formatted}</div>`);
             }
             if (inCode && codeLines.length > 0) {
                 htmlLines.push(renderMarkdownCodeBlock(codeLines.join('\n'), mdOptions));
@@ -11697,7 +11705,7 @@
                 let rowStr = rows[r].trim();
                 if (!rowStr.startsWith('|')) rowStr = '| ' + rowStr;
                 if (!rowStr.endsWith('|')) rowStr += ' |';
-                if (rowStr.match(/^\|\s*[\-\:]+[\s\-\:]*\|/)) {
+                if (/^\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(rowStr)) {
                     parsedRows.push({ isDivider: true });
                     continue;
                 }
@@ -11717,10 +11725,19 @@
                 for (let c = 0; c < maxCols; c++) {
                     const rawCell = item.cells[c] !== undefined ? item.cells[c] : '—';
                     let cellContent = escapeHtml(rawCell)
+                        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+                            const rawUrl = url.replace(/&amp;/g, '&');
+                            return isSafeHttpUrl(rawUrl)
+                                ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`
+                                : `${label} (${url})`;
+                        })
                         .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                         .replace(/`([^`]+)`/g, '<code>$1</code>');
                     if ((cellContent.match(/`/g) || []).length % 2 === 1) {
                         cellContent = cellContent.replace(/`([^`]*)$/, '<code>$1</code>');
+                    }
+                    if ((cellContent.match(/\*\*/g) || []).length % 2 === 1) {
+                        cellContent = cellContent.replace(/\*\*([^*]*)$/, '<strong>$1</strong>');
                     }
                     html += `<${tag} style="padding: 6px 10px; text-align: left; vertical-align: top;">${cellContent}</${tag}>`;
                 }

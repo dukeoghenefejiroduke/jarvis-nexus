@@ -456,9 +456,10 @@ export class ContextManager {
       !/\b(?:last\s+project|what\s+did)\b/i.test(rememberMatch[1]) &&
       !isHardwareOrDeviceStatusPhrase(rememberMatch[1]) &&
       !isContractionOrPronounFragment(rememberMatch[1]) &&
-      !/^(?:my\s+)?(?:name|phone|mobile|contact|email|e-?mail|home\s*city|city|location|dob|birthday|gender|favou?rite\s+food|goal|school)\b/i.test(
+      !/^(?:my\s+)?(?:name|phone|mobile|contact|email|e-?mail|home\s*city|city|location|dob|birthday|gender|favou?rite\s+\w+|goal|school)\b/i.test(
         rememberMatch[1].trim()
-      )
+      ) &&
+      !/^(?:my\s+)?[a-z0-9 _-]{2,48}?\s+(?:is|are|=|:)\s+.+$/i.test(rememberMatch[1].trim())
     ) {
       const factBody = rememberMatch[1].trim();
       const slug = factBody.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || "note";

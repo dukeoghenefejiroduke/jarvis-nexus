@@ -4016,7 +4016,7 @@ export function createMindscapeApp(options?: {
         ? `${rawCombinedMsg.slice(0, maxInputLen - 120)}\n...[trimmed oversized content to stay within safe token limits]`
         : rawCombinedMsg;
 
-    if (!combinedMsg && images.length === 0) {
+    if (!combinedMsg.trim() && images.length === 0) {
       res.json({ response: "Please provide a message.", tool_activity: [] });
       return;
     }

@@ -529,8 +529,13 @@ export class WizeyWebSocketBridgeHub {
           if (pending) {
             clearTimeout(pending.timer);
             this.pendingCommands.delete(msg.request_id);
+            const ackStatus = String(msg.status || "").trim().toLowerCase();
+            const nonExecutedStatus =
+              /^(?:error|failed|failure|denied|blocked|unsupported|not_connected|disconnected|offline|queued|pending|timeout|unknown|unavailable|rejected)$/.test(
+                ackStatus
+              );
             pending.resolve({
-              ok: msg.ok !== false && msg.status !== "error",
+              ok: msg.ok !== false && !nonExecutedStatus,
               device_id: activeDeviceId || String(msg.device_id || "unknown"),
               action: String(msg.action || "execute"),
               dispatch_mode: "websocket_bridge_executed",

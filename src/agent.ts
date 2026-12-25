@@ -2729,7 +2729,30 @@ export function resolveMindscapeRoute(
     !/^@/.test(userMessage.trim()) &&
     (isLocaleTimeOrDateQuery(userMessage) ||
       classifySelfReferenceQuery(userMessage).matched ||
-      isSelfProfileOrContactDeclaration(userMessage))
+      isSelfProfileOrContactDeclaration(userMessage) ||
+      /^(?:please\s+)?(?:remember(?:\s+that)?|note(?:\s+that)?|save\s+(?:to\s+)?(?:core\s+)?memory(?:\s+that)?)\s+/i.test(
+        lower.trim()
+      ) ||
+      /^(?:my\s+favou?rite\s+[a-z0-9 _-]{2,24}\s+(?:is|are|=|:)|my\s+[a-z0-9_-]+\s+preference\s+(?:is|are|=|:))/i.test(
+        lower.trim()
+      ))
+  ) {
+    return { primary: "vision", pipeline: ["vision"] };
+  }
+  // Explicit task/reminder CRUD must precede telemetry keywords (e.g. "add task test inverter battery")
+  if (
+    !/^@/.test(userMessage.trim()) &&
+    /^(?:please\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|list|show|check)\s+(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b/i.test(
+      lower.trim()
+    )
+  ) {
+    return { primary: "friday", pipeline: ["friday"] };
+  }
+  if (
+    !/^@/.test(userMessage.trim()) &&
+    /^(?:please\s+)?(?:remind\s+me\b|set\s+(?:a\s+)?reminder\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
+      lower.trim()
+    )
   ) {
     return { primary: "vision", pipeline: ["vision"] };
   }
@@ -3841,7 +3864,7 @@ async function tryZeroTokenFastPath(
 
   // 00-state. Single source of truth for live UI state & supported tools/limits
   if (
-    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|what\s+(?:real\s+)?(?:tools|powers)\s+do\s+you\s+(?:have|actually\s+have))\b/i.test(
+    /\b(?:is\s+hand\s*track(?:ing)?\s+(?:on|off|active|enabled)|hand\s*track(?:ing)?\s+(?:status|state)|what\s+(?:hand\s+)?gestures\s+(?:work|are\s+supported)|supported\s+gestures|what\s+theme\s+(?:am\s+i|is\s+active)|which\s+theme|what\s+mode\s+(?:am\s+i|is\s+active)|is\s+white\s+vision\s+on|what\s+branch\s+is\s+active|what(?:'s| is)\s+(?:my\s+)?(?:app\s+state|current\s+settings?)|what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(
       lower
     )
   ) {
@@ -3858,7 +3881,7 @@ async function tryZeroTokenFastPath(
         toolExecutions: [],
       };
     }
-    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+actually\s+do)\b/i.test(lower)) {
+    if (/\b(?:what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(lower)) {
       const registeredDefs = toolRegistry.getDefinitions();
       const regNames = new Set(registeredDefs.map((d) => d.name));
       const availableCaps: string[] = [];
@@ -5855,7 +5878,10 @@ async function tryZeroTokenFastPath(
 
   if (
     stageAgentId === "jarvis" &&
-    /\b(?:battery|charge|charging|device\s+telemetry|network\s+status|connectivity)\b/i.test(lower)
+    /\b(?:battery|charge|charging|device\s+telemetry|network\s+status|connectivity)\b/i.test(lower) &&
+    !/^(?:please\s+)?(?:add|create|new|make|save|complete|finish|mark|delete|remove|list|show)\s+(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?(?:task|reminder)s?\b/i.test(
+      lower.trim()
+    )
   ) {
     const targetDevice = /\b(?:android|phone|mobile)\b/i.test(lower)
       ? "android"
@@ -6345,7 +6371,15 @@ async function tryZeroTokenFastPath(
       value = deg ? Number(deg[1]) : 22;
     }
 
-    if (action === "list" && !confirmed) {
+    const isSmartHomeListQuery =
+      /\b(?:smart\s*home|devices?|lights?|lamp|thermostat|\bac\b|air\s*cond(?:itioner)?|switch|plug|relay|cctv|cam(?:era)?|hub|bridge|home\s+(?:status|automation|devices?)|wizey|wizie)\b/i.test(
+        lower
+      ) &&
+      !/\b(?:remember|save|note|favorite|favourite|preference|my\s+(?:name|email|phone|food|city|goal|gender|dob|birthday))\b/i.test(
+        lower
+      );
+
+    if (action === "list" && isSmartHomeListQuery && !confirmed) {
       return {
         handled: true,
         content:
@@ -6377,37 +6411,39 @@ async function tryZeroTokenFastPath(
       };
     }
 
-    const args: Record<string, unknown> = {
-      action,
-      ...(action !== "list" ? { device_id: deviceId, confirmed } : {}),
-      ...(value !== undefined ? { value } : {}),
-    };
-    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", args)) as Record<
-      string,
-      unknown
-    >;
-    let content = String(res.message || "");
-    const hwConnected = Boolean(res.hardware_connected);
-    if (!content) {
-      const devices = Array.isArray(res.devices)
-        ? (res.devices as Array<{ id: string; name: string; state: string; bridge_connected?: boolean }>)
-        : [];
-      const connectedCount = devices.filter((d) => d.bridge_connected).length;
-      content =
-        (connectedCount === 0 ? "Not connected yet.\n\n" : "") +
-        `**W.I.Z.E.Y. Smart Home Bridge (Confirmed)** — ${devices.length} configured device(s): ${devices.map((d) => `${d.name} (${d.state}${d.bridge_connected ? ", live bridge" : ", local state only"})`).join(", ")}.` +
-        (connectedCount === 0
-          ? " No physical Wi-Fi/Zigbee/Matter/Bluetooth hardware bridge is linked yet."
-          : "");
-    } else if (!hwConnected && !/^Not connected yet\./i.test(content)) {
-      content = `Not connected yet.\n\n${content}`;
+    if (action !== "list" || isSmartHomeListQuery) {
+      const args: Record<string, unknown> = {
+        action,
+        ...(action !== "list" ? { device_id: deviceId, confirmed } : {}),
+        ...(value !== undefined ? { value } : {}),
+      };
+      const res = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", args)) as Record<
+        string,
+        unknown
+      >;
+      let content = String(res.message || "");
+      const hwConnected = Boolean(res.hardware_connected);
+      if (!content) {
+        const devices = Array.isArray(res.devices)
+          ? (res.devices as Array<{ id: string; name: string; state: string; bridge_connected?: boolean }>)
+          : [];
+        const connectedCount = devices.filter((d) => d.bridge_connected).length;
+        content =
+          (connectedCount === 0 ? "Not connected yet.\n\n" : "") +
+          `**W.I.Z.E.Y. Smart Home Bridge (Confirmed)** — ${devices.length} configured device(s): ${devices.map((d) => `${d.name} (${d.state}${d.bridge_connected ? ", live bridge" : ", local state only"})`).join(", ")}.` +
+          (connectedCount === 0
+            ? " No physical Wi-Fi/Zigbee/Matter/Bluetooth hardware bridge is linked yet."
+            : "");
+      } else if (!hwConnected && !/^Not connected yet\./i.test(content)) {
+        content = `Not connected yet.\n\n${content}`;
+      }
+      return {
+        handled: true,
+        content,
+        toolsUsed: ["wizie_smart_home"],
+        toolExecutions: [{ tool: "wizie_smart_home", arguments: args, result: res }],
+      };
     }
-    return {
-      handled: true,
-      content,
-      toolsUsed: ["wizie_smart_home"],
-      toolExecutions: [{ tool: "wizie_smart_home", arguments: args, result: res }],
-    };
   }
 
   // 7h. M.A.I.N.F.R.A.M.E. Device Fleet & Connected Hub Inventory Status
@@ -6993,7 +7029,8 @@ async function tryZeroTokenFastPath(
     stageAgentId === "jarvis" ||
     stageAgentId === "karen" ||
     stageAgentId === "jocasta" ||
-    stageAgentId === "griot"
+    stageAgentId === "griot" ||
+    stageAgentId === "wizey"
   ) {
     const normalizedLaunchRequest = effectiveRequest
       .replace(
@@ -7236,6 +7273,34 @@ async function tryZeroTokenFastPath(
           result: res,
         });
         continue;
+      }
+
+      // 8d-task. Create task ("add task test inverter battery", "create a task to ...")
+      const addTaskMatch = clause.match(
+        /^(?:please\s+)?(?:add|create|new|make)\s+(?:a\s+|an\s+|the\s+)?task(?:\s+(?:to|for|called|named|titled)\b|\s*[:=-])?\s+(.+)$/i
+      );
+      if (addTaskMatch) {
+        const cleanTitle = addTaskMatch[1]
+          .replace(/^(?:to|for|about)\s+/i, "")
+          .replace(/[.!?]+$/, "")
+          .trim();
+        if (cleanTitle.length >= 2) {
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "create_task", {
+            title: cleanTitle,
+          })) as Record<string, unknown>;
+          const confirmLine =
+            res.status === "success"
+              ? `Task saved: **${cleanTitle}**.`
+              : String(res.message || "Could not create task.");
+          compoundSegments.push(confirmLine);
+          compoundToolsUsed.push("create_task");
+          compoundExecutions.push({
+            tool: "create_task",
+            arguments: { title: cleanTitle },
+            result: res,
+          });
+          continue;
+        }
       }
 
       // 8e. Proactive nudges
@@ -7660,7 +7725,8 @@ async function tryZeroTokenFastPath(
       const hasSelfContactDecl =
         isSelfProfileOrContactDeclaration(clause) &&
         structFacts.some((f) => f.key === "operator_phone" || f.key === "operator_email");
-      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || hasExistingConflict || structFacts.length >= 2 || hasMultiStructProfile || hasSelfContactDecl)) {
+      const hasExplicitFavoriteDecl = structFacts.some((f) => f.key.startsWith("favorite_"));
+      if (structFacts.length > 0 && (wantsRememberPrompt || isCorrectionPrompt || hasExistingConflict || structFacts.length >= 2 || hasMultiStructProfile || hasSelfContactDecl || hasExplicitFavoriteDecl)) {
         const sourceCodename = getMindscapeAgentMeta(stageAgentId).codename;
         const coreMem = toolRegistry.getCoreMemory();
         const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
@@ -7991,9 +8057,10 @@ async function tryZeroTokenFastPath(
       );
       const isSpecificCoreFactQ = Boolean(
         coreFactQueryMatch &&
-          !/\b(?:time|date|weather|battery|network|storage|health|vitals|name|courses?|classes?|style|likes?|dislikes?|preferences?|settings?|profile|details|info|information|data|account|last\s+build|last\s+project)\b/i.test(
+          (!/\b(?:time|date|weather|battery|network|storage|health|vitals|name|courses?|classes?|style|likes?|dislikes?|preferences?|settings?|profile|details|info|information|data|account|last\s+build|last\s+project)\b/i.test(
             coreFactQueryMatch[1]
-          )
+          ) ||
+            /^[a-z0-9_-]+\s+preference$/i.test(coreFactQueryMatch[1].trim()))
       );
       const isExplicitRecallCmd =
         /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?recall(?:\s+(?:all|everything|my\s+facts|my\s+profile|facts|memories|what\s+(?:i\s+(?:told|said|shared)|you\s+(?:know|remember))))?(?:\s+about\s+me)?$/i.test(
@@ -8022,8 +8089,9 @@ async function tryZeroTokenFastPath(
             : [];
           const uniqMatch = coreMatches[0];
           if (uniqMatch && validateCanonicalFact(uniqMatch.key, uniqMatch.value).ok) {
+            const cleanFactLabel = uniqMatch.key.replace(/^(?:user_fact_|my_)/, "").replace(/_/g, " ");
             compoundSegments.push(
-              `${uniqMatch.key.replace(/_/g, " ")} is **${uniqMatch.value}**.`
+              `Your ${cleanFactLabel} is **${uniqMatch.value}**.`
             );
             compoundToolsUsed.push("search_memory");
             compoundExecutions.push({
@@ -8116,6 +8184,9 @@ async function tryZeroTokenFastPath(
       if (
         /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
           clause
+        ) &&
+        !/^(?:please\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|remind|set\s+(?:a\s+)?reminder)\b/i.test(
+          clauseLower.trim()
         ) &&
         !classifyPrivacyOrIntrusionPrompt(effectiveRequest) &&
         !classifyPrivacyOrIntrusionPrompt(clause)

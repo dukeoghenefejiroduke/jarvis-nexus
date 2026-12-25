@@ -2549,11 +2549,15 @@ export class MockModelProvider implements BaseModelProvider {
           category = "course";
         } else {
           const match = userContent.match(
-            /remember\s+(?:that\s+)?(.+?)\s+(?:is|=)\s+(.+)/i
+            /remember\s+(?:that\s+)?(?:my\s+|the\s+)?(.+?)\s+(?:is|=)\s+(.+)/i
           );
           if (match) {
-            key = match[1].trim();
-            value = match[2].trim();
+            key = match[1]
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "_")
+              .replace(/^_+|_+$/g, "");
+            value = match[2].replace(/[.!?]+$/, "").trim();
           }
         }
         return {
