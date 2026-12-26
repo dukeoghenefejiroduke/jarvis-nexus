@@ -3881,7 +3881,12 @@ test("Living Holographic Core Visualizer, natural spoken cadence, ambient launch
   assert.match(html, /<link rel="manifest" href="\/manifest\.json">/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/);
   assert.match(html, /name="apple-mobile-web-app-capable" content="yes"/);
-  assert.match(html, /id="pwaInstallBtn"/);
+  assert.match(html, /id="pwaInstallBtn"[^>]*class="pwa-install-btn"/);
+  assert.doesNotMatch(html, /id="pwaInstallBtn"[^>]*display:\s*none/);
+  assert.match(html, /id="hubInstallAppBtn"/);
+  assert.match(html, /id="sideMenuInstallBtn"/);
+  assert.match(html, /id="modalNativeInstallBtn"/);
+  assert.match(html, /id="modalOpenFullTabLink"/);
   assert.match(html, /navigator\.serviceWorker\.register\('\/sw\.js'/);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(publicDir, "manifest.json"), "utf-8"));
@@ -3907,6 +3912,13 @@ test("Living Holographic Core Visualizer, natural spoken cadence, ambient launch
     for (const assetPath of ["/manifest.json", "/sw.js", "/icon.svg", "/pwa-192x192.png", "/apple-touch-icon.png"]) {
       const res = await fetch(`http://127.0.0.1:${port}${assetPath}`);
       assert.equal(res.status, 200, `${assetPath} should return HTTP 200`);
+      if (assetPath === "/sw.js") {
+        assert.equal(res.headers.get("service-worker-allowed"), "/");
+        assert.match(res.headers.get("cache-control") || "", /no-cache/i);
+      }
+      if (assetPath === "/manifest.json") {
+        assert.match(res.headers.get("content-type") || "", /manifest\+json/i);
+      }
     }
   } finally {
     srv.close();
@@ -5107,7 +5119,11 @@ test("52. V4.2 Upgrades: Creator Identity, Single-Owner Persistence & Permission
       );
       const pdfUpload = await fetch(`${baseUrl}/api/files/upload`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: ownerCookie,
+          "x-device-signature": "sig_owner_v42",
+        },
         body: JSON.stringify({
           filename: "solar_spec.pdf",
           content_base64: `data:application/pdf;base64,${syntheticPdf.toString("base64")}`,

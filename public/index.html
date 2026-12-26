@@ -240,6 +240,61 @@
         }
         .status-zone::-webkit-scrollbar { display: none; }
 
+        .pwa-install-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+            flex-shrink: 0;
+            height: 32px;
+            min-height: 32px;
+            padding: 0 11px;
+            border-radius: 8px;
+            border: 1px solid var(--accent-border);
+            background: var(--accent-soft);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            font-size: 0.74rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+        }
+        .pwa-install-btn:hover {
+            background: rgba(234, 179, 8, 0.22);
+            border-color: var(--accent);
+        }
+        .pwa-install-btn[data-install-ready="true"] {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #0b1120;
+        }
+        .pwa-install-btn[data-install-ready="true"]:hover {
+            filter: brightness(1.06);
+        }
+        .pwa-install-btn svg {
+            width: 14px;
+            height: 14px;
+            flex-shrink: 0;
+        }
+        .pwa-install-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            text-decoration: none;
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid var(--accent-border);
+            background: var(--accent-soft);
+            color: var(--text-primary);
+            font-size: 0.8rem;
+            font-weight: 600;
+        }
+        .pwa-install-link:hover {
+            background: rgba(234, 179, 8, 0.22);
+            border-color: var(--accent);
+        }
+
         select.theme-select {
             width: auto !important;
             min-width: 118px;
@@ -2522,7 +2577,14 @@
             <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; color:#fbbf24; font-size:0.74rem;" onclick="retryQueuedRequestsNow()" title="Click to retry queued messages">Queued: 0</span>
             <button id="emergencyLockClearBtn" type="button" class="btn btn-sm" style="display:none; border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.16); color:#fca5a5; font-weight:700;" onclick="clearEmergencyLockNow()" title="Clear active safety lock">Clear Lock</button>
             <span id="hudBuildBadge" class="provider-chip" style="display:none;"></span>
-            <button id="pwaInstallBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. as an app">Install</button>
+            <button id="pwaInstallBtn" type="button" class="pwa-install-btn" data-install-ready="false" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. Mindscape as an app on this device" aria-label="Install App on Device">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span id="pwaInstallBtnLabel">Install App</span>
+            </button>
         </div>
     </header>
 
@@ -3206,8 +3268,17 @@
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
                     <button type="button" class="btn btn-secondary btn-sm" onclick="loadHubSnapshot()">Refresh Devices</button>
                     <button type="button" class="btn btn-secondary btn-sm" onclick="testEarPodsAudioDevices()">Check Audio Output</button>
+                    <button id="hubInstallAppBtn" type="button" class="pwa-install-btn" data-install-ready="false" onclick="handlePwaInstallClick()" aria-label="Install V.I.S.I.O.N. on This Device">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="7 10 12 15 17 10"/>
+                            <line x1="12" y1="15" x2="12" y2="3"/>
+                        </svg>
+                        <span id="hubInstallAppBtnLabel">Install on This Device</span>
+                    </button>
                 </div>
                 <div id="earpodsAudioSummary" style="margin-top:8px; font-size:0.8rem; color:var(--text-secondary);">Audio check has not run yet.</div>
+                <div id="hubInstallAppStatus" style="margin-top:4px; font-size:0.78rem; color:var(--text-secondary);">Install as a standalone app on Android, iOS, or desktop.</div>
             </div>
 
             <div class="card">
@@ -6343,6 +6414,12 @@
         }
 
         function switchTab(tabName, btnElement) {
+            if (window.__visionGuestMode && tabName !== 'chat') {
+                if (typeof showToast === 'function') {
+                    showToast('Guest mode is chat-only. Sign in or create an account to use Notes, Tasks, Files, or Devices.');
+                }
+                tabName = 'chat';
+            }
             document.body.classList.toggle('hud-chat-viewport', tabName === 'chat');
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
             document.querySelectorAll('.nav-zone button, .top-nav-link, .side-menu-link').forEach(el => el.classList.remove('active'));
@@ -6383,6 +6460,13 @@
         async function handleComposerFilesSelected(event) {
             const files = event && event.target && event.target.files ? Array.from(event.target.files) : [];
             if (!files.length) return;
+            if (window.__visionGuestMode) {
+                if (event && event.target) event.target.value = '';
+                if (typeof showToast === 'function') {
+                    showToast('File and image attachments require signing in. Guest mode is text/voice chat only.');
+                }
+                return;
+            }
             for (const file of files) {
                 if (file.type && file.type.startsWith('image/')) {
                     await new Promise((resolve) => {
@@ -6652,7 +6736,8 @@
                         headers: {
                             'Content-Type': 'application/json',
                             ...(sigHeader ? {'x-device-signature': sigHeader} : {}),
-                            ...(devIdHeader ? {'x-device-id': devIdHeader} : {})
+                            ...(devIdHeader ? {'x-device-id': devIdHeader} : {}),
+                            ...(window.__visionGuestMode ? {'x-guest-mode': 'true'} : {})
                         },
                         body: JSON.stringify(payload),
                         signal: timeoutController.signal
@@ -6665,7 +6750,7 @@
                         let errMsg = `HTTP ${res.status}: ${res.statusText}`;
                         try {
                             const errBody = await res.json();
-                            if (errBody && errBody.error) errMsg = errBody.error;
+                            if (errBody && (errBody.error || errBody.message)) errMsg = errBody.error || errBody.message;
                         } catch {}
                         throw new Error(errMsg);
                     }
@@ -12747,38 +12832,206 @@
             );
         }
 
+        function isEmbeddedPreviewFrame() {
+            try {
+                return window.self !== window.top;
+            } catch {
+                return true;
+            }
+        }
+
+        function getInstallPlatformInfo() {
+            const ua = navigator.userAgent || '';
+            const isIos = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            const isAndroid = /android/i.test(ua);
+            const isEdge = /edg\//i.test(ua);
+            const isChrome = /chrome|crios/i.test(ua) && !isEdge;
+            const isSafari = /safari/i.test(ua) && !/chrome|crios|fxios|edg\//i.test(ua);
+            const isFirefox = /firefox|fxios/i.test(ua);
+            return { isIos, isAndroid, isEdge, isChrome, isSafari, isFirefox, isFrame: isEmbeddedPreviewFrame() };
+        }
+
+        function populateInstallGuideModal() {
+            const info = getInstallPlatformInfo();
+            const statusEl = document.getElementById('installGuideStatus');
+            const stepsEl = document.getElementById('installGuideSteps');
+            const nativeBtn = document.getElementById('modalNativeInstallBtn');
+            const fullTabLink = document.getElementById('modalOpenFullTabLink');
+
+            if (fullTabLink) {
+                fullTabLink.href = window.location.origin + '/';
+                fullTabLink.style.display = info.isFrame ? 'inline-flex' : 'none';
+            }
+            if (nativeBtn) {
+                nativeBtn.style.display = deferredPwaPrompt ? 'inline-flex' : 'none';
+            }
+            if (statusEl) {
+                if (isStandalonePwaMode()) {
+                    statusEl.textContent = 'V.I.S.I.O.N. Mindscape is already installed on this device.';
+                } else if (deferredPwaPrompt) {
+                    statusEl.textContent = 'Ready to install natively on this device. Tap Install Now to launch the system installer.';
+                } else if (info.isFrame) {
+                    statusEl.textContent = 'You are viewing inside an embedded preview. Open the full app tab first so your browser can show the native installer.';
+                } else if (info.isIos) {
+                    statusEl.textContent = 'iPhone / iPad requires adding the app from Safari\u2019s Share menu.';
+                } else if (info.isAndroid) {
+                    statusEl.textContent = 'Use your browser menu to install V.I.S.I.O.N. Mindscape to your Android home screen and app drawer.';
+                } else {
+                    statusEl.textContent = 'Install V.I.S.I.O.N. Mindscape as a standalone desktop app window from your browser.';
+                }
+            }
+            if (!stepsEl) return;
+
+            let steps = [];
+            if (isStandalonePwaMode()) {
+                steps = ['You are already running the installed standalone app.'];
+            } else if (deferredPwaPrompt) {
+                steps = [
+                    'Click Install Now below.',
+                    'Confirm the prompt in your browser or phone installer dialog.',
+                    'Launch V.I.S.I.O.N. Mindscape directly from your home screen or app drawer.'
+                ];
+            } else if (info.isFrame) {
+                steps = [
+                    'Click Open in Full Tab below (browsers disable app installation inside embedded frames).',
+                    'In the new tab, click Install App in the top header or use your browser\u2019s Install / Add to Home Screen option.'
+                ];
+            } else if (info.isIos) {
+                steps = [
+                    info.isSafari
+                        ? 'Tap the Share button (square with upward arrow) in Safari.'
+                        : 'Open this page in Safari on your iPhone or iPad, then tap Share.',
+                    'Scroll down and tap Add to Home Screen.',
+                    'Tap Add to install the standalone V.I.S.I.O.N. app icon.'
+                ];
+            } else if (info.isAndroid) {
+                steps = [
+                    'Tap the browser menu button (\u22EE) in Chrome, Edge, or Samsung Internet.',
+                    'Tap Install app or Add to Home screen.',
+                    'Confirm to add V.I.S.I.O.N. Mindscape to your Android app drawer.'
+                ];
+            } else if (info.isFirefox) {
+                steps = [
+                    'Desktop Firefox does not expose a native PWA install prompt.',
+                    'Open this URL in Chrome, Edge, or Safari to install as a standalone app, or bookmark this tab.'
+                ];
+            } else {
+                steps = [
+                    'Look for the Install icon in the right side of your browser address bar, or open the browser menu.',
+                    'Select Install V.I.S.I.O.N. Mindscape (or File \u2192 Add to Dock on macOS Safari).',
+                    'Confirm to launch V.I.S.I.O.N. in its own app window.'
+                ];
+            }
+
+            stepsEl.innerHTML = '';
+            for (const stepText of steps) {
+                const li = document.createElement('li');
+                li.textContent = stepText;
+                stepsEl.appendChild(li);
+            }
+        }
+
         function updatePwaInstallButtonVisibility() {
             const btn = document.getElementById('pwaInstallBtn');
-            if (!btn) return;
-            if (isStandalonePwaMode()) {
-                btn.style.display = 'none';
-                return;
+            const label = document.getElementById('pwaInstallBtnLabel');
+            const hubBtn = document.getElementById('hubInstallAppBtn');
+            const hubLabel = document.getElementById('hubInstallAppBtnLabel');
+            const hubStatus = document.getElementById('hubInstallAppStatus');
+            const sideBtn = document.getElementById('sideMenuInstallBtn');
+            const installed = isStandalonePwaMode();
+            const ready = Boolean(deferredPwaPrompt);
+            const info = getInstallPlatformInfo();
+
+            if (btn) {
+                btn.style.display = installed ? 'none' : 'inline-flex';
+                btn.dataset.installReady = ready ? 'true' : 'false';
+                btn.title = ready
+                    ? 'Install V.I.S.I.O.N. Mindscape now'
+                    : 'Install V.I.S.I.O.N. Mindscape on this device';
             }
-            const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
-            if (deferredPwaPrompt || isIos) {
-                btn.style.display = 'inline-flex';
+            if (label) {
+                label.textContent = 'Install App';
+            }
+            if (sideBtn) {
+                sideBtn.style.display = installed ? 'none' : 'flex';
+                sideBtn.textContent = ready ? 'Install App Now' : 'Install App on Device';
+            }
+            if (hubBtn) {
+                hubBtn.style.display = installed ? 'none' : 'inline-flex';
+                hubBtn.dataset.installReady = ready ? 'true' : 'false';
+            }
+            if (hubLabel) {
+                hubLabel.textContent = ready ? 'Install App Now' : 'Install on This Device';
+            }
+            if (hubStatus) {
+                if (installed) {
+                    hubStatus.textContent = 'Installed: running as a standalone device app.';
+                } else if (ready) {
+                    hubStatus.textContent = 'Ready: click Install App Now to open the native device installer.';
+                } else if (info.isFrame) {
+                    hubStatus.textContent = 'Inside preview frame: click Install on This Device to open the full tab and install.';
+                } else if (info.isIos) {
+                    hubStatus.textContent = 'iOS / iPadOS: tap Install on This Device for Safari Add to Home Screen steps.';
+                } else {
+                    hubStatus.textContent = 'Tap Install on This Device for browser-specific installation steps.';
+                }
+            }
+
+            const modal = document.getElementById('iosInstallGuideModal');
+            if (modal && modal.style.display === 'flex') {
+                populateInstallGuideModal();
+            }
+        }
+
+        async function triggerNativePwaInstall() {
+            if (!deferredPwaPrompt) return false;
+            try {
+                const promptEvent = deferredPwaPrompt;
+                deferredPwaPrompt = null;
+                await promptEvent.prompt();
+                const choice = await promptEvent.userChoice;
+                if (choice && choice.outcome === 'accepted') {
+                    closeIosInstallModal();
+                    showToast('Installing V.I.S.I.O.N. Mindscape...');
+                } else {
+                    showToast('App installation canceled.');
+                }
+                updatePwaInstallButtonVisibility();
+                return Boolean(choice && choice.outcome === 'accepted');
+            } catch {
+                updatePwaInstallButtonVisibility();
+                return false;
             }
         }
 
         async function handlePwaInstallClick() {
-            if (deferredPwaPrompt) {
-                try {
-                    deferredPwaPrompt.prompt();
-                    const choice = await deferredPwaPrompt.userChoice;
-                    if (choice && choice.outcome === 'accepted') {
-                        showToast('Installing V.I.S.I.O.N. Mindscape...');
-                    }
-                    deferredPwaPrompt = null;
-                    updatePwaInstallButtonVisibility();
-                } catch {}
+            if (isStandalonePwaMode()) {
+                showToast('V.I.S.I.O.N. Mindscape is already installed on this device.');
                 return;
             }
+            if (deferredPwaPrompt) {
+                await triggerNativePwaInstall();
+                return;
+            }
+            populateInstallGuideModal();
             const modal = document.getElementById('iosInstallGuideModal');
             if (modal) {
                 modal.style.display = 'flex';
             } else {
-                showToast('Tap Share -> Add to Home Screen in Safari to install.');
+                showToast('Open your browser menu and choose Install App or Add to Home Screen.');
             }
+        }
+
+        async function copyAppInstallUrl() {
+            const url = window.location.origin + '/';
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    await navigator.clipboard.writeText(url);
+                    showToast('App URL copied. Open it on your phone or main browser to install.');
+                    return;
+                }
+            } catch {}
+            showToast('Copy this URL from your address bar: ' + url);
         }
 
         function closeIosInstallModal() {
@@ -12835,9 +13088,16 @@
             });
             window.addEventListener('appinstalled', () => {
                 deferredPwaPrompt = null;
+                closeIosInstallModal();
                 updatePwaInstallButtonVisibility();
-                showToast('V.I.S.I.O.N. Mindscape installed cleanly.');
+                showToast('V.I.S.I.O.N. Mindscape installed on this device.');
             });
+            if (window.matchMedia) {
+                const mq = window.matchMedia('(display-mode: standalone)');
+                if (typeof mq.addEventListener === 'function') {
+                    mq.addEventListener('change', updatePwaInstallButtonVisibility);
+                }
+            }
             updatePwaInstallButtonVisibility();
         }
 
@@ -14858,6 +15118,7 @@
                     closeGlobalPermissionsModal();
                     closeMyProfileDrawer();
                     closeSetupSummaryModal();
+                    closeIosInstallModal();
                     closeHoloImageModal();
                 }
             });
@@ -14983,17 +15244,25 @@
             </div>
         </div>
     </div>
-    <div id="iosInstallGuideModal" role="dialog" aria-modal="true" aria-label="Install App Guide" style="position:fixed; inset:0; background:rgba(2,6,23,0.78); z-index:2100; display:none; align-items:center; justify-content:center; padding:16px;">
-        <div class="card" style="max-width:380px; width:100%; margin:0; border-color:var(--accent-border);">
-            <h2>Install V.I.S.I.O.N. Mindscape</h2>
-            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:12px;">
-                Add Mindscape to your Home Screen to launch straight into Voice Summon (<code class="mono">/?wake=1</code>):
+    <div id="iosInstallGuideModal" role="dialog" aria-modal="true" aria-label="Install App Guide" onclick="if(event.target===this) closeIosInstallModal()" style="position:fixed; inset:0; background:rgba(2,6,23,0.78); z-index:2100; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="card" style="max-width:420px; width:100%; margin:0; border-color:var(--accent-border);">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <h2 style="margin:0; border:none; padding:0;">Install V.I.S.I.O.N. Mindscape</h2>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeIosInstallModal()" aria-label="Close install dialog">Close</button>
+            </div>
+            <p id="installGuideStatus" style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:12px;">
+                Install Mindscape to your device home screen or app drawer to launch straight into Voice Summon (<code class="mono">/?wake=1</code>).
             </p>
-            <ol style="font-size:0.82rem; color:var(--text-primary); padding-left:18px; margin-bottom:14px; line-height:1.6;">
+            <ol id="installGuideSteps" style="font-size:0.82rem; color:var(--text-primary); padding-left:18px; margin-bottom:14px; line-height:1.6;">
                 <li>Tap your browser&apos;s <strong>Share</strong> or <strong>Menu</strong> button.</li>
-                <li>Choose <strong>Add to Home Screen</strong> (iOS Safari) or <strong>Install App</strong>.</li>
+                <li>Choose <strong>Add to Home Screen</strong> (iOS Safari) or <strong>Install App</strong> (Android / Chrome / Edge).</li>
             </ol>
-            <button type="button" class="btn btn-sm" onclick="closeIosInstallModal()">Got It</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <button id="modalNativeInstallBtn" type="button" class="pwa-install-btn" data-install-ready="true" style="display:none;" onclick="triggerNativePwaInstall()">Install Now</button>
+                <a id="modalOpenFullTabLink" class="pwa-install-link" href="/" target="_blank" rel="noopener noreferrer" style="display:none;">Open in Full Tab</a>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="copyAppInstallUrl()">Copy App URL</button>
+                <button type="button" class="btn btn-sm" onclick="closeIosInstallModal()">Done</button>
+            </div>
         </div>
     </div>
     <div id="holoImageModal" role="dialog" aria-modal="true" aria-label="Visual Frame Inspection" onclick="if(event.target===this) closeHoloImageModal()">
@@ -15024,6 +15293,7 @@
                 <button type="button" id="openSetupSummaryBtn" class="side-menu-link" onclick="openSetupSummaryModal()">Setup Status</button>
                 <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Permissions</button>
                 <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Account</button>
+                <button type="button" id="sideMenuInstallBtn" class="side-menu-link" onclick="toggleSideMenuDrawer(); handlePwaInstallClick();">Install App on Device</button>
                 <button type="button" id="revokeAllPermsBtn" class="side-menu-link" style="color:#fca5a5;" onclick="revokeAllPermissions()">Revoke All Permissions</button>
             </div>
             <div id="ownerAccountStatusLabel" style="margin-top:auto; font-size:0.76rem; color:var(--text-secondary); padding-top:8px; border-top:1px solid var(--border);">Account: Ready</div>
@@ -15070,7 +15340,7 @@
 
     <!-- Guest Mode Banner -->
     <div id="guestModeBanner" role="status" aria-live="polite" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:3200; display:none; align-items:center; gap:10px; padding:7px 14px; border-radius:8px; background:rgba(15,23,42,0.95); border:1px solid rgba(56,189,248,0.5); color:#e0f2fe; font-size:0.78rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:95vw; flex-wrap:wrap;">
-        <span>Guest mode — chats clear when you close this tab.</span>
+        <span>Guest mode (limited): chat only &middot; 20 msgs/min &middot; 1,200 char max &middot; no saved notes, files, uploads, or device controls.</span>
         <button type="button" class="btn btn-sm" onclick="exitGuestAndOpenAccountModal()">Sign in or create account</button>
     </div>
 

@@ -910,7 +910,7 @@ export function createMindscapeApp(options?: {
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, Authorization, X-Operator-Token, X-Device-Signature, X-Device-Id, X-Session-Token"
+      "Content-Type, Authorization, X-Operator-Token, X-Device-Signature, X-Device-Id, X-Session-Token, X-Guest-Mode"
     );
     const deployMeta = getDeploymentInfo();
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -1041,6 +1041,36 @@ export function createMindscapeApp(options?: {
     return true;
   };
 
+  const GUEST_MAX_MESSAGES_PER_MIN = 20;
+  const GUEST_MAX_MESSAGE_CHARS = 1200;
+
+  const isExplicitGuestRequest = (req: Request): boolean => {
+    const headerVal = String(req.headers["x-guest-mode"] || "").trim().toLowerCase();
+    return (
+      headerVal === "true" ||
+      headerVal === "1" ||
+      req.body?.guest_mode === true ||
+      req.body?.guest === true
+    );
+  };
+
+  const isGuestAccess = (req: Request): boolean => {
+    if (isPublicDemo()) return false;
+    if (isExplicitGuestRequest(req)) return true;
+    return isSignedOutWhenRegisteredExists(req);
+  };
+
+  const rejectIfGuestSession = (req: Request, res: Response, featureLabel: string): boolean => {
+    if (!isGuestAccess(req)) return false;
+    res.status(403).json({
+      status: "error",
+      code: "GUEST_MODE_RESTRICTED",
+      error: `${featureLabel} is disabled in Guest Mode. Sign in or create an account to continue.`,
+      message: `${featureLabel} is disabled in Guest Mode. Sign in or create an account to continue.`,
+    });
+    return true;
+  };
+
   const publicDir = fs.existsSync(path.join(__dirname, "public"))
     ? path.join(__dirname, "public")
     : path.resolve(__dirname, "..", "public");
@@ -1053,6 +1083,13 @@ export function createMindscapeApp(options?: {
   app.get("/manifest.json", (_req: Request, res: Response) => {
     res.type("application/manifest+json");
     res.sendFile(path.join(publicDir, "manifest.json"));
+  });
+
+  app.get("/sw.js", (_req: Request, res: Response) => {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    res.setHeader("Service-Worker-Allowed", "/");
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.sendFile(path.join(publicDir, "sw.js"));
   });
 
   app.use(express.static(publicDir, { index: false }));
@@ -1575,6 +1612,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Audit export")) return;
     const fmt = String(req.query.format || "json").trim().toLowerCase();
     if (fmt === "json") {
       res.type("application/json").send(auditManager.exportJson());
@@ -1651,6 +1689,7 @@ export function createMindscapeApp(options?: {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Saving notes or memories")) return;
     const rawKey = String(req.body?.key || "").trim();
     const rawValue = req.body?.value ?? "";
     const category = String(req.body?.category || "general").trim() || "general";
@@ -1756,6 +1795,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Deleting notes or memories")) return;
     const allFlag = String(req.query.all || req.body?.all || "").toLowerCase() === "true";
     if (allFlag) {
       const confirmed =
@@ -1878,6 +1918,7 @@ export function createMindscapeApp(options?: {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Creating tasks")) return;
     const title = String(req.body?.title || "").trim();
     const description = String(req.body?.description || "");
     const priority = String(req.body?.priority || "medium");
@@ -1939,6 +1980,7 @@ export function createMindscapeApp(options?: {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Updating tasks")) return;
     const id = Number(req.body?.id);
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
@@ -1980,6 +2022,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Deleting tasks")) return;
     const id = Number(req.query.id);
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
@@ -2020,6 +2063,7 @@ export function createMindscapeApp(options?: {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Creating reminders")) return;
     const title = String(req.body?.title || "").trim();
     if (!title) {
       res.status(400).json({ error: "Reminder title is required." });
@@ -2071,6 +2115,7 @@ export function createMindscapeApp(options?: {
       res.json({ error: "State modification is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Updating reminders")) return;
     const id = Number(req.body?.id);
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
@@ -2121,6 +2166,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Deleting reminders")) return;
     const id = Number(req.query.id);
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
@@ -2151,6 +2197,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ status: "error", message: "State modification disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Managing reminders")) return;
     const maxHours = req.body?.max_overdue_hours !== undefined ? Number(req.body.max_overdue_hours) : 24;
     const result = reminderStore.expireOldReminders(maxHours);
     if (result.expired_count > 0) await syncStoresToPersistence();
@@ -2177,19 +2224,26 @@ export function createMindscapeApp(options?: {
     res.json(mindscape.checkProactiveNudges());
   });
 
-  app.get("/api/files", (_req: Request, res: Response) => {
+  app.get("/api/files", (req: Request, res: Response) => {
+    if (isGuestAccess(req)) {
+      res.json({ files: [] });
+      return;
+    }
     res.json({ files: fileManager.listFiles() });
   });
 
   app.post("/api/files/read", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Reading workspace files")) return;
     res.json(fileManager.readFile(String(req.body?.filename || "")));
   });
 
   app.post("/api/files/inspect_csv", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Inspecting workspace CSV files")) return;
     res.json(fileManager.inspectCsv(String(req.body?.filename || "")));
   });
 
   app.post("/api/files/inspect_json", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Inspecting workspace JSON files")) return;
     res.json(fileManager.inspectJson(String(req.body?.filename || "")));
   });
 
@@ -2200,6 +2254,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Creating workspace files")) return;
     const filename = String(req.body?.filename || "").trim();
     const content = String(req.body?.content || "");
     if (!filename) {
@@ -2239,6 +2294,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Uploading files")) return;
     try {
       const filename = String(req.body?.filename || "").trim();
       if (!filename) {
@@ -2284,6 +2340,7 @@ export function createMindscapeApp(options?: {
       });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Deleting files")) return;
     const filename = String(req.query.filename || req.body?.filename || "").trim();
     if (!filename) {
       res.status(400).json({ success: false, error: "Filename is required." });
@@ -3689,6 +3746,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ error: "Device registration is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Device registration")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const resolved = resolveActiveUserForRequest(req);
@@ -3876,6 +3934,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ status: "error", message: "Device removal is disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Device removal")) return;
     if (isSignedOutWhenRegisteredExists(req)) {
       res.status(401).json({ status: "error", message: "Authenticate your linked device first." });
       return;
@@ -3935,6 +3994,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ status: "error", message: "Device controls are disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Device controls")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const resolved = resolveActiveUserForRequest(req);
@@ -4079,6 +4139,7 @@ export function createMindscapeApp(options?: {
   });
 
   app.post("/api/devices/command", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Device commands")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const resolvedAuth = resolveActiveUserForRequest(req);
@@ -4235,6 +4296,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ error: "Connected app updates are disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Connecting apps")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const result = await mongoPersistence.connectApp({
@@ -4286,6 +4348,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ error: "MyApps updates are disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Managing custom apps")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const result = await mongoPersistence.addMyApp({
@@ -4309,6 +4372,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ error: "MyApps updates are disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Managing custom apps")) return;
     try {
       const target = String(req.params.id || req.query.id || "").trim();
       const result = await mongoPersistence.removeMyApp(target);
@@ -4324,6 +4388,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ status: "error", error: "App confirmations are disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "App permission confirmations")) return;
     const confirmationId = String(req.body?.confirmation_id || "").trim();
     if (!confirmationId) {
       res.status(400).json({ status: "error", error: "confirmation_id is required." });
@@ -4686,6 +4751,7 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ error: "Home control mutations are disabled in Public Demo mode." });
       return;
     }
+    if (rejectIfGuestSession(req, res, "Smart-home controls")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const hasSmartBridge = wsHub
@@ -4979,7 +5045,15 @@ export function createMindscapeApp(options?: {
       res.status(429).json({
         status: "error",
         code: "GUEST_RATE_LIMITED",
-        message: "Guest chat limit reached (20 messages/minute). Create a free permanent fleet to continue without limits.",
+        message: `Guest chat limit reached (${GUEST_MAX_MESSAGES_PER_MIN} messages/minute). Create a free permanent fleet to continue without limits.`,
+      });
+      return;
+    }
+    if (isGuestChat && combinedMsg.length > GUEST_MAX_MESSAGE_CHARS) {
+      res.status(400).json({
+        status: "error",
+        code: "GUEST_MESSAGE_TOO_LONG",
+        message: `Guest messages are limited to ${GUEST_MAX_MESSAGE_CHARS} characters. Sign in or create an account for longer prompts.`,
       });
       return;
     }
@@ -5169,10 +5243,19 @@ export function createMindscapeApp(options?: {
       voice_rate_recommended: speakBundle.rate,
       voice_pitch_recommended: speakBundle.pitch,
       guest_mode: isGuestChat,
+      ...(isGuestChat
+        ? {
+            guest_limits: {
+              max_messages_per_minute: GUEST_MAX_MESSAGES_PER_MIN,
+              max_message_chars: GUEST_MAX_MESSAGE_CHARS,
+              chat_only: true,
+            },
+          }
+        : {}),
       tool_activity: toolActivity,
       voice_mode: voiceMode,
       earpods_mode: earpodsMode,
-      connected_devices_count: connectedDevicesCount,
+      connected_devices_count: isGuestChat ? 0 : connectedDevicesCount,
       white_vision_mode: whiteVisionMode,
       low_power_mode: lowPowerMode,
       all_providers_limited: rateLimitMeta.rate_limited,
@@ -5295,28 +5378,70 @@ export function createMindscapeApp(options?: {
       const message = String(req.body?.message || "").trim();
       const explicitAgent = req.body?.agentId ? String(req.body.agentId) : undefined;
       const imagesInput = Array.isArray(req.body?.images) ? req.body.images : [];
-      const isGuestChat = Boolean(req.body?.guest);
-      const activeUserRecord = isGuestChat ? null : resolveActiveUserForRequest(req);
-      const activeChatUserId = isGuestChat ? "guest_user" : ((activeUserRecord?.user as { id?: string })?.id || "default_user");
-      const coreSessionId = `core_${activeChatUserId}`;
+      const activeUserRecord = resolveActiveUserForRequest(req);
+      const requestedGuest = isExplicitGuestRequest(req);
+      if (requestedGuest && activeUserRecord.device) {
+        sendSse("error", {
+          code: "GUEST_DISABLED_ON_LINKED_DEVICE",
+          message: `Guest Mode is disabled on this device because it is linked to '${activeUserRecord.user?.username || "an account"}'. Enter your PIN to unlock.`,
+        });
+        res.end();
+        return;
+      }
+      const isGuestChat = !isPublicDemo()
+        ? (requestedGuest && !activeUserRecord.device) ||
+          (hasRegisteredLockedOwner() &&
+            !isFullyAuthenticatedSession(activeUserRecord) &&
+            !hasOperatorBearerOrHeader(req))
+        : false;
+      if (isGuestChat && !guestRateLimiter.isAllowed(getClientIp(req))) {
+        sendSse("error", {
+          code: "GUEST_RATE_LIMITED",
+          message: `Guest chat limit reached (${GUEST_MAX_MESSAGES_PER_MIN} messages/minute). Create a free permanent fleet to continue without limits.`,
+        });
+        res.end();
+        return;
+      }
+      if (isGuestChat && message.length > GUEST_MAX_MESSAGE_CHARS) {
+        sendSse("error", {
+          code: "GUEST_MESSAGE_TOO_LONG",
+          message: `Guest messages are limited to ${GUEST_MAX_MESSAGE_CHARS} characters. Sign in or create an account for longer prompts.`,
+        });
+        res.end();
+        return;
+      }
+      const activeChatUserId =
+        !isGuestChat && isFullyAuthenticatedSession(activeUserRecord)
+          ? activeUserRecord.user!.user_id
+          : "";
+      const rawGuestSessionId = String(req.body?.session_id || req.body?.device_id || "")
+        .trim()
+        .slice(0, 80);
+      const coreSessionId = isGuestChat
+        ? rawGuestSessionId
+          ? `guest_${crypto.createHash("sha256").update(rawGuestSessionId).digest("hex").slice(0, 16)}`
+          : `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+        : `core_${activeChatUserId || "default_user"}`;
 
-      if (!message && imagesInput.length === 0) {
-        sendSse("error", { message: "Message or images are required." });
+      if (!message && (isGuestChat || imagesInput.length === 0)) {
+        sendSse("error", { message: isGuestChat ? "Message is required in Guest Mode." : "Message or images are required." });
         res.end();
         return;
       }
 
       sendSse("status", { status: "routing", message: "Analyzing intent and routing through V.I.S.I.O.N. Mindscape..." });
 
-      const parsedImages = imagesInput
-        .map((img: unknown) => {
-          if (typeof img === "string") return parseDataUrlImage(img);
-          if (img && typeof img === "object" && "base64Data" in img && "mimeType" in img) {
-            return img as { base64Data: string; mimeType: string; label?: string };
-          }
-          return null;
-        })
-        .filter(Boolean) as Array<{ base64Data: string; mimeType: string; label?: string }>;
+      const parsedImages = isGuestChat
+        ? []
+        : (imagesInput
+            .map((img: unknown) => {
+              if (typeof img === "string") return parseDataUrlImage(img);
+              if (img && typeof img === "object" && "base64Data" in img && "mimeType" in img) {
+                return img as { base64Data: string; mimeType: string; label?: string };
+              }
+              return null;
+            })
+            .filter(Boolean) as Array<{ base64Data: string; mimeType: string; label?: string }>);
 
       const routed = resolveMindscapeRoute(message, parsedImages.length > 0, explicitAgent);
       const activeAgent = getMindscapeAgentMeta(routed.primary);
@@ -5325,7 +5450,7 @@ export function createMindscapeApp(options?: {
 
       const replyText = await agent.chat(message, {
         agent: routed.primary,
-        userId: activeChatUserId,
+        userId: activeChatUserId || undefined,
         sessionId: coreSessionId,
         images: parsedImages,
         guestMode: isGuestChat,
@@ -5344,12 +5469,13 @@ export function createMindscapeApp(options?: {
       sendSse("done", {
         reply: replyText,
         response: replyText,
+        guest_mode: isGuestChat,
         provider_mode: finalProviderMode,
         active_agent: activeAgent.id,
         agent_face: agent.getActiveFace(),
         agent_avatar: activeAgent.accentColor || "",
         tool_activity: toolActivity,
-        app_state: agent.getLastAppState(),
+        app_state: isGuestChat ? undefined : agent.getLastAppState(),
       });
       res.end();
     } catch (err: unknown) {
@@ -5359,7 +5485,11 @@ export function createMindscapeApp(options?: {
     }
   });
 
-  app.get("/api/vision/memory", (_req: Request, res: Response) => {
+  app.get("/api/vision/memory", (req: Request, res: Response) => {
+    if (isGuestAccess(req)) {
+      res.json({ active_image_id: null, retained_images: [] });
+      return;
+    }
     res.json({
       active_image_id: agent.getActiveImageId(),
       retained_images: agent.getRetainedImages(),
@@ -5377,6 +5507,7 @@ export function createMindscapeApp(options?: {
   });
 
   app.post("/api/vision/analyze", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Image and vision analysis")) return;
     const prompt = String(
       req.body?.prompt ||
         "Inspect this image/screen capture thoroughly. Describe only what is actually visible (text, equations, code, components, objects, colors, defects) and provide concise next steps."

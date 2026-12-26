@@ -287,10 +287,64 @@ test("Account Recovery (12-word code rotation), PIN Lockout, Atomic Link Codes &
       body: JSON.stringify({ message: "Calculate 17 * 23", face: "jarvis", guest_mode: true }),
     });
     assert.equal(guestChat.status, 200);
-    const guestChatJson = (await guestChat.json()) as { guest_mode: boolean; core_brain_summary: { turns: number } };
+    const guestChatJson = (await guestChat.json()) as {
+      guest_mode: boolean;
+      connected_devices_count: number;
+      guest_limits?: { max_messages_per_minute: number; max_message_chars: number; chat_only: boolean };
+      core_brain_summary: { turns: number };
+    };
     assert.equal(guestChatJson.guest_mode, true);
+    assert.equal(guestChatJson.connected_devices_count, 0);
+    assert.equal(guestChatJson.guest_limits?.chat_only, true);
+    assert.equal(guestChatJson.guest_limits?.max_messages_per_minute, 20);
+    assert.equal(guestChatJson.guest_limits?.max_message_chars, 1200);
     assert.equal(guestChatJson.core_brain_summary.turns, 0);
     assert.equal(ctx.coreMemory.listUsers().length, 0);
+
+    // Oversized guest message is blocked server-side
+    const tooLongGuest = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-device-signature": "sig_guest_fresh" },
+      body: JSON.stringify({ message: "a".repeat(1300), guest_mode: true }),
+    });
+    assert.equal(tooLongGuest.status, 400);
+    assert.equal(((await tooLongGuest.json()) as { code: string }).code, "GUEST_MESSAGE_TOO_LONG");
+
+    // Restricted REST endpoints return 403 GUEST_MODE_RESTRICTED for explicit guests
+    for (const [ep, body] of [
+      ["/api/memories", { key: "k", value: "v" }],
+      ["/api/tasks", { title: "Guest task" }],
+      ["/api/reminders", { title: "Guest rem" }],
+      ["/api/files/create", { filename: "guest.txt", content: "hi" }],
+      ["/api/home/control", { target: "light", action: "on", confirmed: true }],
+      ["/api/vision/analyze", { prompt: "inspect" }],
+    ] as const) {
+      const r = await fetch(`${baseUrl}${ep}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-device-signature": "sig_guest_fresh",
+          "x-guest-mode": "true",
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(r.status, 403, `${ep} must return 403 in guest mode`);
+      assert.equal(((await r.json()) as { code: string }).code, "GUEST_MODE_RESTRICTED");
+    }
+
+    const guestFilesRes = await fetch(`${baseUrl}/api/files`, {
+      headers: { "x-guest-mode": "true" },
+    });
+    assert.deepEqual(((await guestFilesRes.json()) as { files: unknown[] }).files, []);
+
+    // Streaming chat enforces guest length limit too
+    const guestStreamTooLong = await fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-guest-mode": "true" },
+      body: JSON.stringify({ message: "b".repeat(1300), guest_mode: true }),
+    });
+    const streamText = await guestStreamTooLong.text();
+    assert.match(streamText, /GUEST_MESSAGE_TOO_LONG/);
 
     // Guest tool allowlist strictly blocks memory/hardware/profile tools server-side
     ctx.toolRegistry.setActiveSessionContext("", "guest_test", true);
