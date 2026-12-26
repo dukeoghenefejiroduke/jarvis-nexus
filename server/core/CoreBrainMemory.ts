@@ -618,8 +618,23 @@ export class CoreBrainMemory {
     last_cleaned_at: null,
   };
 
-  constructor(options?: { dbPath?: string; stateDir?: string }) {
-    assertProductionVaultKeyConfigured();
+  constructor(options?: {
+    dbPath?: string;
+    stateDir?: string;
+    allowUnconfiguredVaultOnBoot?: boolean;
+  }) {
+    if (options?.allowUnconfiguredVaultOnBoot) {
+      const status = getHealthNotesVaultStatus();
+      if (!status.configured && isProductionVaultEnv()) {
+        console.warn(
+          `[SECURITY WARNING] ${status.warning} Server will boot, and health_notes encryption/decryption remains locked until configured.`
+        );
+      } else {
+        assertProductionVaultKeyConfigured();
+      }
+    } else {
+      assertProductionVaultKeyConfigured();
+    }
     const envDbPath = process.env.MINDSCAPE_DB_PATH?.trim() || "";
     if (options?.dbPath) {
       this.dbPath = options.dbPath;
@@ -1418,6 +1433,19 @@ export class CoreBrainMemory {
           const genderCheck = rawGender ? validateCanonicalFact("operator_gender", rawGender) : null;
           const phoneCheck = rawPhone ? validateCanonicalFact("operator_phone", rawPhone) : null;
           const emailCheck = rawEmail ? validateCanonicalFact("operator_email", rawEmail) : null;
+          const rawHealthNote = String(p.health_notes || "");
+          let safeHealthNote = "";
+          if (rawHealthNote) {
+            try {
+              safeHealthNote = encryptHealthNotesAtRest(rawHealthNote, this.dbPath);
+            } catch (err) {
+              console.warn(
+                `[CoreBrainMemory] Skipped importing health_notes for ${p.user_id} (vault key unconfigured):`,
+                err instanceof Error ? err.message : String(err)
+              );
+              safeHealthNote = rawHealthNote.startsWith("enc:v1:") ? rawHealthNote : "";
+            }
+          }
           insertProfile.run(
             String(p.user_id),
             nameCheck?.ok ? nameCheck.normalizedValue : "",
@@ -1426,7 +1454,7 @@ export class CoreBrainMemory {
             cityCheck?.ok ? cityCheck.normalizedValue : "",
             phoneCheck?.ok ? phoneCheck.normalizedValue : "",
             emailCheck?.ok ? emailCheck.normalizedValue : "",
-            encryptHealthNotesAtRest(String(p.health_notes || ""), this.dbPath),
+            safeHealthNote,
             typeof p.preferences_json === "string" ? p.preferences_json : "{}",
             p.updated_at || new Date().toISOString()
           );

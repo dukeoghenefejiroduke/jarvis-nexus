@@ -293,6 +293,7 @@ export function createMindscapeApp(options?: {
   modelProvider?: string;
   enableCron?: boolean;
   persistentAdapter?: PersistentBackendAdapter;
+  allowUnconfiguredVaultOnBoot?: boolean;
 }): ServerContext {
   const generalRateMax = Number(process.env.RATE_LIMIT_MAX_PER_MIN || 360) || 360;
   const rateLimiter = new RateLimiter(isPublicDemo() ? 40 : generalRateMax, 60);
@@ -516,9 +517,10 @@ export function createMindscapeApp(options?: {
     options?.dbPath ||
     (!options?.stateDir ? process.env.MINDSCAPE_DB_PATH?.trim() : "") ||
     undefined;
-  const coreMemory = new CoreBrainMemory(
-    resolvedCoreDbPath ? { dbPath: resolvedCoreDbPath } : { stateDir: resolvedStateDir }
-  );
+  const coreMemory = new CoreBrainMemory({
+    ...(resolvedCoreDbPath ? { dbPath: resolvedCoreDbPath } : { stateDir: resolvedStateDir }),
+    ...(options?.allowUnconfiguredVaultOnBoot ? { allowUnconfiguredVaultOnBoot: true } : {}),
+  });
   coreMemory.attachCloudMirror(mongoPersistence);
   coreMemory.purgeAllPollutedData();
   memoryStore.cleanLegacyMemories(true);
@@ -6208,12 +6210,22 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
     systemWatchdog,
     initPersistence,
     hydrateCloudState,
-  } = createMindscapeApp({ enableCron: true });
+  } = createMindscapeApp({ enableCron: true, allowUnconfiguredVaultOnBoot: true });
   const port = Number(process.env.PORT) || 3000;
   const httpServer = http.createServer(app);
   const detachWsBridge = attachWizeyWebSocketBridge(httpServer, wsHub);
-  void (async () => {
-    if ((process.env.MONGODB_URI || "").trim()) {
+  httpServer.listen(port, "0.0.0.0", () => {
+    const dbDiag = coreMemory.getPersistenceDiagnostics();
+    const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
+    const pHealth = persistentCoordinator.getHealthSnapshot(dbDiag, onRender);
+    console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
+    console.log(
+      `[DB] primary=${pHealth.primary_db} persistent_connected=${pHealth.persistent_connected ? "yes" : "no"} persistent_count=${pHealth.persistent_count ?? "null"} cache_count=${pHealth.cache_count} fallback_active=${pHealth.fallback_active ? "yes" : "no"} path=${dbDiag.db_path} writable=${dbDiag.db_writable ? "yes" : "no"} vault_configured=${dbDiag.vault_configured ? "yes" : "no"}`
+    );
+  });
+
+  if ((process.env.MONGODB_URI || "").trim()) {
+    void (async () => {
       try {
         await Promise.race([
           initPersistence(),
@@ -6226,17 +6238,8 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
       } catch (err) {
         console.warn("[CLOUD HYDRATE] Proceeding with local SQLite:", err instanceof Error ? err.message : String(err));
       }
-    }
-    httpServer.listen(port, "0.0.0.0", () => {
-      const dbDiag = coreMemory.getPersistenceDiagnostics();
-      const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
-      const pHealth = persistentCoordinator.getHealthSnapshot(dbDiag, onRender);
-      console.log(`Starting V.I.S.I.O.N. Mindscape Server at http://0.0.0.0:${port}`);
-      console.log(
-        `[DB] primary=${pHealth.primary_db} persistent_connected=${pHealth.persistent_connected ? "yes" : "no"} persistent_count=${pHealth.persistent_count ?? "null"} cache_count=${pHealth.cache_count} fallback_active=${pHealth.fallback_active ? "yes" : "no"} path=${dbDiag.db_path} writable=${dbDiag.db_writable ? "yes" : "no"} vault_configured=${dbDiag.vault_configured ? "yes" : "no"}`
-      );
-    });
-  })();
+    })();
+  }
 
   httpServer.on("error", (err) => {
     console.error(`[SERVER ERROR] Failed to bind port ${port}:`, err);
