@@ -256,7 +256,10 @@ export function isVoiceCorrectionDirective(rawText: string): boolean {
     /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*when\s+(?:i\s+say|you\s+hear|it\s+hears)\s+.+?\s*,?\s*(?:i\s+mean|it\s+means|change\s+(?:it\s+)?to|replace\s+(?:it\s+)?with|treat\s+(?:it\s+)?as|map\s+(?:it\s+)?to)\s+.+$/i.test(s) ||
     /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*(?:i\s+(?:meant|said)|you\s+(?:heard|transcribed|wrote))\s+.+?\s*,?\s*(?:not|instead\s+of|rather\s+than)\s+.+$/i.test(s) ||
     /^(?:please\s+)?(?:add|save|register|store|set|remember)\s+(?:a\s+|an\s+|this\s+)?(?:voice|speech|stt|pronunciation|accent)\s+(?:correction|alias|mapping|rule)\b/i.test(s) ||
-    /^(?:please\s+)?(?:correct|fix|remap|map)\s+(?:my\s+)?(?:voice|speech|stt|heard)\s+(?:word|phrase|term|input|transcript)\b/i.test(s)
+    /^(?:please\s+)?(?:correct|fix|remap|map)\s+(?:my\s+|the\s+|that\s+)?(?:voice|speech|stt|mic|heard|transcript(?:ion)?)\s+(?:word|phrase|term|input|transcript(?:ion)?|mistake|error|text|output)?\b/i.test(s) ||
+    /\b(?:ignore|forget|discard|drop|undo|disregard)\s+(?:that\s+|the\s+|my\s+)?(?:last\s+|previous\s+)?(?:voice|speech|stt|mic|transcript(?:ion)?)\s+(?:mistake|error|misheard|misrecognition|input|text|glitch|command|line)\b/i.test(s) ||
+    /\b(?:that(?:'s| is| was)?\s+not\s+what\s+i\s+said|didn'?t\s+say\s+that|you\s+(?:misheard|misunderstood|misrecognized|mistranscribed|got\s+my\s+(?:voice|speech|words?|transcript(?:ion)?)\s+wrong)|(?:voice|speech|stt|mic|dictation|transcript(?:ion)?)\s+(?:heard|got|wrote|typed|transcribed|picked\s+up|captured)\s+(?:it|that|me|the\s+word)?\s*wrong|wrong\s+word\s+(?:was\s+)?(?:heard|transcribed|captured|picked\s+up)|speech[- ]to[- ]text\s+(?:error|mistake|fix|correction)|voice\s+(?:misread|typo|mistake|error|misrecognition))\b/i.test(s) ||
+    /\b(?:whenever|every\s+time)\s+(?:i\s+say|the\s+mic\s+hears|voice\s+hears|you\s+hear)\s+.+?\s*(?:means?|should\s+(?:be|mean|read|say)|transcribe\s+as|spell\s+as|turn\s+into)\b/i.test(s)
   );
 }
 

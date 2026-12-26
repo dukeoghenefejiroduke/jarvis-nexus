@@ -3179,7 +3179,7 @@ export class CoreBrainMemory {
         voiceSpeed: 1,
         duplex: false,
         wakeStandby: true,
-        earpodsMode: false,
+        earpodsMode: true,
         handTrack: false,
         handGestures: ["open_palm", "pinch_zoom", "rotate_wrist", "fist_lock"],
         sfx: true,

@@ -191,7 +191,9 @@ test("earpod and phone speaker echo profiles stay distinct with subtraction, bla
   assert.equal(earpods.sidetoneEnabled, false);
   assert.equal(earpods.monitoringGain, 0);
   assert.equal(earpods.muteMicWhileSpeaking, true);
-  assert.equal(speaker.muteMicWhileSpeaking, false);
+  assert.equal(speaker.muteMicWhileSpeaking, true);
+  assert.equal(speaker.sidetoneEnabled, false);
+  assert.equal(speaker.monitoringGain, 0);
   assert.ok(earpods.bargeInThreshold > speaker.bargeInThreshold);
   assert.ok(earpods.sustainedFramesRequired > speaker.sustainedFramesRequired);
   assert.ok(earpods.speechEndBlankingMs > speaker.speechEndBlankingMs);

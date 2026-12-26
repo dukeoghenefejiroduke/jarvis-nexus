@@ -27,16 +27,16 @@ export const AUDIO_ECHO_PROFILES: Record<AudioRouteMode, AudioEchoProfile> = {
     autoGainControl: true,
     sidetoneEnabled: false,
     monitoringGain: 0,
-    bargeInThreshold: 0.055,
-    sustainedFramesRequired: 1,
-    muteMicWhileSpeaking: false,
-    speechEndBlankingMs: 380,
-    toneEndBlankingMs: 800,
-    speakerOutputSubtractionGain: 0.35,
-    echoDetectThreshold: 0.025,
-    echoDuckStep: 0.05,
-    minSpeakerVolume: 0.45,
-    bargeInCooldownMs: 700,
+    bargeInThreshold: 0.13,
+    sustainedFramesRequired: 3,
+    muteMicWhileSpeaking: true,
+    speechEndBlankingMs: 750,
+    toneEndBlankingMs: 1100,
+    speakerOutputSubtractionGain: 0.72,
+    echoDetectThreshold: 0.028,
+    echoDuckStep: 0.08,
+    minSpeakerVolume: 0.4,
+    bargeInCooldownMs: 1000,
   },
   earpods: {
     mode: "earpods",
@@ -57,6 +57,66 @@ export const AUDIO_ECHO_PROFILES: Record<AudioRouteMode, AudioEchoProfile> = {
     bargeInCooldownMs: 1400,
   },
 };
+
+export const HEADSET_OR_BLUETOOTH_DEVICE_RE =
+  /airpods|earpods|earphones?|bluetooth|headset|headphone|buds|hands-free|wireless\s+audio/i;
+
+export interface AudioDeviceDescriptor {
+  kind?: string;
+  label?: string;
+}
+
+/**
+ * Automatically selects EarPods vs Phone Speaker mode from connected audio devices.
+ * Always defaults to EarPods mode if enumeration fails, is unsupported, or exposes no labels.
+ */
+export function detectAudioRouteModeFromDevices(
+  devices: AudioDeviceDescriptor[] | null | undefined,
+  detectionFailed = false
+): { mode: AudioRouteMode; reason: string; matchedLabels: string[] } {
+  if (detectionFailed || !Array.isArray(devices) || devices.length === 0) {
+    return {
+      mode: "earpods",
+      reason: "detection_unavailable_default_earpods",
+      matchedLabels: [],
+    };
+  }
+  const audioDevices = devices.filter(
+    (d) => d && (d.kind === "audioinput" || d.kind === "audiooutput")
+  );
+  if (audioDevices.length === 0) {
+    return {
+      mode: "earpods",
+      reason: "no_audio_devices_default_earpods",
+      matchedLabels: [],
+    };
+  }
+  const labeled = audioDevices.filter(
+    (d) => typeof d.label === "string" && d.label.trim().length > 0
+  );
+  if (labeled.length === 0) {
+    return {
+      mode: "earpods",
+      reason: "labels_hidden_default_earpods",
+      matchedLabels: [],
+    };
+  }
+  const matchedLabels = labeled
+    .filter((d) => HEADSET_OR_BLUETOOTH_DEVICE_RE.test(String(d.label || "")))
+    .map((d) => String(d.label || "").trim());
+  if (matchedLabels.length > 0) {
+    return {
+      mode: "earpods",
+      reason: "headset_or_bluetooth_detected",
+      matchedLabels,
+    };
+  }
+  return {
+    mode: "phone_speaker",
+    reason: "speaker_only_detected",
+    matchedLabels: [],
+  };
+}
 
 export function getAudioEchoProfile(earpodsModeActive: boolean): AudioEchoProfile {
   return earpodsModeActive ? AUDIO_ECHO_PROFILES.earpods : AUDIO_ECHO_PROFILES.phone_speaker;

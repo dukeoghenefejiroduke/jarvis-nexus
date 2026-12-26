@@ -3525,7 +3525,7 @@ export function createMindscapeApp(options?: {
       ? allDevices.filter((d) =>
           resolved.user
             ? d.account_id === callerOwnerId
-            : !d.account_id || d.account_id === "owner_primary" || d.account_id === callerOwnerId
+            : d.account_id === callerOwnerId || (!d.account_id && callerOwnerId === "owner_primary")
         )
       : allDevices;
     res.json({

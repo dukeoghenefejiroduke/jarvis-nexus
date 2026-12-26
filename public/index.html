@@ -2403,7 +2403,7 @@
                         </div>
                         <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
                         <button id="wakeStandbyBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWakeStandby()" aria-pressed="false" title="Listen quietly until you say Vision, Jarvis, or Friday">Wake Standby</button>
-                        <button id="earpodsModeBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleEarPodsMode()" aria-pressed="false" title="EarPods Hands-Free Mode (Bluetooth audio I/O + Hey JARVIS + 2-sentence voice replies)">EarPods Mode</button>
+                        <button id="earpodsModeBtn" type="button" class="btn btn-danger btn-sm" onclick="toggleEarPodsMode()" aria-pressed="true" title="Live audio echo route (auto-detects EarPods/Bluetooth; defaults to EarPods if detection is unavailable)">Audio: EarPods (Auto)</button>
                         <button id="whiteVisionBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWhiteVisionMode()" aria-pressed="false" title="Toggle White Vision ultra-concise analytical mode">White Vision</button>
                         <span id="wakeLockIndicator" class="mono" style="display:none; font-size:0.68rem; color:var(--success);">Screen Awake</span>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
@@ -3036,7 +3036,10 @@
         let beepBlankingUntil = 0;
         let speechWatchdogTimer = null;
         let speechKeepAliveTimer = null;
-        let earpodsModeActive = false;
+        let earpodsModeActive = true;
+        let audioRouteAutoDetect = true;
+        let audioRouteDetectionReason = 'default_earpods';
+        let audioRouteChangeListenerAttached = false;
         const AUDIO_ECHO_PROFILES = {
             phone_speaker: {
                 mode: 'phone_speaker',
@@ -3045,16 +3048,16 @@
                 autoGainControl: true,
                 sidetoneEnabled: false,
                 monitoringGain: 0,
-                bargeInThreshold: 0.055,
-                sustainedFramesRequired: 1,
-                muteMicWhileSpeaking: false,
-                speechEndBlankingMs: 380,
-                toneEndBlankingMs: 800,
-                speakerOutputSubtractionGain: 0.35,
-                echoDetectThreshold: 0.025,
-                echoDuckStep: 0.05,
-                minSpeakerVolume: 0.45,
-                bargeInCooldownMs: 700
+                bargeInThreshold: 0.13,
+                sustainedFramesRequired: 3,
+                muteMicWhileSpeaking: true,
+                speechEndBlankingMs: 750,
+                toneEndBlankingMs: 1100,
+                speakerOutputSubtractionGain: 0.72,
+                echoDetectThreshold: 0.028,
+                echoDuckStep: 0.08,
+                minSpeakerVolume: 0.4,
+                bargeInCooldownMs: 1000
             },
             earpods: {
                 mode: 'earpods',
@@ -4799,6 +4802,7 @@
                 source.connect(vadAnalyser);
                 vadDataArray = new Uint8Array(vadAnalyser.fftSize);
                 earpodBargeInFrames = 0;
+                await autoDetectAudioRouteMode();
                 await applyActiveAudioModeToStream();
 
                 duplexActive = true;
@@ -12502,49 +12506,131 @@
             } catch {}
         }
 
-        async function testEarPodsAudioDevices() {
+        const HEADSET_OR_BT_AUDIO_RE = /airpods|earpods|earphones?|bluetooth|headset|headphone|buds|hands-free|wireless\s+audio/i;
+
+        function updateAudioRouteIndicator(mode, reason, matchedLabels) {
+            const isEarpods = mode !== 'phone_speaker';
+            const btn = document.getElementById('earpodsModeBtn');
             const summaryEl = document.getElementById('earpodsAudioSummary');
+            const modeLabel = isEarpods ? 'EarPods' : 'Phone Speaker';
+            const suffix = audioRouteAutoDetect ? ' (Auto)' : ' (Manual)';
+            if (btn) {
+                btn.setAttribute('aria-pressed', isEarpods ? 'true' : 'false');
+                btn.classList.toggle('btn-danger', isEarpods);
+                btn.classList.toggle('btn-secondary', !isEarpods);
+                btn.textContent = `Audio: ${modeLabel}${suffix}`;
+            }
+            if (summaryEl) {
+                if (reason === 'headset_or_bluetooth_detected' && matchedLabels && matchedLabels.length > 0) {
+                    summaryEl.textContent = `Active: EarPods (Auto) — detected ${matchedLabels.join(', ')}`;
+                } else if (reason === 'speaker_only_detected') {
+                    summaryEl.textContent = 'Active: Phone Speaker (Auto) — no EarPods/Bluetooth audio route detected.';
+                } else if (reason === 'manual_override') {
+                    summaryEl.textContent = `Active: ${modeLabel} (Manual override; click again to return to Auto).`;
+                } else {
+                    summaryEl.textContent = 'Active: EarPods (Auto default) — detection unavailable or labels hidden; defaulting to EarPods echo protection.';
+                }
+            }
+            window.__visionAudioEchoState = {
+                profile: getActiveAudioEchoProfile(),
+                mode: isEarpods ? 'earpods' : 'phone_speaker',
+                autoDetect: audioRouteAutoDetect,
+                detectionReason: reason,
+                currentSpeakerVolume,
+                sidetoneDisabled: true
+            };
+        }
+
+        async function autoDetectAudioRouteMode(opts) {
+            const force = Boolean(opts && opts.force);
+            if (!audioRouteAutoDetect && !force) return earpodsModeActive ? 'earpods' : 'phone_speaker';
             if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
-                if (summaryEl) summaryEl.textContent = 'enumerateDevices unavailable in this browser.';
-                return [];
+                earpodsModeActive = true;
+                audioRouteDetectionReason = 'detection_unavailable_default_earpods';
+                updateAudioRouteIndicator('earpods', audioRouteDetectionReason, []);
+                await applyActiveAudioModeToStream();
+                return 'earpods';
             }
             try {
                 const list = await navigator.mediaDevices.enumerateDevices();
-                const btOrHeadset = list.filter(d =>
-                    (d.kind === 'audioinput' || d.kind === 'audiooutput') &&
-                    /airpods|earpods|bluetooth|headset|headphone|buds|hands-free/i.test(d.label || '')
+                const audioDevices = (Array.isArray(list) ? list : []).filter(
+                    d => d && (d.kind === 'audioinput' || d.kind === 'audiooutput')
                 );
-                const msg = btOrHeadset.length > 0
-                    ? `Detected ${btOrHeadset.length} Bluetooth/headset audio route(s): ${btOrHeadset.map(d => d.label).join(', ')}`
-                    : `Enumerated ${list.filter(d => d.kind.startsWith('audio')).length} audio device(s); grant mic access to display Bluetooth headset labels.`;
-                if (summaryEl) summaryEl.textContent = msg;
-                return btOrHeadset;
+                const labeled = audioDevices.filter(d => typeof d.label === 'string' && d.label.trim().length > 0);
+                if (labeled.length === 0) {
+                    earpodsModeActive = true;
+                    audioRouteDetectionReason = 'labels_hidden_default_earpods';
+                    updateAudioRouteIndicator('earpods', audioRouteDetectionReason, []);
+                    await applyActiveAudioModeToStream();
+                    return 'earpods';
+                }
+                const matched = labeled.filter(d => HEADSET_OR_BT_AUDIO_RE.test(d.label || ''));
+                if (matched.length > 0) {
+                    earpodsModeActive = true;
+                    audioRouteDetectionReason = 'headset_or_bluetooth_detected';
+                    updateAudioRouteIndicator('earpods', audioRouteDetectionReason, matched.map(d => d.label.trim()));
+                } else {
+                    earpodsModeActive = false;
+                    audioRouteDetectionReason = 'speaker_only_detected';
+                    updateAudioRouteIndicator('phone_speaker', audioRouteDetectionReason, []);
+                }
+                earpodBargeInFrames = 0;
+                await applyActiveAudioModeToStream();
+                return earpodsModeActive ? 'earpods' : 'phone_speaker';
             } catch {
-                if (summaryEl) summaryEl.textContent = 'Audio device enumeration blocked by browser permissions.';
-                return [];
+                earpodsModeActive = true;
+                audioRouteDetectionReason = 'detection_failed_default_earpods';
+                updateAudioRouteIndicator('earpods', audioRouteDetectionReason, []);
+                await applyActiveAudioModeToStream();
+                return 'earpods';
             }
         }
 
+        function initAudioRouteAutoDetection() {
+            updateAudioRouteIndicator(earpodsModeActive ? 'earpods' : 'phone_speaker', audioRouteDetectionReason, []);
+            autoDetectAudioRouteMode();
+            if (
+                !audioRouteChangeListenerAttached &&
+                navigator.mediaDevices &&
+                typeof navigator.mediaDevices.addEventListener === 'function'
+            ) {
+                audioRouteChangeListenerAttached = true;
+                navigator.mediaDevices.addEventListener('devicechange', () => {
+                    autoDetectAudioRouteMode();
+                });
+            }
+        }
+
+        async function testEarPodsAudioDevices() {
+            const mode = await autoDetectAudioRouteMode({ force: true });
+            return mode;
+        }
+
         async function toggleEarPodsMode() {
-            earpodsModeActive = !earpodsModeActive;
             earpodBargeInFrames = 0;
             currentSpeakerVolume = 1.0;
-            const btn = document.getElementById('earpodsModeBtn');
-            if (btn) {
-                btn.setAttribute('aria-pressed', earpodsModeActive ? 'true' : 'false');
-                btn.classList.toggle('btn-danger', earpodsModeActive);
-                btn.textContent = earpodsModeActive ? 'EarPods: ON' : 'EarPods Mode';
+            if (!audioRouteAutoDetect) {
+                audioRouteAutoDetect = true;
+                const mode = await autoDetectAudioRouteMode({ force: true });
+                showToast(`Auto audio detection active: ${mode === 'earpods' ? 'EarPods' : 'Phone Speaker'} mode.`);
+                return;
             }
+            audioRouteAutoDetect = false;
+            earpodsModeActive = !earpodsModeActive;
+            audioRouteDetectionReason = 'manual_override';
+            updateAudioRouteIndicator(earpodsModeActive ? 'earpods' : 'phone_speaker', audioRouteDetectionReason, []);
             await applyActiveAudioModeToStream();
-            if (earpodsModeActive) {
-                await testEarPodsAudioDevices();
-                if (!wakeStandbyActive && !duplexActive && (window.SpeechRecognition || window.webkitSpeechRecognition)) {
-                    toggleWakeStandby();
-                }
-                showToast('EarPods Hands-Free active with AEC, sidetone disabled, echo ducking, and extended blanking.');
-            } else {
-                showToast('EarPods mode turned off; Phone Speaker echo profile restored.');
-            }
+            showToast(
+                earpodsModeActive
+                    ? 'Manual override: EarPods echo protection active. Click again for Auto.'
+                    : 'Manual override: Phone Speaker echo protection active. Click again for Auto.'
+            );
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initAudioRouteAutoDetection, { once: true });
+        } else {
+            initAudioRouteAutoDetection();
         }
 
         async function configureOwnerPin() {

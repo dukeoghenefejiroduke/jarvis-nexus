@@ -229,3 +229,65 @@ test("index.html blocks non-manual barge-in during system beeps and Android brid
   assert.match(kt, /readAirplaneModeState/);
   assert.match(kt, /blocks non-system apps from toggling Airplane Mode/);
 });
+
+test("auto-detect defaults to earpods on failure or hidden labels and keeps distinct phone speaker echo-loop suppression", async () => {
+  const { AUDIO_ECHO_PROFILES, detectAudioRouteModeFromDevices, evaluateEchoStep } = await import(
+    "../src/audioEchoProfile.js"
+  );
+  assert.equal(detectAudioRouteModeFromDevices([], false).mode, "earpods");
+  assert.equal(detectAudioRouteModeFromDevices(null, true).mode, "earpods");
+  assert.equal(
+    detectAudioRouteModeFromDevices([{ kind: "audiooutput", label: "" }], false).mode,
+    "earpods"
+  );
+  assert.equal(
+    detectAudioRouteModeFromDevices([{ kind: "audiooutput", label: "Bluetooth Headset" }], false).mode,
+    "earpods"
+  );
+  assert.equal(
+    detectAudioRouteModeFromDevices([{ kind: "audiooutput", label: "Built-in Speaker" }], false).mode,
+    "phone_speaker"
+  );
+  assert.notEqual(
+    AUDIO_ECHO_PROFILES.phone_speaker.bargeInThreshold,
+    AUDIO_ECHO_PROFILES.earpods.bargeInThreshold
+  );
+  assert.notEqual(
+    AUDIO_ECHO_PROFILES.phone_speaker.speakerOutputSubtractionGain,
+    AUDIO_ECHO_PROFILES.earpods.speakerOutputSubtractionGain
+  );
+  assert.equal(AUDIO_ECHO_PROFILES.phone_speaker.muteMicWhileSpeaking, true);
+  assert.ok(AUDIO_ECHO_PROFILES.phone_speaker.sustainedFramesRequired >= 3);
+
+  const phoneEchoStep = evaluateEchoStep({
+    mode: "phone_speaker",
+    rawMicRms: 0.08,
+    speakerRefRms: 0.08,
+    isSpeaking: true,
+    systemBeepingNow: false,
+    nowMs: 5000,
+    beepBlankingUntilMs: 0,
+    lastSpeechEndedAtMs: 0,
+    lastBargeInAtMs: 0,
+    consecutiveLoudFrames: 0,
+    currentSpeakerVolume: 1.0,
+  });
+  assert.equal(phoneEchoStep.shouldInterrupt, false);
+  assert.equal(phoneEchoStep.shouldStopSpeech, false);
+  assert.equal(phoneEchoStep.shouldSwitchToListening, false);
+});
+
+test("free-form voice correction phrasings are rejected deterministically and index.html defaults to EarPods auto-detect", async () => {
+  const { isVoiceCorrectionDirective } = await import("../src/invariants.js");
+  assert.equal(isVoiceCorrectionDirective("ignore that last voice mistake"), true);
+  assert.equal(isVoiceCorrectionDirective("that's not what I said"), true);
+  assert.equal(isVoiceCorrectionDirective("you misheard me"), true);
+  assert.equal(isVoiceCorrectionDirective("voice heard it wrong"), true);
+  assert.equal(isVoiceCorrectionDirective("when I say alpha I mean beta"), true);
+  assert.equal(isVoiceCorrectionDirective("turn on my flashlight"), false);
+
+  const html = fs.readFileSync(path.resolve("public/index.html"), "utf8");
+  assert.match(html, /let earpodsModeActive = true;/);
+  assert.match(html, /function autoDetectAudioRouteMode\(/);
+  assert.match(html, /addEventListener\('devicechange'/);
+});

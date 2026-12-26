@@ -4194,7 +4194,7 @@ async function tryZeroTokenFastPath(
   if (isVoiceCorrectionDirective(effectiveRequest)) {
     return {
       handled: true,
-      content: "Voice corrections are rejected by the memory gate and were not saved to any store.",
+      content: "Rejected by the memory gate. Voice corrections are not saved, listed, or applied.",
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -7496,9 +7496,47 @@ async function tryZeroTokenFastPath(
         continue;
       }
 
-      // 8e-lowrisk. Low-risk reversible device controls (permission default ON, zero confirm prompt, real browser bridge or honest capability truth)
+      // 8e-lowrisk. Local hardware controls (volume, brightness, airplane mode, mute/media, vibrate) scoped to active account — never fall back to web search
+      const airplaneModeMatch = clause.match(
+        /^(?:please\s+)?(?:turn\s+(on|off)|enable|disable|toggle|switch\s+(on|off)|check|read|get)\s+(?:the\s+|my\s+)?airplane\s+mode(?:\s+status)?[.!?\s]*$/i
+      );
+      if (airplaneModeMatch && !isFictionalOrIdiomaticPhrase(clause)) {
+        const activeUserId = toolRegistry.getActiveSessionContext().userId || undefined;
+        const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices(activeUserId) || [];
+        if (wsDevices.length === 0) {
+          compoundSegments.push("Hardware bridge is not connected for airplane mode. No action was executed.");
+        } else {
+          const targetDev = wsDevices[0];
+          const isStatusOnly = /\b(?:check|read|get|status)\b/i.test(clause);
+          const hwArgs = {
+            target_device: targetDev.device_id,
+            action: isStatusOnly ? "airplane_mode_status" : "airplane_mode",
+            confirmed: true,
+          };
+          const hwRes = (await executeToolGuarded(
+            toolRegistry,
+            stageAgentId,
+            "hardware_actuate_device",
+            hwArgs
+          ).catch(() => ({ status: "error", verified_executed: false, message: "Device bridge dispatch failed." }))) as Record<string, unknown>;
+          const hwOk = isHardwareResultVerified(hwRes).verified;
+          compoundToolsUsed.push("hardware_actuate_device");
+          compoundExecutions.push({
+            tool: "hardware_actuate_device",
+            arguments: hwArgs,
+            result: hwRes,
+          });
+          compoundSegments.push(
+            hwOk
+              ? String(hwRes.message || `Airplane mode state verified on ${targetDev.label || targetDev.device_id}.`)
+              : String(hwRes.message || `Airplane mode was not executed on ${targetDev.label || targetDev.device_id}.`)
+          );
+        }
+        continue;
+      }
+
       const lowRiskCtrlMatch = clause.match(
-        /^(?:please\s+)?(?:set\s+(?:the\s+|my\s+)?(volume|brightness)(?:\s+to)?\s+(\d{1,3})\s*%?|(mute|unmute)(?:\s+(?:the\s+)?(?:volume|audio|sound|mic))?|(pause|resume|play|skip|next\s+track|previous\s+track)(?:\s+(?:the\s+)?(?:music|media|song|track|audio))?|(vibrate)(?:\s+(?:my\s+)?phone)?|copy\s+["']?(.+?)["']?\s+to\s+clipboard|notify\s+me\s+(?:about\s+|that\s+)?(.+))$/i
+        /^(?:please\s+)?(?:(?:set|turn|adjust|change)\s+(?:the\s+|my\s+)?(volume|brightness)(?:\s+to)?\s+(\d{1,3})\s*%?|(mute|unmute)(?:\s+(?:the\s+)?(?:volume|audio|sound|mic))?|(pause|resume|play|skip|next\s+track|previous\s+track)(?:\s+(?:the\s+)?(?:music|media|song|track|audio))?|(vibrate)(?:\s+(?:my\s+)?phone)?|copy\s+["']?(.+?)["']?\s+to\s+clipboard|notify\s+me\s+(?:about\s+|that\s+)?(.+))$/i
       );
       if (lowRiskCtrlMatch && !isFictionalOrIdiomaticPhrase(clause)) {
         const actionWord = (
@@ -7511,7 +7549,8 @@ async function tryZeroTokenFastPath(
         const risk = classifyActionRisk(actionWord, clause);
         if (risk.tier === "low_risk_reversible" && !risk.requiresConfirmation) {
           const valRaw = lowRiskCtrlMatch[2] ? Math.max(0, Math.min(100, Number(lowRiskCtrlMatch[2]))) : undefined;
-          const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices() || [];
+          const activeUserId = toolRegistry.getActiveSessionContext().userId || undefined;
+          const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices(activeUserId) || [];
           const hasCapableDevice = wsDevices.length > 0;
           const copyPayload = lowRiskCtrlMatch[6]?.trim();
           const notifyPayload = lowRiskCtrlMatch[7]?.trim();
@@ -7566,7 +7605,7 @@ async function tryZeroTokenFastPath(
             const targetDev = wsDevices[0];
             const hwArgs = {
               target_device: targetDev.device_id,
-              action: actionWord,
+              action: actionWord === "volume" ? "set_volume" : actionWord === "brightness" ? "set_brightness" : actionWord,
               ...(valRaw !== undefined ? { value: valRaw } : {}),
               confirmed: true,
             };
@@ -7588,12 +7627,12 @@ async function tryZeroTokenFastPath(
             });
             compoundSegments.push(
               hwOk
-                ? `No confirmation needed — **${label}** verified on **${targetDev.label || targetDev.device_id}**.`
-                : `No confirmation needed — **${label}** requested on **${targetDev.label || targetDev.device_id}**, but not verified executed (${String(hwRes.status || "awaiting ACK")}). ${String(hwRes.message || "")}`.trim()
+                ? `**${label}** verified on **${targetDev.label || targetDev.device_id}**.`
+                : `**${label}** was not executed on **${targetDev.label || targetDev.device_id}** (${String(hwRes.status || "awaiting read-back")}). ${String(hwRes.message || "")}`.trim()
             );
           } else {
             compoundSegments.push(
-              `No confirmation needed, but no connected device bridge is available for **${label}** — not executed.`
+              `Hardware bridge is not connected for **${label}**. No action was executed.`
             );
           }
           continue;
@@ -10014,11 +10053,11 @@ export class Agent {
           Boolean(corrRes.key && corrRes.newValue) &&
           (heardMatchesStoredFact || Boolean(corrParsed.explicitKey));
         if (!isCanonicalFactCorrection) {
-          return "Voice corrections are rejected by the memory gate and were not saved to any store.";
+          return "Rejected by the memory gate. Voice corrections are not saved, listed, or applied.";
         }
       }
     } else if (isVoiceCorrectionDirective(userMessage)) {
-      return "Voice corrections are rejected by the memory gate and were not saved to any store.";
+      return "Rejected by the memory gate. Voice corrections are not saved, listed, or applied.";
     }
     const everydayStt = normalizeEverydayStt(userMessage);
     if (everydayStt.corrections.length > 0) {
@@ -11775,9 +11814,15 @@ export class Agent {
         if (profileConflictPrompt) {
           singleRaw = `${singleRaw}\n\n${profileConflictPrompt}`;
         }
-        // V7 Rule #3: Unsure -> "I need to check." + run web search rather than guessing
+        // V7 Rule #3: Unsure -> "I need to check." + run web search rather than guessing (never for hardware commands)
+        const isHardwareCommandNoSearch =
+          isFlashlightOrTorchControlCommand(processedUserMessage) ||
+          /\b(?:volume|brightness|airplane\s+mode|flashlight|torch|vibrat(?:e|ion)|smart\s*tv|\btv\b|\bac\b|air\s*cond(?:itioner)?|gate|front\s+door|lights?)\b/i.test(
+            processedUserMessage
+          );
         if (
           !effectiveAppState.offline &&
+          !isHardwareCommandNoSearch &&
           !this.lastToolsUsed.includes("web_search_quick") &&
           !this.lastToolsUsed.includes("list_memories") &&
           /\b(?:i(?:'m| am)\s+not\s+sure|i\s+don'?t\s+know|cannot\s+verify|do\s+not\s+have\s+real-?time)\b/i.test(
