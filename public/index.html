@@ -3048,34 +3048,34 @@
                 autoGainControl: true,
                 sidetoneEnabled: false,
                 monitoringGain: 0,
-                bargeInThreshold: 0.13,
-                sustainedFramesRequired: 3,
-                muteMicWhileSpeaking: true,
-                speechEndBlankingMs: 750,
-                toneEndBlankingMs: 1100,
-                speakerOutputSubtractionGain: 0.72,
+                bargeInThreshold: 0.068,
+                sustainedFramesRequired: 2,
+                muteMicWhileSpeaking: false,
+                speechEndBlankingMs: 380,
+                toneEndBlankingMs: 650,
+                speakerOutputSubtractionGain: 0.78,
                 echoDetectThreshold: 0.028,
                 echoDuckStep: 0.08,
                 minSpeakerVolume: 0.4,
-                bargeInCooldownMs: 1000
+                bargeInCooldownMs: 550
             },
             earpods: {
                 mode: 'earpods',
                 echoCancellation: true,
                 noiseSuppression: true,
-                autoGainControl: false,
+                autoGainControl: true,
                 sidetoneEnabled: false,
                 monitoringGain: 0,
-                bargeInThreshold: 0.18,
-                sustainedFramesRequired: 5,
-                muteMicWhileSpeaking: true,
-                speechEndBlankingMs: 1150,
-                toneEndBlankingMs: 1450,
-                speakerOutputSubtractionGain: 0.95,
+                bargeInThreshold: 0.055,
+                sustainedFramesRequired: 2,
+                muteMicWhileSpeaking: false,
+                speechEndBlankingMs: 420,
+                toneEndBlankingMs: 750,
+                speakerOutputSubtractionGain: 0.92,
                 echoDetectThreshold: 0.032,
-                echoDuckStep: 0.12,
+                echoDuckStep: 0.1,
                 minSpeakerVolume: 0.35,
-                bargeInCooldownMs: 1400
+                bargeInCooldownMs: 550
             }
         };
         let speakerOutputRefRms = 0;
@@ -4178,7 +4178,7 @@
                 duplexRearmTimer = null;
                 if (!duplexActive || duplexStoppingAfterSpeech || duplexSpeakingNow || duplexChatInFlight) return;
                 startContinuousSpeechRecognition();
-            }, typeof delayMs === 'number' ? delayMs : 220);
+            }, typeof delayMs === 'number' ? delayMs : 80);
         }
 
         function isVoicePauseCalmCommand(transcript) {
@@ -4512,12 +4512,12 @@
             if (panel) panel.setAttribute('data-thinking', 'false');
             syncIdleOrStandbyCoreState();
             if (reason === 'vad_barge_in') {
-                showToast('Barge-In: interrupted speech output, listening...');
-                resumeDuplexRecognitionAfterSpeech(120);
+                showToast('Listening...');
+                resumeDuplexRecognitionAfterSpeech(40);
             } else if (reason === 'manual_stop') {
                 playHudStandbyTone();
                 showToast('Voice / stream halted.');
-                if (duplexActive) resumeDuplexRecognitionAfterSpeech(200);
+                if (duplexActive) resumeDuplexRecognitionAfterSpeech(120);
             }
         }
 
@@ -4797,9 +4797,13 @@
                 activeMicMonitorGainNode = audioCtx.createGain();
                 activeMicMonitorGainNode.gain.value = 0;
                 source.connect(activeMicMonitorGainNode);
+                // Preamp boost for normal-conversation VAD sensitivity without requiring shouting
+                const vadPreampGain = audioCtx.createGain();
+                vadPreampGain.gain.value = 1.85;
                 vadAnalyser = audioCtx.createAnalyser();
                 vadAnalyser.fftSize = 512;
-                source.connect(vadAnalyser);
+                source.connect(vadPreampGain);
+                vadPreampGain.connect(vadAnalyser);
                 vadDataArray = new Uint8Array(vadAnalyser.fftSize);
                 earpodBargeInFrames = 0;
                 await autoDetectAudioRouteMode();
@@ -4941,6 +4945,10 @@
             if (fill) {
                 fill.style.width = Math.min(100, Math.round(rms * 420)) + '%';
                 fill.style.background = rms >= profile.bargeInThreshold ? 'var(--warning)' : 'var(--success)';
+            }
+            if (!inSpeechEndBlanking && Date.now() - lastSpeechEndedAt < 380) {
+                vadRafId = requestAnimationFrame(runVadLoop);
+                return;
             }
 
             if (isSpeakingOrBusy) {
@@ -6526,19 +6534,20 @@
                 }
             }
 
-            if (Array.isArray(data.device_bridge_actions) && data.device_bridge_actions.length > 0 && window.mindscapeHardwareBridge) {
-                await window.mindscapeHardwareBridge.executeActions(data.device_bridge_actions);
-            }
-
-            loadProactiveNudges({ speakIfDue: false });
-            playHudConfirmPing();
-
             const hasVoiceStopAction = Array.isArray(data.device_bridge_actions) &&
                 data.device_bridge_actions.some(a => a && a.type === 'voice_stop');
             if (hasVoiceStopAction) {
                 try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
                 stopDuplexVoice();
                 return;
+            }
+
+            if (Array.isArray(data.device_bridge_actions) && data.device_bridge_actions.length > 0 && window.mindscapeHardwareBridge) {
+                await window.mindscapeHardwareBridge.executeActions(data.device_bridge_actions);
+            }
+
+            if (!duplexActive) {
+                playHudConfirmPing();
             }
 
             speakText(data.speakText || data.response || 'No response', {
@@ -6553,12 +6562,15 @@
                 has3dCad: generated3dEntries.length > 0,
                 recommendedRate: data.voice_rate_recommended,
                 recommendedPitch: data.voice_pitch_recommended,
+                maxChunkChars: 110,
                 onComplete: () => {
                     if (duplexActive && !duplexStoppingAfterSpeech) {
-                        resumeDuplexRecognitionAfterSpeech(260);
+                        resumeDuplexRecognitionAfterSpeech(60);
                     }
                 }
             });
+
+            loadProactiveNudges({ speakIfDue: false });
         }
 
         window.__hudCodeStore = window.__hudCodeStore || {};
@@ -11594,7 +11606,7 @@
                 cancelReason: opts.cancelReason || (wasSpeaking ? 'replay' : null),
                 recommendedRate: opts.recommendedRate,
                 recommendedPitch: opts.recommendedPitch,
-                maxChunkChars: opts.maxChunkChars || 190,
+                maxChunkChars: opts.maxChunkChars || 110,
                 onChunkStart: (chunkIdx, chunkText) => {
                     const activateSegment = () => highlightChunkInBubble(chunkIdx, chunkText);
                     activateSegment();
@@ -12609,22 +12621,9 @@
         async function toggleEarPodsMode() {
             earpodBargeInFrames = 0;
             currentSpeakerVolume = 1.0;
-            if (!audioRouteAutoDetect) {
-                audioRouteAutoDetect = true;
-                const mode = await autoDetectAudioRouteMode({ force: true });
-                showToast(`Auto audio detection active: ${mode === 'earpods' ? 'EarPods' : 'Phone Speaker'} mode.`);
-                return;
-            }
-            audioRouteAutoDetect = false;
-            earpodsModeActive = !earpodsModeActive;
-            audioRouteDetectionReason = 'manual_override';
-            updateAudioRouteIndicator(earpodsModeActive ? 'earpods' : 'phone_speaker', audioRouteDetectionReason, []);
-            await applyActiveAudioModeToStream();
-            showToast(
-                earpodsModeActive
-                    ? 'Manual override: EarPods echo protection active. Click again for Auto.'
-                    : 'Manual override: Phone Speaker echo protection active. Click again for Auto.'
-            );
+            audioRouteAutoDetect = true;
+            const mode = await autoDetectAudioRouteMode({ force: true });
+            showToast(`Live audio route: ${mode === 'earpods' ? 'EarPods' : 'Phone Speaker'} (Auto).`);
         }
 
         if (document.readyState === 'loading') {

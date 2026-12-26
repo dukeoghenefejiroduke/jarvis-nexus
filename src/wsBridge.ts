@@ -182,7 +182,7 @@ export class WizeyWebSocketBridgeHub {
     const out: Array<LiveBridgeDeviceRegistration & { online: boolean; connected_at: string; last_heartbeat_at: string }> = [];
     for (const c of this.clients.values()) {
       if (c.ws.readyState !== WebSocket.OPEN && c.ws.readyState !== WebSocket.CONNECTING) continue;
-      if (cleanOwner && c.registration.owner_id !== cleanOwner) continue;
+      if (cleanOwner && !this.wsOwnerMatches(c.registration.owner_id, cleanOwner)) continue;
       out.push({
         ...c.registration,
         online: true,
@@ -248,14 +248,21 @@ export class WizeyWebSocketBridgeHub {
     return null;
   }
 
+  private wsOwnerMatches(regOwner: string | undefined, requestedOwner: string | undefined): boolean {
+    const r = String(regOwner || "").trim();
+    const q = String(requestedOwner || "").trim();
+    if (!q) return true;
+    if (!r) return q === "owner_primary";
+    return r === q;
+  }
+
   findTargetDevice(query: string, ownerId?: string): LiveBridgeDeviceRegistration | null {
     const q = (query || "").trim().toLowerCase();
     const cleanOwner = ownerId ? String(ownerId).trim() : "";
     if (!q) return null;
 
     const ownerAllowed = (reg: LiveBridgeDeviceRegistration): boolean => {
-      if (!cleanOwner) return true;
-      return reg.owner_id === cleanOwner;
+      return this.wsOwnerMatches(reg.owner_id, cleanOwner);
     };
 
     const exact = this.clients.get(q);
@@ -339,7 +346,7 @@ export class WizeyWebSocketBridgeHub {
       input.owner_id &&
       directClient &&
       directClient.ws.readyState === WebSocket.OPEN &&
-      directClient.registration.owner_id !== input.owner_id
+      !this.wsOwnerMatches(directClient.registration.owner_id, input.owner_id)
     ) {
       return {
         ok: false,
@@ -355,7 +362,7 @@ export class WizeyWebSocketBridgeHub {
     const client = this.clients.get(norm);
     if (!client || client.ws.readyState !== WebSocket.OPEN) return null;
 
-    if (input.owner_id && client.registration.owner_id !== input.owner_id) {
+    if (input.owner_id && !this.wsOwnerMatches(client.registration.owner_id, input.owner_id)) {
       return {
         ok: false,
         device_id: norm,
@@ -417,7 +424,7 @@ export class WizeyWebSocketBridgeHub {
       input.owner_id &&
       directClient &&
       directClient.ws.readyState === WebSocket.OPEN &&
-      directClient.registration.owner_id !== input.owner_id
+      !this.wsOwnerMatches(directClient.registration.owner_id, input.owner_id)
     ) {
       return {
         ok: false,
@@ -435,8 +442,7 @@ export class WizeyWebSocketBridgeHub {
 
     if (
       input.owner_id &&
-      client.registration.owner_id &&
-      client.registration.owner_id !== input.owner_id
+      !this.wsOwnerMatches(client.registration.owner_id, input.owner_id)
     ) {
       return {
         ok: false,
@@ -488,7 +494,7 @@ export class WizeyWebSocketBridgeHub {
 
   private attachWebSocketClient(ws: WebSocket, urlObj: URL): void {
     this.anonymousSockets.add(ws);
-    const initialDeviceId = (urlObj.searchParams.get("device_id") || "")
+    const initialDeviceId = (urlObj.searchParams.get("device_id") || urlObj.searchParams.get("deviceId") || "")
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "_")
@@ -881,7 +887,7 @@ export class WizeyWebSocketBridgeHub {
     const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
     const c = this.clients.get(key) || this.clients.get(deviceId.trim().toLowerCase());
     if (!c) return false;
-    if (ownerId && c.registration.owner_id !== ownerId) {
+    if (ownerId && !this.wsOwnerMatches(c.registration.owner_id, ownerId)) {
       return false;
     }
     c.registration.label = clean;
@@ -893,7 +899,7 @@ export class WizeyWebSocketBridgeHub {
     const key = deviceId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 48);
     const c = this.clients.get(key) || this.clients.get(deviceId.trim().toLowerCase());
     if (!c) return false;
-    if (ownerId && c.registration.owner_id !== ownerId) {
+    if (ownerId && !this.wsOwnerMatches(c.registration.owner_id, ownerId)) {
       return false;
     }
     this.clients.delete(c.deviceId);

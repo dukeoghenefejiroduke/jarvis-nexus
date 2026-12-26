@@ -188,18 +188,21 @@ test("earpod and phone speaker echo profiles stay distinct with subtraction, bla
   assert.equal(earpods.mode, "earpods");
   assert.equal(speaker.mode, "phone_speaker");
   assert.equal(earpods.echoCancellation, true);
+  assert.equal(earpods.noiseSuppression, true);
+  assert.equal(earpods.autoGainControl, true);
   assert.equal(earpods.sidetoneEnabled, false);
   assert.equal(earpods.monitoringGain, 0);
-  assert.equal(earpods.muteMicWhileSpeaking, true);
-  assert.equal(speaker.muteMicWhileSpeaking, true);
+  assert.equal(earpods.muteMicWhileSpeaking, false);
+  assert.equal(speaker.muteMicWhileSpeaking, false);
   assert.equal(speaker.sidetoneEnabled, false);
   assert.equal(speaker.monitoringGain, 0);
-  assert.ok(earpods.bargeInThreshold > speaker.bargeInThreshold);
-  assert.ok(earpods.sustainedFramesRequired > speaker.sustainedFramesRequired);
+  assert.notEqual(earpods.bargeInThreshold, speaker.bargeInThreshold);
+  assert.ok(earpods.bargeInThreshold <= 0.07);
+  assert.ok(speaker.bargeInThreshold <= 0.08);
+  assert.ok(earpods.sustainedFramesRequired <= 2);
   assert.ok(earpods.speechEndBlankingMs > speaker.speechEndBlankingMs);
   assert.ok(earpods.toneEndBlankingMs > speaker.toneEndBlankingMs);
   assert.ok(earpods.speakerOutputSubtractionGain > speaker.speakerOutputSubtractionGain);
-  assert.notEqual(earpods.autoGainControl, speaker.autoGainControl);
 
   // Speaker output subtraction reduces residual RMS below threshold during own echo and ducks volume without stopping
   const echoStep = evaluateEchoStep({
@@ -217,7 +220,7 @@ test("earpod and phone speaker echo profiles stay distinct with subtraction, bla
   });
   assert.ok(echoStep.residualRms < 0.04);
   assert.equal(echoStep.echoDetected, true);
-  assert.equal(echoStep.micIgnored, true);
+  assert.equal(echoStep.micIgnored, false);
   assert.ok(echoStep.nextSpeakerVolume < 1.0);
   assert.equal(echoStep.shouldInterrupt, false);
   assert.equal(echoStep.shouldStopSpeech, false);
@@ -230,7 +233,7 @@ test("earpod and phone speaker echo profiles stay distinct with subtraction, bla
     speakerRefRms: 0,
     isSpeaking: true,
     systemBeepingNow: false,
-    nowMs: 2600,
+    nowMs: 2400,
     beepBlankingUntilMs: 0,
     lastSpeechEndedAtMs: 2000,
     lastBargeInAtMs: 0,

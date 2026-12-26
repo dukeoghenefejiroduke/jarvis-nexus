@@ -2264,8 +2264,8 @@ export class ToolRegistry {
           });
         }
         const baseFleet = this.mindscape.getMainframeFleetStatus();
-        const wsConnected = this.wsHub?.getConnectedDevices() || [];
         const activeUid = this.activeContextUserId || "";
+        const wsConnected = this.wsHub?.getConnectedDevices(activeUid || undefined) || [];
         const userHwStates = this.coreMemory?.listHardwareStates(activeUid) || [];
         const sharedHwStates = activeUid ? this.coreMemory?.listHardwareStates("") || [] : [];
         const hwStateMap = new Map(sharedHwStates.map((h) => [h.device_id, h]));

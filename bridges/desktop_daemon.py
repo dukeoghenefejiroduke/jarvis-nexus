@@ -20,7 +20,7 @@ import time
 from urllib.parse import urlparse
 
 
-ALLOWED_CAPABILITIES = ["turn_on", "turn_off", "status", "battery", "disk_status"]
+ALLOWED_CAPABILITIES = ["status", "battery", "disk_status"]
 
 
 def read_workstation_telemetry() -> dict:
@@ -48,14 +48,16 @@ def handle_bridge_command(action: str) -> dict:
         }
     if clean in ("turn_on", "turn_off", "wake_display", "dim_display"):
         return {
-            "ok": True,
-            "status": "success",
-            "message": f"Desktop companion acknowledged safe state transition '{clean}'.",
-            "data": {**read_workstation_telemetry(), "state_action": clean},
+            "ok": False,
+            "status": "unsupported",
+            "verified_readback": False,
+            "message": f"Desktop display action '{clean}' is not implemented on this host. No action was executed.",
+            "data": read_workstation_telemetry(),
         }
     return {
         "ok": False,
         "status": "error",
+        "verified_readback": False,
         "message": f"Rejected unsupported or unallowlisted desktop action '{clean}'.",
     }
 
@@ -144,18 +146,21 @@ def connect_and_run(ws_url: str, device_id: str, token: str | None) -> None:
         if not buf.startswith(b"HTTP/1.1 101"):
             raise ConnectionError(f"WebSocket upgrade rejected: {buf[:120]!r}")
 
-        reg_msg = json.dumps(
-            {
-                "type": "register",
-                "device_id": device_id,
-                "label": f"Desktop Workstation ({platform.node()})",
-                "device_type": "desktop_workstation",
-                "capabilities": ALLOWED_CAPABILITIES,
-                "permission_tier": "confirm_required",
-                "permission_granted": True,
-                "bridge_type": "python_desktop_daemon",
-            }
-        ).encode("utf-8")
+        owner_id = os.environ.get("VISION_BRIDGE_OWNER_ID", "").strip()
+        reg_payload = {
+            "type": "register",
+            "device_id": device_id,
+            "label": f"Desktop Workstation ({platform.node()})",
+            "platform": platform.system().lower(),
+            "device_type": "desktop_workstation",
+            "capabilities": ALLOWED_CAPABILITIES,
+            "permission_tier": "confirm_required",
+            "permission_granted": True,
+            "bridge_type": "python_desktop_daemon",
+        }
+        if owner_id:
+            reg_payload["owner_id"] = owner_id
+        reg_msg = json.dumps(reg_payload).encode("utf-8")
         send_masked_ws_frame(sock, 0x1, reg_msg)
 
         sock.settimeout(30.0)
@@ -184,9 +189,10 @@ def connect_and_run(ws_url: str, device_id: str, token: str | None) -> None:
                 continue
             if opcode == 0x1:
                 msg = json.loads(payload.decode("utf-8"))
-                if msg.get("type") == "command":
+                msg_type = str(msg.get("type", "")).lower()
+                if msg_type in ("command", "device_command"):
                     req_id = str(msg.get("request_id", ""))
-                    action = str(msg.get("action", "status"))
+                    action = str(msg.get("action") or msg.get("command") or "status")
                     result = handle_bridge_command(action)
                     ack = json.dumps(
                         {

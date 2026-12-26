@@ -254,7 +254,9 @@ export function isVoiceCorrectionDirective(rawText: string): boolean {
   return (
     /^(?:(?:please|voice|speech|stt|mic|transcript(?:ion)?)\s+(?:correction|fix|alias|mapping|override|calibration)(?:\s+test)?\s*[:=-]?\s*)+/i.test(s) ||
     /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*when\s+(?:i\s+say|you\s+hear|it\s+hears)\s+.+?\s*,?\s*(?:i\s+mean|it\s+means|change\s+(?:it\s+)?to|replace\s+(?:it\s+)?with|treat\s+(?:it\s+)?as|map\s+(?:it\s+)?to)\s+.+$/i.test(s) ||
-    /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*(?:i\s+(?:meant|said)|you\s+(?:heard|transcribed|wrote))\s+.+?\s*,?\s*(?:not|instead\s+of|rather\s+than)\s+.+$/i.test(s) ||
+    /^(?:(?:please|voice\s+correction(?:\s+test)?)\s*[:=-]?\s*)*you\s+(?:heard|transcribed|wrote)\s+.+?\s*,?\s*(?:not|instead\s+of|rather\s+than)\s+.+$/i.test(s) ||
+    /^(?:please\s+)?voice\s+correction(?:\s+test)?\s*[:=-]?\s*i\s+(?:meant|said)\s+.+?\s*,?\s*(?:not|instead\s+of|rather\s+than)\s+.+$/i.test(s) ||
+    /^(?:please\s+)?i\s+(?:meant|said)\s+(?:check|turn|open|close|show|list|set|call|send|remind|add|delete|remove|play|stop|pause|lock|unlock|find|locate|track|read|tell|start|run|make|create|switch)\b.+?\s*,?\s*(?:not|instead\s+of|rather\s+than)\s+.+$/i.test(s) ||
     /^(?:please\s+)?(?:add|save|register|store|set|remember)\s+(?:a\s+|an\s+|this\s+)?(?:voice|speech|stt|pronunciation|accent)\s+(?:correction|alias|mapping|rule)\b/i.test(s) ||
     /^(?:please\s+)?(?:correct|fix|remap|map)\s+(?:my\s+|the\s+|that\s+)?(?:voice|speech|stt|mic|heard|transcript(?:ion)?)\s+(?:word|phrase|term|input|transcript(?:ion)?|mistake|error|text|output)?\b/i.test(s) ||
     /\b(?:ignore|forget|discard|drop|undo|disregard)\s+(?:that\s+|the\s+|my\s+)?(?:last\s+|previous\s+)?(?:voice|speech|stt|mic|transcript(?:ion)?)\s+(?:mistake|error|misheard|misrecognition|input|text|glitch|command|line)\b/i.test(s) ||

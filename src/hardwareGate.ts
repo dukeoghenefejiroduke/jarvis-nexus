@@ -67,6 +67,21 @@ export function getRequiredConfirmationPhrase(action: string, customTargetLabel?
   if (normAct === "turn_off" || normAct === "switch_off") {
     return cleanTarget ? `confirm turn off ${cleanTarget}` : "confirm turn off";
   }
+  if (normAct === "open_gate") {
+    return "confirm open gate";
+  }
+  if (normAct === "close_gate") {
+    return "confirm close gate";
+  }
+  if (normAct === "lock_gate") {
+    return "confirm lock gate";
+  }
+  if (normAct === "open_door") {
+    return "confirm open door";
+  }
+  if (normAct === "close_door") {
+    return "confirm close door";
+  }
   if (normAct === "unlock_door" || normAct === "unlock") {
     return cleanTarget && !cleanTarget.includes("door") ? `confirm unlock ${cleanTarget}` : "confirm unlock door";
   }

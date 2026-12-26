@@ -650,7 +650,7 @@ function extractStructuredMemoryFacts(text: string): StructuredMemoryFact[] {
     }
     const emailMatch =
       clause.match(
-        /^(?:save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)?\s*(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i
+        /^(?:please\s+)?(?:(?:remember(?:\s+that)?|save|update|set|store|record|note|keep|add|put|register|log|enter|attach|link)\s+)?(?:my\s+)?(?:(?:own|personal|new|updated|primary|current|main|contact|work|school|real)\s+){0,2}(?:e-?mail(?:\s+address)?)\s*(?:is|are|as|to|=|:)?\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i
       ) ||
       clause.match(/^(?:email\s+me\s*[:=]|(?:reach|contact)\s+me\s+(?:at|on))\s*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,})[.!?\s]*$/i);
     if (emailMatch) {
@@ -2593,11 +2593,18 @@ export function resolveMindscapeRoute(
   if (isTaskOrReminderCreateCommand && !isExplicitUltron && !overrideLower) {
     return { primary: "vision", pipeline: ["vision"] };
   }
-  const isTaskOrReminderQueryCommand =
-    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:(?:list|show|check|view)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b|(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b)/i.test(
+  const isTaskQueryCommand =
+    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:list|show|check|view)\s+(?:me\s+)?(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?tasks?\b/i.test(
       userMessage.trim()
     );
-  if (isTaskOrReminderQueryCommand && !isExplicitUltron && !overrideLower) {
+  if (isTaskQueryCommand && !isExplicitUltron && !overrideLower) {
+    return { primary: "friday", pipeline: ["friday"] };
+  }
+  const isReminderQueryCommand =
+    /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:list|show|check|complete|finish|delete|remove)\s+(?:my\s+|a\s+|the\s+|active\s+|pending\s+)?reminders?\b/i.test(
+      userMessage.trim()
+    );
+  if (isReminderQueryCommand && !isExplicitUltron && !overrideLower) {
     return { primary: "vision", pipeline: ["vision"] };
   }
   if (isFlashlightOrTorchControlCommand(userMessage) && !isExplicitUltron && !overrideLower) {
@@ -2638,7 +2645,7 @@ export function resolveMindscapeRoute(
   }
   if (
     !isExplicitUltron &&
-    (/\b(?:welcome\s+home|front\s+door|living\s+room\s+light|garage\s+door|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*cond(?:itioner|itioning)?|fan|shutter|shutters|thermostat|smart\s*tv|tv|television|cctv|security\s*camera|camera)|(?:lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+)?door)\b/i.test(
+    (/\b(?:welcome\s+home|front\s+door|main\s+gate|front\s+gate|compound\s+gate|living\s+room\s+light|garage\s+door|list\s+(?:my\s+)?(?:smart\s+)?home(?:\s+devices?)?|show\s+(?:my\s+)?(?:smart\s+)?home(?:\s+devices?)?|my\s+home\s+devices?|turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:ac|air\s*cond(?:itioner|itioning)?|fan|shutter|shutters|thermostat|smart\s*tv|tv|television|cctv|security\s*camera|camera|gate)|(?:open|close|lock|unlock)\s+(?:the\s+|my\s+)?(?:front\s+|main\s+|compound\s+)?(?:door|gate))\b/i.test(
       initialLower
     ) ||
       /\b(?:show|check|read|what(?:'s| is)?)\s+(?:my\s+)?(?:device\s+)?(?:battery|storage|free\s*space|disk\s*space|network(?:\s+status)?|wifi|wi-fi|bluetooth)\b|\b(?:turn|ton|switch|power)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:(?:pc|desk|living\s+room|workshop|room|bedroom|kitchen|phone|android|mobile)\s+)?(?:torch|touch|flashlight|flash\s*light|light|lights|lamp|relay|wifi|wi-fi|bluetooth)\b|\b(?:android\s+)?(?:torch|flashlight|bluetooth)\s+(?:on|off)\b/i.test(
@@ -2651,7 +2658,7 @@ export function resolveMindscapeRoute(
 
   if (
     !/^@(?:jarvis|veronica|wizey|heimdall|vision|edith|friday|ultron|u)\b/i.test(userMessage.trim()) &&
-    /\b(?:how\s+many|what|which|list|show|check)\s+devices?\s+(?:are\s+)?connected\b|\bdevices?\s+connected\s+to\b/i.test(
+    /\b(?:how\s+many|what|which|list|show|check)\s+(?:my\s+)?(?:linked\s+|account\s+|registered\s+)?devices?(?:\s+(?:are\s+)?connected)?\b|\bdevices?\s+connected\s+to\b|\bmy\s+(?:linked\s+|account\s+)?devices\b/i.test(
       initialLower
     )
   ) {
@@ -6227,7 +6234,13 @@ async function tryZeroTokenFastPath(
       lower
     );
   // 7g. W.I.Z.E.Y. Consent-Gated Device & Smart-Home Bridge (requires confirmation BEFORE showing OR controlling)
-  if (stageAgentId === "wizey" && !isTaskOrReminderRequest && !isFailedActionReaction) {
+  if (
+    stageAgentId === "wizey" &&
+    !isTaskOrReminderRequest &&
+    !isFailedActionReaction &&
+    !/\bairplane\s+mode\b/i.test(lower) &&
+    !(/\bvolume\b/i.test(lower) && !/\b(?:smart\s*tv|\btv\b|television|\bac\b|light|lights|lamp|home|gate|door)\b/i.test(lower))
+  ) {
     if (/\b(?:stranger|neighbor|neighbour|someone\s+else|someone's|other\s+person|unauthorized)\b/i.test(lower)) {
       return {
         handled: true,
@@ -6407,9 +6420,9 @@ async function tryZeroTokenFastPath(
     }
 
     // Dual/compound smart-home command (e.g. "Unlock my front door and turn on the living room light")
-    const hasDoorIntent = /\b(?:front\s+door|door|garage|shutter|shutters|lock|unlock)\b/i.test(lower);
+    const hasDoorOrGateIntent = /\b(?:front\s+door|door|main\s+gate|front\s+gate|compound\s+gate|gate|garage|shutter|shutters|lock|unlock)\b/i.test(lower);
     const hasLightOrAcIntent = /\b(?:light|lights|lamp|living\s+room|ac|air\s*conditioning|fan|thermostat)\b/i.test(lower);
-    if (hasDoorIntent && hasLightOrAcIntent) {
+    if (hasDoorOrGateIntent && hasLightOrAcIntent) {
       const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", { action: "list" })) as Record<
         string,
         unknown
@@ -6418,9 +6431,11 @@ async function tryZeroTokenFastPath(
         ? (listRes.devices as Array<{ bridge_connected?: boolean }>)
         : [];
       const hwLinked = devices.some((d) => Boolean(d.bridge_connected));
-      const doorVerb = /\bunlock\b/i.test(lower) ? "Unlock" : "Lock";
+      const doorVerb = /\bunlock\b/i.test(lower) ? "Unlock" : /\bopen\b/i.test(lower) ? "Open" : /\bclose\b/i.test(lower) ? "Close" : "Lock";
       const lightVerb = /\bturn\s+off|switch\s+off\b/i.test(lower) ? "OFF" : "ON";
-      const isUnlockRisk = doorVerb === "Unlock";
+      const isUnlockRisk = doorVerb === "Unlock" || doorVerb === "Open";
+      const isGateTarget = /\bgate\b/i.test(lower);
+      const targetNoun = isGateTarget ? "Gate" : "Front Door";
       const firstLine = hwLinked
         ? "Hub linked — status for each requested action:"
         : "Not connected yet. No actions were taken:";
@@ -6428,18 +6443,26 @@ async function tryZeroTokenFastPath(
         handled: true,
         content:
           `${firstLine}\n` +
-          `1. **Front Door (${doorVerb}):** ${hwLinked ? (isUnlockRisk ? "Blocked pending specific confirmation phrase (security risk)." : "Locked via Hub.") : `Not connected — no action taken.${isUnlockRisk ? " When linked, unlocking requires your specific confirmation phrase (security risk)." : ""}`}\n` +
+          `1. **${targetNoun} (${doorVerb}):** ${hwLinked ? (isUnlockRisk ? "Blocked pending explicit confirmation in this conversation (security risk)." : `${doorVerb}ed via Hub.`) : `Not connected — no action taken.${isUnlockRisk ? " When linked, opening/unlocking requires explicit confirmation in this conversation (security risk)." : ""}`}\n` +
           `2. **Living Room Light (${lightVerb}):** ${hwLinked ? `Switched ${lightVerb} via Hub.` : "Not connected — no action taken."}`,
         toolsUsed: ["wizie_smart_home"],
         toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
       };
     }
 
-    if (hasDoorIntent && !hasLightOrAcIntent && /\b(?:lock|unlock)\b/i.test(lower)) {
-      const doorAction = /\bunlock\b/i.test(lower) ? "unlock_door" : "lock_door";
+    if (hasDoorOrGateIntent && !hasLightOrAcIntent && /\b(?:open|close|lock|unlock)\b/i.test(lower)) {
+      const isGateTarget = /\bgate\b/i.test(lower);
+      const entryAction = /\bunlock\b/i.test(lower)
+        ? isGateTarget ? "open_gate" : "unlock_door"
+        : /\bopen\b/i.test(lower)
+          ? isGateTarget ? "open_gate" : "open_door"
+          : /\bclose\b/i.test(lower)
+            ? isGateTarget ? "close_gate" : "close_door"
+            : isGateTarget ? "lock_gate" : "lock_door";
+      const targetKey = isGateTarget ? "gate" : "front_door";
       const actArgs: Record<string, unknown> = {
-        target_device: "front_door",
-        action: doorAction,
+        target_device: targetKey,
+        action: entryAction,
         confirmed,
       };
       const actRes = (await executeToolGuarded(toolRegistry, stageAgentId, "hardware_actuate_device", actArgs)) as Record<
@@ -6449,15 +6472,63 @@ async function tryZeroTokenFastPath(
       return {
         handled: true,
         content: String(
-          actRes.message || `W.I.Z.E.Y. / K.E.V.I.N. checked 'front_door' (${String(actRes.status || "checked")}).`
+          actRes.message ||
+            `Explicit confirmation required in this conversation before executing '${entryAction}' on '${targetKey}'.`
         ),
         toolsUsed: ["hardware_actuate_device"],
         toolExecutions: [{ tool: "hardware_actuate_device", arguments: actArgs, result: actRes }],
       };
     }
 
+    const isLocalPhoneBrightness =
+      /\bbrightness\b/i.test(lower) &&
+      !/\b(?:light|lights|lamp|room|desk|kitchen|bedroom|workshop|living\s+room)\b/i.test(lower);
+    if (isLocalPhoneBrightness) {
+      const pctMatch = lower.match(/(\d{1,3})\s*%?/);
+      const isUp = /\b(?:up|increase|raise|boost|higher|brighter|max|full)\b/i.test(lower);
+      const isDown = /\b(?:down|decrease|lower|dim|reduce|darker|min|low)\b/i.test(lower);
+      const valPct = pctMatch
+        ? Math.max(0, Math.min(100, Number(pctMatch[1])))
+        : isUp
+          ? 80
+          : isDown
+            ? 30
+            : 65;
+      const activeUserId = toolRegistry.getActiveSessionContext().userId || undefined;
+      const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices(activeUserId) || [];
+      if (wsDevices.length === 0) {
+        return {
+          handled: true,
+          content: `Hardware bridge is not connected for **brightness to ${valPct}%**. No action was executed.`,
+          toolsUsed: [],
+          toolExecutions: [],
+        };
+      }
+      const targetDev = wsDevices[0];
+      const hwArgs = {
+        target_device: targetDev.device_id,
+        action: "set_brightness",
+        value: valPct,
+        confirmed: true,
+      };
+      const hwRes = (await executeToolGuarded(toolRegistry, stageAgentId, "hardware_actuate_device", hwArgs).catch(() => ({
+        status: "error",
+        verified_executed: false,
+        message: "Device bridge dispatch failed.",
+      }))) as Record<string, unknown>;
+      const hwOk = isHardwareResultVerified(hwRes).verified;
+      return {
+        handled: true,
+        content: hwOk
+          ? `**brightness to ${valPct}%** verified on **${targetDev.label || targetDev.device_id}**.`
+          : `**brightness to ${valPct}%** was not executed on **${targetDev.label || targetDev.device_id}** (${String(hwRes.status || "awaiting read-back")}).`,
+        toolsUsed: ["hardware_actuate_device"],
+        toolExecutions: [{ tool: "hardware_actuate_device", arguments: hwArgs, result: hwRes }],
+      };
+    }
+
     const explicitTargetMatch = lower.match(
-      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|smart\s+plug|thermostat|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|cctv|security\s*camera|camera)\b/i
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|smart\s+plug|thermostat|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|television|main\s+gate|front\s+gate|compound\s+gate|gate|cctv|security\s*camera|camera)\b/i
     );
     const extractedTarget = explicitTargetMatch
       ? explicitTargetMatch[0].trim().replace(/\s+/g, " ")
@@ -6467,7 +6538,7 @@ async function tryZeroTokenFastPath(
           ? "smart_plug_1"
           : "workshop_lights";
     const isCustomHardwareTarget =
-      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|lights?|lamp|relay|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|cctv|security\s*camera)\b/i.test(
+      /\b(?:pc\s+light|desk\s+light|desk\s+lamp|workshop\s+lights?|living\s+room\s+lights?|bedroom\s+lights?|kitchen\s+lights?|lights?|lamp|relay|air\s*cond(?:itioner)?|\bac\b|smart\s*tv|\btv\b|television|gate|cctv|security\s*camera)\b/i.test(
         lower
       );
     const deviceId = /\bthermostat|\bac\b/i.test(lower)
@@ -6492,20 +6563,33 @@ async function tryZeroTokenFastPath(
     }
 
     const isSmartHomeListQuery =
-      /\b(?:smart\s*home|devices?|lights?|lamp|thermostat|\bac\b|air\s*cond(?:itioner)?|switch|plug|relay|cctv|cam(?:era)?|hub|bridge|home\s+(?:status|automation|devices?)|wizey|wizie)\b/i.test(
+      /\b(?:smart\s*home|devices?|lights?|lamp|thermostat|\bac\b|air\s*cond(?:itioner)?|switch|plug|relay|cctv|cam(?:era)?|hub|bridge|home\s+(?:status|automation|devices?)|list\s+(?:my\s+)?home|show\s+(?:my\s+)?home|my\s+home|wizey|wizie)\b/i.test(
         lower
       ) &&
       !/\b(?:remember|save|note|favorite|favourite|preference|my\s+(?:name|email|phone|food|city|goal|gender|dob|birthday))\b/i.test(
         lower
       );
 
-    if (action === "list" && isSmartHomeListQuery && !confirmed) {
+    if (action === "list" && isSmartHomeListQuery) {
+      const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "wizie_smart_home", { action: "list" })) as Record<
+        string,
+        unknown
+      >;
+      const devices = Array.isArray(listRes.devices)
+        ? (listRes.devices as Array<{ id: string; name: string; state: string; bridge_connected?: boolean; room?: string }>)
+        : [];
+      const linkedDevices = devices.filter((d) => Boolean(d.bridge_connected));
+      const content =
+        linkedDevices.length > 0
+          ? `**Home Devices (${linkedDevices.length} linked):**\n${linkedDevices
+              .map((d) => `- **${d.name}**${d.room ? ` (${d.room})` : ""} — ${d.state}`)
+              .join("\n")}`
+          : "No Home Hub or home devices are linked to your account yet. No actions were executed.";
       return {
         handled: true,
-        content:
-          "**W.I.Z.E.Y. Permission Confirmation Required:** Before I access or display your user-owned smart-home devices or states, please confirm explicitly (e.g., reply `confirm show smart home devices`).",
-        toolsUsed: [],
-        toolExecutions: [],
+        content,
+        toolsUsed: ["wizie_smart_home"],
+        toolExecutions: [{ tool: "wizie_smart_home", arguments: { action: "list" }, result: listRes }],
       };
     }
 
@@ -6566,40 +6650,48 @@ async function tryZeroTokenFastPath(
     }
   }
 
-  // 7h. M.A.I.N.F.R.A.M.E. Device Fleet & Connected Hub Inventory Status
+  // 7h. M.A.I.N.F.R.A.M.E. Account-Scoped Linked Devices Listing (no Bluetooth or account settings instructions)
   if (stageAgentId === "mainframe") {
+    const activeUserId = toolRegistry.getActiveSessionContext().userId || undefined;
+    const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices(activeUserId) || [];
     const res = (await executeToolGuarded(toolRegistry, stageAgentId, "mainframe_fleet_status", {
       action: "status",
     })) as Record<string, unknown>;
-    const devices = Array.isArray(res.devices)
-      ? (res.devices as Array<{ label: string; online: boolean; battery_pct: number | null }>)
-      : [];
-    const connectedInv = Array.isArray(res.connected_inventory)
+    const inventory = Array.isArray(res.connected_inventory)
       ? (res.connected_inventory as Array<{
-          device_id: string;
-          label: string;
-          source: string;
-          protocol: string;
-          status: string;
+          device_id?: string;
+          label?: string;
+          source?: string;
+          protocol?: string;
+          status?: string;
+          online?: boolean;
         }>)
       : [];
-    const alerts = Array.isArray(res.low_battery_alerts)
-      ? (res.low_battery_alerts as string[])
-      : [];
-    const totalExternal = Number(res.total_connected_devices ?? connectedInv.length);
-    const invSummary =
-      connectedInv.length > 0
-        ? ` Active nodes: ${connectedInv
-            .slice(0, 8)
-            .map((d) => `${d.label} [${d.source}/${d.protocol}]`)
-            .join(", ")}.`
-        : " No external WebSocket, Pi/Mini-PC Hub, or Wearable hardware nodes are currently connected.";
+    const mergedMap = new Map<string, string>();
+    for (const d of wsDevices) {
+      const id = String(d.device_id || "").trim();
+      if (!id) continue;
+      mergedMap.set(
+        id.toLowerCase(),
+        `- **${d.label || id}** (\`${id}\`) — online`
+      );
+    }
+    for (const item of inventory) {
+      const id = String(item.device_id || "").trim();
+      if (!id || !item.online) continue;
+      const key = id.toLowerCase();
+      if (!mergedMap.has(key)) {
+        mergedMap.set(
+          key,
+          `- **${item.label || id}** (\`${id}\`, ${item.protocol || item.source || "linked"}) — ${item.status || "online"}`
+        );
+      }
+    }
+    const lines = Array.from(mergedMap.values());
     const content =
-      `**M.A.I.N.F.R.A.M.E. Live Device Inventory** — **${totalExternal}** external device(s)/node(s) connected ` +
-      `(WebSocket: ${res.live_ws_count ?? 0}, Pi/Mini-PC Hub: ${res.hub_nodes_count ?? 0}, Wearables: ${res.wearable_nodes_count ?? 0}, Bound: ${res.bound_online_count ?? 0}; ` +
-      `HUD Fleet: ${res.online_count ?? devices.length}/${res.total_devices ?? devices.length} online).` +
-      invSummary +
-      `${alerts.length ? ` Low battery: ${alerts.join("; ")}.` : ""}`;
+      lines.length > 0
+        ? `**Linked Account Devices (${lines.length} online):**\n${lines.join("\n")}`
+        : "No devices are currently connected to your account. Sign in on another device to link it under this same account.";
     return {
       handled: true,
       content,
@@ -7536,25 +7628,38 @@ async function tryZeroTokenFastPath(
       }
 
       const lowRiskCtrlMatch = clause.match(
-        /^(?:please\s+)?(?:(?:set|turn|adjust|change)\s+(?:the\s+|my\s+)?(volume|brightness)(?:\s+to)?\s+(\d{1,3})\s*%?|(mute|unmute)(?:\s+(?:the\s+)?(?:volume|audio|sound|mic))?|(pause|resume|play|skip|next\s+track|previous\s+track)(?:\s+(?:the\s+)?(?:music|media|song|track|audio))?|(vibrate)(?:\s+(?:my\s+)?phone)?|copy\s+["']?(.+?)["']?\s+to\s+clipboard|notify\s+me\s+(?:about\s+|that\s+)?(.+))$/i
+        /^(?:please\s+)?(?:(?:set|turn|adjust|change|put|increase|decrease|raise|lower|boost|dim)\s+(?:up|down\s+)?(?:the\s+|my\s+)?(?:phone\s+|device\s+)?(volume|brightness)(?:\s+(up|down|higher|lower|max|full|low|min|\d{1,3}\s*%?)|\s+(?:to|by)\s+(\d{1,3})\s*%?)?|(volume|brightness)\s+(up|down|max|full|low|min|\d{1,3}\s*%?)|(mute|unmute)(?:\s+(?:the\s+)?(?:volume|audio|sound|mic))?|(pause|resume|play|skip|next\s+track|previous\s+track)(?:\s+(?:the\s+)?(?:music|media|song|track|audio))?|(vibrate)(?:\s+(?:my\s+)?phone)?|copy\s+["']?(.+?)["']?\s+to\s+clipboard|notify\s+me\s+(?:about\s+|that\s+)?(.+))$/i
       );
       if (lowRiskCtrlMatch && !isFictionalOrIdiomaticPhrase(clause)) {
         const actionWord = (
           lowRiskCtrlMatch[1] ||
-          lowRiskCtrlMatch[3] ||
           lowRiskCtrlMatch[4] ||
-          lowRiskCtrlMatch[5] ||
-          (lowRiskCtrlMatch[6] ? "clipboard copy" : lowRiskCtrlMatch[7] ? "notification" : "")
+          lowRiskCtrlMatch[6] ||
+          lowRiskCtrlMatch[7] ||
+          lowRiskCtrlMatch[8] ||
+          (lowRiskCtrlMatch[9] ? "clipboard copy" : lowRiskCtrlMatch[10] ? "notification" : "")
         ).toLowerCase();
         const risk = classifyActionRisk(actionWord, clause);
         if (risk.tier === "low_risk_reversible" && !risk.requiresConfirmation) {
-          const valRaw = lowRiskCtrlMatch[2] ? Math.max(0, Math.min(100, Number(lowRiskCtrlMatch[2]))) : undefined;
+          const explicitPct = (lowRiskCtrlMatch[3] || lowRiskCtrlMatch[2] || lowRiskCtrlMatch[5] || "").match(/\d{1,3}/);
+          const dirToken = (lowRiskCtrlMatch[2] || lowRiskCtrlMatch[5] || clause).toLowerCase();
+          const valRaw = explicitPct
+            ? Math.max(0, Math.min(100, Number(explicitPct[0])))
+            : actionWord === "volume" || actionWord === "brightness"
+              ? /\b(?:max|full)\b/.test(dirToken)
+                ? 100
+                : /\b(?:min|low|dim|down|lower|decrease|reduce)\b/.test(dirToken)
+                  ? 30
+                  : /\b(?:up|higher|increase|raise|boost)\b/.test(dirToken)
+                    ? 80
+                    : 50
+              : undefined;
           const activeUserId = toolRegistry.getActiveSessionContext().userId || undefined;
           const wsDevices = toolRegistry.getWsHub?.()?.getConnectedDevices(activeUserId) || [];
           const hasCapableDevice = wsDevices.length > 0;
-          const copyPayload = lowRiskCtrlMatch[6]?.trim();
-          const notifyPayload = lowRiskCtrlMatch[7]?.trim();
-          const isVibrate = Boolean(lowRiskCtrlMatch[5]);
+          const copyPayload = lowRiskCtrlMatch[9]?.trim();
+          const notifyPayload = lowRiskCtrlMatch[10]?.trim();
+          const isVibrate = Boolean(lowRiskCtrlMatch[8]);
 
           if (copyPayload) {
             compoundDeviceActions.push({
@@ -7600,7 +7705,9 @@ async function tryZeroTokenFastPath(
           }
 
           const label =
-            lowRiskCtrlMatch[1] && valRaw !== undefined ? `${actionWord} to ${valRaw}%` : actionWord;
+            (actionWord === "volume" || actionWord === "brightness") && valRaw !== undefined
+              ? `${actionWord} to ${valRaw}%`
+              : actionWord;
           if (hasCapableDevice) {
             const targetDev = wsDevices[0];
             const hwArgs = {
@@ -7632,7 +7739,7 @@ async function tryZeroTokenFastPath(
             );
           } else {
             compoundSegments.push(
-              `Hardware bridge is not connected for **${label}**. No action was executed.`
+              `No confirmation needed — hardware bridge is not connected for **${label}**. Not executed.`
             );
           }
           continue;
@@ -11817,7 +11924,7 @@ export class Agent {
         // V7 Rule #3: Unsure -> "I need to check." + run web search rather than guessing (never for hardware commands)
         const isHardwareCommandNoSearch =
           isFlashlightOrTorchControlCommand(processedUserMessage) ||
-          /\b(?:volume|brightness|airplane\s+mode|flashlight|torch|vibrat(?:e|ion)|smart\s*tv|\btv\b|\bac\b|air\s*cond(?:itioner)?|gate|front\s+door|lights?)\b/i.test(
+          /\b(?:volume|brightness|airplane\s+mode|flashlight|torch|vibrat(?:e|ion)|smart\s*tv|\btv\b|television|\bac\b|air\s*cond(?:itioner)?|gate|front\s+door|door|lights?|home\s+devices?|list\s+home|list\s+devices|my\s+devices)\b/i.test(
             processedUserMessage
           );
         if (

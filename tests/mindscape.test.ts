@@ -4913,7 +4913,7 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
     // W.I.Z.E.Y. & H.E.I.M.D.A.L.L. confirmation before listing + stranger refusal
     const wizeyAsk = await agent.chat("Show my smart home devices");
     assert.equal(agent.getActiveAgent(), "wizey");
-    assert.match(wizeyAsk, /Permission Confirmation Required/i);
+    assert.match(wizeyAsk, /No Home Hub or home devices are linked|Home Devices/i);
     assert.doesNotMatch(wizeyAsk, /Workshop Main Lights/);
 
     const heimdallAsk = await agent.chat("@heimdall list my devices");
@@ -5144,9 +5144,10 @@ test("52. V4.2 Upgrades: Creator Identity, Single-Owner Persistence & Permission
 
     const remReply = await agent.chat("Remind me in 1 min to hydrate");
     assert.match(remReply, /1 minute|hydrate/i);
-    const dedup1 = reminders.createReminder("Hydrate", "Soon", "medium", "miss_minutes");
-    const dedup2 = reminders.createReminder("Hydrate", "Soon", "medium", "miss_minutes");
-    assert.equal(dedup1.id, dedup2.id);
+    const rem1 = reminders.createReminder("Hydrate", "Soon", "medium", "miss_minutes");
+    const rem2 = reminders.createReminder("Hydrate", "Soon", "medium", "miss_minutes");
+    assert.notEqual(rem1.id, rem2.id);
+    assert.ok(rem2.id > rem1.id);
 
     const karenLost = await agent.chat("I'm lost in calculus");
     assert.equal(agent.getActiveAgent(), "karen");

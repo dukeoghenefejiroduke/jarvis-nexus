@@ -256,8 +256,9 @@ test("auto-detect defaults to earpods on failure or hidden labels and keeps dist
     AUDIO_ECHO_PROFILES.phone_speaker.speakerOutputSubtractionGain,
     AUDIO_ECHO_PROFILES.earpods.speakerOutputSubtractionGain
   );
-  assert.equal(AUDIO_ECHO_PROFILES.phone_speaker.muteMicWhileSpeaking, true);
-  assert.ok(AUDIO_ECHO_PROFILES.phone_speaker.sustainedFramesRequired >= 3);
+  assert.equal(AUDIO_ECHO_PROFILES.phone_speaker.muteMicWhileSpeaking, false);
+  assert.equal(AUDIO_ECHO_PROFILES.phone_speaker.autoGainControl, true);
+  assert.equal(AUDIO_ECHO_PROFILES.phone_speaker.sustainedFramesRequired, 2);
 
   const phoneEchoStep = evaluateEchoStep({
     mode: "phone_speaker",

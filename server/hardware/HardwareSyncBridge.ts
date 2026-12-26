@@ -811,26 +811,34 @@ export class HardwareSyncBridge {
     const seen = new Set<string>();
     const now = Date.now();
 
-    const list = this.commandQueue.get(cleanId) || [];
-    const kept: QueuedDeviceCommand[] = [];
-    for (const cmd of list) {
-      if (cmd.delivered || cmd.expires_at_ms <= now) continue;
-      if (callerOwner && cmd.owner_id && cmd.owner_id !== callerOwner) {
-        kept.push(cmd);
-        continue;
-      }
-      if (cmd.owner_id && !callerOwner) {
-        kept.push(cmd);
-        continue;
-      }
-      cmd.delivered = true;
-      if (!seen.has(cmd.request_id)) {
-        seen.add(cmd.request_id);
-        out.push({ ...cmd });
-      }
+    const keysToCheck = [cleanId];
+    const platAlias = devRec?.platform ? normalizePlatformAlias(devRec.platform) : "";
+    if (platAlias && !keysToCheck.includes(platAlias)) {
+      keysToCheck.push(platAlias);
     }
-    if (kept.length === 0) this.commandQueue.delete(cleanId);
-    else this.commandQueue.set(cleanId, kept);
+
+    for (const qKey of keysToCheck) {
+      const list = this.commandQueue.get(qKey) || [];
+      const kept: QueuedDeviceCommand[] = [];
+      for (const cmd of list) {
+        if (cmd.delivered || cmd.expires_at_ms <= now) continue;
+        if (callerOwner && cmd.owner_id && cmd.owner_id !== callerOwner) {
+          kept.push(cmd);
+          continue;
+        }
+        if (cmd.owner_id && !callerOwner) {
+          kept.push(cmd);
+          continue;
+        }
+        cmd.delivered = true;
+        if (!seen.has(cmd.request_id)) {
+          seen.add(cmd.request_id);
+          out.push({ ...cmd });
+        }
+      }
+      if (kept.length === 0) this.commandQueue.delete(qKey);
+      else this.commandQueue.set(qKey, kept);
+    }
 
     return out;
   }

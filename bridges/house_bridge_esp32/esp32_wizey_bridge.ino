@@ -30,6 +30,9 @@
 #ifndef VISION_BRIDGE_TOKEN
 #define VISION_BRIDGE_TOKEN ""
 #endif
+#ifndef VISION_BRIDGE_OWNER_ID
+#define VISION_BRIDGE_OWNER_ID ""
+#endif
 
 static const int RELAY_LIGHT_PIN = 16;
 static const int RELAY_HVAC_PIN = 17;
@@ -50,6 +53,9 @@ void sendRegister() {
   doc["permission_tier"] = "confirm_required";
   doc["permission_granted"] = true;
   doc["bridge_type"] = "esp32_websocket";
+  if (strlen(VISION_BRIDGE_OWNER_ID) > 0) {
+    doc["owner_id"] = VISION_BRIDGE_OWNER_ID;
+  }
 
   String payload;
   serializeJson(doc, payload);
@@ -58,18 +64,21 @@ void sendRegister() {
 
 void handleCommand(JsonDocument& req) {
   const char* requestId = req["request_id"] | "";
-  const char* action = req["action"] | "";
+  const char* action = req["action"] | (req["command"] | "");
   bool ok = false;
+  bool verified = false;
   String msg = "Unsupported action";
 
   if (strcmp(action, "turn_on") == 0) {
     digitalWrite(RELAY_LIGHT_PIN, HIGH);
-    ok = true;
-    msg = "ESP32 workshop_lights relay energized ON";
+    verified = (digitalRead(RELAY_LIGHT_PIN) == HIGH);
+    ok = verified;
+    msg = verified ? "ESP32 workshop_lights relay read back ON" : "ESP32 relay pin did not read back HIGH";
   } else if (strcmp(action, "turn_off") == 0) {
     digitalWrite(RELAY_LIGHT_PIN, LOW);
-    ok = true;
-    msg = "ESP32 workshop_lights relay switched OFF";
+    verified = (digitalRead(RELAY_LIGHT_PIN) == LOW);
+    ok = verified;
+    msg = verified ? "ESP32 workshop_lights relay read back OFF" : "ESP32 relay pin did not read back LOW";
   }
 
   StaticJsonDocument<320> ack;
@@ -78,6 +87,7 @@ void handleCommand(JsonDocument& req) {
   ack["device_id"] = "workshop_lights";
   ack["action"] = action;
   ack["ok"] = ok;
+  ack["verified_readback"] = verified;
   ack["message"] = msg;
 
   String out;
@@ -92,7 +102,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
     StaticJsonDocument<512> doc;
     if (deserializeJson(doc, payload, length) == DeserializationError::Ok) {
       const char* msgType = doc["type"] | "";
-      if (strcmp(msgType, "command") == 0) {
+      if (strcasecmp(msgType, "command") == 0 || strcasecmp(msgType, "DEVICE_COMMAND") == 0) {
         handleCommand(doc);
       }
     }

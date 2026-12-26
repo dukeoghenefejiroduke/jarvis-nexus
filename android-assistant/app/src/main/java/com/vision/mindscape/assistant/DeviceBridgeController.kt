@@ -606,8 +606,13 @@ class DeviceBridgeController(
             val reqId = item.optString("request_id", item.optString("id", ""))
             val cmd = item.optString("action", item.optString("command", "")).trim().lowercase()
             val message = item.optString("message", item.optString("text", ""))
-            val cmdParams = item.optJSONObject("params")
-            val res = executeAction(cmd, confirmed = true, message = message.ifBlank { null }, params = cmdParams)
+            val cmdParams = (item.optJSONObject("params") ?: JSONObject()).apply {
+                if (!has("value") && item.has("value") && !item.isNull("value")) {
+                    put("value", item.opt("value"))
+                }
+            }
+            val isConfirmed = if (item.has("confirmed")) item.optBoolean("confirmed", false) else true
+            val res = executeAction(cmd, confirmed = isConfirmed, message = message.ifBlank { null }, params = cmdParams)
             sendCommandAck(deviceId, reqId, cmd, res)
         }
     }
@@ -660,7 +665,7 @@ class DeviceBridgeController(
             val wsKey = Base64.getEncoder().encodeToString(keyBytes)
             val sig = getDeviceSignature()
             val headers = buildString {
-                append("GET /ws/bridge?deviceId=").append(Uri.encode(deviceId))
+                append("GET /ws/bridge?device_id=").append(Uri.encode(deviceId))
                 append("&platform=android HTTP/1.1\r\n")
                 append("Host: ").append(host).append(":").append(port).append("\r\n")
                 append("Upgrade: websocket\r\n")
@@ -702,12 +707,18 @@ class DeviceBridgeController(
                     0x1 -> {
                         val text = String(payloadBytes, StandardCharsets.UTF_8)
                         val msg = JSONObject(text)
-                        if (msg.optString("type") == "command") {
+                        val msgType = msg.optString("type").lowercase()
+                        if (msgType == "command" || msgType == "device_command") {
                             val reqId = msg.optString("request_id")
-                            val action = msg.optString("action")
+                            val action = msg.optString("action", msg.optString("command", "")).trim().lowercase()
                             val note = msg.optString("message", "")
-                            val wsParams = msg.optJSONObject("params")
-                            val res = executeAction(action, confirmed = true, message = note.ifBlank { null }, params = wsParams)
+                            val wsParams = (msg.optJSONObject("params") ?: JSONObject()).apply {
+                                if (!has("value") && msg.has("value") && !msg.isNull("value")) {
+                                    put("value", msg.opt("value"))
+                                }
+                            }
+                            val isConfirmed = if (msg.has("confirmed")) msg.optBoolean("confirmed", false) else true
+                            val res = executeAction(action, confirmed = isConfirmed, message = note.ifBlank { null }, params = wsParams)
                             val ack = JSONObject().apply {
                                 put("type", "ack")
                                 put("request_id", reqId)

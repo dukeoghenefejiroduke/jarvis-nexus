@@ -293,7 +293,7 @@ function defaultHomeControlSlot(state: string, requiresPin: boolean): HomeContro
     status_label: "Not connected, simulation only",
     requires_pin: requiresPin,
     updated_at: null,
-    last_note: "Not connected, simulation only. Link Google Home / Alexa / Smart Life or a live W.I.Z.E.Y. bridge to control physical hardware.",
+    last_note: "No Home Hub linked to this account yet. No action was executed.",
   };
 }
 
