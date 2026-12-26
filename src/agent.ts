@@ -6070,6 +6070,54 @@ async function tryZeroTokenFastPath(
 
   // 7. Red-Team Code Audit (U.L.T.R.O.N. is handled strictly as text-only simulation at top of tryZeroTokenFastPath)
 
+  // 7a. Direct Stack-Trace / Console Error Log Forensics (live deterministic analysis, never calls web_fetch_extract)
+  if (
+    stageAgentId === "u" &&
+    isStackTraceOrErrorLogPrompt(effectiveRequest)
+  ) {
+    const forensicsRes = (await executeToolGuarded(
+      toolRegistry,
+      stageAgentId,
+      "zola_log_forensics",
+      { log_text: effectiveRequest }
+    )) as {
+      status?: string;
+      line_count?: number;
+      error_count?: number;
+      warning_count?: number;
+      potential_secret_lines?: number;
+      errors?: Array<{ line: number; text: string }>;
+      warnings?: Array<{ line: number; text: string }>;
+      summary?: string;
+    };
+    const errs = Array.isArray(forensicsRes.errors) ? forensicsRes.errors : [];
+    const warns = Array.isArray(forensicsRes.warnings) ? forensicsRes.warnings : [];
+    const errList = errs.slice(0, 6).map((e) => `- **Line ${e.line}:** \`${e.text}\``).join("\n");
+    const warnList = warns.slice(0, 4).map((w) => `- **Line ${w.line}:** \`${w.text}\``).join("\n");
+    const secretNote =
+      Number(forensicsRes.potential_secret_lines || 0) > 0
+        ? `\n- **Security Alert:** ${forensicsRes.potential_secret_lines} line(s) may contain secret/token patterns — rotate and redact before sharing.`
+        : "";
+    const content =
+      `**Log Forensics Report** (${forensicsRes.line_count ?? 0} line(s) scanned, ${forensicsRes.error_count ?? errs.length} error(s), ${forensicsRes.warning_count ?? warns.length} warning(s)):\n` +
+      (errList ? `\n**Errors:**\n${errList}\n` : "") +
+      (warnList ? `\n**Warnings:**\n${warnList}\n` : "") +
+      secretNote +
+      `\n*Note: Embedded URLs in pasted stack traces were intentionally not fetched.*`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["zola_log_forensics"],
+      toolExecutions: [
+        {
+          tool: "zola_log_forensics",
+          arguments: { log_text: effectiveRequest },
+          result: forensicsRes,
+        },
+      ],
+    };
+  }
+
   // 7b. Autonomous Diagnose & Heal Workflow (V.E.R.O.N.I.C.A.)
   if (
     (stageAgentId === "veronica" || stageAgentId === "vision") &&
@@ -9589,7 +9637,7 @@ async function tryZeroTokenFastPath(
         ? "Video generation is unavailable because no video-synthesis backend is configured here. I can generate an interactive in-app 3D scene instead."
         : isAudioReq
           ? "Audio/music file generation is unavailable because no audio-synthesis backend is configured here. Browser speech output (Voice Out) and Replay work directly."
-          : "Image generation requires an active GEMINI_API_KEY configuration. I can inspect uploaded images or build an interactive in-app 3D scene instead.",
+          : "Image generation is unavailable because it requires an active GEMINI_API_KEY configuration. I can inspect uploaded images or build an interactive in-app 3D scene instead.",
       toolsUsed: [],
       toolExecutions: [],
     };

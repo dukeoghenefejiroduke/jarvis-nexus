@@ -5390,6 +5390,7 @@ export function createMindscapeApp(options?: {
       res.status(400).json({
         status: "error",
         message: "No valid image data provided. Please attach or capture a valid image frame first.",
+        callouts: [],
       });
       return;
     }

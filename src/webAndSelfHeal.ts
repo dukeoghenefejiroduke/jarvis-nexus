@@ -5225,11 +5225,17 @@ async function fetchPublicRssFallback(
   fetchFn: typeof fetch,
   searchUrl: string
 ): Promise<Record<string, unknown> | null> {
-  const isNigeriaNews = /\b(?:nigeria|nigerian|lagos|abuja|ilorin|kwara|port\s+harcourt|tinubu|cbn|naira|efcc|inec|npf|asuu)\b/i.test(
-    query
-  );
-  const isNewsOrLatest = /\b(?:news|latest|headlines?|breaking|today|update|updates|current)\b/i.test(query);
-  if (!isNigeriaNews && !isNewsOrLatest) {
+  const isNonNewsLookup =
+    /\b(?:price|prices|cost|how\s+much|rate|rates|exchange|weather|forecast|temperature|rain|humidity|wind|distance|route|directions|schedule|flight|recipe|lyrics|definition|meaning|blocks?|cement|fuel|diesel|petrol)\b/i.test(
+      query
+    );
+  const isExplicitNews = /\b(?:news|headlines?|breaking|latest\s+updates?|current\s+events?)\b/i.test(query);
+  const isNigeriaNews =
+    /\b(?:nigeria|nigerian|lagos|abuja|ilorin|kwara|port\s+harcourt|tinubu|cbn|naira|efcc|inec|npf|asuu)\b/i.test(
+      query
+    ) && isExplicitNews;
+  const isNewsOrLatest = isExplicitNews || (/\b(?:latest|today|update|updates|current)\b/i.test(query) && !isNonNewsLookup);
+  if (isNonNewsLookup || (!isNigeriaNews && !isNewsOrLatest)) {
     return null;
   }
 

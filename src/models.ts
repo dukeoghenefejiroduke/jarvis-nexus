@@ -179,7 +179,6 @@ export class RouterModelProvider implements BaseModelProvider {
   private readonly openrouterVision: OpenAICompatibleProvider;
   private readonly gemini: GeminiProvider;
   private readonly nebius: NebiusProvider;
-  private readonly mock?: BaseModelProvider;
 
   constructor(deps?: {
     groq?: GroqProvider;
@@ -191,7 +190,6 @@ export class RouterModelProvider implements BaseModelProvider {
     openrouterVision?: OpenAICompatibleProvider;
     gemini?: GeminiProvider;
     nebius?: NebiusProvider;
-    mock?: BaseModelProvider;
   }) {
     this.groq = deps?.groq ?? new GroqProvider();
     this.groqLite =
@@ -264,7 +262,6 @@ export class RouterModelProvider implements BaseModelProvider {
       });
     this.gemini = deps?.gemini ?? new GeminiProvider();
     this.nebius = deps?.nebius ?? new NebiusProvider();
-    this.mock = deps?.mock;
   }
 
   private hasVisualTurn(messages: ChatMessage[]): boolean {
@@ -287,9 +284,6 @@ export class RouterModelProvider implements BaseModelProvider {
     tools?: ToolDefinition[],
     options?: { preferFastLiteModel?: boolean }
   ): Promise<ModelResponse> {
-    if (this.mock) {
-      return this.mock.generate(messages, systemPrompt, tools, options);
-    }
     const mode = Config.MODEL_PROVIDER;
 
     const isVisionTurn = this.hasVisualTurn(messages);

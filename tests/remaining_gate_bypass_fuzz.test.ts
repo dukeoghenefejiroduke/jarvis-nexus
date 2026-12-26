@@ -347,7 +347,7 @@ test("Fuzz 4: End-to-end live chat sequence CI across noise gate, corrections, q
     const appBundle = createMindscapeApp({
       workspaceDir: ws,
       stateDir,
-      modelProvider: "mock",
+      provider: new MockModelProvider(),
       seedWorkspace: false,
     });
     const bound = await listenApp(appBundle.app);

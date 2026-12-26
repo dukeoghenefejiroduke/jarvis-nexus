@@ -321,11 +321,41 @@ export class GeminiProvider implements BaseModelProvider {
       if (declarations.length > 0) {
         config.tools = [{ functionDeclarations: declarations }];
       }
-      const response = await legacyAi.models.generateContent({
-        model: candidateModel,
-        contents,
-        config,
-      });
+      const legacyStart = Date.now();
+      let legacyTimer: ReturnType<typeof setTimeout> | undefined;
+      let response: Awaited<ReturnType<LegacyGeminiClient["models"]["generateContent"]>>;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          legacyTimer = setTimeout(() => {
+            const timeoutErr = new Error(
+              `Gemini request timeout after ${this.timeoutMs}ms on ${candidateModel}`
+            );
+            timeoutErr.name = "TimeoutError";
+            reject(timeoutErr);
+          }, this.timeoutMs);
+        });
+        response = await Promise.race([
+          legacyAi.models.generateContent({
+            model: candidateModel,
+            contents,
+            config,
+          }),
+          timeoutPromise,
+        ]);
+        console.log(
+          `[LLM] provider=gemini model=${candidateModel} status=200 latency_ms=${Date.now() - legacyStart}`
+        );
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        const isTimeout =
+          error.name === "TimeoutError" || /timeout|timed out|abort/i.test(error.message);
+        console.warn(
+          `[LLM] provider=gemini model=${candidateModel} status=${isTimeout ? "timeout" : "error"} latency_ms=${Date.now() - legacyStart}`
+        );
+        throw error;
+      } finally {
+        if (legacyTimer) clearTimeout(legacyTimer);
+      }
       const toolCalls: ToolCall[] = [];
       if (Array.isArray(response.functionCalls)) {
         response.functionCalls.forEach((fc, idx) => {

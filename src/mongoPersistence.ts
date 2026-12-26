@@ -81,7 +81,7 @@ export interface ConnectedAppRecord {
   label: string;
   category: "communication" | "media" | "smart_home" | "health" | "navigation" | "cloud";
   connected: boolean;
-  mode: "oauth_token" | "not_connected_simulation";
+  mode: "oauth_token" | "not_connected";
   status_label: string;
   account_label?: string;
   masked_hint?: string;
@@ -103,7 +103,7 @@ export interface HealthVitalsRecord {
 
 export interface HomeControlSlot {
   state: string;
-  mode: "connected_bridge" | "not_connected_simulation";
+  mode: "connected_bridge" | "not_connected";
   status_label: string;
   requires_pin: boolean;
   updated_at: string | null;
@@ -115,7 +115,7 @@ export interface HomeAutomationState {
   home_wifi_ssid: string;
   home_lat: number | null;
   home_lon: number | null;
-  inverter_status: "online" | "charging" | "discharging" | "not_connected_simulation";
+  inverter_status: "online" | "charging" | "discharging" | "not_connected";
   inverter_pct: number | null;
   last_welcome_home_at: string | null;
   controls: {
@@ -262,8 +262,8 @@ function defaultConnectedApps(): Record<ConnectedAppId, ConnectedAppRecord> {
       label: item.label,
       category: item.category,
       connected: false,
-      mode: "not_connected_simulation",
-      status_label: "Not connected, simulation only",
+      mode: "not_connected",
+      status_label: "Not connected",
       scopes: [],
       linked_at: null,
     };
@@ -289,8 +289,8 @@ function defaultHealthVitals(): HealthVitalsRecord {
 function defaultHomeControlSlot(state: string, requiresPin: boolean): HomeControlSlot {
   return {
     state,
-    mode: "not_connected_simulation",
-    status_label: "Not connected, simulation only",
+    mode: "not_connected",
+    status_label: "Not connected",
     requires_pin: requiresPin,
     updated_at: null,
     last_note: "No Home Hub linked to this account yet. No action was executed.",
@@ -303,7 +303,7 @@ function defaultHomeAutomation(): HomeAutomationState {
     home_wifi_ssid: "",
     home_lat: null,
     home_lon: null,
-    inverter_status: "not_connected_simulation",
+    inverter_status: "not_connected",
     inverter_pct: null,
     last_welcome_home_at: null,
     controls: {
@@ -1426,8 +1426,8 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       label: catalogItem.label,
       category: catalogItem.category,
       connected: false,
-      mode: "not_connected_simulation",
-      status_label: "Not connected, simulation only",
+      mode: "not_connected",
+      status_label: "Not connected",
       scopes: [],
       linked_at: null,
     };
@@ -1631,7 +1631,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
         camera: { ...h.controls.camera },
       },
       inverter_status:
-        linkedApps.length > 0 || hasLiveSmartHomeBridge ? h.inverter_status : "not_connected_simulation",
+        linkedApps.length > 0 || hasLiveSmartHomeBridge ? h.inverter_status : "not_connected",
       linked_smart_home_apps: linkedApps,
       aggregate_battery_pct: aggBattery,
     };
@@ -1654,12 +1654,12 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       this.isAppConnected("alexa") ||
       this.isAppConnected("smart_life");
 
-    const mode: "connected_bridge" | "not_connected_simulation" = linkedSmartHome
+    const mode: "connected_bridge" | "not_connected" = linkedSmartHome
       ? "connected_bridge"
-      : "not_connected_simulation";
+      : "not_connected";
     const honestyBadge = linkedSmartHome
       ? "Executed via connected smart home integration"
-      : "Not connected, simulation only";
+      : "Not connected";
     const now = new Date().toISOString();
 
     if (input.target === "welcome_home") {
@@ -1720,7 +1720,7 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       if (pctMatch) {
         this.state.home_automation.inverter_pct = Math.max(0, Math.min(100, Number(pctMatch[0])));
       }
-      this.state.home_automation.inverter_status = linkedSmartHome ? "online" : "not_connected_simulation";
+      this.state.home_automation.inverter_status = linkedSmartHome ? "online" : "not_connected";
       await this.persist();
       return {
         status: "success",

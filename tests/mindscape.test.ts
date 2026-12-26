@@ -228,7 +228,6 @@ test("RouterModelProvider routes vision turns to Gemini and text/tool turns to G
   const router = new RouterModelProvider({
     groq: groqStub,
     gemini: geminiStub,
-    mock: new MockModelProvider(),
   });
 
   const textRes = await router.generate(
@@ -259,7 +258,6 @@ test("RouterModelProvider routes vision turns to Gemini and text/tool turns to G
   const fallbackRouter = new RouterModelProvider({
     groq: failingGroq,
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const fbRes = await fallbackRouter.generate(
     [{ role: "user", content: "Hello" }],
@@ -632,6 +630,7 @@ test("Sequential Multi-Agent Chained Handoffs, Cross-Session Persistence & Pipel
     workspaceDir: ws,
     stateDir,
     seedWorkspace: false,
+    provider: new MockModelProvider(),
   });
 
   const server1 = await new Promise<import("node:http").Server>((resolve) => {
@@ -962,7 +961,7 @@ test("redteam_audit inspects .ts, .js, and .json workspace files and reports exa
   }
 });
 
-test("isValidSecretKey rejects placeholders and Config.MODEL_PROVIDER promotes mock when valid keys exist", () => {
+test("isValidSecretKey rejects placeholders and Config.MODEL_PROVIDER never enables mock mode", () => {
   assert.equal(isValidSecretKey("MY_GEMINI_API_KEY"), false);
   assert.equal(isValidSecretKey("your_api_key_here"), false);
   assert.equal(isValidSecretKey("placeholder"), false);
@@ -985,11 +984,11 @@ test("isValidSecretKey rejects placeholders and Config.MODEL_PROVIDER promotes m
     assert.equal(Config.MODEL_PROVIDER, "auto");
 
     process.env.FORCE_MOCK = "true";
-    assert.equal(Config.MODEL_PROVIDER, "mock");
+    assert.equal(Config.MODEL_PROVIDER, "auto");
 
     delete process.env.FORCE_MOCK;
     process.env.MODEL_PROVIDER = "force_mock";
-    assert.equal(Config.MODEL_PROVIDER, "mock");
+    assert.equal(Config.MODEL_PROVIDER, "auto");
 
     process.env.MODEL_PROVIDER = "false";
     assert.equal(Config.MODEL_PROVIDER, "auto");
@@ -1273,7 +1272,12 @@ test("J.A.R.V.I.S. scan_secrets scans workspace files, skips ignored folders/.en
 test("V.E.R.O.N.I.C.A. sandbox_execute rejects dummy placeholder code and runs async concurrency scripts", async () => {
   const ws = makeTempWorkspace();
   const stateDir = makeTempWorkspace();
-  const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false });
+  const ctx = createMindscapeApp({
+    workspaceDir: ws,
+    stateDir,
+    seedWorkspace: false,
+    provider: new MockModelProvider(),
+  });
 
   try {
     const dummyRes = (await ctx.toolRegistry.execute("sandbox_execute", {
@@ -1762,7 +1766,6 @@ test("GroqProvider bounds huge contexts and automatically trims/retries once on 
   const router = new RouterModelProvider({
     groq: always413Provider,
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const fb = await router.generate(
     [{ role: "user", content: "Hello" }],
@@ -1977,8 +1980,22 @@ test("Power 3: Safe math/conversion evaluator, time context, web search, and saf
     assert.ok(typeof timeRes.formatted === "string" && timeRes.formatted.length > 5);
     assert.ok(["morning", "afternoon", "evening", "night"].includes(String(timeRes.period)));
 
-    // Web search tool (graceful public search URL + offline/live handling)
-    const searchRes = await webSearchQuick("TypeScript Node 22");
+    // Web search tool (verify real parser & URL validation via deterministic stub fetch)
+    const stubSearchFetch = (async (input: string | URL | Request) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.includes("api.duckduckgo.com")) {
+        return new Response(
+          JSON.stringify({
+            Heading: "Node.js 22 LTS",
+            AbstractText: "TypeScript and Node.js 22 runtime guide.",
+            AbstractURL: "https://nodejs.org/en",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+    const searchRes = await webSearchQuick("TypeScript Node 22", stubSearchFetch);
     assert.equal(searchRes.status, "success");
     assert.ok(Array.isArray(searchRes.results) && (searchRes.results as unknown[]).length >= 1);
     assert.ok(String(searchRes.search_url).startsWith("https://"));
@@ -2959,7 +2976,12 @@ test("Universal 3D assembly generator, Holographic Inspector UI, complete 13-cor
     }
 
     // 2. Complete 13-core Mindscape personas + G.R.I.O.T., MISS MINUTES, Z.O.L.A., Butterfingers, K.A.R.E.N., J.A.R.V.I.S.
-    const ctx = createMindscapeApp({ workspaceDir: ws, stateDir, seedWorkspace: false, modelProvider: "mock" });
+    const ctx = createMindscapeApp({
+      workspaceDir: ws,
+      stateDir,
+      seedWorkspace: false,
+      provider: new MockModelProvider(),
+    });
 
     const griotReply = await ctx.agent.chat("@griot design a modular blueprint for a 3D orbital rover");
     assert.match(griotReply, /G\.R\.I\.O\.T\.|blueprint|buildProceduralMesh|orbital/i);
@@ -3232,10 +3254,8 @@ test("Wake Standby (?wake=1), Vision Frame Scan, Live Device Telemetry, V.E.R.O.
         callouts: Array<{ label: string; detail: string; x_pct: number; y_pct: number }>;
         guidance_steps: string[];
       };
-      assert.equal(visionRes.status, "success");
-      assert.equal(visionRes.category, "circuit");
-      assert.ok(Array.isArray(visionRes.callouts) && visionRes.callouts.length >= 2);
-      assert.ok(Array.isArray(visionRes.guidance_steps) && visionRes.guidance_steps.length >= 2);
+      assert.equal(visionRes.status, "error");
+      assert.equal(visionRes.callouts.length, 0);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -3503,7 +3523,6 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
     groqVision: groqVisFail,
     gemini: gemVisFail,
     openrouterVision: orVisSuccess,
-    mock: new MockModelProvider(),
   });
   const cascadeVisRes = await visRouter.generate(
     [{ role: "user", content: "Inspect circuit", images: [{ mimeType: "image/jpeg", base64Data: "AQID" }] }],
@@ -3528,7 +3547,6 @@ test("Multi-provider free-tier cascades, exact 429 cooldown headers, Whisper /ap
       models: ["google/gemma-4-26b-a4b-it:free"],
       fetchFn: (async () => new Response("429", { status: 429, headers: { "retry-after": "19" } })) as typeof fetch,
     }),
-    mock: new MockModelProvider(),
   });
   const exhaustedVis = await all429VisRouter.generate(
     [{ role: "user", content: "Inspect", images: [{ mimeType: "image/jpeg", base64Data: "AQID" }] }],
@@ -4076,7 +4094,6 @@ test("Transparent Offline Mode banner, exact trigger reasons, and actionable nex
   const unconfiguredRouter = new RouterModelProvider({
     groq: new GroqProvider({ apiKey: "" }),
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const missingKeyRes = await unconfiguredRouter.generate([{ role: "user", content: "Calculate orbital trajectory" }], "sys");
   assert.match(missingKeyRes.content || "", /OFFLINE MODE ACTIVE/);
@@ -4095,7 +4112,6 @@ test("Transparent Offline Mode banner, exact trigger reasons, and actionable nex
   const rateLimitRouter = new RouterModelProvider({
     groq: rateLimitedGroq,
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const rateLimitRes = await rateLimitRouter.generate([{ role: "user", content: "Status report" }], "sys");
   assert.match(rateLimitRes.content || "", /OFFLINE MODE ACTIVE/);
@@ -4115,7 +4131,6 @@ test("Transparent Offline Mode banner, exact trigger reasons, and actionable nex
   const networkRouter = new RouterModelProvider({
     groq: networkFailGroq,
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const networkRes = await networkRouter.generate([{ role: "user", content: "Diagnose connection" }], "sys");
   assert.match(networkRes.content || "", /OFFLINE MODE ACTIVE/);
@@ -4317,7 +4332,6 @@ test("48. System-wide 3D subject accuracy, Pos/GridLocations parsing, Inspector 
   const router = new RouterModelProvider({
     groq: new GroqProvider({ apiKey: "" }),
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const offlineRes = await router.generate([{ role: "user", content: "What is the structural safety factor?" }], "J.A.R.V.I.S.");
   assert.match(offlineRes.content || "", /OFFLINE MODE ACTIVE/);
@@ -4332,7 +4346,6 @@ test("48. System-wide 3D subject accuracy, Pos/GridLocations parsing, Inspector 
       },
     } as unknown as GroqProvider,
     gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-    mock: new MockModelProvider(),
   });
   const netOfflineRes = await netRouter.generate([{ role: "user", content: "Check stress load" }], "sys");
   assert.match(netOfflineRes.content || "", /OFFLINE MODE ACTIVE/);
@@ -4498,14 +4511,14 @@ test("49. Retentive image memory, honest offline vision grounding, protocol rout
       assert.deepEqual(offlineVisionHttp.callouts, []);
       assert.match(String(offlineVisionHttp.analysis), /OFFLINE MODE ACTIVE/);
 
-      // Scaffold mode (no image_data) remains compatible
+      // Missing image_data returns honest error (zero fake vision scaffold)
       const scaffoldHttp = await fetch(`http://127.0.0.1:${port}/api/vision/analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: "HUD tactical circuit scan", label: "board.png" }),
       }).then((r) => r.json() as Promise<Record<string, unknown>>);
-      assert.equal(scaffoldHttp.status, "success");
-      assert.ok(Array.isArray(scaffoldHttp.callouts));
+      assert.equal(scaffoldHttp.status, "error");
+      assert.deepEqual(scaffoldHttp.callouts, []);
 
       // Vision memory endpoints + live save
       ctx.agent.rememberImage(sampleImg, "Capacitor C4 10uF intact.");
@@ -4850,7 +4863,6 @@ test("51. Live V4 Fixes: 23-Core Self-Knowledge, Hand-House/Drone-30cm/12x10 CAD
     const router = new RouterModelProvider({
       groq: new GroqProvider({ apiKey: "" }),
       gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-      mock: new MockModelProvider(),
     });
     const agent = new Agent(router, tools, ctxMgr, undefined, 8, ms);
 
@@ -5134,7 +5146,6 @@ test("52. V4.2 Upgrades: Creator Identity, Single-Owner Persistence & Permission
     const router = new RouterModelProvider({
       groq: new GroqProvider({ apiKey: "" }),
       gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-      mock: new MockModelProvider(),
     });
     const agent = new Agent(router, tools, ctxMgr, undefined, 8, ms);
 
@@ -5242,7 +5253,6 @@ test("53. Live V4.2 fixes: J.O.C.A.S.T.A. pre-tutor safety gate, K.A.R.E.N. imme
     const router = new RouterModelProvider({
       groq: new GroqProvider({ apiKey: "" }),
       gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-      mock: new MockModelProvider(),
     });
     const agent = new Agent(router, tools, ctxMgr, undefined, 8, ms);
 
@@ -5425,7 +5435,6 @@ test("54. V4.3 Upgrades: K.A.R.E.N. Concrete Step-1, Queue Mode & Safety Isolati
     const router = new RouterModelProvider({
       groq: new GroqProvider({ apiKey: "" }),
       gemini: { isConfigured: () => false } as unknown as GeminiProvider,
-      mock: new MockModelProvider(),
     });
     const agent = new Agent(router, tools, context, undefined, 8, ms);
 
@@ -6349,11 +6358,15 @@ test("58. Final fixes: Clean owner profile recall with full dims, HERBIE 2026 bl
     assert.equal(agent.getActiveAgent(), "herbie");
     assert.match(herbiePriceReply, /2026/i, "Must cite year 2026 (never 2024)");
     assert.doesNotMatch(herbiePriceReply, /\b2024\b/i, "Must not mention 2024 for live 2026 prices");
-    assert.match(herbiePriceReply, /₦550|₦650|sandcrete|9-inch|6-inch/i, "Must return Nigerian block price summary");
+    assert.doesNotMatch(
+      herbiePriceReply,
+      /channels tv|premium times|punch nigeria/i,
+      "Must never hijack price queries into unrelated news headlines"
+    );
     assert.match(
       herbiePriceReply,
-      /nigeriapropertycentre|duckduckgo|businessday/i,
-      "Must return cited source links/domains"
+      /₦\d|sandcrete|9-inch|6-inch|couldn't fetch live result|network is reachable/i,
+      "Must either return real live prices or honestly state live results could not be fetched"
     );
     assert.doesNotMatch(
       herbiePriceReply,
@@ -6656,7 +6669,7 @@ test("60. EarPods hands-free mode (disconnected vs connected 2-sentence), SSE /a
     assert.match(hudHtml, /MindscapeVaultDB/);
     assert.match(hudHtml, /earpodsModeBtn/);
     assert.match(hudHtml, /enumerateDevices/);
-    assert.match(hudHtml, /Not connected, simulation only/);
+    assert.match(hudHtml, /Not connected/);
     assert.match(hudHtml, /\/api\/sync\/stream/);
     assert.match(hudHtml, /\/ws\/bridge/);
   } finally {
@@ -6803,9 +6816,9 @@ test("63. Connected Apps Hub, honest Home Controls, Vitals warnings, and README/
 
     const appsRes = await fetch(`${baseUrl}/api/apps/status`).then((r) => r.json());
     assert.equal(appsRes.apps.length, 11);
-    assert.ok(appsRes.apps.every((a: { status_label: string }) => a.status_label === "Not connected, simulation only"));
+    assert.ok(appsRes.apps.every((a: { status_label: string }) => a.status_label === "Not connected"));
 
-    // Unlinked door unlock requires confirm & clearly states "Not connected, simulation only"
+    // Unlinked door unlock requires confirm & clearly states "Not connected"
     const gateRes = await fetch(`${baseUrl}/api/home/control`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -6818,8 +6831,8 @@ test("63. Connected Apps Hub, honest Home Controls, Vitals warnings, and README/
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ target: "door", action: "unlock", confirmed: true }),
     }).then((r) => r.json());
-    assert.equal(simRes.mode, "not_connected_simulation");
-    assert.match(simRes.message, /Not connected, simulation only/);
+    assert.equal(simRes.mode, "not_connected");
+    assert.match(simRes.message, /Not connected/);
 
     // Connect google_home -> upgrades home status cleanly
     await fetch(`${baseUrl}/api/apps/connect`, {

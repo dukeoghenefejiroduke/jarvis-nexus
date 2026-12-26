@@ -3898,7 +3898,7 @@
             if (!raw) return fallbackLabel || 'Auto Router';
             if (/OFFLINE MODE ACTIVE|Offline Fallback/i.test(raw)) return 'Offline Mode Active';
             if (/Rate Limit|429/i.test(raw)) return 'Rate Limit Cooldown';
-            if (/mock|local/i.test(raw)) return 'Local Mindscape Core';
+            if (/local|offline/i.test(raw)) return 'Local Mindscape Core';
             if (/Active\s*\(/i.test(raw)) return 'V.I.S.I.O.N. Cloud Core';
             return raw.replace(/\b(?:groq|openai|openrouter|gemini|google|cerebras|mistral|nebius|whisper)\b/gi, 'Mindscape');
         }
@@ -11525,14 +11525,16 @@
                 const badge = document.getElementById('providerBadge');
                 if (badge) {
                     badge.title = formatMindscapeModeLabel(data.provider_mode, 'Mindscape Router');
-                    if (data.provider === 'mock') {
-                        badge.innerHTML = `<span class="provider-chip">Local Core</span>`;
-                    } else {
-                        const anyCloud = Boolean(data.groq_configured || data.gemini_configured || data.openrouter_configured);
-                        badge.innerHTML = anyCloud
-                            ? `<span class="provider-chip provider-chip-live">V.I.S.I.O.N. Cloud Core: Active</span>`
-                            : `<span class="provider-chip">Local Tactical Mode</span>`;
-                    }
+                    const anyCloud = Boolean(
+                        data.groq_configured ||
+                        data.gemini_configured ||
+                        data.openrouter_configured ||
+                        data.mistral_configured ||
+                        data.cerebras_configured
+                    );
+                    badge.innerHTML = anyCloud
+                        ? `<span class="provider-chip provider-chip-live">V.I.S.I.O.N. Cloud Core: Active</span>`
+                        : `<span class="provider-chip">Local Tactical Mode</span>`;
                 }
                 const brainBadge = document.getElementById('coreBrainHudBadge');
                 if (brainBadge) {
@@ -13557,7 +13559,7 @@
             const pwrEl = document.getElementById('powerManagerSummary');
             if (pwrEl && snap.home) {
                 const batt = snap.home.aggregate_battery_pct !== null && snap.home.aggregate_battery_pct !== undefined ? `${snap.home.aggregate_battery_pct}%` : '--';
-                pwrEl.textContent = `Aggregate Battery: ${batt} · Inverter: ${snap.home.inverter_pct ?? 100}% (${snap.home.inverter_status === 'online' ? 'Connected' : 'Not connected, simulation only'})`;
+                pwrEl.textContent = `Aggregate Battery: ${batt} · Inverter: ${snap.home.inverter_pct ?? 100}% (${snap.home.inverter_status === 'online' ? 'Connected' : 'Not connected'})`;
             }
             if (homeBox && snap.home && snap.home.controls) {
                 const slots = ['door', 'light', 'ac', 'garage', 'camera'];

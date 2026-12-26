@@ -312,14 +312,14 @@ test("GAP-2: One-sentence comma profile stores all 4 fields and recalls cleanly 
 });
 
 test("GAP-3: GEMINI_FLASH_MODELS excludes 404/503 models, deprecated env override falls back, 6s timeout & key-free logging work", async () => {
-  assert.deepEqual([...GEMINI_FLASH_MODELS], ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+  assert.deepEqual([...GEMINI_FLASH_MODELS], ["gemini-4-hydrogen", "gemini-helium", "gemini-3.5-flash-lite"]);
   for (const bad of ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash"]) {
     assert.ok(!GEMINI_FLASH_MODELS.includes(bad as (typeof GEMINI_FLASH_MODELS)[number]));
   }
   const prevModel = process.env.GEMINI_MODEL;
   process.env.GEMINI_MODEL = "gemini-2.5-flash";
   try {
-    assert.equal(Config.GEMINI_MODEL, "gemini-3.5-flash-lite");
+    assert.equal(Config.GEMINI_MODEL, "gemini-4-hydrogen");
   } finally {
     if (prevModel === undefined) delete process.env.GEMINI_MODEL;
     else process.env.GEMINI_MODEL = prevModel;
@@ -345,7 +345,7 @@ test("GAP-3: GEMINI_FLASH_MODELS excludes 404/503 models, deprecated env overrid
       () => provider.generate([{ role: "user", content: "hi" }], "sys"),
       /timeout/i
     );
-    assert.ok(logs.some((l) => /\[LLM\] provider=gemini model=gemini-3\.5-flash-lite status=timeout latency_ms=\d+/.test(l)));
+    assert.ok(logs.some((l) => /\[LLM\] provider=gemini model=gemini-4-hydrogen status=timeout latency_ms=\d+/.test(l)));
     assert.ok(logs.every((l) => !l.includes(secretKey)));
   } finally {
     console.warn = origWarn;
