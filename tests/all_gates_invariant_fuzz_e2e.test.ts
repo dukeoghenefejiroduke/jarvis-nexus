@@ -213,8 +213,9 @@ test("Gate B: operator auth, minimal public health, CORS allowlist, security hea
       // Minimal public health omits db_path
       const pubHealth = await fetch(`${appHandle.baseUrl}/health`);
       assert.equal(pubHealth.status, 200);
-      assert.equal(pubHealth.headers.get("x-frame-options"), "SAMEORIGIN");
+      assert.equal(pubHealth.headers.get("x-frame-options"), null);
       assert.equal(pubHealth.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(pubHealth.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
       assert.ok((pubHealth.headers.get("permissions-policy") || "").includes("camera=(self)"));
       const pubJson = (await pubHealth.json()) as Record<string, unknown>;
       assert.equal(pubJson.operator_auth_required, true);

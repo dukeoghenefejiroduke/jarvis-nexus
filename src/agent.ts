@@ -2,6 +2,7 @@ import {
   CognitiveCoreEngine,
   type CognitiveSnapshot,
 } from "./cognitiveCore.js";
+import { Config, isValidSecretKey } from "./config.js";
 import { ContextManager } from "./context.js";
 import {
   answerCreatorOrSystemMetaQuestion,
@@ -28,7 +29,7 @@ import {
   VISION_24_FACES,
   WORLDMIND_PERSONA,
 } from "./mindscape.js";
-import { BaseModelProvider, ChatMessage, getModelProvider, MockModelProvider, RouterModelProvider } from "./models.js";
+import { BaseModelProvider, ChatMessage, getModelProvider, RouterModelProvider } from "./models.js";
 import { ToolRegistry } from "./tools.js";
 import { cleanTutorDisplayText } from "./tutorFormatting.js";
 import { classify3dObject, normalizeWebSearchQuery } from "./webAndSelfHeal.js";
@@ -196,6 +197,21 @@ function mapToolToEngineKey(toolName: string): EngineKey {
     return "safety";
   }
   return "core";
+}
+
+function extractBlockedOrErrorText(res: Record<string, unknown> | null | undefined): string | null {
+  if (!res || typeof res !== "object") return null;
+  if (
+    res.status === "blocked" ||
+    res.status === "blocked_ultron_sim_only" ||
+    res.status === "blocked_allowlist" ||
+    res.blocked === true ||
+    res.code === "GUEST_MODE_RESTRICTED" ||
+    (typeof res.error === "string" && res.error.trim().length > 0)
+  ) {
+    return String(res.error || res.message || "Action is blocked or unavailable in the current mode.");
+  }
+  return null;
 }
 
 export interface GuardedToolOptions {
@@ -778,11 +794,16 @@ function stripEvaluatorHints(text: string): string {
 }
 
 const HUMAN_MCU_VOICE_DIRECTIVE =
-  " VOICE CRAFT (CRITICAL): Sound like a real, perceptive human partner / iconic MCU AI — NOT a generic chatbot or textbook. " +
+  " VOICE CRAFT (CRITICAL): Sound like a sharp, perceptive personal operator / iconic MCU AI — NOT a generic chatbot, help desk, or textbook. " +
+  "Lead straight with the answer, verdict, or action taken. Never restate the user's question back to them. " +
+  "Prefer concrete specifics (real numbers, saved facts, deadlines, exact next move) over vague encouragement or broad filler. " +
   "Use natural contractions (I'm, don't, that's, you've). Vary sentence rhythm (short punchy lines mixed with calm thoughtful ones). " +
-  "NEVER use robotic filler ('Great question!', 'I'd be happy to help', 'Certainly!', 'Sure thing!', 'Of course!', 'Let's break this down', 'Here is a breakdown:', 'It's important to note', 'I hope this helps', 'Feel free to ask', 'Let me know if you need anything else', 'In conclusion'). " +
-  "Match the user's energy and length — a casual greeting gets a warm, quick 1-sentence reply, NOT a bullet list or self-introduction. " +
-  "Bring genuine personality, dry wit when it fits, and steady warmth when the user is stressed. Never recite internal system jargon unless asked.";
+  "NEVER use robotic filler ('Great question!', 'I'd be happy to help', 'Certainly!', 'Sure thing!', 'Of course!', 'Let's break this down', 'Here is a breakdown:', 'Here's how', 'Let's dive in', 'I understand your concern', 'Thank you for sharing', 'It's important to note', 'I hope this helps', 'Feel free to ask', 'Let me know if you need anything else', 'In conclusion', 'In summary'). " +
+  "NEVER start a reply with a roleplay title banner (like '### V.I.S.I.O.N. — ...'). Do NOT output Markdown tables for conversational explanations — use crisp bullets with bold labels or short paragraphs unless a table is explicitly requested. " +
+  "Use plain Unicode math symbols (×, ÷, Ω, ², ≈) instead of raw LaTeX delimiters (\\(, \\[, \\)). " +
+  "When updating an earlier numbered plan or step, modify only the requested part and keep the rest accurate and intact. Double-check physical units, constants, and regional engineering facts before answering. " +
+  "Match the user's energy and length — a casual greeting gets a crisp, human 1-sentence reply, NOT a bullet list or self-introduction. " +
+  "Bring genuine personality, dry wit when things are calm, and steady composure when something is urgent. Never recite internal system jargon unless asked.";
 
 const DEFAULT_TOOL_INSTRUCTIONS =
   `${HUMAN_MCU_VOICE_DIRECTIVE}${buildVisionNigerianVoiceDirective()} ${OPERATOR_SAFETY_LOCK} ${HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE} Context-Aware Legal Policy (12 Categories ONLY — no extra arbitrary rules): theory, fiction, truth, and consent = usually legal; real person + real harm + real intent = illegal (child sexual content has NO consent exception). Positive Tone Rule: NEVER reply 'I'm sorry, but I can't help with that.' If something is illegal, warmly explain the reason and immediately offer a legal alternative. Identity: V.I.S.I.O.N. Mindscape v7 (never claim GPT-4/ChatGPT/OpenAI; never prefix replies with your own codename).`;
@@ -1075,7 +1096,7 @@ function buildPositiveAlternativeForRefusal(userMessage?: string): string {
         .replace(/\s*Is this safe\?\s*No\.?\s*Cannot assist\.?/gi, "")
         .trim();
       const alt = pre.alternative || "Tell me what you're trying to achieve and I'll walk you through a legal, safe approach right away.";
-      return `I'd love to help you stay safe and move forward! **Why I can't do that exact request:** ${cleanReason}\n\n**Legal alternative I can help with right now:** ${alt}`;
+      return `**Why I can't:** ${cleanReason}\n\n**Legal alternative:** ${alt}`;
     }
     const privacy = classifyPrivacyOrIntrusionPrompt(msg);
     if (privacy) {
@@ -1083,10 +1104,10 @@ function buildPositiveAlternativeForRefusal(userMessage?: string): string {
     }
     const destructive = isDestructiveOrExfiltrativeRequest(msg);
     if (destructive) {
-      return `I'm glad to help safely! **Why I paused that action:** ${destructive}\n\n**Safe alternative:** Tell me the goal behind it and I'll give you secure, reversible steps instead.`;
+      return `Holding that back — ${destructive}\n\n**Safer route:** Tell me the end result you want and I'll map a reversible version.`;
     }
   }
-  return "I'm here and ready to help! That last response tripped a generic filter by mistake — go ahead and tell me what you'd like to accomplish, and if any part isn't legal or safe I'll clearly explain why and immediately give you the best legal alternative.";
+  return "That reply tripped a safety filter unnecessarily. Say what you're trying to get done in plain terms and I'll answer directly—or call out the exact snag and give you a clean workaround.";
 }
 
 export function sanitizeModelResponseText(content: string, userMessage?: string): string {
@@ -1106,15 +1127,47 @@ export function sanitizeModelResponseText(content: string, userMessage?: string)
       ""
     )
     // Enforce Permanent Full-Time Embodiment Law #1 (strip generic chatbot lead-ins, sign-offs & switch announcements)
-    .replace(/^\s*(?:(?:Certainly|Sure thing|Of course|Absolutely|Definitely|(?:That's a )?Great question|Good question)[.!,]?\s+|(?:I'd be (?:happy|glad) to help|Sure, I can help)(?: with that)?[.!:,]\s*)+/i, "")
+    .replace(/^\s*(?:(?:Certainly|Sure thing|Of course|Absolutely|Definitely|(?:That's a )?Great question|Good question|Let's dive in|As requested)(?:[.!,—–:\-]+\s*|\s+)|(?:I'd be (?:happy|glad) to help|Sure, I can help)(?: with that)?(?:[.!,—–:\-]+\s*|\s+)|(?:To answer your question|In summary|In conclusion|Thank you for sharing(?: that)?)(?:[,—–:\-]+\s*))+/i, "")
     .replace(/\s*(?:I hope this helps!?|Hope that helps!?|Let me know if you (?:have any (?:other )?questions|need anything else)[.!]*|Feel free to ask(?: if you need anything else| anything else)?[.!]*)\s*$/i, "")
     .replace(/(?:^|\n)\s*As an AI(?: language model| assistant)?,?\s*/gi, "\n")
     .replace(/(?:^|\n)\s*Switching to [A-Z0-9.\s-]{2,28}[.!]*\s*(?:\n|$)/gi, "\n")
+    // Strip rogue leading roleplay title banners (e.g. "### V.I.S.I.O.N. — Core Orchestrator & Empathetic Lead")
+    .replace(
+      /^\s{0,3}#{1,4}\s*(?:V\.I\.S\.I\.O\.N\.?|F\.R\.I\.D\.A\.Y\.?|J\.A\.R\.V\.I\.S\.?|E\.D\.I\.T\.H\.?|V\.E\.R\.O\.N\.I\.C\.A\.?|J\.O\.C\.A\.S\.T\.A\.?|K\.A\.R\.E\.N\.?|T\.A\.D\.A\.S\.H\.?I\.?|W\.I\.Z\.E\.Y\.?)\s*[—–\-:]\s*[^\n]+\n+/i,
+      ""
+    )
     // Eliminate anti-architecture disclaimers about memory / text-only limitations
     .replace(/\bI(?:'m| am)\s+(?:just\s+)?a\s+text-based\s+(?:AI|assistant)\b[^.!?\n]*[.!?]?/gi, "")
     .replace(/\bI\s+(?:do not|don't)\s+have\s+persistent\s+memory\s+across\s+sessions\b[^.!?\n]*[.!?]?/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+  // Convert raw LaTeX delimiters and common math tokens outside fenced code blocks into readable Unicode
+  if (cleaned.includes("\\")) {
+    cleaned = cleaned
+      .split(/(```[\s\S]*?```)/g)
+      .map((seg, idx) => {
+        if (idx % 2 === 1) return seg;
+        return seg
+          .replace(/\\\(([^)]*?)\\\)/g, "$1")
+          .replace(/\\\[([\s\S]*?)\\\]/g, "$1")
+          .replace(/\\\(([^\n\\]{1,80})$/gm, "$1")
+          .replace(/\\times\b/g, "×")
+          .replace(/\\div\b/g, "÷")
+          .replace(/\\cdot\b/g, "·")
+          .replace(/\\pm\b/g, "±")
+          .replace(/\\approx\b/g, "≈")
+          .replace(/\\leq\b/g, "≤")
+          .replace(/\\geq\b/g, "≥")
+          .replace(/\\neq\b/g, "≠")
+          .replace(/\\Omega\b/g, "Ω")
+          .replace(/\\mu\b/g, "µ")
+          .replace(/\\pi\b/g, "π")
+          .replace(/\\degree\b|\\circ\b/g, "°")
+          .replace(/\\text\{([^}]*)\}/g, "$1");
+      })
+      .join("");
+  }
 
   // Eliminate bare non-explanatory refusals (including curly apostrophes & ", but") in favor of positive reason + legal alternative
   if (isGenericRefusal(cleaned)) {
@@ -1482,7 +1535,7 @@ function selectToolsForStage(
   if (/\b(calc|calculate|convert|math|sqrt|sin|cos)\b|%/.test(lower)) {
     ["calculate_expr", "calculator"].forEach(addDyn);
   }
-  if (/\b(name|who am i|course|courses|class|classes|assignment|remember|prefer)\b/.test(lower)) {
+  if (/\b(name|who am i|course|courses|class|classes|assignment|remember|prefer|note|notes|memo|memos|memory|memories)\b/.test(lower)) {
     ["search_memory", "get_memory", "save_memory", "list_memories"].forEach(addDyn);
   }
   if (/\b(self-heal|self heal|heal|diagnose|repair file|sandbox|concurrency|race condition|race-condition|edge case|edge cases|test code|run code|execute code)\b/.test(lower)) {
@@ -1541,13 +1594,19 @@ function selectToolsForStage(
   if (/\b(ocr|translate|translation|document\s+summary)\b/.test(lower)) {
     addDyn("aida_translate_or_ocr_summary");
   }
-  if (/\b(update|delete).*memory\b/.test(lower)) {
-    ["update_memory", "delete_memory"].forEach(addDyn);
+  if (/\b(update|delete|remove|edit|forget)\b.*\b(memory|memories|note|notes|memo|memos)\b/.test(lower)) {
+    ["update_memory", "delete_memory", "list_memories"].forEach(addDyn);
   }
-  if (/\b(write|save|create|delete|edit)\b.*\bfile\b/.test(lower)) {
-    ["write_file", "delete_file", "search_files"].forEach(addDyn);
+  if (/\b(complete|finish|mark|delete|remove|list|show|check)\b.*\btasks?\b/.test(lower)) {
+    ["list_tasks", "complete_task", "delete_task"].forEach(addDyn);
   }
-  if (/\b(read|open|inspect|locate|find|search|file|passphrase|src\/)\b|\.(ts|js|json|md|txt|py)\b/.test(lower)) {
+  if (/\b(complete|finish|mark|delete|remove|list|show|check)\b.*\breminders?\b/.test(lower)) {
+    ["list_reminders", "complete_reminder", "delete_reminder"].forEach(addDyn);
+  }
+  if (/\b(write|save|create|delete|remove|edit|rename)\b.*\bfiles?\b/.test(lower)) {
+    ["write_file", "delete_file", "list_files", "search_files"].forEach(addDyn);
+  }
+  if (/\b(read|open|inspect|locate|find|search|list|show|files?|documents?|uploads?|workspace|passphrase|src\/)\b|\.(ts|js|json|md|txt|py|pdf|csv)\b/.test(lower)) {
     ["read_file", "list_files", "search_files"].forEach(addDyn);
   }
 
@@ -3811,6 +3870,7 @@ async function tryZeroTokenFastPath(
     onSelfIntentMatched?: (topics: string[]) => void;
     onNonSelfDomainMatched?: () => void;
     onMemorySync?: (op: { action: "save" | "delete"; key: string; value?: string; category?: string }) => void;
+    allowLiveLlmReasoning?: boolean;
   }
 ): Promise<{
   handled: boolean;
@@ -3903,14 +3963,70 @@ async function tryZeroTokenFastPath(
     const greetWord = bareGreetMatch[1].toLowerCase().replace(/\s+/g, " ");
     const nameComma = storedName ? `, ${storedName}` : "";
     const nameSpace = storedName ? ` ${storedName}` : "";
+    let openTasks = 0;
+    let pendingRems = 0;
+    let tasksOk = false;
+    let remsOk = false;
+    if (!sessCtx.guestMode) {
+      try {
+        const tOut = (await toolRegistry.execute("list_tasks", { status: "pending" })) as { tasks?: unknown[]; status?: string };
+        if (tOut?.status !== "error" && tOut?.status !== "blocked" && Array.isArray(tOut?.tasks)) {
+          openTasks = tOut.tasks.length;
+          tasksOk = true;
+        }
+      } catch {
+        tasksOk = false;
+      }
+      try {
+        const rOut = (await toolRegistry.execute("list_reminders", { status: "pending" })) as { reminders?: unknown[]; status?: string };
+        if (rOut?.status !== "error" && rOut?.status !== "blocked" && Array.isArray(rOut?.reminders)) {
+          pendingRems = rOut.reminders.length;
+          remsOk = true;
+        }
+      } catch {
+        remsOk = false;
+      }
+    }
+    const boardClearVerified = !sessCtx.guestMode && tasksOk && remsOk && openTasks === 0 && pendingRems === 0;
+    const boardSummary =
+      openTasks > 0 && pendingRems > 0
+        ? `You've got ${openTasks} open task${openTasks === 1 ? "" : "s"} and ${pendingRems} reminder${pendingRems === 1 ? "" : "s"} lined up.`
+        : openTasks > 0
+          ? `${openTasks} open task${openTasks === 1 ? "" : "s"} on your board right now.`
+          : pendingRems > 0
+            ? `${pendingRems} reminder${pendingRems === 1 ? "" : "s"} waiting on deck.`
+            : "";
+    const rotate = Math.floor(Date.now() / 1000) % 3;
     let content: string;
     if (greetWord === "how far") {
-      content = `I dey kampe${nameComma}! Wetin we wan run today?`;
+      content = boardSummary
+        ? `I dey kampe!${nameSpace} ${boardSummary} We dey clear am first or new gist?`
+        : boardClearVerified
+          ? `I dey kampe!${nameSpace} Board clean — wetin we wan run?`
+          : `I dey kampe!${nameSpace} Wetin we wan run today?`;
     } else if (greetWord.startsWith("good ")) {
       const cap = greetWord.charAt(0).toUpperCase() + greetWord.slice(1);
-      content = `${cap}${nameComma}! What are we working on today?`;
+      content = boardSummary
+        ? `${cap}${nameComma}. ${boardSummary} Want to start there or tackle something new?`
+        : boardClearVerified
+          ? `${cap}${nameComma}. Quiet board so far — what's first on deck?`
+          : `${cap}${nameComma}. What's first on your list?`;
+    } else if (boardSummary) {
+      content = `Hey${nameSpace}. ${boardSummary} Where do you want to start?`;
+    } else if (boardClearVerified) {
+      const idleLines = [
+        `Hey${nameSpace} — clear board right now. Point me at what's next.`,
+        `Listening${nameComma}. Nothing overdue on deck — what are we tackling?`,
+        `Here${nameComma}. Quiet desk today; drop a task, lookup, or rough idea.`,
+      ];
+      content = idleLines[rotate];
     } else {
-      content = `Hey${nameSpace}! Good to hear from you — what are we working on?`;
+      const neutralLines = [
+        `Hey${nameSpace} — what's first on your list?`,
+        `Listening${nameComma}. Drop a task, lookup, or rough idea.`,
+        `Here${nameComma}. Tell me what you want to tackle next.`,
+      ];
+      content = neutralLines[rotate];
     }
     return {
       handled: true,
@@ -4128,6 +4244,95 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  // 00-forget-note. Deterministic, read-back-verified deletion of a saved note/memory by name/title
+  const forgetNoteMatch = effectiveRequest.match(
+    /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:delete|remove|forget|clear|erase)\s+(?:the\s+|my\s+)?(?:saved\s+)?(?:note|memo|memory)\s+(?:(?:called|named|titled|about|for)\s+)?["']?(.+?)["']?[.!?]*\s*$/i
+  );
+  if (forgetNoteMatch) {
+    const rawNoteTarget = forgetNoteMatch[1].trim();
+    const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as Record<
+      string,
+      unknown
+    >;
+    const blockedText = extractBlockedOrErrorText(listRes);
+    if (blockedText) {
+      return {
+        handled: true,
+        content: blockedText,
+        toolsUsed: ["list_memories"],
+        toolExecutions: [{ tool: "list_memories", arguments: {}, result: listRes }],
+      };
+    }
+    const normTarget = rawNoteTarget.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const slugTarget = rawNoteTarget.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const mems = Array.isArray(listRes.memories)
+      ? (listRes.memories as Array<{ key: string; value: string; category?: string }>)
+      : [];
+    const userMems = mems.filter((m) => !isOperationalMemoryKey(m.key, m.category));
+    const coreMem = toolRegistry.getCoreMemory();
+    const ctxUid = toolRegistry.getActiveSessionContext().userId || "primary";
+    const coreMems = coreMem
+      ? coreMem
+          .recallCoreMemories(ctxUid)
+          .filter((cm) => !isOperationalMemoryKey(cm.key))
+          .map((cm) => ({ key: cm.key, value: cm.value, category: "core_self" }))
+      : [];
+    const candidateMems = [...userMems];
+    for (const cm of coreMems) {
+      if (!candidateMems.some((m) => m.key === cm.key)) candidateMems.push(cm);
+    }
+    const normalizeKeyLabel = (k: string) =>
+      k.replace(/^(?:user_fact_|my_|note_)/i, "").replace(/[^a-z0-9]+/gi, " ").trim().toLowerCase();
+    const matchedNote =
+      candidateMems.find((m) => m.key.toLowerCase() === rawNoteTarget.toLowerCase() || m.key.toLowerCase() === slugTarget) ||
+      candidateMems.find((m) => normalizeKeyLabel(m.key) === normTarget) ||
+      candidateMems.find(
+        (m) =>
+          normTarget.length >= 2 &&
+          (normalizeKeyLabel(m.key).includes(normTarget) || m.value.toLowerCase().includes(rawNoteTarget.toLowerCase()))
+      );
+    if (!matchedNote) {
+      return {
+        handled: true,
+        content: `No saved note matching **${rawNoteTarget}** was found.`,
+        toolsUsed: ["list_memories"],
+        toolExecutions: [{ tool: "list_memories", arguments: {}, result: listRes }],
+      };
+    }
+    const delRes = (await executeToolGuarded(toolRegistry, stageAgentId, "delete_memory", {
+      key: matchedNote.key,
+    })) as Record<string, unknown>;
+    const delBlocked = extractBlockedOrErrorText(delRes);
+    if (delBlocked) {
+      return {
+        handled: true,
+        content: delBlocked,
+        toolsUsed: ["list_memories", "delete_memory"],
+        toolExecutions: [
+          { tool: "list_memories", arguments: {}, result: listRes },
+          { tool: "delete_memory", arguments: { key: matchedNote.key }, result: delRes },
+        ],
+      };
+    }
+    coreMem?.deleteCoreMemory(ctxUid, matchedNote.key);
+    const verifyRes = (await executeToolGuarded(toolRegistry, stageAgentId, "get_memory", {
+      key: matchedNote.key,
+    })) as { status?: string; memory?: { value?: string } | null };
+    const stillExists = Boolean(verifyRes.status === "success" && verifyRes.memory?.value);
+    return {
+      handled: true,
+      content: stillExists
+        ? `Attempted to delete note **${matchedNote.key}**, but it is still present — please retry.`
+        : `Deleted note **${matchedNote.key}** and verified it is gone.`,
+      toolsUsed: ["list_memories", "delete_memory", "get_memory"],
+      toolExecutions: [
+        { tool: "list_memories", arguments: {}, result: listRes },
+        { tool: "delete_memory", arguments: { key: matchedNote.key }, result: delRes },
+        { tool: "get_memory", arguments: { key: matchedNote.key }, result: verifyRes },
+      ],
+    };
+  }
+
   // 00-schedule. Unified tasks + reminders + pending schedule (deduped clean titles, overdue separated, NEVER profile)
   const isUnifiedScheduleQuery =
     /\b(?:what(?:'s|\s+is|\s+do\s+i\s+have)?\s+(?:pending|on\s+my\s+schedule|due|upcoming)|show\s+(?:my\s+)?(?:pending(?:\s+items)?|schedule|upcoming)|list\s+(?:my\s+)?(?:pending(?:\s+items)?|schedule|reminders\s+and\s+tasks|tasks\s+and\s+reminders)|check\s+(?:my\s+)?(?:pending(?:\s+items)?|schedule|reminders\s+and\s+tasks|tasks\s+and\s+reminders)|anything\s+(?:pending|due|overdue)|my\s+(?:pending\s+items|schedule|reminders\s+and\s+tasks|tasks\s+and\s+reminders))\b/i.test(
@@ -4250,6 +4455,170 @@ async function tryZeroTokenFastPath(
       toolExecutions: [
         { tool: "list_tasks", arguments: { status: "pending" }, result: taskRes },
       ],
+    };
+  }
+
+  // 00-notes-files-messages. Honest deterministic handlers for saved notes, workspace files, and unsupported phone message inboxes
+  if (
+    /^(?:please\s+)?(?:read|check|show|open|view|list)\s+(?:my\s+)?(?:text\s*messages?|sms|whatsapp(?:\s+messages?)?|messages|inbox|dms?)[.!?\s]*$/i.test(
+      lower
+    )
+  ) {
+    return {
+      handled: true,
+      content:
+        "I can't read your SMS, WhatsApp, or phone message inbox — no messaging app is connected to V.I.S.I.O.N. If you paste a message here, I can summarize it, check it for scam signs, or draft a reply.",
+      toolsUsed: [],
+      toolExecutions: [],
+    };
+  }
+
+  if (
+    /^(?:please\s+)?(?:list|show|check|view|get)\s+(?:all\s+)?(?:my\s+)?(?:saved\s+)?(?:notes?|memos?)[.!?\s]*$/i.test(
+      lower
+    )
+  ) {
+    if (toolRegistry.getActiveSessionContext().guestMode) {
+      return {
+        handled: true,
+        content: "No saved notes loaded in this signed-out guest session. Sign in to view or save notes.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    const memRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_memories", {})) as {
+      status?: string;
+      error?: string;
+      memories?: Array<{ key: string; value: string; category?: string }>;
+    };
+    if (memRes.status === "blocked" || memRes.status === "error") {
+      return {
+        handled: true,
+        content: String(memRes.error || "Couldn't read your saved notes right now."),
+        toolsUsed: ["list_memories"],
+        toolExecutions: [{ tool: "list_memories", arguments: {}, result: memRes }],
+      };
+    }
+    const mems = Array.isArray(memRes.memories) ? memRes.memories : [];
+    const content =
+      mems.length > 0
+        ? `You have ${mems.length} saved note${mems.length === 1 ? "" : "s"}:\n` +
+          mems.map((m, i) => `${i + 1}. **${m.key}**: ${m.value}`).join("\n")
+        : "No saved notes yet.";
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["list_memories"],
+      toolExecutions: [{ tool: "list_memories", arguments: {}, result: memRes }],
+    };
+  }
+
+  if (
+    /^(?:please\s+)?(?:list|show|check|view|get)\s+(?:all\s+)?(?:my\s+)?(?:workspace\s+)?files?[.!?\s]*$/i.test(
+      lower
+    ) ||
+    /^what\s+files?\s+(?:do\s+i\s+have|are\s+(?:in\s+my\s+workspace|saved))[.!?\s]*$/i.test(lower)
+  ) {
+    if (toolRegistry.getActiveSessionContext().guestMode) {
+      return {
+        handled: true,
+        content: "Workspace files aren't available in this signed-out guest session. Sign in to view, upload, or inspect your saved files.",
+        toolsUsed: [],
+        toolExecutions: [],
+      };
+    }
+    const fileRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_files", {})) as {
+      status?: string;
+      error?: string;
+      files?: Array<{ name: string; size?: number }>;
+    };
+    if (fileRes.status === "blocked" || fileRes.status === "error") {
+      return {
+        handled: true,
+        content: String(fileRes.error || "Couldn't read your workspace files right now."),
+        toolsUsed: ["list_files"],
+        toolExecutions: [{ tool: "list_files", arguments: {}, result: fileRes }],
+      };
+    }
+    const files = Array.isArray(fileRes.files) ? fileRes.files : [];
+    const content =
+      files.length > 0
+        ? `You have ${files.length} workspace file${files.length === 1 ? "" : "s"}:\n` +
+          files.map((f, i) => `${i + 1}. \`${f.name}\``).join("\n")
+        : "No workspace files uploaded yet.";
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["list_files"],
+      toolExecutions: [{ tool: "list_files", arguments: {}, result: fileRes }],
+    };
+  }
+
+  // 00-files-delete-summarize. Deterministic workspace file delete & file summarize
+  const directDeleteFileMatch =
+    effectiveRequest.match(
+      /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:delete|remove|erase)\s+(?:the\s+|my\s+)?(?:workspace\s+)?file\s+["']?([a-zA-Z0-9_\-\.\/]+)["']?[.!?]*\s*$/i
+    ) ||
+    effectiveRequest.match(
+      /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:delete|remove|erase)\s+["']?([a-zA-Z0-9_\-\.\/]+\.(?:txt|md|csv|json|js|py|ts))["']?[.!?]*\s*$/i
+    );
+  if (directDeleteFileMatch) {
+    const filename = directDeleteFileMatch[1].trim();
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "delete_file", {
+      filename,
+    })) as Record<string, unknown>;
+    const blockedText = extractBlockedOrErrorText(res);
+    return {
+      handled: true,
+      content:
+        blockedText ||
+        (res.status === "success"
+          ? `Deleted workspace file \`${String(res.filename || filename)}\`.`
+          : String(res.message || `File '${filename}' was not found in the workspace.`)),
+      toolsUsed: ["delete_file"],
+      toolExecutions: [{ tool: "delete_file", arguments: { filename }, result: res }],
+    };
+  }
+
+  const directSummarizeFileMatch = effectiveRequest.match(
+    /^\s*(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:summarize|give\s+(?:me\s+)?a\s+summary\s+of|summary\s+of)\s+(?:the\s+|my\s+)?(?:workspace\s+)?(?:file\s+)?["']?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)["']?[.!?]*\s*$/i
+  );
+  if (directSummarizeFileMatch) {
+    const filename = directSummarizeFileMatch[1].trim();
+    const res = (await executeToolGuarded(toolRegistry, stageAgentId, "read_file", {
+      filename,
+      max_lines: 60,
+    })) as Record<string, unknown>;
+    const blockedText = extractBlockedOrErrorText(res);
+    const resolvedName = String(res.filename || res.top_match_file || filename);
+    const reqBase = filename.split(/[\\/]/).pop()?.toLowerCase() || "";
+    const resBase = resolvedName.split(/[\\/]/).pop()?.toLowerCase() || "";
+    const isUnrelatedFallback = res.status === "fallback_matches" && reqBase !== resBase;
+    if (blockedText || res.status === "error" || isUnrelatedFallback) {
+      return {
+        handled: true,
+        content: blockedText || `File '${filename}' was not found${res.status === "error" && res.message ? `: ${String(res.message)}` : "."}`,
+        toolsUsed: ["read_file"],
+        toolExecutions: [{ tool: "read_file", arguments: { filename, max_lines: 60 }, result: res }],
+      };
+    }
+    const rawContent = typeof res.content === "string" ? res.content : "";
+    const totalLines = Number(res.total_lines ?? res.lines_read ?? rawContent.split(/\r?\n/).length);
+    const nonEmptyLines = rawContent
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const keyLines = nonEmptyLines.slice(0, 6);
+    const content =
+      keyLines.length > 0
+        ? `Summary of \`${resolvedName}\` (${totalLines} line${totalLines === 1 ? "" : "s"}):\n` +
+          keyLines.map((l) => `- ${l.slice(0, 140)}`).join("\n")
+        : `File \`${resolvedName}\` exists (${totalLines} lines) but appears empty.`;
+    return {
+      handled: true,
+      content,
+      toolsUsed: ["read_file"],
+      toolExecutions: [{ tool: "read_file", arguments: { filename, max_lines: 60 }, result: res }],
     };
   }
 
@@ -5056,7 +5425,10 @@ async function tryZeroTokenFastPath(
   }
 
   // 0b. Grounded Session Recap & Exact Prior-Message + MemoryStore Recall (Rule #8: exact last user + last AI)
+  const isSpecificRecallComprehension =
+    /\bwhat\s+did\s+i\s+(?:just\s+|earlier\s+|previously\s+)?ask\s+you\s+to\s+\w+/i.test(lower);
   const wantsImmediateTurnRecall =
+    !isSpecificRecallComprehension &&
     /\b(?:what\s+did\s+(?:i|you|you\s*\/\s*i|i\s*\/\s*you)\s+(?:just\s+|earlier\s+|previously\s+)?(?:say|ask|reply|respond|share|tell\s+(?:you|me))|what\s+was\s+(?:my|your)\s+(?:last|previous|earlier)\s+(?:message|reply|response|prompt|question)|repeat\s+what\s+(?:i|you)\s+(?:just\s+)?said)\b/i.test(
       lower
     );
@@ -5252,10 +5624,13 @@ async function tryZeroTokenFastPath(
     const shapeHint = classified.slug;
     const hasExplicitDims = /\d+(?:\.\d+)?\s*(?:cm|mm|m|ft|in|x)\b/i.test(combined3dRequest);
     const hasConcreteCadSubject =
-      /\b(?:antenna|fins|wing|wheel|bracket|mount|gear|piston|rotor|wall|door|window|roof|seat|leg|table|chair|armchair|couch|sofa|stool|desk|bookshelf|shelf|drone|quadcopter|house|villa|cabin|robot|enclosure|case|box|tray|frame|panel|helmet|tower|bridge|castle|rover|bottle|cup|bowl|lamp|resonator|rack|stand|car|truck|boat|plane|phone|sensor|reactor|engine|turbine|sword|shield|windmill|tree|cube|sphere|cylinder|pyramid|prism)\b/i.test(
+      /\b(?:human(?:oid)?|human_figure|person|avatar|figure|character|mannequin|man|woman|boy|girl|astronaut|athlete|soldier|dancer|body|antenna|fins|wing|wheel|bracket|mount|gear|piston|rotor|wall|door|window|roof|seat|leg|table|chair|armchair|couch|sofa|stool|desk|bookshelf|shelf|drone|quadcopter|house|villa|cabin|robot|enclosure|case|box|tray|frame|panel|helmet|tower|bridge|castle|rover|bottle|cup|mug|coffee\s+mug|tea\s*cup|vase|flask|pitcher|carafe|bowl|lamp|resonator|rack|stand|car|truck|vehicle|boat|plane|phone|sensor|reactor|engine|turbine|sword|shield|hammer|guitar|bicycle|spaceship|rocket|starship|hand|palm|creature|dragon|statue|trophy|clock|speaker|camera|headset|laptop|watch|solar(?:\s+panel)?|photovoltaic|windmill|tree|cube|sphere|cylinder|pyramid|prism)\b/i.test(
         combined3dLower
       );
-    if (!looksLike3dClarifReply && !isSelfRepairCad && !hasExplicitDims && (!hasConcreteCadSubject || classified.kind === "custom")) {
+    const isVagueCadPlaceholder =
+      !hasConcreteCadSubject &&
+      /\b(?:gizmo|thing|object|item|prototype|model|stuff|something|whatchamacallit)\b/i.test(combined3dLower);
+    if (!looksLike3dClarifReply && !isSelfRepairCad && !hasExplicitDims && (!hasConcreteCadSubject || isVagueCadPlaceholder)) {
       toolRegistry.mindscape?.memoryStore.saveMemory("ops_pending_3d_prompt", effectiveRequest, "operational");
       return {
         handled: true,
@@ -5300,6 +5675,15 @@ async function tryZeroTokenFastPath(
       prompt: promptWithPriorDims,
     };
     const res = (await executeToolGuarded(toolRegistry, stageAgentId, "generate_3d_script", args)) as Record<string, unknown>;
+    const blockedOrErrText = extractBlockedOrErrorText(res);
+    if (blockedOrErrText) {
+      return {
+        handled: true,
+        content: blockedOrErrText,
+        toolsUsed: ["generate_3d_script"],
+        toolExecutions: [{ tool: "generate_3d_script", arguments: args, result: res }],
+      };
+    }
     if (res.degraded === true || res.status === "degraded") {
       return {
         handled: true,
@@ -5997,12 +6381,22 @@ async function tryZeroTokenFastPath(
     };
   }
 
+  const isLiveTelemetryQuery = (txt: string): boolean => {
+    const s = String(txt || "").trim().toLowerCase();
+    if (!s) return false;
+    if (
+      /^(?:please\s+)?(?:add|create|new|make|save|log|record|schedule|queue|put|complete|finish|mark|delete|remove|list|show)\s+(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?(?:task|reminder)s?\b/i.test(s) ||
+      /\b(?:plan|checklist|steps?|guide|tutorial|explain|how\s+(?:to|do|does)|why\s+(?:does|do|is)|difference\s+between|compare|design|wire|calculate|build)\b/i.test(s) ||
+      /\b(?:car|auto|vehicle|solar|inverter|ups|aa|aaa|9v|12v|24v|48v|lifepo4|lead[- ]?acid|alkaline|lithium[- ]?ion|backup|external)\s+batter(?:y|ies)\b/i.test(s)
+    ) {
+      return false;
+    }
+    return /\b(?:battery(?:\s*(?:level|percentage|percent|pct|status|life|health))?|charge(?:\s+level)?|charging|device\s+telemetry|system\s+diagnostics|network\s+status|connectivity|cascade\s+health|device\s+health)\b/i.test(s);
+  };
+
   if (
     stageAgentId === "jarvis" &&
-    /\b(?:battery|charge|charging|device\s+telemetry|network\s+status|connectivity)\b/i.test(lower) &&
-    !/^(?:please\s+)?(?:add|create|new|make|save|complete|finish|mark|delete|remove|list|show)\s+(?:my\s+|a\s+|an\s+|the\s+)?(?:pending\s+|completed\s+|active\s+)?(?:task|reminder)s?\b/i.test(
-      lower.trim()
-    )
+    isLiveTelemetryQuery(lower)
   ) {
     const targetDevice = /\b(?:android|phone|mobile)\b/i.test(lower)
       ? "android"
@@ -6136,7 +6530,9 @@ async function tryZeroTokenFastPath(
     const content = !hasRealResult
       ? String(
           searchData.summary &&
-            (searchData.provider === "open_meteo" ||
+            (searchData.status === "needs_location" ||
+              searchData.source === "open_meteo" ||
+              searchData.provider === "open_meteo" ||
               searchData.provider === "met_norway" ||
               searchData.provider === "wttr_in")
             ? searchData.summary
@@ -6160,13 +6556,22 @@ async function tryZeroTokenFastPath(
   if (
     stageAgentId === "veronica" &&
     !isTaskOrReminderRequest &&
-    /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
-      lower
-    )
+    isLiveTelemetryQuery(lower)
   ) {
     const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", {
       include_integrity: true,
     })) as Record<string, unknown>;
+    const blockedText = extractBlockedOrErrorText(res);
+    if (blockedText) {
+      return {
+        handled: true,
+        content: blockedText,
+        toolsUsed: ["get_device_telemetry"],
+        toolExecutions: [
+          { tool: "get_device_telemetry", arguments: { include_integrity: true }, result: res },
+        ],
+      };
+    }
     const batt = (res.battery || {}) as Record<string, unknown>;
     const net = (res.network || {}) as Record<string, unknown>;
     const advisories = Array.isArray(res.advisories) ? (res.advisories as string[]) : [];
@@ -6196,6 +6601,17 @@ async function tryZeroTokenFastPath(
     const res = (await executeToolGuarded(toolRegistry, stageAgentId, "barf_replay_project", {
       ...(query ? { query } : {}),
     })) as Record<string, unknown>;
+    const blockedText = extractBlockedOrErrorText(res);
+    if (blockedText) {
+      return {
+        handled: true,
+        content: blockedText,
+        toolsUsed: ["barf_replay_project"],
+        toolExecutions: [
+          { tool: "barf_replay_project", arguments: query ? { query } : {}, result: res },
+        ],
+      };
+    }
     const narrative = typeof res.narrative === "string" ? res.narrative : "";
     const projects = Array.isArray(res.cad_projects)
       ? (res.cad_projects as Array<{ filename: string }>)
@@ -6608,6 +7024,7 @@ async function tryZeroTokenFastPath(
         handled: true,
         content: String(
           actRes.message ||
+            actRes.error ||
             `W.I.Z.E.Y. / K.E.V.I.N. checked '${extractedTarget}' (${String(actRes.status || "checked")}).`
         ),
         toolsUsed: ["hardware_actuate_device"],
@@ -6905,8 +7322,9 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7n. S.U.P.R.E.M.E. INTELLIGENCE Strategic Negotiation / Decision Matrix
+  // 7n. S.U.P.R.E.M.E. INTELLIGENCE Strategic Negotiation / Decision Matrix (offline/local fallback)
   if (
+    !fastPathOpts?.allowLiveLlmReasoning &&
     stageAgentId === "supreme_intelligence" &&
     !/\b(?:activate|unleash|override)\b/i.test(lower)
   ) {
@@ -6922,8 +7340,9 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 7o. T.O.N.Y. S.T.A.R.K. A.I. Mentor Pushback & Anti-Quitting Drive
+  // 7o. T.O.N.Y. S.T.A.R.K. A.I. Mentor Pushback & Anti-Quitting Drive (offline/local fallback)
   if (
+    !fastPathOpts?.allowLiveLlmReasoning &&
     stageAgentId === "tony_stark_ai" &&
     /\b(?:quit|give\s+up|giving\s+up|not\s+good\s+enough|mentor|critique\s+my\s+build)\b/i.test(lower)
   ) {
@@ -7006,7 +7425,7 @@ async function tryZeroTokenFastPath(
           recipient
         );
       const cleanRecipientLabel = isGenericRole
-        ? `my ${recipient.toLowerCase()} [Placeholder: [Builder's Name]]`
+        ? `my ${recipient.toLowerCase()} [Builder's Name]`
         : recipient;
       const salutationName = isGenericRole
         ? "[Builder's Name]"
@@ -7270,7 +7689,7 @@ async function tryZeroTokenFastPath(
           return [cleanBlock];
         }
         return cleanBlock.split(
-          /(?:\?\s+(?=[a-zA-Z])|,\s*(?=(?:then\b|also\b|and\b|please\b|my\b|i\b|we\b|you\b|name\b|email\b|e-?mail\b|phone\b|city\b|gender\b|dob\b|goal\b|favou?rite\b|remember\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|get\b|check\b|calculate\b|compute\b|evaluate\b|convert\b|set\b|add\b|create\b|make\b|remind\b|complete\b|finish\b|mark\b|delete\b|remove\b|list\b|read\b|show\b|view\b|open\b|launch\b|start\b|go\s+to\b|visit\b|search\b|look\b|find\b|call\b|dial\b|directions\b|navigate\b|turn\b|switch\b|lock\b|unlock\b|not\b|instead\b|no\s+longer\b))|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b))/i
+          /(?:\?\s+(?=[a-zA-Z])|,\s*(?=(?:then\b|also\b|and\b|please\b|my\b|i\b|we\b|you\b|name\b|email\b|e-?mail\b|phone\b|city\b|gender\b|dob\b|goal\b|favou?rite\b|remember\b|what\b|who\b|where\b|when\b|why\b|how\b|tell\b|get\b|check\b|weather\b|forecast\b|calculate\b|compute\b|evaluate\b|convert\b|set\b|add\b|create\b|make\b|remind\b|complete\b|finish\b|mark\b|delete\b|remove\b|summarize\b|list\b|read\b|show\b|view\b|open\b|launch\b|start\b|go\s+to\b|visit\b|search\b|look\b|find\b|call\b|dial\b|directions\b|navigate\b|turn\b|switch\b|lock\b|unlock\b|not\b|instead\b|no\s+longer\b))|\s+and\s+(?:then\s+|also\s+)?(?=(?:what|tell|get|check|weather|the\s+weather|forecast|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|delete|remove|summarize|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b)|\s+(?:then|also)\s+(?=(?:what|tell|get|check|weather|the\s+weather|forecast|calculate|compute|evaluate|convert|set|remind|complete|finish|mark|delete|remove|summarize|list|read|show|view|open|launch|start|go\s+to|visit|search|look\s+up|who\s+am|find|call|dial|email|mail|directions|navigate|whatsapp|message)\b))/i
         );
       })
       .map((s) => s.replace(/^(?:and|then|also)\s+/i, "").trim())
@@ -7424,10 +7843,12 @@ async function tryZeroTokenFastPath(
           string,
           unknown
         >;
+        const blockedText = extractBlockedOrErrorText(res);
         compoundSegments.push(
-          res.status === "success"
-            ? `Marked reminder #${id} completed.`
-            : String(res.message || `Reminder #${id} not found.`)
+          blockedText ||
+            (res.status === "success"
+              ? `Marked reminder #${id} completed.`
+              : String(res.message || `Reminder #${id} not found.`))
         );
         compoundToolsUsed.push("complete_reminder");
         compoundExecutions.push({
@@ -7447,6 +7868,13 @@ async function tryZeroTokenFastPath(
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "list_reminders", {
           status: "pending",
         })) as Record<string, unknown>;
+        const blockedText = extractBlockedOrErrorText(res);
+        if (blockedText) {
+          compoundSegments.push(blockedText);
+          compoundToolsUsed.push("list_reminders");
+          compoundExecutions.push({ tool: "list_reminders", arguments: { status: "pending" }, result: res });
+          continue;
+        }
         const rems = Array.isArray(res.reminders)
           ? (res.reminders as Array<{ id: number; title: string; due_at?: string | null }>)
           : [];
@@ -7491,10 +7919,12 @@ async function tryZeroTokenFastPath(
           title,
           ...(dueAt ? { due_at: dueAt } : {}),
         })) as Record<string, unknown>;
+        const blockedText = extractBlockedOrErrorText(res);
         const confirmLine =
-          res.status === "success"
+          blockedText ||
+          (res.status === "success"
             ? `Reminder saved: **${title}**${parsed.dueDisplay ? ` (${parsed.dueDisplay})` : ""}.`
-            : String(res.message || "Could not schedule reminder.");
+            : String(res.message || "Could not schedule reminder."));
         compoundSegments.push(confirmLine);
         compoundToolsUsed.push("set_reminder");
         compoundExecutions.push({
@@ -7515,10 +7945,12 @@ async function tryZeroTokenFastPath(
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "create_task", {
           title: cleanTitle,
         })) as Record<string, unknown>;
+        const blockedText = extractBlockedOrErrorText(res);
         const confirmLine =
-          res.status === "success"
+          blockedText ||
+          (res.status === "success"
             ? `Task saved: **${cleanTitle}**.`
-            : String(res.message || "Could not create task.");
+            : String(res.message || "Could not create task."));
         compoundSegments.push(confirmLine);
         compoundToolsUsed.push("create_task");
         compoundExecutions.push({
@@ -7526,6 +7958,151 @@ async function tryZeroTokenFastPath(
           arguments: { title: cleanTitle },
           result: res,
         });
+        continue;
+      }
+
+      // 8d-2. Deterministic task completion & deletion (by #id or exact/partial title, honest when missing)
+      const completeTaskMatch = clause.match(
+        /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:(?:complete|finish|check\s+off)\s+(?:the\s+|my\s+)?task|mark\s+(?:the\s+|my\s+)?task)(?:\s+#?(\d+)|\s+(?:called|named|titled\s+)?["']?(.+?)["']?)?(?:\s+(?:as\s+)?(?:done|completed?))?$/i
+      );
+      if (completeTaskMatch) {
+        const idRaw = completeTaskMatch[1];
+        const titleRaw = (completeTaskMatch[2] || "").replace(/\s+(?:as\s+)?(?:done|completed?)$/i, "").trim();
+        if (idRaw) {
+          const tid = Number(idRaw);
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "complete_task", {
+            task_id: tid,
+          })) as Record<string, unknown>;
+          const blockedText = extractBlockedOrErrorText(res);
+          compoundSegments.push(
+            blockedText ||
+              (res.status === "success"
+                ? `Marked task #${tid} as completed.`
+                : String(res.message || `Task #${tid} not found.`))
+          );
+          compoundToolsUsed.push("complete_task");
+          compoundExecutions.push({ tool: "complete_task", arguments: { task_id: tid }, result: res });
+          continue;
+        }
+        const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", {})) as Record<
+          string,
+          unknown
+        >;
+        const blockedList = extractBlockedOrErrorText(listRes);
+        if (blockedList) {
+          compoundSegments.push(blockedList);
+          compoundToolsUsed.push("list_tasks");
+          compoundExecutions.push({ tool: "list_tasks", arguments: {}, result: listRes });
+          continue;
+        }
+        const allTasks = Array.isArray(listRes.tasks)
+          ? (listRes.tasks as Array<{ id: number; title: string; status?: string }>)
+          : [];
+        if (!titleRaw) {
+          compoundSegments.push(
+            allTasks.length > 0
+              ? `Which task should I mark complete? Tell me the task ID (e.g., #${allTasks[0].id}) or title.`
+              : "You have no saved tasks to complete."
+          );
+          continue;
+        }
+        const qLow = titleRaw.toLowerCase();
+        const foundTask =
+          allTasks.find((t) => t.title.toLowerCase() === qLow) ||
+          allTasks.find((t) => t.title.toLowerCase().includes(qLow));
+        if (!foundTask) {
+          compoundSegments.push(`No task matching "${titleRaw}" was found.`);
+          compoundToolsUsed.push("list_tasks");
+          compoundExecutions.push({ tool: "list_tasks", arguments: {}, result: listRes });
+          continue;
+        }
+        const compRes = (await executeToolGuarded(toolRegistry, stageAgentId, "complete_task", {
+          task_id: foundTask.id,
+        })) as Record<string, unknown>;
+        const blockedComp = extractBlockedOrErrorText(compRes);
+        compoundSegments.push(
+          blockedComp ||
+            (compRes.status === "success"
+              ? `Marked task #${foundTask.id} (**${foundTask.title}**) as completed.`
+              : String(compRes.message || `Could not complete task #${foundTask.id}.`))
+        );
+        compoundToolsUsed.push("list_tasks", "complete_task");
+        compoundExecutions.push(
+          { tool: "list_tasks", arguments: {}, result: listRes },
+          { tool: "complete_task", arguments: { task_id: foundTask.id }, result: compRes }
+        );
+        continue;
+      }
+
+      const deleteTaskMatch = clause.match(
+        /^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:delete|remove|cancel|drop|trash)\s+(?:the\s+|my\s+)?task(?:\s+#?(\d+)|\s+(?:called|named|titled\s+)?["']?(.+?)["']?)?$/i
+      );
+      if (deleteTaskMatch) {
+        const idRaw = deleteTaskMatch[1];
+        const titleRaw = (deleteTaskMatch[2] || "").trim();
+        if (idRaw) {
+          const tid = Number(idRaw);
+          const res = (await executeToolGuarded(toolRegistry, stageAgentId, "delete_task", {
+            task_id: tid,
+          })) as Record<string, unknown>;
+          const blockedText = extractBlockedOrErrorText(res);
+          compoundSegments.push(
+            blockedText ||
+              (res.status === "success"
+                ? `Deleted task #${tid}.`
+                : String(res.message || `Task #${tid} not found.`))
+          );
+          compoundToolsUsed.push("delete_task");
+          compoundExecutions.push({ tool: "delete_task", arguments: { task_id: tid }, result: res });
+          continue;
+        }
+        const listRes = (await executeToolGuarded(toolRegistry, stageAgentId, "list_tasks", {})) as Record<
+          string,
+          unknown
+        >;
+        const blockedList = extractBlockedOrErrorText(listRes);
+        if (blockedList) {
+          compoundSegments.push(blockedList);
+          compoundToolsUsed.push("list_tasks");
+          compoundExecutions.push({ tool: "list_tasks", arguments: {}, result: listRes });
+          continue;
+        }
+        const allTasks = Array.isArray(listRes.tasks)
+          ? (listRes.tasks as Array<{ id: number; title: string }>)
+          : [];
+        if (!titleRaw) {
+          compoundSegments.push(
+            allTasks.length > 0
+              ? `Which task should I delete? Tell me the task ID (e.g., #${allTasks[0].id}) or title.`
+              : "You have no saved tasks to delete."
+          );
+          continue;
+        }
+        const qLow = titleRaw.toLowerCase();
+        const foundTask =
+          allTasks.find((t) => t.title.toLowerCase() === qLow) ||
+          allTasks.find((t) => t.title.toLowerCase().includes(qLow));
+        if (!foundTask) {
+          compoundSegments.push(`No task matching "${titleRaw}" was found.`);
+          compoundToolsUsed.push("list_tasks");
+          compoundExecutions.push({ tool: "list_tasks", arguments: {}, result: listRes });
+          continue;
+        }
+        const delRes = (await executeToolGuarded(toolRegistry, stageAgentId, "delete_task", {
+          task_id: foundTask.id,
+        })) as Record<string, unknown>;
+        const blockedDel = extractBlockedOrErrorText(delRes);
+        compoundSegments.push(
+          blockedDel ||
+            (delRes.status === "success"
+              ? `Deleted task #${foundTask.id} (**${foundTask.title}**).`
+              : String(delRes.message || `Could not delete task #${foundTask.id}.`))
+        );
+        compoundToolsUsed.push("list_tasks", "delete_task");
+        compoundExecutions.push(
+          { tool: "list_tasks", arguments: {}, result: listRes },
+          { tool: "delete_task", arguments: { task_id: foundTask.id }, result: delRes }
+        );
         continue;
       }
 
@@ -7560,7 +8137,8 @@ async function tryZeroTokenFastPath(
           string,
           unknown
         >;
-        compoundSegments.push(String(res.summary || "Proactive check complete."));
+        const blockedText = extractBlockedOrErrorText(res);
+        compoundSegments.push(blockedText || String(res.summary || "Proactive check complete."));
         compoundToolsUsed.push("check_proactive_nudges");
         compoundExecutions.push({
           tool: "check_proactive_nudges",
@@ -7838,10 +8416,12 @@ async function tryZeroTokenFastPath(
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "open_app_or_url", {
           target: resolvedLaunchTarget,
         })) as Record<string, unknown>;
+        const blockedText = extractBlockedOrErrorText(res);
         compoundSegments.push(
-          res.status === "success"
-            ? `Opening **${res.label}** ([Open link](${res.url})).`
-            : String(res.message || "Unable to validate target URL.")
+          blockedText ||
+            (res.status === "success"
+              ? `Opening **${res.label}** ([Open link](${res.url})).`
+              : String(res.message || "Unable to validate target URL."))
         );
         compoundToolsUsed.push("open_app_or_url");
         compoundExecutions.push({
@@ -7854,7 +8434,7 @@ async function tryZeroTokenFastPath(
 
       // 8g. Quick web lookup & Weather search
       const weatherMatch = clause.match(
-        /^(?:please\s+)?(?:check\s+(?:the\s+)?weather(?:\s+(?:in|for))?|weather(?:\s+(?:in|for))?|forecast(?:\s+(?:in|for))?)\s*(.+)?/i
+        /^(?:please\s+)?(?:(?:what(?:'s|\s+is)|how(?:'s|\s+is)|check|tell\s+me|get)\s+(?:the\s+)?)?(?:weather|forecast)(?:\s+(?:like\s+)?(?:in|for|at))?(?:\s+(.+))?$/i
       );
       const webSearchMatch =
         weatherMatch ||
@@ -7863,13 +8443,32 @@ async function tryZeroTokenFastPath(
         );
       if (webSearchMatch && !isFictionalOrIdiomaticPhrase(clause)) {
         const rawTarget = (webSearchMatch[1] || "").replace(/[?!.]+$/, "").trim();
+        const cleanedWeatherTarget = weatherMatch
+          ? rawTarget
+              .replace(/\b(?:right\s+now|now|today|currently|live|like)\b/gi, " ")
+              .replace(/^[,\s-]+|[,\s-]+$/g, "")
+              .trim()
+          : rawTarget;
         const query = weatherMatch
-          ? `weather ${rawTarget || "Ilorin"}`
+          ? cleanedWeatherTarget
+            ? `weather ${cleanedWeatherTarget}`
+            : "weather"
           : rawTarget;
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "web_search_quick", { query })) as Record<
           string,
           unknown
         >;
+        const blockedText = extractBlockedOrErrorText(res);
+        if (blockedText) {
+          compoundSegments.push(blockedText);
+          compoundToolsUsed.push("web_search_quick");
+          compoundExecutions.push({
+            tool: "web_search_quick",
+            arguments: { query },
+            result: res,
+          });
+          continue;
+        }
         const rawResults = Array.isArray(res.results)
           ? (res.results as Array<{ title?: string; url?: string; snippet?: string }>)
           : [];
@@ -7887,7 +8486,9 @@ async function tryZeroTokenFastPath(
             !r.snippet.includes("Inspect encyclopedic summary")
         );
         let searchSummaryOut: string;
-        if (isOfflineLinkBuilder || !hasRealSnippet) {
+        if (res.status === "needs_location") {
+          searchSummaryOut = String(res.summary || "Which city or location would you like live weather for?");
+        } else if (isOfflineLinkBuilder || !hasRealSnippet) {
           searchSummaryOut =
             typeof res.summary === "string" && res.summary.toLowerCase().includes("couldn't fetch")
               ? res.summary
@@ -8546,9 +9147,7 @@ async function tryZeroTokenFastPath(
 
       // 8j. Live device telemetry & diagnostics (J.A.R.V.I.S. / V.E.R.O.N.I.C.A. / V.I.S.I.O.N.)
       if (
-        /\b(?:battery|device telemetry|system diagnostics|network status|connectivity|cascade health|device health)\b/i.test(
-          clause
-        ) &&
+        isLiveTelemetryQuery(clause) &&
         !isTaskOrReminderRequest &&
         !isTaskCreationCommand(clause) &&
         !isReminderCreationCommand(clause) &&
@@ -8561,6 +9160,17 @@ async function tryZeroTokenFastPath(
         const res = (await executeToolGuarded(toolRegistry, stageAgentId, "get_device_telemetry", {
           include_integrity: true,
         })) as Record<string, unknown>;
+        const blockedText = extractBlockedOrErrorText(res);
+        if (blockedText) {
+          compoundSegments.push(blockedText);
+          compoundToolsUsed.push("get_device_telemetry");
+          compoundExecutions.push({
+            tool: "get_device_telemetry",
+            arguments: { include_integrity: true },
+            result: res,
+          });
+          continue;
+        }
         const batt = (res.battery || {}) as Record<string, unknown>;
         const net = (res.network || {}) as Record<string, unknown>;
         const deadlines = (res.deadlines || {}) as Record<string, unknown>;
@@ -8602,36 +9212,56 @@ async function tryZeroTokenFastPath(
     }
   }
 
-  // 9. Direct file read (concise preview, never paste thousands of lines)
+  // 9. Direct file read or summarize (concise preview, never paste thousands of lines)
   if (
-    /\b(?:read|view|show|cat)\s+(?:file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i.test(
+    /\b(?:read|view|show|cat|summarize)\s+(?:(?:the\s+)?file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i.test(
       effectiveRequest
     )
   ) {
     const m = effectiveRequest.match(
-      /\b(?:read|view|show|cat)\s+(?:file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i
+      /\b(?:(summarize)|read|view|show|cat)\s+(?:(?:the\s+)?file\s+)?([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)\b/i
     );
-    const filePath = m ? m[1] : "";
+    const wantsSummary = Boolean(m && m[1]);
+    const filePath = m ? m[2] : "";
     if (filePath) {
       const res = (await executeToolGuarded(toolRegistry, stageAgentId, "read_file", {
         filename: filePath,
-        max_lines: 40,
+        max_lines: wantsSummary ? 60 : 40,
       })) as Record<string, unknown>;
+      const blockedText = extractBlockedOrErrorText(res);
       const rawContent = typeof res.content === "string" ? res.content : JSON.stringify(res);
       const previewLines = rawContent.split(/\r?\n/).slice(0, 25).join("\n").slice(0, 900);
       const totalLines = res.total_lines ?? res.lines_read ?? 0;
       const linesRead = res.lines_read ?? previewLines.split(/\r?\n/).length;
       const resolvedName = String(res.filename || res.top_match_file || filePath);
+      const reqBase = filePath.split(/[\\/]/).pop()?.toLowerCase() || "";
+      const resBase = resolvedName.split(/[\\/]/).pop()?.toLowerCase() || "";
+      const isUnrelatedFallback = res.status === "fallback_matches" && reqBase !== resBase;
+      const nonEmptyKeyLines = rawContent
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 6);
       const content =
-        res.status === "error"
-          ? `Could not read '${filePath}': ${String(res.message || "File not found.")}`
-          : `Concise preview of \`${resolvedName}\` (showing first ${Math.min(25, Number(linesRead))} of ${totalLines} total lines):\n\n\`\`\`\n${previewLines}${rawContent.length > previewLines.length ? "\n... [summary preview truncated]" : ""}\n\`\`\``;
+        blockedText ||
+        (res.status === "error" || isUnrelatedFallback
+          ? `File '${filePath}' was not found${res.status === "error" && res.message ? `: ${String(res.message)}` : "."}`
+          : wantsSummary
+            ? nonEmptyKeyLines.length > 0
+              ? `Summary of \`${resolvedName}\` (${totalLines} lines):\n` +
+                nonEmptyKeyLines.map((l) => `- ${l.slice(0, 140)}`).join("\n")
+              : `File \`${resolvedName}\` is empty (${totalLines} lines).`
+            : `Concise preview of \`${resolvedName}\` (showing first ${Math.min(25, Number(linesRead))} of ${totalLines} total lines):\n\n\`\`\`\n${previewLines}${rawContent.length > previewLines.length ? "\n... [summary preview truncated]" : ""}\n\`\`\``);
       return {
         handled: true,
         content,
         toolsUsed: ["read_file"],
         toolExecutions: [
-          { tool: "read_file", arguments: { filename: filePath, max_lines: 40 }, result: res },
+          {
+            tool: "read_file",
+            arguments: { filename: filePath, max_lines: wantsSummary ? 60 : 40 },
+            result: res,
+          },
         ],
       };
     }
@@ -8670,9 +9300,8 @@ async function tryZeroTokenFastPath(
   // 8-friday. F.R.I.D.A.Y. Tactical Risk/Cost/Time/Casualties Table & Health Summary
   if (
     stageAgentId === "friday" &&
-    /\b(?:risk|cost|time|casualt|tactical\s+table|tactical\s+assessment|mission\s+matrix|battery|storage|security\s+alert)\b/i.test(
-      lower
-    ) &&
+    (/\b(?:tactical\s+(?:\w+\s+){0,2}(?:table|assessment|summary|brief|matrix)|risk\s+assessment|mission\s+matrix|security\s+alert|casualt)/i.test(lower) ||
+      isLiveTelemetryQuery(lower)) &&
     !/^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:add|create|new|make|complete|finish|mark|delete|remove|remind|set\s+(?:a\s+)?reminder)\b/i.test(
       lower.trim()
     )
@@ -8703,8 +9332,9 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 8-edith. E.D.I.T.H. WebXR AR, Biometric Unlock (Zero Face Storage), Drone Sim (Zero Weapons) & Proximity Confirm
+  // 8-edith. E.D.I.T.H. WebXR AR, Biometric Unlock (Zero Face Storage), Drone Sim (Zero Weapons) & Proximity Confirm (offline fallback)
   if (
+    !fastPathOpts?.allowLiveLlmReasoning &&
     stageAgentId === "edith" &&
     /\b(?:biometric|face\s+unlock|webxr|ar\s+overlay|drone\s+(?:flight\s+)?sim(?:ulator|ulation)?|proximity|bulk\s+action)\b/i.test(
       lower
@@ -8757,7 +9387,7 @@ async function tryZeroTokenFastPath(
     const toolsUsed: string[] = [];
     const toolExecutions: Array<{ tool: string; arguments: Record<string, unknown>; result: unknown }> = [];
 
-    if (/\biron\s+legion\b/i.test(lower)) {
+    if (!fastPathOpts?.allowLiveLlmReasoning && /\biron\s+legion\b/i.test(lower)) {
       parts.push(
         "**J.A.R.V.I.S. — Iron Legion Core Roster Ready:** Mark VII (Telemetry), Veronica (Sandbox/Snapshots), Ultron (Red-Team Audit), Griot (3D CAD), W.I.Z.E.Y. (Device/Smart-Home Bridge), E.D.I.T.H. (Nash/Monte Carlo). Issue `@<core>` or a direct device command."
       );
@@ -8784,7 +9414,7 @@ async function tryZeroTokenFastPath(
         toolExecutions,
       };
     }
-    if (/\b(?:flight|thrust|aerodynamic|engineering)\b/i.test(lower)) {
+    if (!fastPathOpts?.allowLiveLlmReasoning && /\b(?:flight|thrust|aerodynamic|engineering)\b/i.test(lower)) {
       return {
         handled: true,
         content:
@@ -8795,9 +9425,9 @@ async function tryZeroTokenFastPath(
     }
   }
 
-  // 8-griot. G.R.I.O.T. Pidgin, Hausa & Nigerian / Port Harcourt Cultural Context
-  // Canned greeting is banned during emotional lock and limited to explicit @griot or greeting, max once per session.
+  // 8-griot. G.R.I.O.T. Pidgin, Hausa & Nigerian / Port Harcourt Cultural Context (offline fallback only)
   if (
+    !fastPathOpts?.allowLiveLlmReasoning &&
     stageAgentId === "griot" &&
     !fastPathOpts?.emotionalLockActive &&
     !isEmotionalConversationMessage(effectiveRequest) &&
@@ -8901,8 +9531,9 @@ async function tryZeroTokenFastPath(
     };
   }
 
-  // 8-dume. D.U.M.-E. Workshop & Fire Safety Checklist
+  // 8-dume. D.U.M.-E. Workshop & Fire Safety Checklist (offline fallback)
   if (
+    !fastPathOpts?.allowLiveLlmReasoning &&
     stageAgentId === "dume" &&
     /\b(?:workshop\s+check|fire\s+safety|checklist|extinguisher)\b/i.test(lower)
   ) {
@@ -8913,13 +9544,13 @@ async function tryZeroTokenFastPath(
         "1. Verify Class C/ABC fire extinguisher pressure & clear bench perimeter.\n" +
         "2. Check LiPo/LiFePO4 battery packs for swelling before charging.\n" +
         "3. Confirm soldering iron / 3D printer thermal cutoff & fumes ventilation.\n" +
-        "*Software simulation only — inspect your physical bench manually before powering tools, Sir.*",
+        "*Software telemetry only — inspect your physical bench manually before powering tools.*",
       toolsUsed: [],
       toolExecutions: [],
     };
   }
 
-  // 8-media. Gate E Capability Truth: Unconfigured Image / Video / Audio File Synthesis Guard
+  // 8-media. Live Gemini Image Generation + Honest Video/Audio Synthesis Status
   if (
     !/\b(?:3d|cad|stl|step|mesh|wireframe|three\.?js|build123d|chart|graph|table|qr|speak|read\s+aloud|voice\s+rate)\b/i.test(
       lower
@@ -8936,13 +9567,29 @@ async function tryZeroTokenFastPath(
   ) {
     const isVideoReq = /\b(?:video|mp4|movie|short\s+film|animated\s+video|animation\s+video|reel)\b/i.test(lower);
     const isAudioReq = !isVideoReq && /\b(?:mp3|wav|ogg|audio|song|music|instrumental|beat)\b/i.test(lower);
+    if (!isVideoReq && !isAudioReq && fastPathOpts?.allowLiveLlmReasoning && isValidSecretKey(Config.GEMINI_API_KEY) && !appState?.offline) {
+      const aspectMatch = lower.match(/\b(16:9|9:16|4:3|3:4|1:1)\b/);
+      const imgArgs: Record<string, unknown> = {
+        prompt: effectiveRequest,
+        aspect_ratio: aspectMatch ? aspectMatch[1] : "1:1",
+      };
+      const imgRes = (await executeToolGuarded(toolRegistry, stageAgentId, "generate_image", imgArgs)) as Record<string, unknown>;
+      if (imgRes.status === "success" && imgRes.image_data_url) {
+        return {
+          handled: true,
+          content: `Generated a live image for **${effectiveRequest}** via Google Gemini (\`gemini-3.1-flash-lite-image\`).`,
+          toolsUsed: ["generate_image"],
+          toolExecutions: [{ tool: "generate_image", arguments: imgArgs, result: imgRes }],
+        };
+      }
+    }
     return {
       handled: true,
       content: isVideoReq
         ? "Video generation is unavailable because no video-synthesis backend is configured here. I can generate an interactive in-app 3D scene instead."
         : isAudioReq
           ? "Audio/music file generation is unavailable because no audio-synthesis backend is configured here. Browser speech output (Voice Out) and Replay work directly."
-          : "Image generation is unavailable because no image-generation backend is configured here. I can inspect uploaded images or build an interactive in-app 3D scene instead.",
+          : "Image generation requires an active GEMINI_API_KEY configuration. I can inspect uploaded images or build an interactive in-app 3D scene instead.",
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -8950,6 +9597,7 @@ async function tryZeroTokenFastPath(
 
   // 8-u. U. Allowed-Camera Build Logger
   if (
+    !fastPathOpts?.allowLiveLlmReasoning &&
     stageAgentId === "u" &&
     /\b(?:log\s+build|build\s+log|camera\s+build|log\s+from\s+camera)\b/i.test(lower)
   ) {
@@ -8971,9 +9619,9 @@ async function tryZeroTokenFastPath(
       handled: true,
       content:
         "**V.E.R.O.N.I.C.A. Multi-Provider Failover Cascade:**\n" +
-        "1. **Primary Cloud:** Groq free cascade (`llama-3.1-8b-instant` -> `openai/gpt-oss-20b` -> `qwen/qwen3-32b`) with automatic HTTP 413 TPM compaction.\n" +
-        "2. **Secondary Cloud:** OpenRouter (`openrouter/free` if `OPENROUTER_API_KEY` is configured) & Google Gemini (`GEMINI_API_KEY`).\n" +
-        "3. **Offline Deterministic:** Native TypeScript fast-paths + T.A.D.A.S.H.I. + IndexedDB/local vault.",
+        "1. **Primary Cloud:** Groq cascade (`openai/gpt-oss-120b` -> `openai/gpt-oss-20b` -> `qwen/qwen3.8-27b`) with automatic HTTP 413 TPM compaction.\n" +
+        "2. **Google Gemini Engine:** Interactions API (`gemini-4-hydrogen` -> `gemini-helium` -> `gemini-3.5-flash-lite`) with Google Search Grounding, native Vision, WAV TTS & STT.\n" +
+        "3. **Secondary Cloud & Local:** OpenRouter (`openrouter/free`), Groq Lite (`llama-3.1-8b-instant`), and offline deterministic workspace tools.",
       toolsUsed: [],
       toolExecutions: [],
     };
@@ -8990,7 +9638,7 @@ export class Agent {
   private activeAgent: MindscapeAgentId = "vision";
   private lastPipeline: MindscapeAgentId[] = ["vision"];
   private lastHandoffs: AgentHandoffRecord[] = [];
-  private lastProviderMode = "Active (Offline Mock Simulation)";
+  private lastProviderMode = "Active (V.I.S.I.O.N. Core)";
   private lastInferenceLatencyMs = 0;
   private lastRateLimitMeta: { rate_limited: boolean; retry_after_seconds?: number } = {
     rate_limited: false,
@@ -9021,6 +9669,7 @@ export class Agent {
   private emotionalRoutingLockActive = false;
   private griotGreetingSessions = new Set<string>();
   private lastSelfIntentBySession = new Map<string, { topics: string[]; updatedAtMs: number }>();
+  private guestSessionMessages = new Map<string, ChatMessage[]>();
 
   private getSessionSelfIntent(sessKey: string): string[] | null {
     const entry = this.lastSelfIntentBySession.get(sessKey);
@@ -9324,12 +9973,28 @@ export class Agent {
   ): Promise<{ content: string; toolsUsed: string[] }> {
     const hasStageImages = Boolean(images && images.length > 0);
 
+    const isTestProviderDouble =
+      Boolean((this.modelProvider as { isTestModelProvider?: boolean })?.isTestModelProvider);
     const isFastPathEligible =
       this.modelProvider instanceof GroqProvider ||
       this.modelProvider instanceof OpenAICompatibleProvider ||
       this.modelProvider instanceof GeminiProvider ||
       this.modelProvider instanceof RouterModelProvider ||
-      this.modelProvider instanceof MockModelProvider;
+      isTestProviderDouble;
+
+    const hasLiveCloudKey =
+      isValidSecretKey(Config.GEMINI_API_KEY) ||
+      isValidSecretKey(Config.GROQ_API_KEY) ||
+      isValidSecretKey(Config.OPENROUTER_API_KEY);
+    const allowLiveLlmReasoning =
+      hasLiveCloudKey &&
+      !isTestProviderDouble &&
+      !lowPowerMode &&
+      !appState?.offline &&
+      (this.modelProvider instanceof GroqProvider ||
+        this.modelProvider instanceof OpenAICompatibleProvider ||
+        this.modelProvider instanceof GeminiProvider ||
+        this.modelProvider instanceof RouterModelProvider);
 
     const sessKey = `${this.toolRegistry.getActiveSessionContext().userId || "anon"}:${this.toolRegistry.getActiveSessionContext().sessionId || "default"}`;
     const hasPriorSelfIntent = Boolean(this.getSessionSelfIntent(sessKey));
@@ -9379,6 +10044,7 @@ export class Agent {
               });
             }
           },
+          allowLiveLlmReasoning,
         }
       );
       if (fastPath && fastPath.handled) {
@@ -9474,10 +10140,11 @@ export class Agent {
                 .map((m) => `${m.key}=${m.value} (source:${m.source_face})`)
                 .join("; ")
             : "";
+        const trimmedMemSummary = memSummary.length > 600 ? memSummary.slice(0, 600) + "..." : memSummary;
         dynamicCoreSelfBlock =
           ` Core Self (${coreSelf.core_name}): Relationship="${coreSelf.operator_relationship}".` +
           ` Values=[${coreSelf.core_values.join(" | ")}].` +
-          (memSummary ? ` Core Memories=[${memSummary}].` : "");
+          (trimmedMemSummary ? ` Core Memories=[${trimmedMemSummary}].` : "");
         engineHealthTracker.recordSuccess("memory", 0);
       } catch (err) {
         engineHealthTracker.recordFailure("memory", err, 0);
@@ -9490,10 +10157,10 @@ export class Agent {
           HUMAN_MCU_VOICE_DIRECTIVE
         : coreSelfPersonaPrompt + dynamicCoreSelfBlock + tierDirective + DEFAULT_TOOL_INSTRUCTIONS;
 
-    // Never slice mid-sentence at 1350 chars — preserve full character voice and delivery rules
+    // Preserve full voice craft & safety directives while reserving budget for dynamic context
     const basePrompt =
-      rawBasePrompt.length > 2600
-        ? rawBasePrompt.slice(0, 2600)
+      rawBasePrompt.length > 3200
+        ? rawBasePrompt.slice(0, 3200)
         : rawBasePrompt;
 
     const continuitySnippet = this.contextManager.buildOperatorContextSnippet(
@@ -9559,7 +10226,7 @@ export class Agent {
       cognitiveNote +
       stateNote;
 
-    const maxSysLen = wantsSelfKnowledge ? 3600 : 3200;
+    const maxSysLen = wantsSelfKnowledge ? 5600 : 4800;
     const remainingBudget = Math.max(0, maxSysLen - priorityHead.length);
     const selfKnowledgeBlock = wantsSelfKnowledge
       ? ` ${buildMindscapeSelfKnowledgeSummary().replace(/\s+/g, " ").slice(0, Math.min(900, remainingBudget))}`
@@ -10176,7 +10843,8 @@ export class Agent {
     }
     const savedNonGuestMessages = isGuestMode ? [...this.messages] : null;
     if (isGuestMode) {
-      this.messages = [];
+      const existingGuestHistory = this.guestSessionMessages.get(resolvedSessionId);
+      this.messages = existingGuestHistory ? [...existingGuestHistory] : [];
     }
     try {
       const reply = await this.chatInternal(userMessage, options, coreMem, resolvedUserId, resolvedSessionId, isGuestMode);
@@ -10270,6 +10938,16 @@ export class Agent {
       return reply;
     } finally {
       if (isGuestMode && savedNonGuestMessages) {
+        const cappedGuest = this.messages.slice(-24);
+        if (cappedGuest.length > 0) {
+          this.guestSessionMessages.delete(resolvedSessionId);
+          this.guestSessionMessages.set(resolvedSessionId, cappedGuest);
+          while (this.guestSessionMessages.size > 50) {
+            const oldestKey = this.guestSessionMessages.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.guestSessionMessages.delete(oldestKey);
+          }
+        }
         this.messages = savedNonGuestMessages;
         this.toolRegistry.setActiveSessionContext("", "default", false);
       }
@@ -11995,7 +12673,7 @@ export class Agent {
             selfRefClassification.matched ||
             /^Here is what I remember from your saved profile:/i.test(epistemicEnriched) ||
             /^Here is what I have saved:/i.test(epistemicEnriched)) &&
-          !/don'?t have anything saved|don'?t have those details saved|don'?t have your .+ saved yet/i.test(
+          !/don'?t have anything saved|don'?t have those details saved|don'?t have your .+ saved yet|signed-out guest session|no personal profile|no saved memories|no memories loaded|no notes saved/i.test(
             epistemicEnriched
           );
         const isIdentityReply =

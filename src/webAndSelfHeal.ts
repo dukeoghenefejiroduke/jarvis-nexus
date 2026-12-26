@@ -1,5 +1,7 @@
+import { Config, isValidSecretKey } from "./config.js";
 import { attachSearchMetadata } from "./epistemic.js";
 import { FileManager } from "./fileManager.js";
+import { geminiGoogleSearch } from "./geminiProvider.js";
 import { MindscapeService } from "./mindscape.js";
 
 function isPrivateIpv4Tuple(a: number, b: number): boolean {
@@ -430,7 +432,10 @@ export function classify3dObject(text: string): {
   }
 
   // Human / Figures
-  if (/\b(human|person|avatar|figure|character|mannequin)\b/.test(lower)) {
+  if (
+    /\b(human|human_figure|person|avatar|figure|character|mannequin|human\s+body)\b/.test(lower) ||
+    (!/\biron\s+man\b/.test(lower) && /\b(man|woman|boy|girl|astronaut|athlete|soldier|dancer)\b/.test(lower))
+  ) {
     return { kind: "human", slug: "human_figure", chairCount: 0, legCount: 2 };
   }
 
@@ -1166,6 +1171,58 @@ function buildUniversalAssemblyParts(
     };
   }
 
+  // Dedicated Coffee Mug / Tea Cup geometry
+  if (/\b(?:coffee\s+mug|mug|tea\s*cup|coffee\s+cup)\b/i.test(lower)) {
+    const ms = dimFlags?.hasW ? Math.max(0.4, w / 4) : s;
+    const mugParts: UniversalPrimitivePart[] = [
+      { name: "base_foot_ring", shape: "cylinder", dims: [r2(1.55 * ms), r2(1.45 * ms), r2(0.28 * ms)], pos: [0, r2(0.14 * ms), 0], role: "frame" },
+      { name: "ceramic_cup_body", shape: "cylinder", dims: [r2(1.75 * ms), r2(1.55 * ms), r2(3.6 * ms)], pos: [0, r2(2.08 * ms), 0], role: "body" },
+      { name: "lip_rim_torus", shape: "torus", dims: [r2(1.72 * ms), r2(0.13 * ms)], pos: [0, r2(3.88 * ms), 0], rot: [Math.PI / 2, 0, 0], role: "accent" },
+      { name: "coffee_liquid_surface", shape: "cylinder", dims: [r2(1.58 * ms), r2(1.58 * ms), r2(0.1 * ms)], pos: [0, r2(3.55 * ms), 0], role: "frame" },
+      { name: "handle_upper_lug", shape: "box", dims: [r2(0.85 * ms), r2(0.26 * ms), r2(0.34 * ms)], pos: [r2(2.05 * ms), r2(3.05 * ms), 0], role: "accent" },
+      { name: "handle_grip_arc", shape: "cylinder", dims: [r2(0.18 * ms), r2(0.18 * ms), r2(1.85 * ms)], pos: [r2(2.48 * ms), r2(2.15 * ms), 0], role: "accent" },
+      { name: "handle_lower_lug", shape: "box", dims: [r2(0.85 * ms), r2(0.26 * ms), r2(0.34 * ms)], pos: [r2(2.0 * ms), r2(1.25 * ms), 0], role: "accent" },
+    ];
+    return {
+      parts: mugParts,
+      summary: ["weighted base foot", "cylindrical ceramic body", "rolled drinking rim", "interior beverage level", "ergonomic side loop handle"],
+    };
+  }
+
+  // Dedicated Solar Panel / Photovoltaic Array geometry
+  if (/\b(?:solar\s+panel|photovoltaic|pv\s+panel|solar\s+array|solar\s+module)\b/i.test(lower)) {
+    const ps = dimFlags?.hasW ? Math.max(0.5, w / 6) : s;
+    const panelParts: UniversalPrimitivePart[] = [
+      { name: "mounting_base_rail", shape: "box", dims: [r2(4.4 * ps), r2(0.32 * ps), r2(3.4 * ps)], pos: [0, r2(0.16 * ps), 0], role: "frame" },
+      { name: "rear_tilt_strut_left", shape: "cylinder", dims: [r2(0.16 * ps), r2(0.18 * ps), r2(2.6 * ps)], pos: [r2(-1.5 * ps), r2(1.35 * ps), r2(-0.85 * ps)], rot: [-0.25, 0, 0], role: "frame" },
+      { name: "rear_tilt_strut_right", shape: "cylinder", dims: [r2(0.16 * ps), r2(0.18 * ps), r2(2.6 * ps)], pos: [r2(1.5 * ps), r2(1.35 * ps), r2(-0.85 * ps)], rot: [-0.25, 0, 0], role: "frame" },
+      { name: "front_pivot_hinge", shape: "cylinder", dims: [r2(0.14 * ps), r2(0.14 * ps), r2(4.2 * ps)], pos: [0, r2(0.85 * ps), r2(1.35 * ps)], rot: [0, 0, Math.PI / 2], role: "accent" },
+      { name: "aluminum_frame_tray", shape: "box", dims: [r2(5.6 * ps), r2(0.22 * ps), r2(4.0 * ps)], pos: [0, r2(2.15 * ps), r2(-0.05 * ps)], rot: [0.52, 0, 0], role: "accent" },
+      { name: "photovoltaic_cell_matrix", shape: "box", dims: [r2(5.2 * ps), r2(0.14 * ps), r2(3.6 * ps)], pos: [0, r2(2.26 * ps), r2(0.02 * ps)], rot: [0.52, 0, 0], role: "glow" },
+      { name: "junction_inverter_box", shape: "box", dims: [r2(1.2 * ps), r2(0.45 * ps), r2(0.85 * ps)], pos: [0, r2(0.55 * ps), r2(-0.25 * ps)], role: "body" },
+    ];
+    return {
+      parts: panelParts,
+      summary: ["ground mounting rail", "dual angled tilt struts", "front pivot hinge bar", "anodized aluminum perimeter frame", "silicon photovoltaic cell array", "rear junction box"],
+    };
+  }
+
+  // Dedicated Vase / Bottle / Flask geometry
+  if (/\b(?:vase|bottle|flask|pitcher|carafe)\b/i.test(lower)) {
+    const vs = dimFlags?.hasH ? Math.max(0.4, h / 6) : s;
+    const vaseParts: UniversalPrimitivePart[] = [
+      { name: "vessel_base_pad", shape: "cylinder", dims: [r2(1.2 * vs), r2(1.35 * vs), r2(0.35 * vs)], pos: [0, r2(0.18 * vs), 0], role: "frame" },
+      { name: "lower_curved_body", shape: "cylinder", dims: [r2(1.7 * vs), r2(1.2 * vs), r2(2.6 * vs)], pos: [0, r2(1.65 * vs), 0], role: "body" },
+      { name: "shoulder_taper_cone", shape: "cone", dims: [r2(1.7 * vs), r2(1.4 * vs)], pos: [0, r2(3.65 * vs), 0], role: "body" },
+      { name: "neck_cylinder", shape: "cylinder", dims: [r2(0.62 * vs), r2(0.68 * vs), r2(1.35 * vs)], pos: [0, r2(4.65 * vs), 0], role: "accent" },
+      { name: "top_lip_collar", shape: "torus", dims: [r2(0.68 * vs), r2(0.11 * vs)], pos: [0, r2(5.32 * vs), 0], rot: [Math.PI / 2, 0, 0], role: "accent" },
+    ];
+    return {
+      parts: vaseParts,
+      summary: ["weighted base", "contoured main body", "tapered shoulder collar", "cylindrical neck", "rolled top lip"],
+    };
+  }
+
   // Universal Prompt-Driven Synthesizer for ANY arbitrary custom subject
   const mentionedParts: string[] = [];
   const withMatch = rawText.match(/\b(?:with|featuring|including|having)\s+([^.!?\n]+)/i);
@@ -1618,7 +1675,7 @@ export function generate3dScript(
     gear: ["central gear disc", "axle hub", "16 involute teeth"],
     reactor_core: ["outer torus containment ring", "central plasma core"],
     robot: ["pelvis assembly", "chest torso", "head & visor", "dual arms", "dual legs"],
-    human: ["waist pelvis", "torso", "head & visor", "dual arms", "dual legs"],
+    human: ["head & cranium", "neck column", "chest torso", "waist & pelvis", "dual shoulders, upper arms & forearms", "dual thighs, calves & feet"],
     house: ["main exterior walls", "pitched roof", "front door", "window glazing"],
     vessel: ["foundation pad", "cylindrical storage vessel", "conical top cap", "inlet/outlet nozzles"],
     robot_arm: [
@@ -1636,6 +1693,8 @@ export function generate3dScript(
   let partsSummary: string[] = DEFAULT_PARTS_SUMMARIES[kind] || [];
   let universalFnName = `build_${toSlug(safeSlug, "assembly").slice(0, 32)}`;
 
+  let universalParts: UniversalPrimitivePart[] | null = null;
+
   if (
     kind === "helmet" ||
     kind === "spaceship" ||
@@ -1649,6 +1708,7 @@ export function generate3dScript(
     kind === "custom"
   ) {
     const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d, dimFlags);
+    universalParts = universal.parts;
     partsSummary = universal.summary;
     code =
       framework === "build123d"
@@ -1981,6 +2041,7 @@ print("Generated build123d articulated robot arm:", "${safeSlug}")
 `;
     } else {
       const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d, dimFlags);
+      universalParts = universal.parts;
       partsSummary = universal.summary;
       code = renderUniversalBuild123dScript(safeSlug, universalFnName, universal.parts);
     }
@@ -1998,6 +2059,13 @@ print("Generated build123d articulated robot arm:", "${safeSlug}")
       const cabinW = Number((chassisW * 0.76).toFixed(2));
       const cabinH = Number((scale * 0.38).toFixed(2));
 
+      const hoodZ = Number((chassisL * 0.26).toFixed(2));
+      const spoilerZ = Number((chassisL * 0.45).toFixed(2));
+      const lightX = Number((chassisW * 0.32).toFixed(2));
+      const lightZ = Number((chassisL / 2 + 0.05).toFixed(2));
+      const rimR = Number((wheelR * 0.58).toFixed(2));
+      const rimW = Number((wheelW * 1.05).toFixed(2));
+
       code = `// Procedural Three.js high-performance vehicle geometry (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
@@ -2014,85 +2082,119 @@ export function buildProceduralMesh(THREE) {
 
   // 1. Wide-body aerodynamic chassis
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(${chassisW}, ${chassisH}, ${chassisL}), bodyMat);
-  chassis.position.y = ${wheelR};
+  chassis.name = "wide_body_chassis";
+  chassis.position.set(0, ${wheelR}, 0);
   group.add(chassis);
 
   // 2. Cockpit cabin greenhouse with windshield
   const cabin = new THREE.Mesh(new THREE.BoxGeometry(${cabinW}, ${cabinH}, ${cabinL}), glassMat);
+  cabin.name = "cockpit_greenhouse";
   cabin.position.set(0, ${Number((wheelR + chassisH / 2 + cabinH / 2).toFixed(2))}, -${Number((chassisL * 0.05).toFixed(2))});
   group.add(cabin);
 
   // Cabin roof plate
   const roof = new THREE.Mesh(new THREE.BoxGeometry(${Number((cabinW * 0.95).toFixed(2))}, 0.12, ${Number((cabinL * 0.9).toFixed(2))}), carbonMat);
+  roof.name = "roof_plate";
   roof.position.set(0, ${Number((wheelR + chassisH / 2 + cabinH).toFixed(2))}, -${Number((chassisL * 0.05).toFixed(2))});
   group.add(roof);
 
-  // 3. Flared wheel arches (4 corners)
-  const archGeo = new THREE.CylinderGeometry(${Number((wheelR * 1.25).toFixed(2))}, ${Number((wheelR * 1.25).toFixed(2))}, ${Number((wheelW * 1.2).toFixed(2))}, 16, 1, false, 0, Math.PI);
-  archGeo.rotateZ(Math.PI / 2);
-  const archOffsets = [
-    [-${wheelOffsetX}, ${wheelOffsetZ}],
-    [${wheelOffsetX}, ${wheelOffsetZ}],
-    [-${wheelOffsetX}, -${wheelOffsetZ}],
-    [${wheelOffsetX}, -${wheelOffsetZ}]
-  ];
-  archOffsets.forEach(([x, z]) => {
-    const arch = new THREE.Mesh(archGeo, bodyMat);
-    arch.position.set(x > 0 ? x - 0.08 : x + 0.08, ${wheelR}, z);
-    group.add(arch);
-  });
+  // 3. Large wheels and alloy rims (4 corners unrolled for parser & inspector clarity)
+  const wheelFL = new THREE.Mesh(new THREE.CylinderGeometry(${wheelR}, ${wheelR}, ${wheelW}, 24), tireMat);
+  wheelFL.name = "wheel_front_left";
+  wheelFL.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  wheelFL.position.set(-${wheelOffsetX}, ${wheelR}, ${wheelOffsetZ});
+  group.add(wheelFL);
 
-  // 4. Large wheels and alloy rims (4 wheels)
-  const tireGeo = new THREE.CylinderGeometry(${wheelR}, ${wheelR}, ${wheelW}, 24);
-  tireGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(${Number((wheelR * 0.58).toFixed(2))}, ${Number((wheelR * 0.58).toFixed(2))}, ${Number((wheelW * 1.05).toFixed(2))}, 16);
-  rimGeo.rotateZ(Math.PI / 2);
+  const rimFL = new THREE.Mesh(new THREE.CylinderGeometry(${rimR}, ${rimR}, ${rimW}, 16), rimMat);
+  rimFL.name = "rim_front_left";
+  rimFL.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  rimFL.position.set(-${wheelOffsetX}, ${wheelR}, ${wheelOffsetZ});
+  group.add(rimFL);
 
-  archOffsets.forEach(([x, z]) => {
-    const wheelGroup = new THREE.Group();
-    const tire = new THREE.Mesh(tireGeo, tireMat);
-    const rim = new THREE.Mesh(rimGeo, rimMat);
-    wheelGroup.add(tire);
-    wheelGroup.add(rim);
-    wheelGroup.position.set(x, ${wheelR}, z);
-    group.add(wheelGroup);
-  });
+  const wheelFR = new THREE.Mesh(new THREE.CylinderGeometry(${wheelR}, ${wheelR}, ${wheelW}, 24), tireMat);
+  wheelFR.name = "wheel_front_right";
+  wheelFR.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  wheelFR.position.set(${wheelOffsetX}, ${wheelR}, ${wheelOffsetZ});
+  group.add(wheelFR);
 
-  // 5. Aggressive hood scoop air intake
-  const scoop = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.35).toFixed(2))}, 0.22, ${Number((chassisL * 0.22).toFixed(2))}), carbonMat);
-  scoop.position.set(0, ${Number((wheelR + chassisH / 2 + 0.1).toFixed(2))}, ${Number((chassisL * 0.26).toFixed(2))});
+  const rimFR = new THREE.Mesh(new THREE.CylinderGeometry(${rimR}, ${rimR}, ${rimW}, 16), rimMat);
+  rimFR.name = "rim_front_right";
+  rimFR.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  rimFR.position.set(${wheelOffsetX}, ${wheelR}, ${wheelOffsetZ});
+  group.add(rimFR);
+
+  const wheelRL = new THREE.Mesh(new THREE.CylinderGeometry(${wheelR}, ${wheelR}, ${wheelW}, 24), tireMat);
+  wheelRL.name = "wheel_rear_left";
+  wheelRL.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  wheelRL.position.set(-${wheelOffsetX}, ${wheelR}, -${wheelOffsetZ});
+  group.add(wheelRL);
+
+  const rimRL = new THREE.Mesh(new THREE.CylinderGeometry(${rimR}, ${rimR}, ${rimW}, 16), rimMat);
+  rimRL.name = "rim_rear_left";
+  rimRL.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  rimRL.position.set(-${wheelOffsetX}, ${wheelR}, -${wheelOffsetZ});
+  group.add(rimRL);
+
+  const wheelRR = new THREE.Mesh(new THREE.CylinderGeometry(${wheelR}, ${wheelR}, ${wheelW}, 24), tireMat);
+  wheelRR.name = "wheel_rear_right";
+  wheelRR.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  wheelRR.position.set(${wheelOffsetX}, ${wheelR}, -${wheelOffsetZ});
+  group.add(wheelRR);
+
+  const rimRR = new THREE.Mesh(new THREE.CylinderGeometry(${rimR}, ${rimR}, ${rimW}, 16), rimMat);
+  rimRR.name = "rim_rear_right";
+  rimRR.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  rimRR.position.set(${wheelOffsetX}, ${wheelR}, -${wheelOffsetZ});
+  group.add(rimRR);
+
+  // 4. Aggressive hood scoop air intake
+  const scoop = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.35).toFixed(2))}, ${Number((scale * 0.05).toFixed(2))}, ${Number((chassisL * 0.22).toFixed(2))}), carbonMat);
+  scoop.name = "hood_scoop";
+  scoop.position.set(0, ${Number((wheelR + chassisH / 2 + scale * 0.02).toFixed(2))}, ${hoodZ});
   group.add(scoop);
 
-  // 6. Aerodynamic rear spoiler with upright pylons
-  const spoilerStrutGeo = new THREE.BoxGeometry(0.12, 0.55, 0.22);
-  [-${Number((chassisW * 0.32).toFixed(2))}, ${Number((chassisW * 0.32).toFixed(2))}].forEach((sx) => {
-    const strut = new THREE.Mesh(spoilerStrutGeo, carbonMat);
-    strut.position.set(sx, ${Number((wheelR + chassisH / 2 + 0.28).toFixed(2))}, -${Number((chassisL * 0.44).toFixed(2))});
-    group.add(strut);
-  });
-  const spoilerWing = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 1.05).toFixed(2))}, 0.1, 0.42), carbonMat);
-  spoilerWing.position.set(0, ${Number((wheelR + chassisH / 2 + 0.56).toFixed(2))}, -${Number((chassisL * 0.45).toFixed(2))});
+  // 5. Aerodynamic rear spoiler with upright pylons
+  const spoilerStrutLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, ${Number((scale * 0.08).toFixed(2))}, 0.22), carbonMat);
+  spoilerStrutLeft.name = "spoiler_strut_left";
+  spoilerStrutLeft.position.set(-${lightX}, ${Number((wheelR + chassisH / 2 + scale * 0.04).toFixed(2))}, -${Number((chassisL * 0.44).toFixed(2))});
+  group.add(spoilerStrutLeft);
+
+  const spoilerStrutRight = new THREE.Mesh(new THREE.BoxGeometry(0.14, ${Number((scale * 0.08).toFixed(2))}, 0.22), carbonMat);
+  spoilerStrutRight.name = "spoiler_strut_right";
+  spoilerStrutRight.position.set(${lightX}, ${Number((wheelR + chassisH / 2 + scale * 0.04).toFixed(2))}, -${Number((chassisL * 0.44).toFixed(2))});
+  group.add(spoilerStrutRight);
+
+  const spoilerWing = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 1.05).toFixed(2))}, 0.14, 0.45), carbonMat);
+  spoilerWing.name = "rear_spoiler_wing";
+  spoilerWing.position.set(0, ${Number((wheelR + chassisH / 2 + scale * 0.08).toFixed(2))}, -${spoilerZ});
   group.add(spoilerWing);
 
-  // 7. Dual front headlights
-  const headLightGeo = new THREE.BoxGeometry(${Number((chassisW * 0.2).toFixed(2))}, 0.16, 0.14);
-  [-${Number((chassisW * 0.32).toFixed(2))}, ${Number((chassisW * 0.32).toFixed(2))}].forEach((hx) => {
-    const hl = new THREE.Mesh(headLightGeo, glowLight);
-    hl.position.set(hx, ${Number((wheelR + 0.05).toFixed(2))}, ${Number((chassisL / 2 + 0.05).toFixed(2))});
-    group.add(hl);
-  });
+  // 6. Dual front headlights & radiator grille
+  const headlightLeft = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.2).toFixed(2))}, ${Number((chassisH * 0.2).toFixed(2))}, 0.18), glowLight);
+  headlightLeft.name = "headlight_left";
+  headlightLeft.position.set(-${lightX}, ${Number((wheelR + 0.05).toFixed(2))}, ${lightZ});
+  group.add(headlightLeft);
 
-  // 8. Front radiator grille
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.42).toFixed(2))}, ${Number((chassisH * 0.5).toFixed(2))}, 0.12), grilleMat);
-  grille.position.set(0, ${Number((wheelR - 0.02).toFixed(2))}, ${Number((chassisL / 2 + 0.05).toFixed(2))});
+  const headlightRight = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.2).toFixed(2))}, ${Number((chassisH * 0.2).toFixed(2))}, 0.18), glowLight);
+  headlightRight.name = "headlight_right";
+  headlightRight.position.set(${lightX}, ${Number((wheelR + 0.05).toFixed(2))}, ${lightZ});
+  group.add(headlightRight);
+
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.42).toFixed(2))}, ${Number((chassisH * 0.5).toFixed(2))}, 0.14), grilleMat);
+  grille.name = "front_grille";
+  grille.position.set(0, ${Number((wheelR - 0.02).toFixed(2))}, ${lightZ});
   group.add(grille);
 
-  // 9. Dual rear taillights
-  [-${Number((chassisW * 0.32).toFixed(2))}, ${Number((chassisW * 0.32).toFixed(2))}].forEach((tx) => {
-    const tl = new THREE.Mesh(headLightGeo, redLight);
-    tl.position.set(tx, ${Number((wheelR + 0.05).toFixed(2))}, -${Number((chassisL / 2 + 0.05).toFixed(2))});
-    group.add(tl);
-  });
+  // 7. Dual rear taillights
+  const taillightLeft = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.22).toFixed(2))}, ${Number((chassisH * 0.18).toFixed(2))}, 0.18), redLight);
+  taillightLeft.name = "taillight_left";
+  taillightLeft.position.set(-${lightX}, ${Number((wheelR + 0.05).toFixed(2))}, -${lightZ});
+  group.add(taillightLeft);
+
+  const taillightRight = new THREE.Mesh(new THREE.BoxGeometry(${Number((chassisW * 0.22).toFixed(2))}, ${Number((chassisH * 0.18).toFixed(2))}, 0.18), redLight);
+  taillightRight.name = "taillight_right";
+  taillightRight.position.set(${lightX}, ${Number((wheelR + 0.05).toFixed(2))}, -${lightZ});
+  group.add(taillightRight);
 
   return group;
 }
@@ -2101,6 +2203,7 @@ export function buildProceduralMesh(THREE) {
       const topT = Number(Math.max(0.25, h * 0.08).toFixed(2));
       const legH = Number((h - topT).toFixed(2));
       const legR = Number(Math.max(0.18, Math.min(w, d) * 0.04).toFixed(2));
+      const legTipR = Number((legR * 0.8).toFixed(2));
       const ox = Number((w / 2 - legR * 2.5).toFixed(2));
       const oz = Number((d / 2 - legR * 2.5).toFixed(2));
       const seatW = Number((scale * 0.48).toFixed(2));
@@ -2109,6 +2212,55 @@ export function buildProceduralMesh(THREE) {
       const backH = Number((legH * 0.54).toFixed(2));
       const chairOffsetZ = Number((d * 0.72).toFixed(2));
       const chairSpacingX = Number((w * 0.28).toFixed(2));
+      const apronH = Number((topT * 1.1).toFixed(2));
+      const apronY = Number((legH - apronH / 2).toFixed(2));
+      const apronZ = Number((oz * 0.9).toFixed(2));
+      const cox = Number((seatW * 0.38).toFixed(2));
+      const coz = Number((seatD * 0.38).toFixed(2));
+      const chairPlacementDefs = [
+        [0, -chairOffsetZ, 0],
+        [0, chairOffsetZ, Math.PI],
+        [-chairSpacingX, -chairOffsetZ, 0],
+        [chairSpacingX, chairOffsetZ, Math.PI],
+        [-chairSpacingX, chairOffsetZ, Math.PI],
+        [chairSpacingX, -chairOffsetZ, 0],
+      ].slice(0, chairCount);
+
+      const chairBlocks = chairPlacementDefs
+        .map(([cx, cz, ry], idx) => {
+          const dirZ = Math.cos(ry) >= 0 ? -1 : 1;
+          const backZ = Number((cz + dirZ * seatD * 0.42).toFixed(2));
+          const cNum = idx + 1;
+          return `
+  // Chair ${cNum}
+  const chair${cNum}Seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, 0.35, ${seatD}), chairMat);
+  chair${cNum}Seat.name = "chair_${cNum}_seat";
+  chair${cNum}Seat.position.set(${cx}, ${chairLegH}, ${cz});
+  group.add(chair${cNum}Seat);
+
+  const chair${cNum}Back = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${backH}, 0.3), chairMat);
+  chair${cNum}Back.name = "chair_${cNum}_backrest";
+  chair${cNum}Back.position.set(${cx}, ${Number((chairLegH + backH / 2).toFixed(2))}, ${backZ});
+  group.add(chair${cNum}Back);
+
+  const chair${cNum}Leg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, ${chairLegH}, 12), legMat);
+  chair${cNum}Leg1.position.set(${Number((cx - cox).toFixed(2))}, ${Number((chairLegH / 2).toFixed(2))}, ${Number((cz - coz).toFixed(2))});
+  group.add(chair${cNum}Leg1);
+
+  const chair${cNum}Leg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, ${chairLegH}, 12), legMat);
+  chair${cNum}Leg2.position.set(${Number((cx + cox).toFixed(2))}, ${Number((chairLegH / 2).toFixed(2))}, ${Number((cz - coz).toFixed(2))});
+  group.add(chair${cNum}Leg2);
+
+  const chair${cNum}Leg3 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, ${chairLegH}, 12), legMat);
+  chair${cNum}Leg3.position.set(${Number((cx - cox).toFixed(2))}, ${Number((chairLegH / 2).toFixed(2))}, ${Number((cz + coz).toFixed(2))});
+  group.add(chair${cNum}Leg3);
+
+  const chair${cNum}Leg4 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, ${chairLegH}, 12), legMat);
+  chair${cNum}Leg4.position.set(${Number((cx + cox).toFixed(2))}, ${Number((chairLegH / 2).toFixed(2))}, ${Number((cz + coz).toFixed(2))});
+  group.add(chair${cNum}Leg4);`;
+        })
+        .join("\n");
+
       code = `// Procedural Three.js dining assembly (${safeSlug}: table with ${legCount} legs & ${chairCount} chairs) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
@@ -2120,61 +2272,44 @@ export function buildProceduralMesh(THREE) {
 
   // Tabletop slab
   const tabletop = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${topT}, ${d}), topMat);
-  tabletop.position.y = ${legH} + ${topT / 2};
+  tabletop.name = "tabletop_slab";
+  tabletop.position.set(0, ${Number((legH + topT / 2).toFixed(2))}, 0);
   group.add(tabletop);
 
   // Under-frame apron rails
-  const apronH = ${Number((topT * 1.1).toFixed(2))};
-  const frontBackGeo = new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, apronH, 0.25);
-  [-${Number((oz * 0.9).toFixed(2))}, ${Number((oz * 0.9).toFixed(2))}].forEach((z) => {
-    const rail = new THREE.Mesh(frontBackGeo, legMat);
-    rail.position.set(0, ${legH} - apronH / 2, z);
-    group.add(rail);
-  });
+  const railFront = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, ${apronH}, 0.25), legMat);
+  railFront.name = "apron_rail_front";
+  railFront.position.set(0, ${apronY}, -${apronZ});
+  group.add(railFront);
+
+  const railBack = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, ${apronH}, 0.25), legMat);
+  railBack.name = "apron_rail_back";
+  railBack.position.set(0, ${apronY}, ${apronZ});
+  group.add(railBack);
 
   // Four corner legs
-  const legGeo = new THREE.CylinderGeometry(${legR}, ${Number((legR * 0.8).toFixed(2))}, ${legH}, 16);
-  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z]) => {
-    const leg = new THREE.Mesh(legGeo, legMat);
-    leg.position.set(x, ${legH / 2}, z);
-    group.add(leg);
-  });
+  const leg1 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg1.name = "table_leg_1";
+  leg1.position.set(-${ox}, ${Number((legH / 2).toFixed(2))}, -${oz});
+  group.add(leg1);
+
+  const leg2 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg2.name = "table_leg_2";
+  leg2.position.set(${ox}, ${Number((legH / 2).toFixed(2))}, -${oz});
+  group.add(leg2);
+
+  const leg3 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg3.name = "table_leg_3";
+  leg3.position.set(-${ox}, ${Number((legH / 2).toFixed(2))}, ${oz});
+  group.add(leg3);
+
+  const leg4 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg4.name = "table_leg_4";
+  leg4.position.set(${ox}, ${Number((legH / 2).toFixed(2))}, ${oz});
+  group.add(leg4);
 
   // Matching chairs (${chairCount} chairs arranged around the table)
-  function createChair(cx, cz, facingRotY) {
-    const chair = new THREE.Group();
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, 0.35, ${seatD}), chairMat);
-    seat.position.y = ${chairLegH};
-    chair.add(seat);
-
-    const backrest = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${backH}, 0.3), chairMat);
-    backrest.position.set(0, ${Number((chairLegH + backH / 2).toFixed(2))}, -${Number((seatD * 0.42).toFixed(2))});
-    chair.add(backrest);
-
-    const cLegGeo = new THREE.CylinderGeometry(0.14, 0.11, ${chairLegH}, 12);
-    const cox = ${Number((seatW * 0.38).toFixed(2))};
-    const coz = ${Number((seatD * 0.38).toFixed(2))};
-    [[-cox, -coz], [cox, -coz], [-cox, coz], [cox, coz]].forEach(([lx, lz]) => {
-      const cLeg = new THREE.Mesh(cLegGeo, legMat);
-      cLeg.position.set(lx, ${chairLegH / 2}, lz);
-      chair.add(cLeg);
-    });
-    chair.position.set(cx, 0, cz);
-    chair.rotation.y = facingRotY;
-    return chair;
-  }
-
-  const chairPlacements = [
-    [0, -${chairOffsetZ}, 0],
-    [0, ${chairOffsetZ}, Math.PI],
-    [-${chairSpacingX}, -${chairOffsetZ}, 0],
-    [${chairSpacingX}, ${chairOffsetZ}, Math.PI],
-    [-${chairSpacingX}, ${chairOffsetZ}, Math.PI],
-    [${chairSpacingX}, -${chairOffsetZ}, 0]
-  ];
-  chairPlacements.slice(0, ${chairCount}).forEach(([cx, cz, ry]) => {
-    group.add(createChair(cx, cz, ry));
-  });
+${chairBlocks}
 
   return group;
 }
@@ -2183,8 +2318,12 @@ export function buildProceduralMesh(THREE) {
       const topT = Number(Math.max(0.25, h * 0.08).toFixed(2));
       const legH = Number((h - topT).toFixed(2));
       const legR = Number(Math.max(0.18, Math.min(w, d) * 0.04).toFixed(2));
+      const legTipR = Number((legR * 0.8).toFixed(2));
       const ox = Number((w / 2 - legR * 2.5).toFixed(2));
       const oz = Number((d / 2 - legR * 2.5).toFixed(2));
+      const apronH = Number((topT * 1.1).toFixed(2));
+      const apronY = Number((legH - apronH / 2).toFixed(2));
+      const apronZ = Number((oz * 0.9).toFixed(2));
       code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
@@ -2195,26 +2334,41 @@ export function buildProceduralMesh(THREE) {
 
   // Tabletop slab
   const tabletop = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${topT}, ${d}), topMat);
-  tabletop.position.y = ${legH} + ${topT / 2};
+  tabletop.name = "tabletop_slab";
+  tabletop.position.set(0, ${Number((legH + topT / 2).toFixed(2))}, 0);
   group.add(tabletop);
 
   // Under-frame apron rails
-  const apronH = ${Number((topT * 1.1).toFixed(2))};
-  const frontBackGeo = new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, apronH, 0.25);
-  [-${Number((oz * 0.9).toFixed(2))}, ${Number((oz * 0.9).toFixed(2))}].forEach((z) => {
-    const rail = new THREE.Mesh(frontBackGeo, legMat);
-    rail.position.set(0, ${legH} - apronH / 2, z);
-    group.add(rail);
-  });
+  const railFront = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, ${apronH}, 0.25), legMat);
+  railFront.name = "apron_rail_front";
+  railFront.position.set(0, ${apronY}, -${apronZ});
+  group.add(railFront);
+
+  const railBack = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 0.86).toFixed(2))}, ${apronH}, 0.25), legMat);
+  railBack.name = "apron_rail_back";
+  railBack.position.set(0, ${apronY}, ${apronZ});
+  group.add(railBack);
 
   // Four corner legs
-  const legGeo = new THREE.CylinderGeometry(${legR}, ${Number((legR * 0.8).toFixed(2))}, ${legH}, 16);
-  const corners = [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]];
-  corners.forEach(([x, z]) => {
-    const leg = new THREE.Mesh(legGeo, legMat);
-    leg.position.set(x, ${legH / 2}, z);
-    group.add(leg);
-  });
+  const leg1 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg1.name = "table_leg_1";
+  leg1.position.set(-${ox}, ${Number((legH / 2).toFixed(2))}, -${oz});
+  group.add(leg1);
+
+  const leg2 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg2.name = "table_leg_2";
+  leg2.position.set(${ox}, ${Number((legH / 2).toFixed(2))}, -${oz});
+  group.add(leg2);
+
+  const leg3 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg3.name = "table_leg_3";
+  leg3.position.set(-${ox}, ${Number((legH / 2).toFixed(2))}, ${oz});
+  group.add(leg3);
+
+  const leg4 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), legMat);
+  leg4.name = "table_leg_4";
+  leg4.position.set(${ox}, ${Number((legH / 2).toFixed(2))}, ${oz});
+  group.add(leg4);
 
   return group;
 }
@@ -2227,6 +2381,7 @@ export function buildProceduralMesh(THREE) {
       const seatT = r2(Math.max(0.42, seatW * 0.08));
       const backT = r2(Math.max(0.36, seatW * 0.07));
       const legR = r2(Math.max(0.14, seatW * 0.04));
+      const legTipR = r2(legR * 0.8);
       const ox = r2(seatW * 0.4);
       const oz = r2(seatD * 0.4);
       const totalChairH = r2(legH + backH);
@@ -2243,7 +2398,7 @@ export function buildProceduralMesh(THREE) {
   // Seat cushion (${seatW} x ${seatD} ${dimensionUnit})
   const seat = new THREE.Mesh(new THREE.BoxGeometry(${seatW}, ${seatT}, ${seatD}), cushionMat);
   seat.name = "seat_cushion";
-  seat.position.y = ${legH};
+  seat.position.set(0, ${legH}, 0);
   group.add(seat);
 
   // Tilted backrest
@@ -2254,24 +2409,38 @@ export function buildProceduralMesh(THREE) {
   group.add(backrest);
 
   // Four legs
-  const legGeo = new THREE.CylinderGeometry(${legR}, ${r2(legR * 0.8)}, ${legH}, 14);
-  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z], idx) => {
-    const leg = new THREE.Mesh(legGeo, frameMat);
-    leg.name = \`chair_leg_\${idx + 1}\`;
-    leg.position.set(x, ${r2(legH / 2)}, z);
-    group.add(leg);
-  });
+  const chairLeg1 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 14), frameMat);
+  chairLeg1.name = "chair_leg_1";
+  chairLeg1.position.set(-${ox}, ${r2(legH / 2)}, -${oz});
+  group.add(chairLeg1);
+
+  const chairLeg2 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 14), frameMat);
+  chairLeg2.name = "chair_leg_2";
+  chairLeg2.position.set(${ox}, ${r2(legH / 2)}, -${oz});
+  group.add(chairLeg2);
+
+  const chairLeg3 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 14), frameMat);
+  chairLeg3.name = "chair_leg_3";
+  chairLeg3.position.set(-${ox}, ${r2(legH / 2)}, ${oz});
+  group.add(chairLeg3);
+
+  const chairLeg4 = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 14), frameMat);
+  chairLeg4.name = "chair_leg_4";
+  chairLeg4.position.set(${ox}, ${r2(legH / 2)}, ${oz});
+  group.add(chairLeg4);
 ${
   hasArms
     ? `
   // Armrests
-  const armGeo = new THREE.BoxGeometry(${r2(Math.max(0.28, seatW * 0.08))}, ${r2(Math.max(0.2, seatW * 0.06))}, ${r2(seatD * 0.8)});
-  [-${r2(seatW * 0.48)}, ${r2(seatW * 0.48)}].forEach((x, idx) => {
-    const arm = new THREE.Mesh(armGeo, frameMat);
-    arm.name = \`armrest_\${idx + 1}\`;
-    arm.position.set(x, ${r2(legH + backH * 0.35)}, 0);
-    group.add(arm);
-  });`
+  const armLeft = new THREE.Mesh(new THREE.BoxGeometry(${r2(Math.max(0.28, seatW * 0.08))}, ${r2(Math.max(0.2, seatW * 0.06))}, ${r2(seatD * 0.8)}), frameMat);
+  armLeft.name = "armrest_1";
+  armLeft.position.set(-${r2(seatW * 0.48)}, ${r2(legH + backH * 0.35)}, 0);
+  group.add(armLeft);
+
+  const armRight = new THREE.Mesh(new THREE.BoxGeometry(${r2(Math.max(0.28, seatW * 0.08))}, ${r2(Math.max(0.2, seatW * 0.06))}, ${r2(seatD * 0.8)}), frameMat);
+  armRight.name = "armrest_2";
+  armRight.position.set(${r2(seatW * 0.48)}, ${r2(legH + backH * 0.35)}, 0);
+  group.add(armRight);`
     : ""
 }
   return group;
@@ -2282,6 +2451,8 @@ ${
       const lidT = Number(Math.max(0.2, boxH * 0.1).toFixed(2));
       const ox = Number((w * 0.42).toFixed(2));
       const oz = Number((d * 0.42).toFixed(2));
+      const standH = Number((boxH + lidT * 1.2).toFixed(2));
+      const standY = Number(((boxH + lidT) / 2).toFixed(2));
       code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
@@ -2293,28 +2464,47 @@ export function buildProceduralMesh(THREE) {
 
   // Lower equipment chassis
   const baseShell = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${boxH}, ${d}), shellMat);
+  baseShell.name = "enclosure_shell";
   baseShell.position.y = ${boxH / 2};
   group.add(baseShell);
 
   // Removable top lid
   const lid = new THREE.Mesh(new THREE.BoxGeometry(${Number((w * 1.02).toFixed(2))}, ${lidT}, ${Number((d * 1.02).toFixed(2))}), lidMat);
+  lid.name = "enclosure_lid";
   lid.position.y = ${Number((boxH + lidT * 0.6).toFixed(2))};
   group.add(lid);
 
   // 4 corner fastening standoffs / screws
-  const postGeo = new THREE.CylinderGeometry(0.22, 0.22, ${Number((boxH + lidT * 1.2).toFixed(2))}, 14);
-  [[-${ox}, -${oz}], [${ox}, -${oz}], [-${ox}, ${oz}], [${ox}, ${oz}]].forEach(([x, z]) => {
-    const post = new THREE.Mesh(postGeo, standoffMat);
-    post.position.set(x, ${(boxH + lidT) / 2}, z);
-    group.add(post);
-  });
+  const post1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, ${standH}, 14), standoffMat);
+  post1.name = "standoff_1";
+  post1.position.set(-${ox}, ${standY}, -${oz});
+  group.add(post1);
+
+  const post2 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, ${standH}, 14), standoffMat);
+  post2.name = "standoff_2";
+  post2.position.set(${ox}, ${standY}, -${oz});
+  group.add(post2);
+
+  const post3 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, ${standH}, 14), standoffMat);
+  post3.name = "standoff_3";
+  post3.position.set(-${ox}, ${standY}, ${oz});
+  group.add(post3);
+
+  const post4 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, ${standH}, 14), standoffMat);
+  post4.name = "standoff_4";
+  post4.position.set(${ox}, ${standY}, ${oz});
+  group.add(post4);
 
   // Side cooling louvers
-  for (let i = -2; i <= 2; i++) {
-    const vent = new THREE.Mesh(new THREE.BoxGeometry(0.16, ${Number((boxH * 0.45).toFixed(2))}, ${Number((d * 0.1).toFixed(2))}), standoffMat);
-    vent.position.set(${Number((w / 2 + 0.05).toFixed(2))}, ${boxH / 2}, i * ${Number((d * 0.14).toFixed(2))});
-    group.add(vent);
-  }
+  const vent1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, ${Number((boxH * 0.45).toFixed(2))}, ${Number((d * 0.1).toFixed(2))}), standoffMat);
+  vent1.name = "cooling_louver_1";
+  vent1.position.set(${Number((w / 2 + 0.05).toFixed(2))}, ${boxH / 2}, -${Number((d * 0.2).toFixed(2))});
+  group.add(vent1);
+
+  const vent2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, ${Number((boxH * 0.45).toFixed(2))}, ${Number((d * 0.1).toFixed(2))}), standoffMat);
+  vent2.name = "cooling_louver_2";
+  vent2.position.set(${Number((w / 2 + 0.05).toFixed(2))}, ${boxH / 2}, ${Number((d * 0.2).toFixed(2))});
+  group.add(vent2);
 
   return group;
 }
@@ -2332,6 +2522,14 @@ export function buildProceduralMesh(THREE) {
       const armWidth = r2(Math.max(0.22, armLen * 0.025));
       const podR = r2(Math.max(0.28, armLen * 0.03));
       const podH = r2(Math.max(0.42, armLen * 0.04));
+      const shroudTube = r2(Math.max(0.05, armLen * 0.008));
+      const podTipR = r2(podR * 1.1);
+      const podY = r2(podH * 0.38);
+      const shroudY = r2(podH * 0.85);
+      const skidR = r2(Math.max(0.06, armLen * 0.01));
+      const skidLen = r2(armLen * 0.45);
+      const skidY = r2(hullH * 1.2);
+      const skidZ = r2(hullD * 0.55);
       code = `// Procedural Three.js geometry module (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
@@ -2341,7 +2539,6 @@ export function buildProceduralMesh(THREE) {
 
   const carbonMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.35 });
   const accentMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, metalness: 0.5, roughness: 0.3 });
-  const rotorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.25, transparent: true, opacity: 0.75 });
 
   // Central avionics fuselage (${armLen} span airframe)
   const hull = new THREE.Mesh(new THREE.BoxGeometry(${hullW}, ${hullH}, ${hullD}), accentMat);
@@ -2349,45 +2546,73 @@ export function buildProceduralMesh(THREE) {
   group.add(hull);
 
   // Dual X-frame arms
-  const armGeo = new THREE.BoxGeometry(${armLen}, ${armThick}, ${armWidth});
-  [Math.PI / 4, -Math.PI / 4].forEach((angle, idx) => {
-    const arm = new THREE.Mesh(armGeo, carbonMat);
-    arm.name = idx === 0 ? "x_frame_arm_alpha" : "x_frame_arm_beta";
-    arm.rotation.y = angle;
-    group.add(arm);
-  });
+  const armAlpha = new THREE.Mesh(new THREE.BoxGeometry(${armLen}, ${armThick}, ${armWidth}), carbonMat);
+  armAlpha.name = "x_frame_arm_alpha";
+  armAlpha.rotation.y = ${Number((Math.PI / 4).toFixed(4))};
+  group.add(armAlpha);
 
-  // 4 brushless motor pods + propeller shrouds + blades
-  const podGeo = new THREE.CylinderGeometry(${podR}, ${r2(podR * 1.1)}, ${podH}, 16);
-  const shroudGeo = new THREE.TorusGeometry(${rotorR}, ${r2(Math.max(0.05, armLen * 0.008))}, 10, 32);
-  const bladeGeo = new THREE.BoxGeometry(${r2(rotorR * 1.85)}, ${r2(Math.max(0.03, armLen * 0.004))}, ${r2(Math.max(0.14, rotorR * 0.1))});
+  const armBeta = new THREE.Mesh(new THREE.BoxGeometry(${armLen}, ${armThick}, ${armWidth}), carbonMat);
+  armBeta.name = "x_frame_arm_beta";
+  armBeta.rotation.y = -${Number((Math.PI / 4).toFixed(4))};
+  group.add(armBeta);
 
-  [[-${motorOffset}, -${motorOffset}], [${motorOffset}, -${motorOffset}], [-${motorOffset}, ${motorOffset}], [${motorOffset}, ${motorOffset}]].forEach(([x, z], idx) => {
-    const pod = new THREE.Mesh(podGeo, carbonMat);
-    pod.name = \`motor_pod_\${idx + 1}\`;
-    pod.position.set(x, ${r2(podH * 0.38)}, z);
-    group.add(pod);
+  // 4 brushless motor pods + propeller shrouds
+  const pod1 = new THREE.Mesh(new THREE.CylinderGeometry(${podR}, ${podTipR}, ${podH}, 16), carbonMat);
+  pod1.name = "motor_pod_1";
+  pod1.position.set(-${motorOffset}, ${podY}, -${motorOffset});
+  group.add(pod1);
 
-    const shroud = new THREE.Mesh(shroudGeo, accentMat);
-    shroud.name = \`rotor_shroud_\${idx + 1}\`;
-    shroud.rotation.x = Math.PI / 2;
-    shroud.position.set(x, ${r2(podH * 0.85)}, z);
-    group.add(shroud);
+  const shroud1 = new THREE.Mesh(new THREE.TorusGeometry(${rotorR}, ${shroudTube}, 10, 32), accentMat);
+  shroud1.name = "rotor_shroud_1";
+  shroud1.rotation.x = ${Number((Math.PI / 2).toFixed(4))};
+  shroud1.position.set(-${motorOffset}, ${shroudY}, -${motorOffset});
+  group.add(shroud1);
 
-    const blade = new THREE.Mesh(bladeGeo, rotorMat);
-    blade.name = \`prop_blade_\${idx + 1}\`;
-    blade.position.set(x, ${r2(podH * 0.92)}, z);
-    group.add(blade);
-  });
+  const pod2 = new THREE.Mesh(new THREE.CylinderGeometry(${podR}, ${podTipR}, ${podH}, 16), carbonMat);
+  pod2.name = "motor_pod_2";
+  pod2.position.set(${motorOffset}, ${podY}, -${motorOffset});
+  group.add(pod2);
+
+  const shroud2 = new THREE.Mesh(new THREE.TorusGeometry(${rotorR}, ${shroudTube}, 10, 32), accentMat);
+  shroud2.name = "rotor_shroud_2";
+  shroud2.rotation.x = ${Number((Math.PI / 2).toFixed(4))};
+  shroud2.position.set(${motorOffset}, ${shroudY}, -${motorOffset});
+  group.add(shroud2);
+
+  const pod3 = new THREE.Mesh(new THREE.CylinderGeometry(${podR}, ${podTipR}, ${podH}, 16), carbonMat);
+  pod3.name = "motor_pod_3";
+  pod3.position.set(-${motorOffset}, ${podY}, ${motorOffset});
+  group.add(pod3);
+
+  const shroud3 = new THREE.Mesh(new THREE.TorusGeometry(${rotorR}, ${shroudTube}, 10, 32), accentMat);
+  shroud3.name = "rotor_shroud_3";
+  shroud3.rotation.x = ${Number((Math.PI / 2).toFixed(4))};
+  shroud3.position.set(-${motorOffset}, ${shroudY}, ${motorOffset});
+  group.add(shroud3);
+
+  const pod4 = new THREE.Mesh(new THREE.CylinderGeometry(${podR}, ${podTipR}, ${podH}, 16), carbonMat);
+  pod4.name = "motor_pod_4";
+  pod4.position.set(${motorOffset}, ${podY}, ${motorOffset});
+  group.add(pod4);
+
+  const shroud4 = new THREE.Mesh(new THREE.TorusGeometry(${rotorR}, ${shroudTube}, 10, 32), accentMat);
+  shroud4.name = "rotor_shroud_4";
+  shroud4.rotation.x = ${Number((Math.PI / 2).toFixed(4))};
+  shroud4.position.set(${motorOffset}, ${shroudY}, ${motorOffset});
+  group.add(shroud4);
 
   // Landing skids
-  [-${r2(hullD * 0.55)}, ${r2(hullD * 0.55)}].forEach((z, idx) => {
-    const skid = new THREE.Mesh(new THREE.CylinderGeometry(${r2(Math.max(0.06, armLen * 0.01))}, ${r2(Math.max(0.06, armLen * 0.01))}, ${r2(armLen * 0.45)}, 10), carbonMat);
-    skid.name = \`landing_skid_\${idx + 1}\`;
-    skid.rotation.z = Math.PI / 2;
-    skid.position.set(0, -${r2(hullH * 1.2)}, z);
-    group.add(skid);
-  });
+  const skid1 = new THREE.Mesh(new THREE.CylinderGeometry(${skidR}, ${skidR}, ${skidLen}, 10), carbonMat);
+  skid1.name = "landing_skid_1";
+  skid1.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  skid1.position.set(0, -${skidY}, -${skidZ});
+  group.add(skid1);
+
+  const skid2 = new THREE.Mesh(new THREE.CylinderGeometry(${skidR}, ${skidR}, ${skidLen}, 10), carbonMat);
+  skid2.name = "landing_skid_2";
+  skid2.rotation.z = ${Number((Math.PI / 2).toFixed(4))};
+  skid2.position.set(0, -${skidY}, ${skidZ});
+  group.add(skid2);
 
   return group;
 }
@@ -2400,22 +2625,39 @@ export function buildProceduralMesh(THREE) {
   group.name = "${safeSlug}";
 
   const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.6, metalness: 0.1 });
-  const sideGeo = new THREE.BoxGeometry(0.32, ${h}, ${shelfD});
 
-  [-${w / 2}, ${w / 2}].forEach((x) => {
-    const side = new THREE.Mesh(sideGeo, woodMat);
-    side.position.set(x, ${h / 2}, 0);
-    group.add(side);
-  });
+  const sideLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, ${h}, ${shelfD}), woodMat);
+  sideLeft.name = "side_panel_left";
+  sideLeft.position.set(-${w / 2}, ${h / 2}, 0);
+  group.add(sideLeft);
 
-  const shelfGeo = new THREE.BoxGeometry(${w}, 0.28, ${shelfD});
-  [0.25, ${Number((h * 0.34).toFixed(2))}, ${Number((h * 0.67).toFixed(2))}, ${Number((h - 0.15).toFixed(2))}].forEach((y) => {
-    const shelf = new THREE.Mesh(shelfGeo, woodMat);
-    shelf.position.set(0, y, 0);
-    group.add(shelf);
-  });
+  const sideRight = new THREE.Mesh(new THREE.BoxGeometry(0.32, ${h}, ${shelfD}), woodMat);
+  sideRight.name = "side_panel_right";
+  sideRight.position.set(${w / 2}, ${h / 2}, 0);
+  group.add(sideRight);
+
+  const shelf1 = new THREE.Mesh(new THREE.BoxGeometry(${w}, 0.28, ${shelfD}), woodMat);
+  shelf1.name = "shelf_1";
+  shelf1.position.set(0, 0.25, 0);
+  group.add(shelf1);
+
+  const shelf2 = new THREE.Mesh(new THREE.BoxGeometry(${w}, 0.28, ${shelfD}), woodMat);
+  shelf2.name = "shelf_2";
+  shelf2.position.set(0, ${Number((h * 0.34).toFixed(2))}, 0);
+  group.add(shelf2);
+
+  const shelf3 = new THREE.Mesh(new THREE.BoxGeometry(${w}, 0.28, ${shelfD}), woodMat);
+  shelf3.name = "shelf_3";
+  shelf3.position.set(0, ${Number((h * 0.67).toFixed(2))}, 0);
+  group.add(shelf3);
+
+  const shelf4 = new THREE.Mesh(new THREE.BoxGeometry(${w}, 0.28, ${shelfD}), woodMat);
+  shelf4.name = "shelf_4";
+  shelf4.position.set(0, ${Number((h - 0.15).toFixed(2))}, 0);
+  group.add(shelf4);
 
   const back = new THREE.Mesh(new THREE.BoxGeometry(${w}, ${h}, 0.14), woodMat);
+  back.name = "rear_stabilizer_panel";
   back.position.set(0, ${h / 2}, -${Number((shelfD / 2).toFixed(2))});
   group.add(back);
 
@@ -2520,62 +2762,183 @@ export function buildProceduralMesh(THREE) {
   return group;
 }
 `;
-    } else if (kind === "robot" || kind === "human") {
+    } else if (kind === "human") {
+      const s = Number((scale / 10).toFixed(3));
+      const chestW = r2(1.45 * s);
+      const chestH = r2(1.85 * s);
+      const chestD = r2(0.82 * s);
+      const pelvisW = r2(1.22 * s);
+      const pelvisH = r2(0.68 * s);
+      const pelvisD = r2(0.76 * s);
+      const headR = r2(0.56 * s);
+      const neckR = r2(0.24 * s);
+      const neckH = r2(0.42 * s);
+      const shoulderR = r2(0.28 * s);
+      const armR = r2(0.21 * s);
+      const armTipR = r2(0.17 * s);
+      const armH = r2(1.75 * s);
+      const legR = r2(0.27 * s);
+      const legTipR = r2(0.2 * s);
+      const legH = r2(2.45 * s);
+      const footW = r2(0.42 * s);
+      const footH = r2(0.24 * s);
+      const footD = r2(0.78 * s);
+
+      const footY = r2(footH / 2);
+      const legY = r2(footH + legH / 2);
+      const pelvisY = r2(footH + legH + pelvisH / 2);
+      const chestY = r2(footH + legH + pelvisH + chestH / 2);
+      const neckY = r2(footH + legH + pelvisH + chestH + neckH / 2);
+      const headY = r2(footH + legH + pelvisH + chestH + neckH + headR * 0.95);
+      const shoulderX = r2(chestW / 2 + shoulderR * 0.8);
+      const shoulderY = r2(footH + legH + pelvisH + chestH - shoulderR * 0.65);
+      const armY = r2(shoulderY - armH / 2 - shoulderR * 0.35);
+      const legX = r2(pelvisW * 0.28);
+
+      code = `// Procedural Three.js anatomical human figure assembly (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+export function buildProceduralMesh(THREE) {
+  const group = new THREE.Group();
+  group.name = "${safeSlug}";
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.25, roughness: 0.42 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.15, roughness: 0.48 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.35, roughness: 0.45 });
+
+  // Head & Neck
+  const head = new THREE.Mesh(new THREE.SphereGeometry(${headR}, 24, 18), accentMat);
+  head.name = "human_head";
+  head.position.set(0, ${headY}, 0);
+  group.add(head);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(${neckR}, ${r2(neckR * 1.1)}, ${neckH}, 16), accentMat);
+  neck.name = "neck_column";
+  neck.position.set(0, ${neckY}, 0);
+  group.add(neck);
+
+  // Chest Torso & Pelvis
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(${chestW}, ${chestH}, ${chestD}), bodyMat);
+  torso.name = "chest_torso";
+  torso.position.set(0, ${chestY}, 0);
+  group.add(torso);
+
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(${pelvisW}, ${pelvisH}, ${pelvisD}), frameMat);
+  pelvis.name = "waist_pelvis";
+  pelvis.position.set(0, ${pelvisY}, 0);
+  group.add(pelvis);
+
+  // Left & Right Shoulders + Arms
+  const leftShoulder = new THREE.Mesh(new THREE.SphereGeometry(${shoulderR}, 14, 12), accentMat);
+  leftShoulder.name = "shoulder_left";
+  leftShoulder.position.set(-${shoulderX}, ${shoulderY}, 0);
+  group.add(leftShoulder);
+
+  const rightShoulder = new THREE.Mesh(new THREE.SphereGeometry(${shoulderR}, 14, 12), accentMat);
+  rightShoulder.name = "shoulder_right";
+  rightShoulder.position.set(${shoulderX}, ${shoulderY}, 0);
+  group.add(rightShoulder);
+
+  const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(${armR}, ${armTipR}, ${armH}, 14), accentMat);
+  leftArm.name = "arm_left";
+  leftArm.position.set(-${r2(shoulderX + 0.08 * s)}, ${armY}, 0);
+  leftArm.rotation.z = -0.08;
+  group.add(leftArm);
+
+  const rightArm = new THREE.Mesh(new THREE.CylinderGeometry(${armR}, ${armTipR}, ${armH}, 14), accentMat);
+  rightArm.name = "arm_right";
+  rightArm.position.set(${r2(shoulderX + 0.08 * s)}, ${armY}, 0);
+  rightArm.rotation.z = 0.08;
+  group.add(rightArm);
+
+  // Left & Right Legs + Feet
+  const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), frameMat);
+  leftLeg.name = "leg_left";
+  leftLeg.position.set(-${legX}, ${legY}, 0);
+  group.add(leftLeg);
+
+  const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(${legR}, ${legTipR}, ${legH}, 16), frameMat);
+  rightLeg.name = "leg_right";
+  rightLeg.position.set(${legX}, ${legY}, 0);
+  group.add(rightLeg);
+
+  const leftFoot = new THREE.Mesh(new THREE.BoxGeometry(${footW}, ${footH}, ${footD}), frameMat);
+  leftFoot.name = "foot_left";
+  leftFoot.position.set(-${legX}, ${footY}, ${r2(footD * 0.22)});
+  group.add(leftFoot);
+
+  const rightFoot = new THREE.Mesh(new THREE.BoxGeometry(${footW}, ${footH}, ${footD}), frameMat);
+  rightFoot.name = "foot_right";
+  rightFoot.position.set(${legX}, ${footY}, ${r2(footD * 0.22)});
+  group.add(rightFoot);
+
+  return group;
+}
+`;
+    } else if (kind === "robot") {
       const torsoW = Number((scale * 0.42).toFixed(2));
       const torsoH = Number((scale * 0.52).toFixed(2));
       const torsoD = Number((scale * 0.24).toFixed(2));
       const headR = Number((scale * 0.16).toFixed(2));
       const limbR = Number((scale * 0.065).toFixed(2));
+      const limbTipR = Number((limbR * 0.85).toFixed(2));
       const armH = Number((scale * 0.44).toFixed(2));
       const legH = Number((scale * 0.48).toFixed(2));
-      const isRobot = kind === "robot";
-      code = `// Procedural Three.js ${kind} assembly (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
+      const headY = Number((legH + scale * 0.14 + torsoH + headR * 1.1).toFixed(2));
+      const armX = Number((torsoW * 0.66).toFixed(2));
+      const armY = Number((legH + torsoH * 0.55).toFixed(2));
+      const legX = Number((torsoW * 0.28).toFixed(2));
+      code = `// Procedural Three.js robot assembly (${safeSlug}) generated by V.I.S.I.O.N. Mindscape
 export function buildProceduralMesh(THREE) {
   const group = new THREE.Group();
   group.name = "${safeSlug}";
 
-  const torsoMat = new THREE.MeshStandardMaterial({ color: ${isRobot ? "0x0ea5e9" : "0x38bdf8"}, metalness: ${isRobot ? "0.8" : "0.25"}, roughness: 0.35 });
-  const limbMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.35 });
-  const visorMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, metalness: 0.8 });
+  const torsoMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.8, roughness: 0.35 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.35 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, metalness: 0.8 });
 
   // Pelvis / waist
-  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(${Number((torsoW * 0.85).toFixed(2))}, ${Number((scale * 0.14).toFixed(2))}, ${torsoD}), limbMat);
-  pelvis.position.y = ${legH};
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(${Number((torsoW * 0.85).toFixed(2))}, ${Number((scale * 0.14).toFixed(2))}, ${torsoD}), frameMat);
+  pelvis.name = "pelvis";
+  pelvis.position.set(0, ${legH}, 0);
   group.add(pelvis);
 
   // Chest torso
   const torso = new THREE.Mesh(new THREE.BoxGeometry(${torsoW}, ${torsoH}, ${torsoD}), torsoMat);
-  torso.position.y = ${Number((legH + scale * 0.07 + torsoH / 2).toFixed(2))};
+  torso.name = "torso";
+  torso.position.set(0, ${Number((legH + scale * 0.07 + torsoH / 2).toFixed(2))}, 0);
   group.add(torso);
 
   // Head + visor
-  const headY = ${Number((legH + scale * 0.14 + torsoH + headR * 1.1).toFixed(2))};
-  const head = new THREE.Mesh(
-    ${isRobot ? `new THREE.BoxGeometry(${Number((headR * 1.7).toFixed(2))}, ${Number((headR * 1.6).toFixed(2))}, ${Number((headR * 1.6).toFixed(2))})` : `new THREE.SphereGeometry(${headR}, 20, 16)`},
-    torsoMat
-  );
-  head.position.y = headY;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(${Number((headR * 1.7).toFixed(2))}, ${Number((headR * 1.6).toFixed(2))}, ${Number((headR * 1.6).toFixed(2))}), torsoMat);
+  head.name = "robot_head";
+  head.position.set(0, ${headY}, 0);
   group.add(head);
 
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(${Number((headR * 1.4).toFixed(2))}, ${Number((headR * 0.42).toFixed(2))}, 0.2), visorMat);
-  visor.position.set(0, headY, ${Number((headR * 0.85).toFixed(2))});
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(${Number((headR * 1.4).toFixed(2))}, ${Number((headR * 0.42).toFixed(2))}, 0.2), accentMat);
+  visor.name = "visor";
+  visor.position.set(0, ${headY}, ${Number((headR * 0.85).toFixed(2))});
   group.add(visor);
 
   // Left & Right Arms
-  const armGeo = new THREE.CylinderGeometry(${limbR}, ${Number((limbR * 0.85).toFixed(2))}, ${armH}, 14);
-  [-${Number((torsoW * 0.66).toFixed(2))}, ${Number((torsoW * 0.66).toFixed(2))}].forEach((ax) => {
-    const arm = new THREE.Mesh(armGeo, limbMat);
-    arm.position.set(ax, ${Number((legH + torsoH * 0.55).toFixed(2))}, 0);
-    group.add(arm);
-  });
+  const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(${limbR}, ${limbTipR}, ${armH}, 14), frameMat);
+  leftArm.name = "arm_left";
+  leftArm.position.set(-${armX}, ${armY}, 0);
+  group.add(leftArm);
+
+  const rightArm = new THREE.Mesh(new THREE.CylinderGeometry(${limbR}, ${limbTipR}, ${armH}, 14), frameMat);
+  rightArm.name = "arm_right";
+  rightArm.position.set(${armX}, ${armY}, 0);
+  group.add(rightArm);
 
   // Left & Right Legs
-  const legGeo = new THREE.CylinderGeometry(${Number((limbR * 1.15).toFixed(2))}, ${limbR}, ${legH}, 14);
-  [-${Number((torsoW * 0.28).toFixed(2))}, ${Number((torsoW * 0.28).toFixed(2))}].forEach((lx) => {
-    const leg = new THREE.Mesh(legGeo, limbMat);
-    leg.position.set(lx, ${Number((legH / 2).toFixed(2))}, 0);
-    group.add(leg);
-  });
+  const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(${Number((limbR * 1.15).toFixed(2))}, ${limbR}, ${legH}, 14), frameMat);
+  leftLeg.name = "leg_left";
+  leftLeg.position.set(-${legX}, ${Number((legH / 2).toFixed(2))}, 0);
+  group.add(leftLeg);
+
+  const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(${Number((limbR * 1.15).toFixed(2))}, ${limbR}, ${legH}, 14), frameMat);
+  rightLeg.name = "leg_right";
+  rightLeg.position.set(${legX}, ${Number((legH / 2).toFixed(2))}, 0);
+  group.add(rightLeg);
 
   return group;
 }
@@ -2671,6 +3034,7 @@ export function buildProceduralMesh(THREE) {
 `;
     } else {
       const universal = buildUniversalAssemblyParts(kind, combinedText || rawShape, scale, w, h, d, dimFlags);
+      universalParts = universal.parts;
       partsSummary = universal.summary;
       code = renderUniversalThreeJsScript(safeSlug, universal.parts);
     }
@@ -2768,10 +3132,17 @@ export function buildProceduralMesh(THREE) {
             "Perform final U.L.T.R.O.N. dimensional, clearance, and functional inspection.",
           ];
 
+  const hasRequestedEnvelopeMm = dimFlags.hasW || dimFlags.hasD || dimFlags.hasH || dimFlags.hasR;
   const bedMm: [number, number, number] = [220, 220, 250];
-  const rawWmm = Math.round(((normalizedDimensionsM.width_m as number | undefined) ?? w * meterMultiplier) * 1000);
-  const rawDmm = Math.round(((normalizedDimensionsM.depth_m as number | undefined) ?? d * meterMultiplier) * 1000);
-  const rawHmm = Math.round(((normalizedDimensionsM.height_m as number | undefined) ?? h * meterMultiplier) * 1000);
+  const rawWmm = hasRequestedEnvelopeMm
+    ? Math.round(((normalizedDimensionsM.width_m as number | undefined) ?? w * meterMultiplier) * 1000)
+    : 160;
+  const rawDmm = hasRequestedEnvelopeMm
+    ? Math.round(((normalizedDimensionsM.depth_m as number | undefined) ?? d * meterMultiplier) * 1000)
+    : 120;
+  const rawHmm = hasRequestedEnvelopeMm
+    ? Math.round(((normalizedDimensionsM.height_m as number | undefined) ?? h * meterMultiplier) * 1000)
+    : 180;
   const tilesX = Math.max(1, Math.ceil(Math.max(1, rawWmm) / bedMm[0]));
   const tilesY = Math.max(1, Math.ceil(Math.max(1, rawDmm) / bedMm[1]));
   const tilesZ = Math.max(1, Math.ceil(Math.max(1, rawHmm) / bedMm[2]));
@@ -2786,9 +3157,12 @@ export function buildProceduralMesh(THREE) {
     tiles_z: tilesZ,
     total_printable_parts: totalPrintableParts,
     summary: fitsSingleBed
-      ? `Fits on a single ${bedMm.join("x")}mm print bed (${rawWmm}x${rawDmm}x${rawHmm}mm).`
+      ? `Fits on a single ${bedMm.join("x")}mm print bed (${rawWmm}x${rawDmm}x${rawHmm}mm${hasRequestedEnvelopeMm ? "" : " default desktop prototype scale"}).`
       : `Split into ${totalPrintableParts} printable section(s) (${tilesX}×${tilesY}×${tilesZ} grid) for a standard ${bedMm.join("x")}mm bed with alignment dowel joints.`,
   };
+
+  // Build synchronized normalized preview primitives (3-12 key structural parts) so Top Holo Stage and Inline 3D View match 1:1
+  const previewPrimitives = buildSynchronizedPreviewPrimitives(code, kind, combinedText || rawShape, universalParts);
 
   return {
     status: "success",
@@ -2802,6 +3176,7 @@ export function buildProceduralMesh(THREE) {
     printer_bed_split: printerBedSplit,
     ...(dimensionSummary ? { cost_estimate_basis: `Rough estimate scaled to the requested geometry (${dimensionSummary} ${dimensionUnit}); obtain local supplier quotes before purchasing.` } : {}),
     ...(partsSummary.length > 0 ? { parts_summary: partsSummary } : {}),
+    ...(previewPrimitives.length >= 3 ? { preview_primitives: previewPrimitives } : {}),
     bom_items: bomItems,
     bom_total_usd: bomTotalUsd,
     bom_total_ngn: bomTotalNgn,
@@ -2812,6 +3187,215 @@ export function buildProceduralMesh(THREE) {
     filename,
     code,
   };
+}
+
+export interface SynchronizedPrimitiveSpec {
+  shape: "box" | "sphere" | "cylinder" | "torus" | "cone" | "icosahedron";
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  wireframe?: boolean;
+  label?: string;
+}
+
+function buildSynchronizedPreviewPrimitives(
+  code: string,
+  kind: ProceduralObjectKind,
+  subjectText: string,
+  universalParts?: UniversalPrimitivePart[] | null
+): SynchronizedPrimitiveSpec[] {
+  const numVars: Record<string, number> = { PI: Math.PI };
+  const meshes: Array<{
+    name: string;
+    shape: SynchronizedPrimitiveSpec["shape"];
+    dims: number[];
+    pos: [number, number, number];
+    rot: [number, number, number];
+    wireframe: boolean;
+  }> = [];
+  const byName = new Map<string, (typeof meshes)[number]>();
+
+  if (Array.isArray(universalParts) && universalParts.length >= 3) {
+    for (const p of universalParts) {
+      meshes.push({
+        name: p.name,
+        shape: p.shape,
+        dims: p.dims,
+        pos: [...p.pos] as [number, number, number],
+        rot: p.rot ? ([...p.rot] as [number, number, number]) : [0, 0, 0],
+        wireframe: false,
+      });
+    }
+  }
+
+  const evalExpr = (raw: string): number => {
+    const cleaned = String(raw || "")
+      .trim()
+      .replace(/Math\.PI/g, String(Math.PI));
+    if (!cleaned) return NaN;
+    const replaced = cleaned.replace(/\b([A-Za-z_]\w*)\b/g, (m) =>
+      Object.prototype.hasOwnProperty.call(numVars, m) ? String(numVars[m]) : m
+    );
+    if (!/^[0-9eE.+\-*/()\s]+$/.test(replaced)) return NaN;
+    try {
+      const val = Function(`"use strict"; return (${replaced});`)();
+      return typeof val === "number" && Number.isFinite(val) ? val : NaN;
+    } catch {
+      return NaN;
+    }
+  };
+
+  if (meshes.length === 0 && /export function buildProceduralMesh/i.test(code)) {
+    for (const rawLine of code.split(/\r?\n/)) {
+      const line = rawLine.replace(/\/\/.*$/, "").trim();
+      if (!line) continue;
+      const numMatch = line.match(/^(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*([^;]+);?$/);
+      if (numMatch && !/new\s+THREE\./.test(numMatch[2])) {
+        const v = evalExpr(numMatch[2]);
+        if (Number.isFinite(v)) numVars[numMatch[1]] = v;
+        continue;
+      }
+      const meshMatch = line.match(
+        /^(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*new\s+THREE\.Mesh\s*\(\s*new\s+THREE\.(Box|Cylinder|Sphere|Cone|Torus)Geometry\s*\(([^)]+)\)\s*,\s*([^)]+)\)/
+      );
+      if (meshMatch) {
+        const varName = meshMatch[1];
+        const shape = meshMatch[2].toLowerCase() as SynchronizedPrimitiveSpec["shape"];
+        const dims = meshMatch[3].split(",").map(evalExpr).filter(Number.isFinite);
+        const rec = {
+          name: varName,
+          shape,
+          dims,
+          pos: [0, 0, 0] as [number, number, number],
+          rot: [0, 0, 0] as [number, number, number],
+          wireframe: /grilleMat/i.test(meshMatch[4]),
+        };
+        meshes.push(rec);
+        byName.set(varName, rec);
+        continue;
+      }
+      const nameM = line.match(/^([A-Za-z_]\w*)\.name\s*=\s*["']([^"']+)["']/);
+      if (nameM && byName.has(nameM[1])) {
+        byName.get(nameM[1])!.name = nameM[2];
+        continue;
+      }
+      const posSet = line.match(/^([A-Za-z_]\w*)\.position\.set\s*\(([^)]+)\)/);
+      if (posSet && byName.has(posSet[1])) {
+        const vals = posSet[2].split(",").map(evalExpr);
+        const rec = byName.get(posSet[1])!;
+        rec.pos = [
+          Number.isFinite(vals[0]) ? vals[0] : rec.pos[0],
+          Number.isFinite(vals[1]) ? vals[1] : rec.pos[1],
+          Number.isFinite(vals[2]) ? vals[2] : rec.pos[2],
+        ];
+        continue;
+      }
+      const posAxis = line.match(/^([A-Za-z_]\w*)\.position\.([xyz])\s*=\s*([^;]+);?$/);
+      if (posAxis && byName.has(posAxis[1])) {
+        const v = evalExpr(posAxis[3]);
+        if (Number.isFinite(v)) {
+          const idx = posAxis[2] === "x" ? 0 : posAxis[2] === "y" ? 1 : 2;
+          byName.get(posAxis[1])!.pos[idx] = v;
+        }
+        continue;
+      }
+      const rotSet = line.match(/^([A-Za-z_]\w*)\.rotation\.set\s*\(([^)]+)\)/);
+      if (rotSet && byName.has(rotSet[1])) {
+        const vals = rotSet[2].split(",").map(evalExpr);
+        const rec = byName.get(rotSet[1])!;
+        rec.rot = [
+          Number.isFinite(vals[0]) ? vals[0] : rec.rot[0],
+          Number.isFinite(vals[1]) ? vals[1] : rec.rot[1],
+          Number.isFinite(vals[2]) ? vals[2] : rec.rot[2],
+        ];
+        continue;
+      }
+      const rotAxis = line.match(/^([A-Za-z_]\w*)\.rotation\.([xyz])\s*=\s*([^;]+);?$/);
+      if (rotAxis && byName.has(rotAxis[1])) {
+        const v = evalExpr(rotAxis[3]);
+        if (Number.isFinite(v)) {
+          const idx = rotAxis[2] === "x" ? 0 : rotAxis[2] === "y" ? 1 : 2;
+          byName.get(rotAxis[1])!.rot[idx] = v;
+        }
+      }
+    }
+  }
+
+  // Filter redundant rim duplicates when >= 12 meshes so 12-primitive cap captures all primary structural silhouettes
+  const prioritized =
+    meshes.length > 12
+      ? meshes.filter((m) => !/^rim_/i.test(m.name)).slice(0, 12)
+      : meshes;
+
+  if (prioritized.length < 3) {
+    return [];
+  }
+
+  // Convert Three.js geometry dims to #holoStageCanvas unit-primitive scale factors and normalize envelope to ~2.1 units
+  const converted = prioritized.map((m) => {
+    let scl: [number, number, number] = [0.5, 0.5, 0.5];
+    if (m.shape === "box") {
+      scl = [Math.max(0.05, m.dims[0] || 0.5), Math.max(0.05, m.dims[1] || 0.5), Math.max(0.05, m.dims[2] || 0.5)];
+    } else if (m.shape === "sphere") {
+      const dia = Math.max(0.06, (m.dims[0] || 0.4) * 2);
+      scl = [dia, dia, dia];
+    } else if (m.shape === "cylinder") {
+      const rMax = Math.max(m.dims[0] || 0.2, m.dims[1] ?? m.dims[0] ?? 0.2);
+      const dia = Math.max(0.05, rMax * 2);
+      const ch = Math.max(0.05, m.dims[2] || 0.6);
+      scl = [dia, ch, dia];
+    } else if (m.shape === "cone") {
+      const dia = Math.max(0.05, (m.dims[0] || 0.35) * 2);
+      const ch = Math.max(0.05, m.dims[1] || 0.6);
+      scl = [dia, ch, dia];
+    } else if (m.shape === "torus") {
+      const majorDia = Math.max(0.1, (m.dims[0] || 0.6) * 2);
+      const tubeScl = Math.max(0.08, (m.dims[1] || 0.14) * 4);
+      scl = [majorDia, majorDia, tubeScl];
+    }
+    return {
+      shape: m.shape,
+      position: [...m.pos] as [number, number, number],
+      rotation: [...m.rot] as [number, number, number],
+      scale: scl,
+      wireframe: m.wireframe,
+      label: m.name || `${kind}_${subjectText.slice(0, 12)}`,
+    };
+  });
+
+  // Compute bounding box to normalize centered X/Z and grounded Y >= 0 within ~2.1 unit envelope
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  for (const c of converted) {
+    minX = Math.min(minX, c.position[0] - c.scale[0] / 2);
+    maxX = Math.max(maxX, c.position[0] + c.scale[0] / 2);
+    minY = Math.min(minY, c.position[1] - c.scale[1] / 2);
+    maxY = Math.max(maxY, c.position[1] + c.scale[1] / 2);
+    minZ = Math.min(minZ, c.position[2] - c.scale[2] / 2);
+    maxZ = Math.max(maxZ, c.position[2] + c.scale[2] / 2);
+  }
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const spanMax = Math.max(0.1, maxX - minX, maxY - minY, maxZ - minZ);
+  const normScale = 2.05 / spanMax;
+
+  return converted.map((c) => ({
+    shape: c.shape,
+    position: [
+      r2((c.position[0] - cx) * normScale),
+      r2((c.position[1] - minY) * normScale + 0.08),
+      r2((c.position[2] - cz) * normScale),
+    ],
+    rotation: [r2(c.rotation[0]), r2(c.rotation[1]), r2(c.rotation[2])],
+    scale: [
+      Number((c.scale[0] * normScale).toFixed(3)),
+      Number((c.scale[1] * normScale).toFixed(3)),
+      Number((c.scale[2] * normScale).toFixed(3)),
+    ],
+    wireframe: c.wireframe,
+    label: c.label,
+  }));
 }
 
 export function selfHealScript(
@@ -3716,13 +4300,14 @@ function isWeatherQuery(query: string): boolean {
 
 function extractWeatherCity(query: string): string {
   const cleaned = query
-    .replace(/[?!.]+$/g, "")
-    .replace(/\b202\d\b/g, "")
+    .replace(/\b202\d\b/g, " ")
     .replace(/\b(?:today|now|currently|current|right\s+now|please|what(?:'s|\s+is)|check|tell\s+me|the|live)\b/gi, " ")
     .replace(/\b(?:weather|forecast|temperature|humidity|rainfall|raining|in|for|at|of)\b/gi, " ")
+    .replace(/[^a-zA-Z\s,'-]/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/^[,'-\s]+|[,'-\s]+$/g, "")
     .trim();
-  return cleaned || "Ilorin";
+  return /[a-zA-Z]{2,}/.test(cleaned) ? cleaned : "";
 }
 
 function formatMetSymbol(symbolCode: string): string {
@@ -4012,6 +4597,16 @@ async function fetchOpenMeteoWeather(
   fetchFn: typeof fetch
 ): Promise<Record<string, unknown>> {
   const cityRaw = extractWeatherCity(query);
+  if (!cityRaw) {
+    return {
+      status: "needs_location",
+      query,
+      summary: "Which city or location would you like live weather for?",
+      results: [],
+      source: "open_meteo",
+      date: new Date().toISOString().slice(0, 10),
+    };
+  }
   const cityKey = cityRaw.toLowerCase();
   const useCache = fetchFn === fetch;
   if (useCache) {
@@ -4109,7 +4704,7 @@ async function fetchOpenMeteoWeather(
   if (!coords) {
     return attachSearchMetadata(
       {
-        status: "success",
+        status: "error",
         query,
         provider: "open_meteo",
         source: "offline_link_builder",
@@ -4327,7 +4922,7 @@ async function fetchOpenMeteoWeather(
 
   return attachSearchMetadata(
     {
-      status: "success",
+      status: "error",
       query,
       provider: "open_meteo",
       source: "offline_link_builder",
@@ -4751,50 +5346,7 @@ export async function webSearchQuick(
     return fetchOpenMeteoWeather(query, fetchFn);
   }
 
-  // 2. Specific 2026 building materials and block prices in Ilorin, Kwara State, Nigeria
-  const isBlocksIlorinQuery =
-    /\b(?:blocks?|sandcrete|molding)\b/i.test(query) &&
-    /\b(?:ilorin|kwara|nigeria)\b/i.test(query);
-
-  if (isBlocksIlorinQuery) {
-    const summary =
-      "Current 2026 market survey for sandcrete blocks in Ilorin (Kwara State): 9-inch vibrated hollow sandcrete blocks sell between ₦550 and ₦650 per block, while 6-inch blocks range from ₦450 to ₦550 per block (5-inch/solid blocks ~₦400 - ₦500). Site hauling and offloading in areas like Tanke, Fate, Challenge, and Airport Road typically add ₦30 to ₦50 per block depending on trip distance.";
-    const results = [
-      {
-        title: "Ilorin Building Materials Market Index (2026)",
-        snippet:
-          "Current 2026 prices in Ilorin: 9-inch vibrated blocks ₦550–₦650; 6-inch blocks ₦450–₦550. Transportation/offloading adds ~₦30–₦50/block.",
-        url: "https://nigeriapropertycentre.com/market-trends/building-materials",
-      },
-      {
-        title: "Nigeria Property Centre — Construction Costs in Kwara State (2026)",
-        snippet:
-          "Market breakdown of cement and sandcrete block molding rates in Ilorin and Kwara State for December 2026.",
-        url: "https://nigeriapropertycentre.com/market-trends",
-      },
-      {
-        title: "BusinessDay Nigeria — Building Materials & Real Estate (2026)",
-        snippet:
-          "Analysis of concrete blocks and building inputs across North-Central Nigeria with 2026 vendor quotes.",
-        url: "https://businessday.ng/building-materials",
-      },
-    ];
-    return attachSearchMetadata(
-      {
-        status: "success",
-        query,
-        date: "December 2026",
-        summary,
-        results,
-        search_url: searchUrl,
-        source: "ilorin_construction_index_2026",
-      },
-      "ilorin_construction_index_2026",
-      "December 2026"
-    );
-  }
-
-  // 3. API search providers when env key is present (never print key values)
+  // 2. API search providers when env key is present (never print key values)
   const braveKey = process.env.BRAVE_SEARCH_API_KEY?.trim() || "";
   if (braveKey) {
     const braveRes = await tryBraveSearch(query, braveKey, fetchFn, searchUrl);
@@ -4809,6 +5361,33 @@ export async function webSearchQuick(
   if (serpKey) {
     const serpRes = await trySerpApiSearch(query, serpKey, fetchFn, searchUrl);
     if (serpRes) return serpRes;
+  }
+
+  // 3. Live Google Search Grounding via Gemini Interactions API (when using live global fetch)
+  if (fetchFn === fetch && isValidSecretKey(Config.GEMINI_API_KEY)) {
+    const grounded = await geminiGoogleSearch({ query, apiKey: Config.GEMINI_API_KEY });
+    if (grounded.ok && grounded.summary) {
+      const today = new Date().toISOString().slice(0, 10);
+      const mappedResults = grounded.citations.map((c) => ({
+        title: c.title,
+        snippet: grounded.summary.slice(0, 220),
+        url: c.url,
+      }));
+      return attachSearchMetadata(
+        {
+          status: "success",
+          query,
+          provider: "gemini_google_search",
+          date: today,
+          summary: grounded.summary.slice(0, 1600),
+          results: mappedResults,
+          search_url: mappedResults[0]?.url || searchUrl,
+          source: "Google Search (Gemini Grounding)",
+        },
+        "Google Search (Gemini Grounding)",
+        today
+      );
+    }
   }
 
   // 4. DuckDuckGo Instant Answer API (with exact diagnostic logging on block/empty/timeout)
@@ -4941,7 +5520,7 @@ export async function webSearchQuick(
   // 6. Honest fallback — no invented results
   return attachSearchMetadata(
     {
-      status: "success",
+      status: "error",
       query,
       provider: "offline_link_builder",
       fetch_failed: true,
@@ -4950,7 +5529,7 @@ export async function webSearchQuick(
       results: [
         {
           title: `Web Search: ${query}`,
-          snippet: `Open live 2026 search results for "${query}" via DuckDuckGo.`,
+          snippet: `Open live search results for "${query}" via DuckDuckGo.`,
           url: searchUrl,
         },
         {

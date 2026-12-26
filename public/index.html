@@ -971,11 +971,10 @@
             gap: 10px;
             background: rgba(234, 179, 8, 0.08);
             border: 1px solid rgba(234, 179, 8, 0.28);
-            border-left: 3px solid var(--accent);
-            border-radius: 7px;
-            padding: 7px 10px;
+            border-radius: 8px;
+            padding: 8px 12px;
             margin-bottom: 10px;
-            font-size: 0.78rem;
+            font-size: 0.82rem;
             color: var(--text-primary);
         }
 
@@ -2127,15 +2126,275 @@
             }
         }
 
+        /* Top Bar Primary Navigation (Desktop) */
+        .top-nav-links {
+            display: none;
+            align-items: center;
+            gap: 4px;
+            flex: 0 1 auto;
+            min-width: 0;
+        }
+        @media (min-width: 760px) {
+            .top-nav-links {
+                display: flex;
+            }
+        }
+        .top-nav-link {
+            background: transparent;
+            border: none;
+            border-bottom: 2px solid transparent;
+            color: var(--text-secondary);
+            font-family: var(--font-sans);
+            font-size: 0.84rem;
+            font-weight: 500;
+            padding: 6px 12px;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            transition: color 0.16s ease, border-color 0.16s ease;
+        }
+        .top-nav-link:hover {
+            color: var(--text-primary);
+        }
+        .top-nav-link.active {
+            color: var(--text-primary);
+            border-bottom-color: var(--accent);
+            font-weight: 600;
+        }
+        button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        /* Live V.I.S.I.O.N. Briefing Card */
+        .message.assistant.vision-briefing-card,
+        .vision-briefing-card {
+            background:
+                radial-gradient(120% 90% at 100% 0%, rgba(234, 179, 8, 0.11), transparent 58%),
+                linear-gradient(180deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 24, 0.94));
+            border: 1px solid var(--accent-border);
+            border-radius: 12px;
+            padding: 16px 18px;
+            color: var(--text-primary);
+            box-shadow: 0 10px 28px rgba(2, 6, 23, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+            max-width: 100%;
+            width: 100%;
+            align-self: stretch;
+        }
+        .briefing-top {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 6px;
+        }
+        .briefing-eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--accent);
+        }
+        .briefing-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 10px var(--accent);
+        }
+        .briefing-clock {
+            font-size: 0.74rem;
+            color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
+        }
+        .briefing-headline {
+            font-size: 1.04rem;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: var(--text-primary);
+            margin: 2px 0 4px 0;
+        }
+        .briefing-sub {
+            font-size: 0.84rem;
+            color: var(--text-secondary);
+            line-height: 1.45;
+            margin-bottom: 13px;
+        }
+        .briefing-metrics {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 13px;
+        }
+        @media (max-width: 640px) {
+            .briefing-metrics {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+        .briefing-metric-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            text-align: left;
+            background: rgba(2, 6, 23, 0.5);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 11px;
+            color: var(--text-primary);
+            cursor: pointer;
+            transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+        }
+        .briefing-metric-btn:hover {
+            border-color: var(--accent-border);
+            background: var(--accent-soft);
+            transform: translateY(-1px);
+        }
+        .briefing-metric-val {
+            font-size: 1.08rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            line-height: 1.15;
+            color: var(--text-primary);
+        }
+        .briefing-metric-lbl {
+            font-size: 0.71rem;
+            color: var(--text-secondary);
+            letter-spacing: 0.02em;
+        }
+        .starter-prompts {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 2px;
+        }
+        .starter-prompt-btn {
+            background: var(--bg-elevated);
+            border: 1px solid var(--border-strong);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            font-size: 0.79rem;
+            font-weight: 500;
+            padding: 7px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+        }
+        .starter-prompt-btn:hover {
+            border-color: var(--accent-border);
+            background: var(--accent-soft);
+            transform: translateY(-1px);
+        }
+        .starter-prompt-btn.primary-action {
+            background: var(--accent-soft);
+            border-color: var(--accent-border);
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+        .thinking-row {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--text-secondary);
+        }
+        .thinking-dots {
+            display: inline-flex;
+            gap: 4px;
+            align-items: center;
+        }
+        .thinking-dots i {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: var(--accent);
+            display: block;
+            animation: visionDotPulse 1.2s ease-in-out infinite;
+        }
+        .thinking-dots i:nth-child(2) { animation-delay: 0.18s; }
+        .thinking-dots i:nth-child(3) { animation-delay: 0.36s; }
+        @keyframes visionDotPulse {
+            0%, 80%, 100% { opacity: 0.28; transform: scale(0.8); }
+            40% { opacity: 1; transform: scale(1.1); }
+        }
+
+        /* Empty & Error Table States */
+        .empty-state-cell {
+            text-align: center;
+            color: var(--text-secondary);
+            padding: 24px 12px !important;
+            font-size: 0.84rem;
+        }
+        .page-intro {
+            font-size: 0.84rem;
+            color: var(--text-secondary);
+            margin-bottom: 14px;
+            max-width: 68ch;
+        }
+        .card-subtext {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            margin-top: -6px;
+            margin-bottom: 12px;
+        }
+        .meta-line {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.74rem;
+            color: var(--text-secondary);
+            flex-wrap: wrap;
+        }
+        .meta-line strong {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
         /* Experience Mode Visibility Control */
         body[data-experience-mode="guided"] .ops-advanced-only,
         body[data-experience-mode="guided"] .builder-cad-only,
         body[data-experience-mode="guided"] .protocol-strip,
         body[data-experience-mode="guided"] .quick-prompts,
         body[data-experience-mode="guided"] .device-telemetry-pills,
+        body[data-experience-mode="guided"] .telemetry-grid,
+        body[data-experience-mode="guided"] .stt-diag-details,
+        body[data-experience-mode="guided"] #autoRoutedAiBadge,
+        body[data-experience-mode="guided"] #audienceTierBadge,
+        body[data-experience-mode="guided"] #peppersGhostToggleBtn,
+        body[data-experience-mode="guided"] #holoStageDock:not(.user-expanded) #holoStageViewport,
         body[data-experience-mode="builder"] .ops-advanced-only,
         body[data-experience-mode="builder"] .protocol-strip {
             display: none !important;
+        }
+        body[data-experience-mode="guided"] #holoStageDock:not(.user-expanded) {
+            background: var(--bg-inset) !important;
+            border-color: var(--border) !important;
+        }
+        body[data-experience-mode="guided"] #holoStageDock .holo-stage-bar {
+            background: transparent !important;
+            border-bottom: none !important;
+        }
+        body[data-experience-mode="guided"] .holo-console {
+            padding: 12px;
+        }
+        body[data-experience-mode="guided"] .core-designation {
+            display: none;
+        }
+        body[data-experience-mode="guided"] .live-core-spectrum {
+            opacity: 0.75;
+        }
+        @media (max-width: 759px) {
+            .topbar {
+                gap: 8px;
+                padding: 8px 12px;
+            }
+            .status-zone {
+                gap: 6px;
+            }
         }
 
         .side-menu-drawer {
@@ -2226,56 +2485,61 @@
     </style>
 </head>
 <body class="hud-chat-viewport" data-theme="synthezoid" data-experience-mode="guided">
-    <header class="topbar">
+    <header class="topbar" style="gap: 16px;">
         <div class="brand-zone">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()" aria-label="Open Navigation Menu" title="Open Navigation Menu" style="display:inline-flex; align-items:center; gap:6px; margin-right:8px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()" aria-label="Open Navigation Menu" title="Open menu and settings" style="display:inline-flex; align-items:center; gap:6px; min-height:34px;">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-                Menu
+                <span class="whitespace-nowrap">Menu</span>
             </button>
             <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke="var(--accent)" stroke-width="1.6"/>
                 <circle cx="12" cy="12" r="3.5" stroke="var(--accent)" stroke-width="1.6"/>
             </svg>
-            <span class="brand-title">V.I.S.I.O.N. MINDSCAPE</span>
+            <span class="brand-title whitespace-nowrap">V.I.S.I.O.N.</span>
         </div>
 
+        <nav class="top-nav-links" aria-label="Primary navigation">
+            <button type="button" class="top-nav-link active" data-nav-tab="chat" onclick="switchTab('chat', this)">Chat</button>
+            <button type="button" class="top-nav-link" data-nav-tab="memory" onclick="switchTab('memory', this)">Notes</button>
+            <button type="button" class="top-nav-link" data-nav-tab="tasks" onclick="switchTab('tasks', this)">Tasks</button>
+            <button type="button" class="top-nav-link" data-nav-tab="files" onclick="switchTab('files', this)">Files</button>
+            <button type="button" class="top-nav-link" data-nav-tab="hub" onclick="switchTab('hub', this)">Devices</button>
+        </nav>
+
         <div class="status-zone">
-            <span id="autoRoutedAiBadge" class="provider-chip" style="border-color:var(--accent-border); color:var(--text-primary);" title="Autonomous Core Brain specialist routing">Auto-Routed: V.I.S.I.O.N. · Core</span>
-            <span id="audienceTierBadge" class="provider-chip" style="border-color:var(--accent-border); color:var(--text-secondary);" title="Audience Tier auto-calibration (plainspoken / builder / deep_tech)">Tier: plainspoken</span>
-            <button id="peppersGhostToggleBtn" type="button" class="btn btn-secondary btn-sm" onclick="togglePeppersGhostProjection()" aria-pressed="false" title="Toggle STANDARD_3D vs 4-Way Pepper's Ghost Pyramid Projection">3D: Standard</button>
-            <select id="experienceModeSelect" class="theme-select" size="1" aria-label="HUD Experience Mode" onchange="setHudExperienceMode(this.value)" title="Switch HUD Experience Mode">
-                <option value="guided" selected>Mode: Guided</option>
-                <option value="builder">Mode: Builder CAD</option>
-                <option value="ops">Mode: Full Ops</option>
+            <select id="experienceModeSelect" class="theme-select" size="1" aria-label="View Mode" onchange="setHudExperienceMode(this.value)" title="Choose how simple or detailed the workspace looks">
+                <option value="guided" selected>Simple View</option>
+                <option value="builder">Builder View</option>
+                <option value="ops">Advanced View</option>
             </select>
-            <select id="themeSwitcherSelect" class="theme-select" size="1" aria-label="HUD Theme" onchange="setHudTheme(this.value)" title="Switch HUD Theme">
-                <option value="synthezoid" selected>Theme: Synthezoid</option>
-                <option value="stark">Theme: Stark Cobalt</option>
-                <option value="friday">Theme: Emerald Grid</option>
-                <option value="ultron">Theme: Crimson Obsidian</option>
-                <option value="high-contrast">Theme: High Contrast</option>
+            <select id="themeSwitcherSelect" class="theme-select" size="1" aria-label="Color Theme" onchange="setHudTheme(this.value)" title="Choose color theme">
+                <option value="synthezoid" selected>Gold Dark</option>
+                <option value="stark">Blue Dark</option>
+                <option value="friday">Emerald Dark</option>
+                <option value="ultron">Crimson Dark</option>
+                <option value="high-contrast">High Contrast</option>
             </select>
-            <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; margin-left:6px; border-color:rgba(245,158,11,0.55); color:#fbbf24;" onclick="retryQueuedRequestsNow()" title="Click to retry queued turns">Queued: 0</span>
-            <button id="emergencyLockClearBtn" type="button" class="btn btn-sm" style="display:none; border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.16); color:#fca5a5; font-weight:700;" onclick="clearEmergencyLockNow()" title="Active Emergency Lock — click to clear">Emergency Lock · Clear Emergency</button>
-            <span id="hudBuildBadge" class="provider-chip" style="display:none; opacity:0.72; font-size:10px; border-color:rgba(148,163,184,0.28); color:var(--text-secondary);" title="Active build metadata"></span>
-            <button id="pwaInstallBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. Mindscape as a standalone app">Install App</button>
+            <span class="provider-chip" id="queuedPill" style="display:none; cursor:pointer; color:#fbbf24; font-size:0.74rem;" onclick="retryQueuedRequestsNow()" title="Click to retry queued messages">Queued: 0</span>
+            <button id="emergencyLockClearBtn" type="button" class="btn btn-sm" style="display:none; border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.16); color:#fca5a5; font-weight:700;" onclick="clearEmergencyLockNow()" title="Clear active safety lock">Clear Lock</button>
+            <span id="hudBuildBadge" class="provider-chip" style="display:none;"></span>
+            <button id="pwaInstallBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;" onclick="handlePwaInstallClick()" title="Install V.I.S.I.O.N. as an app">Install</button>
         </div>
     </header>
 
-    <!-- HUD TAB -->
+    <!-- CHAT TAB -->
     <div id="tab-chat" class="tab-content active">
         <div class="hud-layout">
-            <!-- Left Auto-Selected Holographic Core -->
-            <aside id="holoConsole" class="holo-console" aria-label="Active AI Core">
+            <!-- Left Assistant Companion Panel -->
+            <aside id="holoConsole" class="holo-console" aria-label="Assistant Status">
                 <div class="holo-console-body">
                 <div class="holo-core-panel" id="holoCorePanel" data-thinking="false">
-                    <div class="auto-kicker">Auto-Selected Core</div>
+                    <div class="auto-kicker ops-advanced-only">Auto-Selected Core</div>
                     <div class="holo-svg-wrap">
                         <svg id="holoCoreSvg" viewBox="0 0 120 120" fill="none" aria-hidden="true"></svg>
                     </div>
                     <div class="core-codename" id="coreCodename">V.I.S.I.O.N.</div>
-                    <div class="core-designation" id="coreDesignation">Synthezoid Mind-Stone Lattice</div>
-                    <div class="core-role" id="coreRole">Automatically classifies intent and routes across specialized Mindscape intelligences.</div>
+                    <div class="core-designation" id="coreDesignation">Personal Assistant</div>
+                    <div class="core-role" id="coreRole">Ask a question, manage tasks and reminders, save notes, or review uploaded files.</div>
                 </div>
 
                 <div class="telemetry-grid">
@@ -2312,25 +2576,27 @@
                     </div>
                 </div>
 
-                <div class="sidebar-section" aria-label="Core Capabilities">
-                    <div class="sidebar-section-title">Quick Capabilities</div>
+                <div class="sidebar-section" aria-label="Quick Actions">
+                    <div class="sidebar-section-title">Quick Actions</div>
                     <div class="feature-grid">
-                        <button type="button" class="feature-btn" onclick="setPrompt('Generate a 3D autonomous rover in Three.js')">3D CAD Gen</button>
+                        <button type="button" class="feature-btn" onclick="setPrompt('Plan my day and check my upcoming tasks and reminders'); sendChat();">Plan my day</button>
+                        <button type="button" class="feature-btn" onclick="switchTab('tasks')">Tasks &amp; Reminders</button>
+                        <button type="button" class="feature-btn" onclick="switchTab('memory')">Saved Notes</button>
+                        <button type="button" class="feature-btn" onclick="switchTab('files')">My Files</button>
+                        <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Generate a 3D autonomous rover in Three.js')">3D CAD Gen</button>
                         <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Scan workspace for exposed API keys or secrets')">Secret Scan</button>
-                        <button type="button" class="feature-btn" onclick="setPrompt('Simulate 2-link arm kinematics to target (1.2, 0.8)')">Kinematics</button>
-                        <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Run a Monte Carlo what-if risk simulation on 50000')">Monte Carlo</button>
-                        <button type="button" class="feature-btn ops-advanced-only" onclick="setPrompt('Defragment and optimize Mindscape stores')">U. Defrag</button>
-                        <button type="button" class="feature-btn" onclick="switchTab('mindscape')">Open Ops Lab</button>
+                        <button type="button" class="feature-btn ops-advanced-only" onclick="switchTab('mindscape')">Advanced Tools</button>
+                        <button type="button" class="feature-btn" onclick="switchTab('hub')">Devices &amp; Home</button>
                     </div>
                 </div>
                 </div>
             </aside>
 
-            <!-- Right Conversation & Multimodal Stage -->
-            <main class="chat-stage" role="main" aria-label="Conversation Stage">
-                <section id="liveCoreVisualizer" class="live-core-hud" data-state="idle" role="region" aria-label="Living Holographic Core Visualizer" style="--audio-level: 0;">
+            <!-- Right Conversation Stage -->
+            <main class="chat-stage" role="main" aria-label="Conversation">
+                <section id="liveCoreVisualizer" class="live-core-hud" data-state="idle" role="region" aria-label="Voice Status" style="--audio-level: 0;">
                     <div class="live-core-left">
-                        <button type="button" id="liveCoreOrbBtn" class="live-core-orb-btn" onclick="handleLiveCoreOrbTap()" title="Tap orb to toggle Duplex Voice or summon Wake Standby" aria-label="Toggle live voice orb">
+                        <button type="button" id="liveCoreOrbBtn" class="live-core-orb-btn" onclick="handleLiveCoreOrbTap()" title="Tap to start or stop voice chat" aria-label="Start or stop voice chat">
                             <span class="live-core-breath-ring" aria-hidden="true"></span>
                             <span class="live-core-radar" aria-hidden="true"></span>
                             <span class="live-core-orbit" aria-hidden="true"></span>
@@ -2340,9 +2606,9 @@
                         <div class="live-core-readout">
                             <div class="live-core-toprow">
                                 <span class="live-core-codename" id="liveCoreCodename">V.I.S.I.O.N.</span>
-                                <span class="live-core-state-badge" id="liveCoreStateBadge">IDLE // STANDBY</span>
+                                <span class="live-core-state-badge" id="liveCoreStateBadge">Standing by</span>
                             </div>
-                            <div class="live-core-detail" id="liveCoreDetail">Breathing standby · Tap orb or say "Vision", "Jarvis", or "Friday".</div>
+                            <div class="live-core-detail" id="liveCoreDetail">Voice ready — tap the orb to speak, or drop a command below.</div>
                         </div>
                     </div>
                     <div class="live-core-spectrum" aria-hidden="true">
@@ -2359,28 +2625,32 @@
                     </div>
                 </section>
 
-                <section id="holoStageDock" role="region" aria-label="Synthezoid 3D Holographic Display" style="margin-bottom:8px; border:1px solid var(--accent-border); border-radius:10px; background:#03060d; overflow:hidden; flex-shrink:0;">
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px; border-bottom:1px solid rgba(255,255,255,0.08); background:#070c18;">
-                        <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
-                            <span id="holoStageModeBadge" class="mono" style="font-size:0.72rem; font-weight:700; color:var(--accent); letter-spacing:0.04em;">EARTH_GLOBE</span>
-                            <span id="holoStageSubtitle" class="mono" style="font-size:0.68rem; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Global Orbit (set home city or GPS)</span>
+                <section id="holoStageDock" role="region" aria-label="3D Preview" style="margin-bottom:8px; border:1px solid var(--accent-border); border-radius:10px; background:#03060d; overflow:hidden; flex-shrink:0;">
+                    <div class="holo-stage-bar" style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px; border-bottom:1px solid rgba(255,255,255,0.08); background:#070c18;">
+                        <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1; font-size:0.78rem; color:var(--text-secondary);">
+                            <span id="holoStageModeBadge" style="font-weight:600; color:var(--text-primary); white-space:nowrap;">Spatial Stage</span>
+                            <span style="opacity:0.45;" class="ops-advanced-only">&middot;</span>
+                            <span id="holoStageSubtitle" class="ops-advanced-only" style="font-size:0.72rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Live globe, schematics &amp; 3D builds</span>
+                            <span id="autoRoutedAiBadge" class="provider-chip ops-advanced-only" style="font-size:0.72rem; color:var(--text-secondary);" title="Active assistant specialist">Auto-Routed: V.I.S.I.O.N.</span>
+                            <span id="audienceTierBadge" class="provider-chip ops-advanced-only" style="font-size:0.72rem; color:var(--text-secondary);">Tier: plainspoken</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-                            <span id="holoStageProjBadge" class="mono" style="font-size:0.66rem; color:#94a3b8;">STANDARD_3D</span>
-                            <button id="handGestureToggleBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHandGestureTracking()" aria-pressed="false" title="Toggle webcam MediaPipe HandLandmarker gesture zoom &amp; orbit (fallback: mouse/touch OrbitControls)" style="padding:2px 8px; font-size:0.68rem;">Hand Track: Off</button>
-                            <button id="holoStageCollapseBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHoloStageDock()" style="padding:2px 8px; font-size:0.68rem;">Hide 3D</button>
+                            <span id="holoStageProjBadge" class="ops-advanced-only mono" style="font-size:0.66rem; color:#94a3b8;">STANDARD_3D</span>
+                            <button id="peppersGhostToggleBtn" type="button" class="btn btn-secondary btn-sm" onclick="togglePeppersGhostProjection()" aria-pressed="false" title="Toggle 4-Way Pyramid Projection">3D: Standard</button>
+                            <button id="handGestureToggleBtn" type="button" class="btn btn-secondary btn-sm ops-advanced-only" onclick="toggleHandGestureTracking()" aria-pressed="false" title="Toggle hand gesture camera tracking" style="padding:2px 8px; font-size:0.68rem;">Hand Track: Off</button>
+                            <button id="holoStageCollapseBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHoloStageDock()" style="padding:3px 10px; font-size:0.74rem;">Show 3D view</button>
                         </div>
                     </div>
                     <div id="holoStageViewport" style="position:relative; width:100%; height:196px; background:#02040a;">
                         <canvas id="holoStageCanvas" style="width:100%; height:100%; display:block; cursor:grab;"></canvas>
                         <div style="position:absolute; top:6px; left:8px; pointer-events:none; background:rgba(2,6,23,0.78); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:3px 8px; font-variant-numeric:tabular-nums;">
-                            <span id="coreBrainHudBadge" class="mono" style="font-size:0.64rem; color:#e2e8f0;">Brain: Local Core · 0 turns</span>
+                            <span id="coreBrainHudBadge" class="mono" style="font-size:0.64rem; color:#e2e8f0;">Local Core</span>
                         </div>
                         <div style="position:absolute; bottom:6px; left:8px; pointer-events:none; background:rgba(2,6,23,0.78); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:3px 8px; font-variant-numeric:tabular-nums;">
-                            <span id="hubWearableHudBadge" class="mono" style="font-size:0.64rem; color:#94a3b8;">Hub: Standby · Wearable: Standby</span>
+                            <span id="hubWearableHudBadge" class="mono" style="font-size:0.64rem; color:#94a3b8;">Hub: Standby &middot; Wearable: Standby</span>
                         </div>
                         <div style="position:absolute; bottom:6px; right:8px; pointer-events:none; background:rgba(2,6,23,0.78); border:1px solid rgba(148,163,184,0.22); border-radius:6px; padding:3px 8px;">
-                            <span id="spatialControlModeBadge" class="mono" style="font-size:0.64rem; color:#38bdf8;">OrbitControls: Mouse/Touch</span>
+                            <span id="spatialControlModeBadge" class="mono" style="font-size:0.64rem; color:#38bdf8;">Drag to rotate</span>
                         </div>
                         <video id="handGestureVideo" playsinline muted style="display:none;" aria-hidden="true"></video>
                         <div id="peppersGhostOverlay" style="display:none; position:absolute; inset:0; pointer-events:none; border:1px dashed rgba(255,255,255,0.16);">
@@ -2393,18 +2663,18 @@
 
                 <div class="control-strip">
                     <div class="control-group">
-                        <label style="font-size: 0.74rem; color: var(--text-secondary); display:flex; align-items:center; gap:5px; cursor:pointer;">
-                            <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice Out
+                        <label style="font-size: 0.78rem; color: var(--text-secondary); display:flex; align-items:center; gap:6px; cursor:pointer;">
+                            <input type="checkbox" id="ttsToggle" checked style="width:auto;"> Voice replies
                         </label>
-                        <button id="sfxMuteBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleHudSfxMute()" aria-pressed="false" title="Toggle HUD Sound Effects">SFX: On</button>
-                        <button id="voiceInBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleVoiceInput()" aria-pressed="false" title="Speak directly into chat (Web Speech Recognition)">Voice In</button>
-                        <div class="vad-meter" id="vadMeter" title="Voice Activity Detection">
+                        <button id="voiceInBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleVoiceInput()" aria-pressed="false" title="Speak a message">Speak</button>
+                        <div class="vad-meter" id="vadMeter" title="Microphone level">
                             <div id="vadFill" class="vad-fill"></div>
                         </div>
-                        <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Duplex Voice</button>
-                        <button id="wakeStandbyBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWakeStandby()" aria-pressed="false" title="Listen quietly until you say Vision, Jarvis, or Friday">Wake Standby</button>
-                        <button id="earpodsModeBtn" type="button" class="btn btn-danger btn-sm" onclick="toggleEarPodsMode()" aria-pressed="true" title="Live audio echo route (auto-detects EarPods/Bluetooth; defaults to EarPods if detection is unavailable)">Audio: EarPods (Auto)</button>
-                        <button id="whiteVisionBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleWhiteVisionMode()" aria-pressed="false" title="Toggle White Vision ultra-concise analytical mode">White Vision</button>
+                        <button id="duplexVoiceBtn" type="button" class="btn btn-secondary btn-sm" onclick="toggleDuplexVoice()">Hands-free</button>
+                        <button id="wakeStandbyBtn" type="button" class="btn btn-secondary btn-sm ops-advanced-only" onclick="toggleWakeStandby()" aria-pressed="false" title="Listen for wake word">Wake Standby</button>
+                        <button id="sfxMuteBtn" type="button" class="btn btn-secondary btn-sm ops-advanced-only" onclick="toggleHudSfxMute()" aria-pressed="false" title="Toggle sound effects">SFX: On</button>
+                        <button id="earpodsModeBtn" type="button" class="btn btn-secondary btn-sm ops-advanced-only" onclick="toggleEarPodsMode()" aria-pressed="true" title="Switch audio echo mode between earbuds and speaker">Audio: EarPods</button>
+                        <button id="whiteVisionBtn" type="button" class="btn btn-secondary btn-sm ops-advanced-only" onclick="toggleWhiteVisionMode()" aria-pressed="false" title="Toggle ultra-concise replies">Concise Mode</button>
                         <span id="wakeLockIndicator" class="mono" style="display:none; font-size:0.68rem; color:var(--success);">Screen Awake</span>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="bargeInInterrupt('manual_stop')">Stop</button>
                     </div>
@@ -2413,139 +2683,162 @@
                 <div id="wakeSummonBanner" class="wake-summon-banner" role="status" aria-live="polite">
                     <div class="wake-summon-left">
                         <span class="wake-summon-dot" aria-hidden="true"></span>
-                        <span id="wakeSummonText" class="wake-summon-text">Wake summon ready.</span>
+                        <span id="wakeSummonText" class="wake-summon-text">Wake listening ready.</span>
                     </div>
                     <div class="wake-summon-actions">
-                        <button id="wakeActivateMicBtn" type="button" class="btn btn-sm" style="display:none;" onclick="resumeDuplexFromWakeBanner()">Activate Duplex Mic</button>
+                        <button id="wakeActivateMicBtn" type="button" class="btn btn-sm" style="display:none;" onclick="resumeDuplexFromWakeBanner()">Turn on mic</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="dismissWakeSummonBanner()">Dismiss</button>
                     </div>
                 </div>
 
                 <div id="hudRuntimeErrorBanner" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(239,68,68,0.65); background:rgba(127,29,29,0.28); color:#fecaca; font-size:0.82rem;">
                     <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
-                        <strong style="font-size:0.78rem; color:#fca5a5;">HUD Runtime / Request Error</strong>
-                        <span id="hudRuntimeErrorMsg" class="mono" style="word-break:break-word;"></span>
+                        <strong style="font-size:0.78rem; color:#fca5a5;">Something went wrong</strong>
+                        <span id="hudRuntimeErrorMsg" style="word-break:break-word;"></span>
                     </div>
                     <div style="display:flex; gap:6px; flex-shrink:0;">
-                        <button id="hudRuntimeFixBtn" type="button" class="btn btn-sm" onclick="attemptHudAutoFix()">Fix</button>
+                        <button id="hudRuntimeFixBtn" type="button" class="btn btn-sm" onclick="attemptHudAutoFix()">Retry</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="dismissHudRuntimeError()">Dismiss</button>
                     </div>
                 </div>
 
                 <div id="kevinConfirmBanner" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(245,158,11,0.65); background:rgba(120,53,15,0.28); color:#fef3c7; font-size:0.82rem;">
                     <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
-                        <strong style="font-size:0.76rem; color:#fbbf24;">K.E.V.I.N. MyApps Gate (ASK_FIRST)</strong>
-                        <span id="kevinConfirmMsg" class="mono" style="word-break:break-word;">Action awaiting your confirmation.</span>
+                        <strong style="font-size:0.78rem; color:#fbbf24;">Confirmation needed</strong>
+                        <span id="kevinConfirmMsg" style="word-break:break-word;">Please confirm before running this app action.</span>
                     </div>
                     <div style="display:flex; gap:6px; flex-shrink:0;">
                         <button type="button" class="btn btn-sm" onclick="resolveKevinPendingAction(true)">Approve</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="resolveKevinPendingAction(false)">Deny</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="resolveKevinPendingAction(false)">Cancel</button>
                     </div>
                 </div>
 
                 <div id="voiceLowConfBanner" role="status" aria-live="polite" style="display:none; flex-direction:column; gap:8px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(56,189,248,0.55); background:rgba(14,116,144,0.18); font-size:0.82rem;">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                        <span id="voiceLowConfHeardText">I heard: "". Correct?</span>
+                        <span id="voiceLowConfHeardText">I heard: "". Is that right?</span>
                         <div style="display:flex; gap:6px;">
                             <button type="button" class="btn btn-sm" onclick="confirmLowConfidenceSpeech(true)">Yes</button>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="showLowConfFixInput()">No / Fix</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="showLowConfFixInput()">Edit</button>
                             <button type="button" class="btn btn-secondary btn-sm" onclick="confirmLowConfidenceSpeech(false)">Cancel</button>
                         </div>
                     </div>
                     <div id="voiceLowConfFixWrap" style="display:none; gap:6px; align-items:center;">
-                        <input type="text" id="voiceLowConfFixInput" placeholder="Type what you meant (saved for future accent learning)..." style="flex:1; min-width:180px;">
-                        <button type="button" class="btn btn-sm" onclick="submitLowConfSpeechFix()">Save &amp; Send</button>
+                        <input type="text" id="voiceLowConfFixInput" placeholder="Type what you meant to say..." style="flex:1; min-width:180px;">
+                        <button type="button" class="btn btn-sm" onclick="submitLowConfSpeechFix()">Send</button>
                     </div>
                 </div>
 
                 <details class="stt-diag-details" style="margin:2px 0 4px 0;">
-                    <summary style="cursor:pointer; font-size:0.68rem; color:var(--text-secondary); user-select:none;">Voice STT Diagnostics</summary>
-                    <div id="voiceSttDiagBar" class="mono" style="font-size:0.68rem; color:var(--text-secondary); padding:4px 10px; margin-top:4px; border:1px solid rgba(148,163,184,0.18); border-radius:6px; background:rgba(2,6,23,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Last Voice STT transcript, confidence, routed face, and latency">STT: idle | conf: — | face: — | latency: — ms</div>
+                    <summary style="cursor:pointer; font-size:0.7rem; color:var(--text-secondary); user-select:none;">Speech diagnostics</summary>
+                    <div id="voiceSttDiagBar" class="mono" style="font-size:0.68rem; color:var(--text-secondary); padding:4px 10px; margin-top:4px; border:1px solid rgba(148,163,184,0.18); border-radius:6px; background:rgba(2,6,23,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">STT: idle | conf: — | face: — | latency: — ms</div>
                 </details>
-
-                <!-- Separate caption bar removed: assistant chat bubble itself serves as the live caption with Replay/Stop controls only -->
 
                 <div id="mediaStrip" class="media-strip">
                     <div class="media-preview-box">
                         <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
-                        <img id="capturedImagePreview" alt="Attached Frame" style="display:none; cursor:zoom-in;" title="Click to inspect full image" onclick="if(this.src) showHoloImageModal(this.src, attachedImageLabel || 'Visual Frame')">
+                        <img id="capturedImagePreview" alt="Attached image" style="display:none; cursor:zoom-in;" title="Click to enlarge" onclick="if(this.src) showHoloImageModal(this.src, attachedImageLabel || 'Attached Image')">
                         <div id="visionOverlayCallouts" class="vision-overlay-callouts" aria-live="polite"></div>
                     </div>
                     <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                        <span id="mediaStatusText" style="font-size:0.76rem; color:var(--text-secondary);">Visual feed ready</span>
-                        <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Capture Frame</button>
-                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Scan &amp; Analyze</button>
+                        <span id="mediaStatusText" style="font-size:0.78rem; color:var(--text-secondary);">Image ready</span>
+                        <button id="captureFrameBtn" class="btn btn-sm" style="display:none;" onclick="captureLiveFrame()">Take photo</button>
+                        <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Describe image</button>
                         <button id="downloadFrameBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="downloadAttachedImage()" aria-label="Download attached image">Download</button>
-                        <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Clear</button>
+                        <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Remove</button>
                     </div>
                 </div>
 
                 <div id="proactiveNudgeBanner" class="proactive-nudge-banner" role="status" aria-live="polite">
                     <div id="proactiveNudgeText" class="proactive-nudge-text"></div>
                     <div class="proactive-nudge-actions">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="setPrompt('Check my reminders and proactive nudges'); sendChat();">Check In</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('tasks')">View reminders</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="dismissProactiveNudge()">Dismiss</button>
                     </div>
                 </div>
 
-                <div id="parallelSubAgentsBar" style="display:none; align-items:center; gap:6px; flex-wrap:wrap; padding:6px 10px; margin:4px 0; border-radius:8px; border:1px solid var(--border); background:rgba(15,23,42,0.55); font-size:0.74rem;" role="status" aria-live="polite" aria-label="Background Parallel Sub-Agents"></div>
+                <div id="parallelSubAgentsBar" style="display:none; align-items:center; gap:6px; flex-wrap:wrap; padding:6px 10px; margin:4px 0; border-radius:8px; border:1px solid var(--border); background:rgba(15,23,42,0.55); font-size:0.74rem;" role="status" aria-live="polite" aria-label="Active background helpers"></div>
 
-                <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation and live captions">
-                    <div class="message assistant" style="--msg-accent: #eab308;">
-                        <div class="meta">
-                            <span class="meta-codename">V.I.S.I.O.N.</span>
-                            <span class="meta-sep">&middot;</span>
-                            <span>Auto-Routing Active</span>
+                <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation">
+                    <div id="visionBriefingCard" class="message assistant vision-briefing-card">
+                        <div class="briefing-top">
+                            <span class="briefing-eyebrow"><span class="briefing-dot" aria-hidden="true"></span>V.I.S.I.O.N. &middot; Command Desk</span>
+                            <span id="briefingClock" class="briefing-clock mono">Live clock</span>
                         </div>
-                        Describe any task, security audit, game-theory matrix, encryption, kinematics, or attach a frame—the Mindscape core automatically dispatches the right intelligence for each turn.
+                        <div id="briefingHeadline" class="briefing-headline">Desk is open.</div>
+                        <div id="briefingStatusLine" class="briefing-sub">Pulling your live tasks, reminders, notes, and files…</div>
+                        <div class="briefing-metrics" aria-label="Live Board Snapshot">
+                            <button type="button" class="briefing-metric-btn" onclick="switchTab('tasks')">
+                                <span id="briefingTasksCount" class="briefing-metric-val">&mdash;</span>
+                                <span class="briefing-metric-lbl">Open tasks</span>
+                            </button>
+                            <button type="button" class="briefing-metric-btn" onclick="switchTab('tasks'); setTimeout(() => document.getElementById('remTitle')?.focus(), 50);">
+                                <span id="briefingRemsCount" class="briefing-metric-val">&mdash;</span>
+                                <span class="briefing-metric-lbl">Reminders due</span>
+                            </button>
+                            <button type="button" class="briefing-metric-btn" onclick="switchTab('memory')">
+                                <span id="briefingNotesCount" class="briefing-metric-val">&mdash;</span>
+                                <span class="briefing-metric-lbl">Saved notes</span>
+                            </button>
+                            <button type="button" class="briefing-metric-btn" onclick="switchTab('files')">
+                                <span id="briefingFilesCount" class="briefing-metric-val">&mdash;</span>
+                                <span class="briefing-metric-lbl">Workspace files</span>
+                            </button>
+                        </div>
+                        <div class="starter-prompts">
+                            <button type="button" class="starter-prompt-btn primary-action" onclick="setPrompt('Give me a sharp daily briefing from my live tasks, reminders, and notes.'); sendChat();">Daily briefing</button>
+                            <button type="button" class="starter-prompt-btn" onclick="switchTab('tasks'); setTimeout(() => document.getElementById('remTitle')?.focus(), 50);">Set a reminder</button>
+                            <button type="button" class="starter-prompt-btn" onclick="setPrompt('Draft a crisp, direct message for '); document.getElementById('chatInput')?.focus();">Draft a message</button>
+                            <button type="button" class="starter-prompt-btn" onclick="closeComposerAttachMenu(); document.getElementById('composerFileInput').click();">Inspect a file</button>
+                            <button type="button" class="starter-prompt-btn" onclick="switchTab('hub')">My devices</button>
+                        </div>
                     </div>
                 </div>
 
                 <div class="composer-dock">
-                    <div id="retainedImageTray" class="retained-image-tray" aria-label="Retained Session Images"></div>
+                    <div id="retainedImageTray" class="retained-image-tray" aria-label="Recent images"></div>
 
-                    <div class="protocol-strip" role="region" aria-label="MCU Protocol Presets">
-                        <span class="protocol-label">Protocols</span>
-                        <button type="button" id="protoBtnStudy" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('study_exam_prep')">Study / Exam Prep</button>
-                        <button type="button" id="protoBtnWorkshop" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('workshop_build')">Workshop / Build</button>
-                        <button type="button" id="protoBtnStealth" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('low_power_stealth')">Low Power / Stealth</button>
-                        <button type="button" id="protoBtnDiagnostics" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('full_diagnostics')">Full Diagnostics</button>
+                    <div class="protocol-strip" role="region" aria-label="Presets">
+                        <span class="protocol-label">Presets</span>
+                        <button type="button" id="protoBtnStudy" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('study_exam_prep')">Study</button>
+                        <button type="button" id="protoBtnWorkshop" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('workshop_build')">Workshop</button>
+                        <button type="button" id="protoBtnStealth" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('low_power_stealth')">Battery Saver</button>
+                        <button type="button" id="protoBtnDiagnostics" class="btn btn-secondary btn-sm protocol-pill" onclick="activateMcuProtocol('full_diagnostics')">System Check</button>
                     </div>
 
                     <div class="quick-prompts">
-                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Red-Team Workspace</button>
-                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Nash Equilibrium</button>
-                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Create Snapshot</button>
+                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Run a red-team vulnerability critique on our workspace')">Security Critique</button>
+                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Decision Matrix</button>
+                        <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Save Checkpoint</button>
                         <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
                     </div>
 
                     <div id="resumeDuplexBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(234,179,8,0.18); border:1px solid var(--accent); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-                        <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Duplex voice paused after switching tabs or launching link.</span>
-                        <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume Duplex Voice</button>
+                        <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Hands-free voice paused while away.</span>
+                        <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume voice</button>
                     </div>
 
                     <div id="rateLimitQueueBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-                        <span id="rateLimitQueueText" style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Daily limit reached, try again in 45s.</span>
-                        <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry Queued Now</button>
+                        <span id="rateLimitQueueText" style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Waiting a moment before retrying your message.</span>
+                        <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry now</button>
                     </div>
 
-                    <div id="composerFileChips" class="composer-file-chips" aria-label="Attached Documents"></div>
+                    <div id="composerFileChips" class="composer-file-chips" aria-label="Attached files"></div>
 
                     <div class="chat-input-area">
                         <input type="file" id="composerFileInput" accept=".pdf,.txt,.md,.csv,.json,.js,.py,.ts,image/*" multiple style="display:none;" onchange="handleComposerFilesSelected(event)">
                         <input type="file" id="composerImageInput" accept="image/*" style="display:none;" onchange="handleVisionFileUpload(event)">
                         <div class="composer-attach-wrap" id="composerAttachWrap">
-                            <button type="button" id="composerAttachBtn" class="btn btn-secondary composer-attach-btn" onclick="toggleComposerAttachMenu()" title="Attach PDF, image, camera, or screen" aria-label="Open media and file attach menu" aria-expanded="false" aria-controls="composerAttachMenu">+</button>
-                            <div id="composerAttachMenu" class="composer-attach-menu" role="menu" aria-label="Upload or capture input">
+                            <button type="button" id="composerAttachBtn" class="btn btn-secondary composer-attach-btn" onclick="toggleComposerAttachMenu()" title="Attach a file, image, camera, or screen" aria-label="Attach media or file" aria-expanded="false" aria-controls="composerAttachMenu">+</button>
+                            <div id="composerAttachMenu" class="composer-attach-menu" role="menu" aria-label="Attach options">
                                 <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); document.getElementById('composerFileInput').click()">Upload PDF / Document</button>
-                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); document.getElementById('composerImageInput').click()">Upload Image</button>
-                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startCameraFeed()">Live Camera</button>
-                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startScreenShare()">Screen Share</button>
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); document.getElementById('composerImageInput').click()">Upload Photo</button>
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startCameraFeed()">Use Camera</button>
+                                <button type="button" class="composer-attach-item" role="menuitem" onclick="closeComposerAttachMenu(); startScreenShare()">Share Screen</button>
                             </div>
                         </div>
-                        <input type="text" id="chatInput" aria-label="Chat message input" placeholder="Ask anything — AI auto-selects the right Mindscape specialist...">
+                        <input type="text" id="chatInput" aria-label="Message input" placeholder="Command, question, task, or paste a note…">
                         <button id="sendBtn" class="btn" aria-label="Send message">Send</button>
-                        <button id="clearBtn" class="btn btn-secondary" aria-label="Clear chat messages">Clear</button>
+                        <button id="clearBtn" class="btn btn-secondary" aria-label="Clear conversation">Clear</button>
                     </div>
                 </div>
             </main>
@@ -2758,61 +3051,101 @@
         </div>
     </div>
 
-    <!-- MEMORY TAB -->
+    <!-- NOTES & SAVED FACTS TAB -->
     <div id="tab-memory" class="tab-content">
         <div class="card">
-            <h2>Save / Update Memory</h2>
-            <div class="form-grid">
-                <input type="text" id="memKey" placeholder="Key (e.g. project_name)">
-                <input type="text" id="memValue" placeholder="Value">
-                <select id="memCategory">
-                    <option value="project">project</option>
-                    <option value="identity">identity</option>
-                    <option value="preference">preference</option>
-                    <option value="fact">fact</option>
-                    <option value="task">task</option>
-                    <option value="general" selected>general</option>
+            <h2>Save a Note</h2>
+            <p class="card-subtext">Keep helpful details you want V.I.S.I.O.N. to remember across chats.</p>
+            <form class="form-grid" onsubmit="event.preventDefault(); saveMemory();">
+                <input type="text" id="memKey" placeholder="Topic (e.g. Wi-Fi name, preference)" aria-label="Note topic">
+                <input type="text" id="memValue" placeholder="Details to remember" aria-label="Note details">
+                <select id="memCategory" aria-label="Category">
+                    <option value="project">Project</option>
+                    <option value="identity">About me</option>
+                    <option value="preference">Preference</option>
+                    <option value="fact">Fact</option>
+                    <option value="task">Task note</option>
+                    <option value="general" selected>General</option>
                 </select>
-                <button id="saveMemBtn" class="btn" onclick="saveMemory()">Save Memory</button>
-            </div>
+                <button id="saveMemBtn" type="submit" class="btn">Save Note</button>
+            </form>
         </div>
         <div class="card">
-            <h2>Stored Memories</h2>
-            <div style="margin-bottom: 10px; display:flex; gap:8px;">
-                <input type="text" id="memSearchQuery" placeholder="Search memories..." oninput="loadMemories()">
-                <button id="refreshMemBtn" class="btn btn-secondary" onclick="loadMemories()">Refresh</button>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <h2 style="margin:0; border:none; padding:0;">Saved Notes</h2>
+                <button id="refreshMemBtn" class="btn btn-secondary btn-sm" onclick="loadMemories()">Refresh</button>
+            </div>
+            <div style="margin-bottom: 12px;">
+                <input type="text" id="memSearchQuery" placeholder="Search saved notes..." aria-label="Search saved notes" oninput="loadMemories()">
             </div>
             <div style="overflow-x: auto;">
                 <table>
-                    <thead><tr><th>Key</th><th>Category</th><th>Value</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Topic</th><th>Category</th><th>Details</th><th>Action</th></tr></thead>
                     <tbody id="memoryTableBody"></tbody>
                 </table>
             </div>
         </div>
     </div>
 
-    <!-- TASKS TAB -->
+    <!-- TASKS & REMINDERS TAB -->
     <div id="tab-tasks" class="tab-content">
-        <div class="card">
-            <h2>Create Task</h2>
-            <div class="form-grid">
-                <input type="text" id="taskTitle" placeholder="Task Title">
-                <input type="text" id="taskDesc" placeholder="Description (optional)">
-                <select id="taskPriority">
-                    <option value="low">Low</option>
-                    <option value="medium" selected>Medium</option>
-                    <option value="high">High</option>
-                    <option value="critical">Critical</option>
-                </select>
-                <button id="createTaskBtn" class="btn" onclick="createTask()">Create Task</button>
+        <div class="grid-2">
+            <div class="card">
+                <h2>Add a Reminder</h2>
+                <p class="card-subtext">Set a time-based nudge so you never miss an important moment.</p>
+                <form style="display:flex; flex-direction:column; gap:10px;" onsubmit="event.preventDefault(); createReminderFromUi();">
+                    <input type="text" id="remTitle" placeholder="What should I remind you about?" aria-label="Reminder title">
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <input type="datetime-local" id="remDueAt" aria-label="Reminder date and time" style="flex:1; min-width:170px;">
+                        <select id="remPriority" aria-label="Reminder priority" style="width:auto; min-width:110px;">
+                            <option value="low">Low</option>
+                            <option value="medium" selected>Medium</option>
+                            <option value="high">High</option>
+                        </select>
+                    </div>
+                    <div>
+                        <button id="createRemBtn" type="submit" class="btn">Add Reminder</button>
+                    </div>
+                </form>
+            </div>
+            <div class="card">
+                <h2>Add a Task</h2>
+                <p class="card-subtext">Track to-dos and mark them done as you go.</p>
+                <form style="display:flex; flex-direction:column; gap:10px;" onsubmit="event.preventDefault(); createTask();">
+                    <input type="text" id="taskTitle" placeholder="Task title" aria-label="Task title">
+                    <input type="text" id="taskDesc" placeholder="Short note (optional)" aria-label="Task description">
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <select id="taskPriority" aria-label="Task priority" style="width:auto; min-width:120px;">
+                            <option value="low">Low priority</option>
+                            <option value="medium" selected>Medium priority</option>
+                            <option value="high">High priority</option>
+                            <option value="critical">Urgent</option>
+                        </select>
+                        <button id="createTaskBtn" type="submit" class="btn">Add Task</button>
+                    </div>
+                </form>
             </div>
         </div>
         <div class="card">
-            <h2>Tasks</h2>
-            <div style="margin-bottom: 10px;"><button id="refreshTasksBtn" class="btn btn-secondary" onclick="loadTasks()">Refresh</button></div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <h2 style="margin:0; border:none; padding:0;">Reminders</h2>
+                <button id="refreshRemindersBtn" class="btn btn-secondary btn-sm" onclick="loadRemindersTab()">Refresh</button>
+            </div>
             <div style="overflow-x: auto;">
                 <table>
-                    <thead><tr><th>ID</th><th>Title</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Reminder</th><th>Due</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>
+                    <tbody id="reminderTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <h2 style="margin:0; border:none; padding:0;">Tasks</h2>
+                <button id="refreshTasksBtn" class="btn btn-secondary btn-sm" onclick="loadTasks()">Refresh</button>
+            </div>
+            <div style="overflow-x: auto;">
+                <table>
+                    <thead><tr><th>#</th><th>Task</th><th>Priority</th><th>Status</th><th>Action</th></tr></thead>
                     <tbody id="taskTableBody"></tbody>
                 </table>
             </div>
@@ -2824,63 +3157,66 @@
         <div class="grid-2">
             <div class="card">
                 <h2>Upload Files</h2>
+                <p class="card-subtext">PDF, text, Markdown, CSV, JSON, or code files.</p>
                 <div style="display:flex; flex-direction:column; gap:10px;">
-                    <input type="file" id="deviceFileInput" accept=".pdf,.txt,.md,.csv,.json,.js,.py,.ts" multiple>
-                    <button class="btn" onclick="uploadFilesFromDevice()">Upload Selected (PDF &amp; Docs)</button>
+                    <input type="file" id="deviceFileInput" accept=".pdf,.txt,.md,.csv,.json,.js,.py,.ts" multiple aria-label="Choose files to upload">
+                    <button id="uploadFilesBtn" class="btn" onclick="uploadFilesFromDevice()">Upload Selected Files</button>
                 </div>
             </div>
             <div class="card">
-                <h2>Create Document</h2>
-                <div style="display:flex; flex-direction:column; gap:10px;">
-                    <input type="text" id="newDocFilename" placeholder="Filename (e.g. notes.md)">
-                    <textarea id="newDocContent" rows="3" placeholder="Content..." style="font-family:var(--font-mono);"></textarea>
-                    <button class="btn btn-secondary" onclick="uploadDocument()">Save Document</button>
-                </div>
+                <h2>Write a New Document</h2>
+                <p class="card-subtext">Create a quick note or list saved directly in your workspace.</p>
+                <form style="display:flex; flex-direction:column; gap:10px;" onsubmit="event.preventDefault(); uploadDocument();">
+                    <input type="text" id="newDocFilename" placeholder="Filename (e.g. checklist.md)" aria-label="Document filename">
+                    <textarea id="newDocContent" rows="3" placeholder="Type your content here..." aria-label="Document content" style="font-family:var(--font-sans);"></textarea>
+                    <div><button id="saveDocBtn" type="submit" class="btn btn-secondary">Save Document</button></div>
+                </form>
             </div>
         </div>
         <div class="card">
-            <h2>Workspace Files</h2>
-            <button id="refreshFilesBtn" class="btn btn-secondary" onclick="loadFiles()">Refresh</button>
-            <div style="overflow-x: auto; margin-top: 10px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <h2 style="margin:0; border:none; padding:0;">Your Files</h2>
+                <button id="refreshFilesBtn" class="btn btn-secondary btn-sm" onclick="loadFiles()">Refresh</button>
+            </div>
+            <div style="overflow-x: auto;">
                 <table>
-                    <thead><tr><th>Name</th><th>Size (Bytes)</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Name</th><th style="text-align:right;">Size</th><th>Actions</th></tr></thead>
                     <tbody id="fileTableBody"></tbody>
                 </table>
             </div>
         </div>
         <div class="card">
-            <h2>Inspector</h2>
-            <div id="fileViewerContent" style="color: var(--text-secondary); font-size:0.84rem;">Select a file above to inspect.</div>
+            <h2>File Preview</h2>
+            <div id="fileViewerContent" style="color: var(--text-secondary); font-size:0.84rem;">Choose "Open" on any file above to read it here.</div>
         </div>
     </div>
 
-    <!-- CONNECTED HUB TAB (Multi-Device, PIN, Connected Apps, Smart Home, Power, Health Vitals) -->
+    <!-- DEVICES & HOME TAB -->
     <div id="tab-hub" class="tab-content">
-        <div style="margin-bottom:12px; padding:10px 14px; background:rgba(244,114,182,0.12); border:1px solid rgba(244,114,182,0.35); border-radius:8px; font-size:0.84rem; color:var(--text); display:flex; align-items:center; gap:10px;"><span style="font-size:1.1rem;">🛡️</span><div><strong>J.O.C.A.S.T.A. Active</strong> &mdash; Asimov Laws Enforced (Zeroth &gt; First &gt; Second &gt; Third)</div></div>
+        <p class="page-intro">Manage your account PIN, connected devices, apps, smart-home controls, and optional wellness log in one place.</p>
         <div class="grid-2">
             <div class="card">
-                <h2>Single-Owner Session &amp; PIN Lock (Duke)</h2>
-                <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">
-                    Unified single account (<strong class="mono">owner_primary</strong>) shared across Android, iOS, Windows, Mac, Tablet &amp; Watch with real-time WebSocket/SSE + IndexedDB mirror (<code class="mono">MindscapeVaultDB</code>).
-                </p>
+                <h2>Account PIN &amp; Audio Check</h2>
+                <p class="card-subtext">Protect your account with an optional PIN and confirm your headset or speakers.</p>
                 <form onsubmit="return false" class="form-grid">
-                    <input type="password" id="ownerPinInput" placeholder="Owner PIN (4–32 chars)" maxlength="32" autocomplete="current-password">
-                    <button type="button" class="btn" onclick="configureOwnerPin()">Set / Update PIN</button>
-                    <button type="button" class="btn btn-secondary" onclick="loginWithOwnerPin()">Verify PIN &amp; Bind Device</button>
+                    <input type="password" id="ownerPinInput" placeholder="PIN (4–32 characters)" maxlength="32" autocomplete="current-password" aria-label="Account PIN">
+                    <button type="submit" class="btn" onclick="configureOwnerPin()">Save PIN</button>
+                    <button type="button" class="btn btn-secondary" onclick="loginWithOwnerPin()">Verify PIN</button>
                 </form>
-                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadHubSnapshot()">Refresh Sync Hub</button>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="testEarPodsAudioDevices()">Scan BT / EarPods Audio</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadHubSnapshot()">Refresh Devices</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="testEarPodsAudioDevices()">Check Audio Output</button>
                 </div>
-                <div id="earpodsAudioSummary" style="margin-top:8px; font-size:0.78rem; color:var(--text-secondary);">EarPods/Bluetooth I/O check idle.</div>
+                <div id="earpodsAudioSummary" style="margin-top:8px; font-size:0.8rem; color:var(--text-secondary);">Audio check has not run yet.</div>
             </div>
 
             <div class="card">
-                <h2>Bound Multi-Device Fleet (MongoDB <code class="mono">devices</code>)</h2>
-                <div id="hubDevicesList" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem; color:var(--text-secondary);">Loading bound devices...</div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
+                <h2>Linked Devices</h2>
+                <p class="card-subtext">Devices signed into your account sync automatically.</p>
+                <div id="hubDevicesList" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem; color:var(--text-secondary);">Loading your devices...</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; border-top:1px solid var(--border); padding-top:10px;">
                     <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('pc', 'show', false, 'HUD Card Sync')">Show on PC</button>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('phone', 'find_ring', true)">Find / Ring Phone</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('phone', 'find_ring', true)">Find Phone</button>
                     <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('tablet', 'mute', true)">Mute Tablet</button>
                     <button type="button" class="btn btn-secondary btn-sm" onclick="sendCrossDeviceAction('pc', 'lock', true)">Lock PC</button>
                 </div>
@@ -2888,38 +3224,34 @@
         </div>
 
         <div class="card" style="margin-top:12px;">
-            <h2>Connected Apps Hub (OAuth / API Link Status)</h2>
-            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">
-                Every unlinked integration explicitly runs in <strong>Not connected, simulation only</strong> mode. Connect only accounts you own.
-            </p>
-            <div id="connectedAppsGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">Loading connected apps...</div>
+            <h2>Connected Apps</h2>
+            <p class="card-subtext">Only connect accounts you own. Unlinked apps stay in preview mode until connected.</p>
+            <div id="connectedAppsGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">Loading apps...</div>
         </div>
 
         <div class="card" style="margin-top:12px;">
-            <h2>MyApps (Own Apps Only)</h2>
-            <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:10px;">
-                Add only your own apps. Siri, Gemini, and Alexa integrations are blocked. Removing an app revokes access immediately.
-            </p>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-                <input type="text" id="myAppLabelInput" placeholder="App Name (e.g. Home Assistant)" style="flex:1; min-width:160px;">
-                <input type="text" id="myAppUrlInput" placeholder="Optional App URI / Scheme (e.g. app://home)" style="flex:1; min-width:180px;">
-                <button type="button" class="btn btn-sm" onclick="addCustomMyAppUi()">Add MyApp</button>
-            </div>
-            <div id="myAppsListGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px;">Loading MyApps...</div>
+            <h2>My Apps</h2>
+            <p class="card-subtext">Add shortcuts to your own apps or home services. Removing an app revokes access immediately.</p>
+            <form style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;" onsubmit="event.preventDefault(); addCustomMyAppUi();">
+                <input type="text" id="myAppLabelInput" placeholder="App name (e.g. Home Assistant)" aria-label="App name" style="flex:1; min-width:160px;">
+                <input type="text" id="myAppUrlInput" placeholder="Optional link (e.g. app://home)" aria-label="App link" style="flex:1; min-width:180px;">
+                <button type="submit" class="btn btn-sm">Add App</button>
+            </form>
+            <div id="myAppsListGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px;">Loading your apps...</div>
         </div>
 
         <div class="grid-2" style="margin-top:12px;">
             <div class="card">
-                <h2>Local Hub Bridge (Pi / Mini-PC)</h2>
-                <div id="v7HubStatusReadout" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:8px;">Not connected yet.</div>
+                <h2>Home Bridge</h2>
+                <div id="v7HubStatusReadout" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">Not connected yet.</div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                    <button type="button" class="btn btn-sm" onclick="toggleV7HubState(true)">Link Local Hub</button>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="toggleV7HubState(false)">Unlink Hub</button>
+                    <button type="button" class="btn btn-sm" onclick="toggleV7HubState(true)">Connect Bridge</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="toggleV7HubState(false)">Disconnect</button>
                 </div>
             </div>
             <div class="card">
-                <h2>Wearable Standalone (Earbuds + Watch)</h2>
-                <div id="v7WearableStatusReadout" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:8px;">Not connected yet.</div>
+                <h2>Wearable</h2>
+                <div id="v7WearableStatusReadout" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">Not connected yet.</div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                     <button type="button" class="btn btn-sm" onclick="toggleV7WearableState(true)">Connect Wearable</button>
                     <button type="button" class="btn btn-secondary btn-sm" onclick="toggleV7WearableState(false)">Disconnect</button>
@@ -2929,29 +3261,31 @@
 
         <div class="grid-2" style="margin-top:12px;">
             <div class="card">
-                <h2>Smart Home Control &amp; Power Manager</h2>
+                <h2>Smart Home Controls</h2>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
-                    <button type="button" class="btn btn-sm" onclick="triggerWelcomeHome()">Trigger Welcome Home</button>
-                    <span id="powerManagerSummary" class="mono" style="font-size:0.78rem; color:var(--text-secondary);">Aggregate Battery: -- · Inverter: 100%</span>
+                    <button type="button" class="btn btn-sm" onclick="triggerWelcomeHome()">Run Welcome Home</button>
+                    <span id="powerManagerSummary" class="tabular" style="font-size:0.78rem; color:var(--text-secondary);">Battery: -- &middot; Inverter: 100%</span>
                 </div>
-                <div id="homeControlsGrid" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem;">Loading smart-home slots...</div>
+                <div id="homeControlsGrid" style="display:flex; flex-direction:column; gap:8px; font-size:0.82rem;">Loading controls...</div>
             </div>
 
             <div class="card">
-                <h2>Health &amp; Fitness Vitals (Non-Diagnostic)</h2>
-                <p id="vitalsDisclaimerText" style="font-size:0.76rem; color:var(--text-secondary); margin-bottom:8px;">Informational wellness summary only — non-diagnostic; consult a medical professional for diagnosis.</p>
-                <div class="form-grid">
-                    <input type="number" id="vitalHrInput" placeholder="HR (bpm)" min="30" max="240">
-                    <input type="number" id="vitalSpo2Input" placeholder="SpO2 (%)" min="50" max="100">
-                    <input type="number" id="vitalStepsInput" placeholder="Steps" min="0" max="200000">
-                    <input type="number" id="vitalSleepInput" placeholder="Sleep (hrs)" step="0.5" min="0" max="24">
-                    <input type="number" id="vitalTempInput" placeholder="Temp (°C)" step="0.1" min="32" max="43">
-                    <input type="text" id="vitalEmergencyInput" placeholder="Emergency Contact">
-                </div>
-                <div style="display:flex; gap:8px; margin-top:8px;">
-                    <button type="button" class="btn btn-sm" onclick="saveHealthVitals()">Update Vitals</button>
-                </div>
-                <div id="vitalsReadoutBox" style="margin-top:10px; font-size:0.8rem; color:var(--text-secondary);">Vitals pending sync...</div>
+                <h2>Wellness Log</h2>
+                <p id="vitalsDisclaimerText" class="card-subtext">For personal tracking only — not medical advice. Talk to a doctor for any health concerns.</p>
+                <form onsubmit="event.preventDefault(); saveHealthVitals();">
+                    <div class="form-grid">
+                        <input type="number" id="vitalHrInput" placeholder="Heart rate (bpm)" min="30" max="240" aria-label="Heart rate">
+                        <input type="number" id="vitalSpo2Input" placeholder="Oxygen SpO2 (%)" min="50" max="100" aria-label="Blood oxygen">
+                        <input type="number" id="vitalStepsInput" placeholder="Steps" min="0" max="200000" aria-label="Steps">
+                        <input type="number" id="vitalSleepInput" placeholder="Sleep (hours)" step="0.5" min="0" max="24" aria-label="Sleep hours">
+                        <input type="number" id="vitalTempInput" placeholder="Temp (°C)" step="0.1" min="32" max="43" aria-label="Temperature">
+                        <input type="text" id="vitalEmergencyInput" placeholder="Emergency contact" aria-label="Emergency contact">
+                    </div>
+                    <div style="display:flex; gap:8px; margin-top:8px;">
+                        <button type="submit" class="btn btn-sm">Save Log</button>
+                    </div>
+                </form>
+                <div id="vitalsReadoutBox" style="margin-top:10px; font-size:0.8rem; color:var(--text-secondary);">No wellness entries saved yet.</div>
             </div>
         </div>
     </div>
@@ -3479,18 +3813,18 @@
             const panel = document.getElementById('holoCorePanel');
 
             const labels = {
-                idle: 'IDLE // STANDBY',
-                wake_armed: 'WAKE ARMED',
-                listening: 'LISTENING',
-                thinking: 'THINKING // ROUTING',
-                speaking: 'SPEAKING'
+                idle: 'Standing by',
+                wake_armed: 'Wake armed',
+                listening: 'Listening',
+                thinking: 'Processing',
+                speaking: 'Speaking'
             };
             const defaults = {
-                idle: 'Breathing standby · Tap orb or say "Vision", "Jarvis", or "Friday".',
-                wake_armed: 'Radar active · Listening quietly for "Vision", "Jarvis", or "Friday"...',
-                listening: 'Live microphone stream · Speak naturally or barge in anytime.',
-                thinking: 'Synthesizing telemetry and routing specialist core...',
-                speaking: 'Voice cadence active · Interrupt anytime to barge in.'
+                idle: 'Voice ready — tap the orb to speak, or drop a command below.',
+                wake_armed: 'Listening quietly for your wake word…',
+                listening: 'Go ahead — listening live.',
+                thinking: 'Checking context and working through it…',
+                speaking: 'Speaking — tap Stop or talk over to interrupt.'
             };
 
             if (viz) viz.setAttribute('data-state', state);
@@ -3498,7 +3832,7 @@
                 panel.setAttribute('data-state', state);
                 panel.setAttribute('data-thinking', state === 'thinking' ? 'true' : 'false');
             }
-            if (badge) badge.textContent = labels[state] || 'IDLE // STANDBY';
+            if (badge) badge.textContent = labels[state] || 'Ready';
             if (detail) detail.textContent = customDetail || defaults[state] || defaults.idle;
 
             if (state === 'idle' || state === 'wake_armed' || state === 'thinking') {
@@ -3538,9 +3872,8 @@
 
         function switchTabModal(tabId, btn) {
             switchTab(tabId, btn);
-            toggleSideMenuDrawer();
-            document.querySelectorAll('.side-menu-link').forEach(l => l.classList.remove('active'));
-            if (btn) btn.classList.add('active');
+            const drawer = document.getElementById('sideMenuDrawer');
+            if (drawer) drawer.classList.remove('open');
         }
 
         function sanitizeUiErrorText(raw) {
@@ -3755,7 +4088,7 @@
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ protocol: 'study_exam_prep' })
                     }).catch(() => ({})),
-                    fetch('/api/reminders?status=pending').then(r => r.json()).catch(() => ({ reminders: [] }))
+                    fetch('/api/reminders?status=pending', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({ reminders: [] }))
                 ]);
                 const reminders = Array.isArray(remData.reminders) ? remData.reminders : [];
                 const deadlineLine = reminders.length > 0
@@ -4339,8 +4672,8 @@
             if (/^(?:please\s+)?(?:read|tell\s+me|check)\s+(?:my\s+)?(?:pending\s+|due\s+)?reminders[.!?\s]*$/i.test(clean)) {
                 try {
                     const [remData, nudgeData] = await Promise.all([
-                        fetch('/api/reminders?status=pending').then(r => r.json()).catch(() => ({ reminders: [] })),
-                        fetch('/api/mindscape/nudges').then(r => r.json()).catch(() => ({ nudges: [] }))
+                        fetch('/api/reminders?status=pending', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({ reminders: [] })),
+                        fetch('/api/mindscape/nudges', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({ nudges: [] }))
                     ]);
                     const reminders = Array.isArray(remData.reminders) ? remData.reminders : [];
                     const spokenSummary = reminders.length > 0
@@ -5457,7 +5790,8 @@
                 chairCount,
                 codeText,
                 filename: (meta && meta.filename) || '',
-                partsSummary: (meta && meta.partsSummary) || []
+                partsSummary: (meta && meta.partsSummary) || [],
+                previewPrimitives: (meta && Array.isArray(meta.previewPrimitives)) ? meta.previewPrimitives : []
             };
             window.__threePreviewConfigs = window.__threePreviewConfigs || {};
             window.__threePreviewConfigs[canvasId] = cfg;
@@ -6011,17 +6345,21 @@
         function switchTab(tabName, btnElement) {
             document.body.classList.toggle('hud-chat-viewport', tabName === 'chat');
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-            document.querySelectorAll('.nav-zone button').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.nav-zone button, .top-nav-link, .side-menu-link').forEach(el => el.classList.remove('active'));
             const tabEl = document.getElementById('tab-' + tabName);
             if (tabEl) tabEl.classList.add('active');
-            if (btnElement) btnElement.classList.add('active');
-            else {
-                document.querySelectorAll('.nav-zone button').forEach(b => {
-                    if (b.getAttribute('onclick') && b.getAttribute('onclick').includes(`switchTab('${tabName}'`)) {
-                        b.classList.add('active');
-                    }
-                });
-            }
+            document.querySelectorAll(`.top-nav-link[data-nav-tab="${tabName}"]`).forEach(el => el.classList.add('active'));
+            const sideIdMap = {
+                chat: 'sideNavChatBtn',
+                mindscape: 'sideNavMindscapeBtn',
+                memory: 'sideNavMemBtn',
+                tasks: 'sideNavTasksBtn',
+                files: 'sideNavFilesBtn',
+                hub: 'sideNavHubBtn'
+            };
+            const sideBtn = sideIdMap[tabName] ? document.getElementById(sideIdMap[tabName]) : null;
+            if (sideBtn) sideBtn.classList.add('active');
+            if (btnElement && btnElement.classList) btnElement.classList.add('active');
             if (tabName === 'chat') {
                 requestAnimationFrame(() => {
                     flushPendingThreePreviews();
@@ -6031,10 +6369,14 @@
                         }
                     }
                 });
+            } else {
+                try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch {}
             }
             if (tabName === 'memory') loadMemories();
-            if (tabName === 'tasks') loadTasks();
+            if (tabName === 'tasks') { loadTasks(); loadRemindersTab(); }
+            if (tabName === 'chat' && document.getElementById('visionBriefingCard')) refreshVisionBriefing();
             if (tabName === 'files') loadFiles();
+            if (tabName === 'hub') loadHubSnapshot();
             if (tabName === 'mindscape') { loadCognitiveCore(); loadOpsTraces(); loadSnapshots(); loadWatchdog(); loadJocastaProfile(); loadWizeyDevices(); loadMainframeFleet(); loadHeimdallDevices(); }
         }
 
@@ -6064,9 +6406,17 @@
                     reader.onload = async (ev) => {
                         try {
                             const dataUrl = String((ev.target && ev.target.result) || '');
+                            const sigHeader = (typeof window.getVisionDeviceSignature === 'function')
+                                ? await window.getVisionDeviceSignature()
+                                : '';
                             const res = await fetch('/api/files/upload', {
                                 method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
+                                credentials: 'same-origin',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    ...(sigHeader ? {'x-device-signature': sigHeader} : {}),
+                                    ...(typeof currentDeviceId !== 'undefined' && currentDeviceId ? {'x-device-id': String(currentDeviceId)} : {})
+                                },
                                 body: JSON.stringify({
                                     filename: file.name,
                                     content_base64: dataUrl
@@ -6198,7 +6548,7 @@
                 : '';
 
             appendChatHtml(
-                `<div class="message user"><div class="meta">OPERATOR${imgTag}${filesTag}</div>${userMediaHtml}<div>${escapeHtml(msg || '[Visual Frame]')}</div></div>`,
+                `<div class="message user"><div class="meta">You${imgTag}${filesTag}</div>${userMediaHtml}<div>${escapeHtml(msg || '[Image attached]')}</div></div>`,
                 { scrollToStart: true, resetManualScroll: true, forceScroll: true }
             );
             input.value = '';
@@ -6210,11 +6560,18 @@
 
             const corePanel = document.getElementById('holoCorePanel');
             if (corePanel) corePanel.setAttribute('data-thinking', 'true');
-            setHudCoreState('thinking', 'Analyzing intent and dispatching core...');
+            const thinkingLabel = attachedImageData
+                ? 'Inspecting your image…'
+                : attachedComposerFiles.length > 0
+                    ? `Reading ${attachedComposerFiles.length} attached file${attachedComposerFiles.length === 1 ? '' : 's'}…`
+                    : /\b(task|tasks|reminder|reminders|briefing|schedule|board|day|note|notes|memory|memories|file|files|profile)\b/i.test(rawMsg)
+                        ? 'Pulling your live board…'
+                        : 'Thinking it through…';
+            setHudCoreState('thinking', thinkingLabel);
 
             const loadingId = 'loading_' + Math.random().toString(36).substring(2);
             appendChatHtml(
-                `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Selecting</span></div>Routing intent across Mindscape...</div>`,
+                `<div id="${loadingId}" class="message assistant"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Active</span></div><div class="thinking-row"><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${escapeHtml(thinkingLabel)}</span></div></div>`,
                 { scrollToStart: false }
             );
 
@@ -6288,9 +6645,15 @@
                     const sigHeader = (typeof window.getVisionDeviceSignature === 'function')
                         ? await window.getVisionDeviceSignature()
                         : '';
+                    const devIdHeader = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? String(currentDeviceId) : '';
                     const res = await fetch('/api/chat', {
                         method: 'POST',
-                        headers: {'Content-Type': 'application/json', ...(sigHeader ? {'x-device-signature': sigHeader} : {})},
+                        credentials: 'same-origin',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(sigHeader ? {'x-device-signature': sigHeader} : {}),
+                            ...(devIdHeader ? {'x-device-id': devIdHeader} : {})
+                        },
                         body: JSON.stringify(payload),
                         signal: timeoutController.signal
                     });
@@ -6948,7 +7311,8 @@
             const validCanonical = ['vessel', 'vehicle', 'table_set', 'table', 'chair', 'enclosure', 'drone', 'bookshelf', 'lamp', 'bracket', 'gear', 'reactor_core', 'robot_arm', 'robot', 'house', 'helmet', 'spaceship', 'creature', 'weapon', 'orbital', 'tree', 'gadget', 'scene'];
             const canonical = String(objectKind || '').trim().toLowerCase();
             if (canonical && canonical.length < 32 && !/\s/.test(canonical) && uniqueBuilders.length <= 1) {
-                if (['human', 'humanoid'].includes(canonical)) return ['humanoid'];
+                if (canonical === 'human') return ['human'];
+                if (canonical === 'humanoid') return ['humanoid'];
                 if (['quadruped', 'quadruped_rover'].includes(canonical)) return ['quadruped_rover'];
                 if (validCanonical.includes(canonical)) {
                     return [canonical];
@@ -6965,7 +7329,10 @@
             if (/\b(buildHouse|house|bungalow|villa|cottage|cabin|gable|storey|floor[\s_-]?slab|pitched[\s_-]?roof)\b/i.test(scanLower)) {
                 addKind('house');
             }
-            if (/\b(buildHumanoidTorsoHead|humanoid|torso\w*head|torsoHead)\b/i.test(scanSource) || (/\btorso\b/i.test(scanLower) && /\bhead\b/i.test(scanLower))) {
+            if (/\b(human_figure|human_head|waist_pelvis)\b/i.test(scanLower) || (/\b(human|person|mannequin)\b/i.test(scanLower) && !/\b(robot|android|mech|visor|iron\s*man)\b/i.test(scanLower))) {
+                addKind('human');
+            }
+            if ((/\b(buildHumanoidTorsoHead|humanoid|torso\w*head|torsoHead)\b/i.test(scanSource) || (/\btorso\b/i.test(scanLower) && /\bhead\b/i.test(scanLower))) && !found.includes('human')) {
                 addKind('humanoid');
             }
             if (/\b(buildFourLeggedRover|four[-_\s]?legged|4[-_\s]?legged|quadruped)\b/i.test(scanSource) || (/\brover\b/i.test(scanLower) && /\b(leg|legs|legged|hip|knee|foot|quadruped)\b/i.test(scanLower))) {
@@ -7042,41 +7409,83 @@
             const { wireMat, accentMat, frameMat } = materials;
             const sub = new THREE.Group();
 
-            if (kind === 'humanoid') {
-                // Humanoid torso, shoulders, chest core, neck & faceted head with visor
-                const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.45, 12), frameMat);
-                waist.position.y = 0.25;
-                sub.add(waist);
+            if (kind === 'human') {
+                // Full anatomical human figure (feet -> legs -> pelvis -> torso -> shoulders -> arms -> neck -> head, no robot visor)
+                [-0.18, 0.18].forEach((lx) => {
+                    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.34), frameMat);
+                    foot.position.set(lx, 0.05, 0.07);
+                    sub.add(foot);
+                    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.095, 1.05, 14), frameMat);
+                    leg.position.set(lx, 0.62, 0);
+                    sub.add(leg);
+                });
+                const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.34), frameMat);
+                pelvis.position.y = 1.28;
+                sub.add(pelvis);
 
-                const torso = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 0.58, 3, 3, 2), wireMat);
-                torso.position.y = 0.98;
+                const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.78, 0.38, 2, 2, 2), wireMat);
+                torso.position.y = 1.81;
                 sub.add(torso);
 
-                const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 16), accentMat);
+                [-0.46, 0.46].forEach((sx) => {
+                    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), accentMat);
+                    shoulder.position.set(sx, 2.12, 0);
+                    sub.add(shoulder);
+                    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.78, 12), accentMat);
+                    arm.position.set(sx * 1.05, 1.66, 0);
+                    sub.add(arm);
+                });
+
+                const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.18, 12), accentMat);
+                neck.position.y = 2.29;
+                sub.add(neck);
+
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 14), accentMat);
+                head.position.y = 2.6;
+                sub.add(head);
+                return sub;
+            }
+
+            if (kind === 'humanoid') {
+                // Humanoid suit/android torso, legs, shoulders, chest core, neck & faceted head with visor
+                [-0.22, 0.22].forEach((lx) => {
+                    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.95, 12), frameMat);
+                    leg.position.set(lx, 0.48, 0);
+                    sub.add(leg);
+                });
+                const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.35, 12), frameMat);
+                waist.position.y = 1.08;
+                sub.add(waist);
+
+                const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.52, 3, 3, 2), wireMat);
+                torso.position.y = 1.72;
+                sub.add(torso);
+
+                const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 16), accentMat);
                 chestCore.rotation.x = Math.PI / 2;
-                chestCore.position.set(0, 1.08, 0.31);
+                chestCore.position.set(0, 1.82, 0.28);
                 sub.add(chestCore);
 
-                [-0.68, 0.68].forEach((sx) => {
-                    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), accentMat);
-                    shoulder.position.set(sx, 1.38, 0);
+                [-0.62, 0.62].forEach((sx) => {
+                    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), accentMat);
+                    shoulder.position.set(sx, 2.08, 0);
                     sub.add(shoulder);
-                    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.65, 10), frameMat);
-                    upperArm.position.set(sx * 1.06, 0.92, 0);
+                    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.72, 10), frameMat);
+                    upperArm.position.set(sx * 1.05, 1.62, 0);
                     sub.add(upperArm);
                 });
 
-                const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.22, 12), frameMat);
-                neck.position.y = 1.6;
+                const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 0.2, 12), frameMat);
+                neck.position.y = 2.28;
                 sub.add(neck);
 
-                const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), wireMat);
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), wireMat);
                 head.scale.set(0.92, 1.1, 0.98);
-                head.position.y = 1.98;
+                head.position.y = 2.62;
                 sub.add(head);
 
-                const visor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.16), accentMat);
-                visor.position.set(0, 2.02, 0.3);
+                const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.14), accentMat);
+                visor.position.set(0, 2.64, 0.26);
                 sub.add(visor);
                 return sub;
             }
@@ -8176,12 +8585,39 @@
             return sub;
         }
 
+        function buildThreeFromProceduralPrimitives(prims, materials) {
+            if (!Array.isArray(prims) || prims.length === 0) return null;
+            const { wireMat, accentMat, frameMat } = materials;
+            const sub = new THREE.Group();
+            prims.forEach((p, idx) => {
+                let geo = null;
+                if (p.shape === 'sphere') geo = new THREE.SphereGeometry(0.5, 18, 14);
+                else if (p.shape === 'cylinder') geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 18);
+                else if (p.shape === 'torus') geo = new THREE.TorusGeometry(0.5, 0.16, 12, 24);
+                else if (p.shape === 'cone') geo = new THREE.ConeGeometry(0.5, 1, 18);
+                else if (p.shape === 'icosahedron') geo = new THREE.IcosahedronGeometry(0.5, 0);
+                else geo = new THREE.BoxGeometry(1, 1, 1);
+                const mat = idx % 3 === 0 ? wireMat : (idx % 3 === 1 ? accentMat : frameMat);
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.name = p.label || `prim_${idx + 1}`;
+                const pos = Array.isArray(p.position) ? p.position : [0, 0.5, 0];
+                const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
+                const scl = Array.isArray(p.scale) ? p.scale : [1, 1, 1];
+                mesh.position.set(Number(pos[0]) || 0, Number(pos[1]) || 0, Number(pos[2]) || 0);
+                mesh.rotation.set(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
+                mesh.scale.set(Math.max(0.02, Number(scl[0]) || 1), Math.max(0.02, Number(scl[1]) || 1), Math.max(0.02, Number(scl[2]) || 1));
+                sub.add(mesh);
+            });
+            return sub.children.length > 0 ? sub : null;
+        }
+
         function composeSceneGroupForConfig(cfg, materials) {
             const group = new THREE.Group();
             const codeText = String(cfg.codeText || '');
             const objectKind = cfg.objectKind || '';
             const shapeType = cfg.shapeType || '';
             const chairCount = cfg.chairCount || 2;
+            const previewPrims = Array.isArray(cfg.previewPrimitives) ? cfg.previewPrimitives : [];
 
             const parsedBuild123d = isBuild123dScript(codeText)
                 ? buildThreeFromBuild123dCode(codeText, materials)
@@ -8189,11 +8625,16 @@
             const parsedThreeJs = (!parsedBuild123d && !isBuild123dScript(codeText))
                 ? buildThreeFromThreeJsCode(codeText, materials)
                 : null;
+            const parsedSyncPrims = (!parsedBuild123d && !parsedThreeJs && previewPrims.length >= 1)
+                ? buildThreeFromProceduralPrimitives(previewPrims, materials)
+                : null;
 
             if (parsedBuild123d) {
                 group.add(parsedBuild123d);
             } else if (parsedThreeJs) {
                 group.add(parsedThreeJs);
+            } else if (parsedSyncPrims) {
+                group.add(parsedSyncPrims);
             } else {
                 const kinds = detectAll3dKindsFromCode(codeText || (typeof objectKind === 'string' && objectKind.length > 40 ? objectKind : ''), objectKind, shapeType);
                 const subGroups = kinds.map((k) =>
@@ -8742,7 +9183,8 @@
                 const accentMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.8, wireframe: false });
                 const frameMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.6, metalness: 0.25, wireframe: false });
 
-                const group = composeSceneGroupForConfig({ shapeType, objectKind, chairCount, codeText }, { wireMat, accentMat, frameMat });
+                const previewCfg = (window.__threePreviewConfigs && window.__threePreviewConfigs[canvasId]) || { shapeType, objectKind, chairCount, codeText, previewPrimitives: [] };
+                const group = composeSceneGroupForConfig(previewCfg, { wireMat, accentMat, frameMat });
                 group.traverse((obj) => {
                     if (obj.isMesh) {
                         obj.castShadow = true;
@@ -9108,7 +9550,8 @@
                     if (has3dPreview) {
                         queueThreePreview(canvasId, res.shape || args.shape || 'custom', res.object_type || '', res.chair_count, String(res.code || ''), {
                             filename,
-                            partsSummary: res.parts_summary || []
+                            partsSummary: res.parts_summary || [],
+                            previewPrimitives: Array.isArray(res.preview_primitives) ? res.preview_primitives : []
                         });
                     }
 
@@ -9654,12 +10097,126 @@
             return out;
         }
 
+        function buildVisionBriefingMarkup() {
+            return `<div id="visionBriefingCard" class="message assistant vision-briefing-card">
+                <div class="briefing-top">
+                    <span class="briefing-eyebrow"><span class="briefing-dot" aria-hidden="true"></span>V.I.S.I.O.N. &middot; Command Desk</span>
+                    <span id="briefingClock" class="briefing-clock mono">Live clock</span>
+                </div>
+                <div id="briefingHeadline" class="briefing-headline">Fresh thread.</div>
+                <div id="briefingStatusLine" class="briefing-sub">Pulling your live tasks, reminders, notes, and files…</div>
+                <div class="briefing-metrics" aria-label="Live Board Snapshot">
+                    <button type="button" class="briefing-metric-btn" onclick="switchTab('tasks')">
+                        <span id="briefingTasksCount" class="briefing-metric-val">&mdash;</span>
+                        <span class="briefing-metric-lbl">Open tasks</span>
+                    </button>
+                    <button type="button" class="briefing-metric-btn" onclick="switchTab('tasks'); setTimeout(() => document.getElementById('remTitle')?.focus(), 50);">
+                        <span id="briefingRemsCount" class="briefing-metric-val">&mdash;</span>
+                        <span class="briefing-metric-lbl">Reminders due</span>
+                    </button>
+                    <button type="button" class="briefing-metric-btn" onclick="switchTab('memory')">
+                        <span id="briefingNotesCount" class="briefing-metric-val">&mdash;</span>
+                        <span class="briefing-metric-lbl">Saved notes</span>
+                    </button>
+                    <button type="button" class="briefing-metric-btn" onclick="switchTab('files')">
+                        <span id="briefingFilesCount" class="briefing-metric-val">&mdash;</span>
+                        <span class="briefing-metric-lbl">Workspace files</span>
+                    </button>
+                </div>
+                <div class="starter-prompts">
+                    <button type="button" class="starter-prompt-btn primary-action" onclick="setPrompt('Give me a sharp daily briefing from my live tasks, reminders, and notes.'); sendChat();">Daily briefing</button>
+                    <button type="button" class="starter-prompt-btn" onclick="switchTab('tasks'); setTimeout(() => document.getElementById('remTitle')?.focus(), 50);">Set a reminder</button>
+                    <button type="button" class="starter-prompt-btn" onclick="setPrompt('Draft a crisp, direct message for '); document.getElementById('chatInput')?.focus();">Draft a message</button>
+                    <button type="button" class="starter-prompt-btn" onclick="closeComposerAttachMenu(); document.getElementById('composerFileInput').click();">Inspect a file</button>
+                    <button type="button" class="starter-prompt-btn" onclick="switchTab('hub')">My devices</button>
+                </div>
+            </div>`;
+        }
+
+        async function refreshVisionBriefing() {
+            const clockEl = document.getElementById('briefingClock');
+            const headlineEl = document.getElementById('briefingHeadline');
+            const statusEl = document.getElementById('briefingStatusLine');
+            const tasksEl = document.getElementById('briefingTasksCount');
+            const remsEl = document.getElementById('briefingRemsCount');
+            const notesEl = document.getElementById('briefingNotesCount');
+            const filesEl = document.getElementById('briefingFilesCount');
+            if (!clockEl && !statusEl) return;
+
+            const now = new Date();
+            const hour = now.getHours();
+            const dayPart = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+            if (clockEl) {
+                try {
+                    clockEl.textContent = now.toLocaleString([], {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                    });
+                } catch {
+                    clockEl.textContent = now.toLocaleTimeString();
+                }
+            }
+
+            if (window.__visionGuestMode) {
+                if (headlineEl) headlineEl.textContent = `${dayPart} — guest desk.`;
+                if (statusEl) statusEl.textContent = 'Sign in to load your saved tasks, reminders, notes, and files.';
+                return;
+            }
+
+            const [tRes, rRes, mRes, fRes] = await Promise.all([
+                fetch('/api/tasks', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
+                fetch('/api/reminders?status=pending', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
+                fetch('/api/memories', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
+                fetch('/api/files', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null)
+            ]);
+
+            const openTasks = tRes && Array.isArray(tRes.tasks)
+                ? tRes.tasks.filter(t => String(t.status || '').toLowerCase() !== 'completed' && String(t.status || '').toLowerCase() !== 'done')
+                : null;
+            const pendingRems = rRes && Array.isArray(rRes.reminders) ? rRes.reminders : null;
+            const notes = mRes && Array.isArray(mRes.memories) ? mRes.memories : null;
+            const files = fRes && Array.isArray(fRes.files) ? fRes.files : null;
+
+            if (tasksEl) tasksEl.textContent = openTasks === null ? '—' : String(openTasks.length);
+            if (remsEl) remsEl.textContent = pendingRems === null ? '—' : String(pendingRems.length);
+            if (notesEl) notesEl.textContent = notes === null ? '—' : String(notes.length);
+            if (filesEl) filesEl.textContent = files === null ? '—' : String(files.length);
+
+            if (headlineEl) headlineEl.textContent = `${dayPart}.`;
+            if (!statusEl) return;
+
+            const tCount = openTasks ? openTasks.length : 0;
+            const rCount = pendingRems ? pendingRems.length : 0;
+            if (openTasks === null || pendingRems === null) {
+                const missing = openTasks === null && pendingRems === null
+                    ? 'tasks or reminders'
+                    : openTasks === null
+                        ? 'tasks'
+                        : 'reminders';
+                statusEl.textContent = `Couldn't load ${missing} right now — check your connection or refresh.`;
+                return;
+            }
+            if (rCount > 0) {
+                const firstRem = String(pendingRems[0].title || pendingRems[0].text || 'upcoming reminder').trim();
+                statusEl.textContent = `Next reminder: "${firstRem}" (${rCount} pending${tCount > 0 ? `, ${tCount} open task${tCount === 1 ? '' : 's'}` : ''}).`;
+            } else if (tCount > 0) {
+                const firstTask = String(openTasks[0].title || 'open task').trim();
+                statusEl.textContent = `${tCount} open task${tCount === 1 ? '' : 's'} on deck — top item: "${firstTask}".`;
+            } else {
+                statusEl.textContent = 'Board is clear. Drop a task, record a reminder, or inspect a file when ready.';
+            }
+        }
+
         function clearChat() {
             disposeAllThreePreviews();
             const messagesDiv = document.getElementById('messages');
             if (messagesDiv) {
                 applyMcuTheme('vision');
-                messagesDiv.innerHTML = `<div class="message assistant" style="--msg-accent: #eab308;"><div class="meta"><span class="meta-codename">V.I.S.I.O.N.</span><span class="meta-sep">&middot;</span><span>Auto-Routing Active</span></div>Chat cleared.</div>`;
+                messagesDiv.innerHTML = buildVisionBriefingMarkup();
+                refreshVisionBriefing();
             }
         }
 
@@ -9669,7 +10226,8 @@
                 : () => {};
             let res;
             try {
-                res = await fetch(url, options);
+                const reqOpts = Object.assign({ credentials: 'same-origin' }, options || {});
+                res = await fetch(url, reqOpts);
             } finally {
                 endWatch();
             }
@@ -10402,43 +10960,75 @@
             }
         }
 
+        function formatFileSizeHuman(bytes) {
+            const n = Number(bytes || 0);
+            if (!Number.isFinite(n) || n <= 0) return '0 B';
+            if (n < 1024) return `${n} B`;
+            if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+            return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+        }
+
+        function formatDueDateHuman(iso) {
+            if (!iso) return 'No due time';
+            const d = new Date(iso);
+            if (Number.isNaN(d.getTime())) return String(iso);
+            return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        }
+
         async function loadMemories() {
             const searchInput = document.getElementById('memSearchQuery');
-            const q = searchInput ? searchInput.value : '';
+            const q = searchInput ? searchInput.value.trim() : '';
+            const tbody = document.getElementById('memoryTableBody');
             try {
                 const data = await apiJson('/api/memories?query=' + encodeURIComponent(q));
-                const tbody = document.getElementById('memoryTableBody');
                 if (tbody) {
-                    const rows = (data.memories || []).map(m => `<tr>
+                    const list = Array.isArray(data.memories) ? data.memories : [];
+                    if (!list.length) {
+                        tbody.innerHTML = `<tr><td colspan="4" class="empty-state-cell">${q ? `Nothing in your notes matches "${escapeHtml(q)}".` : 'Memory bank is clean. Save recurring preferences, names, or key facts above so V.I.S.I.O.N. keeps them across chats.'}</td></tr>`;
+                        return;
+                    }
+                    const rows = list.map(m => `<tr>
                         <td><b>${escapeHtml(m.key)}</b></td>
-                        <td><span class="badge">${escapeHtml(m.category)}</span></td>
+                        <td style="color:var(--text-secondary);">${escapeHtml(m.category)}</td>
                         <td>${escapeHtml(m.value)}</td>
-                        <td><button class="btn btn-danger btn-sm" onclick="deleteMemory('${encodeURIComponent(m.key)}')">Delete</button></td>
+                        <td><button type="button" class="btn btn-danger btn-sm" onclick="deleteMemory('${encodeURIComponent(m.key)}')">Delete</button></td>
                     </tr>`);
                     tbody.innerHTML = rows.join('');
                 }
             } catch (err) {
-                showToast('Failed to load memories: ' + err.message);
+                if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="empty-state-cell" style="color:var(--danger);">Could not load notes: ${escapeHtml(err.message)}</td></tr>`;
+                showToast('Could not load notes: ' + err.message);
             }
         }
 
         async function saveMemory() {
-            const key = document.getElementById('memKey').value;
-            const value = document.getElementById('memValue').value;
-            const category = document.getElementById('memCategory').value;
-            if (!key || !value) return showToast('Key and value required');
+            const keyEl = document.getElementById('memKey');
+            const valEl = document.getElementById('memValue');
+            const catEl = document.getElementById('memCategory');
+            const btn = document.getElementById('saveMemBtn');
+            const key = (keyEl?.value || '').trim();
+            const value = (valEl?.value || '').trim();
+            const category = catEl?.value || 'general';
+            if (!key || !value) {
+                showToast('Please enter both a topic and details to save.');
+                if (!key && keyEl) keyEl.focus(); else if (valEl) valEl.focus();
+                return;
+            }
+            if (btn) btn.disabled = true;
             try {
                 await apiJson('/api/memories', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({key, value, category})
                 });
-                document.getElementById('memKey').value = '';
-                document.getElementById('memValue').value = '';
-                loadMemories();
-                showToast('Memory saved');
+                if (keyEl) keyEl.value = '';
+                if (valEl) valEl.value = '';
+                await loadMemories();
+                showToast('Note saved.');
             } catch (err) {
-                showToast('Save memory failed: ' + err.message);
+                showToast('Could not save note: ' + err.message);
+            } finally {
+                if (btn) btn.disabled = false;
             }
         }
 
@@ -10446,52 +11036,161 @@
             const key = decodeURIComponent(encodedKey);
             try {
                 await apiJson('/api/memories?key=' + encodeURIComponent(key), {method: 'DELETE'});
-                loadMemories();
-                showToast('Memory deleted');
+                await loadMemories();
+                showToast('Note deleted.');
             } catch (err) {
-                showToast('Delete memory failed: ' + err.message);
+                showToast('Could not delete note: ' + err.message);
+            }
+        }
+
+        async function loadRemindersTab() {
+            const tbody = document.getElementById('reminderTableBody');
+            if (!tbody) return;
+            try {
+                const data = await apiJson('/api/reminders?status=all');
+                const list = Array.isArray(data.reminders) ? data.reminders : [];
+                if (!list.length) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="empty-state-cell">Clear schedule — nothing timed right now. Add a reminder above or say “remind me…” in Chat.</td></tr>`;
+                    return;
+                }
+                tbody.innerHTML = list.map(r => {
+                    const done = r.status === 'completed';
+                    return `<tr>
+                        <td><b>${escapeHtml(r.title)}</b></td>
+                        <td class="tabular" style="white-space:nowrap;">${escapeHtml(formatDueDateHuman(r.due_at))}</td>
+                        <td style="color:var(--text-secondary);">${escapeHtml(r.priority || 'medium')}</td>
+                        <td style="color:${done ? 'var(--success)' : 'var(--text-secondary)'};">${done ? 'Done' : escapeHtml(r.status || 'pending')}</td>
+                        <td style="white-space:nowrap;">
+                            ${!done ? `<button type="button" class="btn btn-sm" onclick="completeReminderFromTab(${Number(r.id)})">Done</button>` : ''}
+                            <button type="button" class="btn btn-danger btn-sm" onclick="deleteReminderFromTab(${Number(r.id)})">Delete</button>
+                        </td>
+                    </tr>`;
+                }).join('');
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="5" class="empty-state-cell" style="color:var(--danger);">Could not load reminders: ${escapeHtml(err.message)}</td></tr>`;
+            }
+        }
+
+        async function createReminderFromUi() {
+            const titleEl = document.getElementById('remTitle');
+            const dueEl = document.getElementById('remDueAt');
+            const prioEl = document.getElementById('remPriority');
+            const btn = document.getElementById('createRemBtn');
+            const title = (titleEl?.value || '').trim();
+            if (!title) {
+                showToast('Please enter what you want to be reminded about.');
+                if (titleEl) titleEl.focus();
+                return;
+            }
+            let dueAt = null;
+            if (dueEl && dueEl.value) {
+                const parsed = new Date(dueEl.value);
+                if (!Number.isNaN(parsed.getTime())) dueAt = parsed.toISOString();
+            }
+            if (btn) btn.disabled = true;
+            try {
+                await apiJson('/api/reminders', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ title, due_at: dueAt, priority: prioEl?.value || 'medium' })
+                });
+                if (titleEl) titleEl.value = '';
+                if (dueEl) dueEl.value = '';
+                await loadRemindersTab();
+                loadProactiveNudges();
+                showToast('Reminder added.');
+            } catch (err) {
+                showToast('Could not add reminder: ' + err.message);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function completeReminderFromTab(id) {
+            try {
+                await apiJson('/api/reminders/complete', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ id })
+                });
+                await loadRemindersTab();
+                loadProactiveNudges();
+                showToast('Reminder marked done.');
+            } catch (err) {
+                showToast('Could not update reminder: ' + err.message);
+            }
+        }
+
+        async function deleteReminderFromTab(id) {
+            try {
+                await apiJson('/api/reminders?id=' + encodeURIComponent(id), { method: 'DELETE' });
+                await loadRemindersTab();
+                loadProactiveNudges();
+                showToast('Reminder deleted.');
+            } catch (err) {
+                showToast('Could not delete reminder: ' + err.message);
             }
         }
 
         async function loadTasks() {
+            const tbody = document.getElementById('taskTableBody');
             try {
                 const data = await apiJson('/api/tasks');
-                const tbody = document.getElementById('taskTableBody');
                 if (tbody) {
-                    const rows = (data.tasks || []).map(t => `<tr>
-                        <td class="tabular">#${t.id}</td>
-                        <td><b>${escapeHtml(t.title)}</b><br><small style="color:var(--text-secondary);">${escapeHtml(t.description || '')}</small></td>
-                        <td><span class="badge">${escapeHtml(t.priority)}</span></td>
-                        <td class="mono">${escapeHtml(t.status)}</td>
-                        <td>
-                            ${t.status !== 'completed' ? `<button class="btn btn-sm" onclick="completeTask(${t.id})">Complete</button>` : ''}
-                            <button class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
-                        </td>
-                    </tr>`);
+                    const list = Array.isArray(data.tasks) ? data.tasks : [];
+                    if (!list.length) {
+                        tbody.innerHTML = `<tr><td colspan="5" class="empty-state-cell">Clear board — zero open tasks. Capture your next move above to track it here.</td></tr>`;
+                        return;
+                    }
+                    const rows = list.map(t => {
+                        const done = t.status === 'completed';
+                        return `<tr>
+                            <td class="tabular">#${t.id}</td>
+                            <td><b>${escapeHtml(t.title)}</b>${t.description ? `<br><small style="color:var(--text-secondary);">${escapeHtml(t.description)}</small>` : ''}</td>
+                            <td style="color:var(--text-secondary);">${escapeHtml(t.priority)}</td>
+                            <td style="color:${done ? 'var(--success)' : 'var(--text-secondary)'};">${done ? 'Done' : escapeHtml(t.status)}</td>
+                            <td style="white-space:nowrap;">
+                                ${!done ? `<button type="button" class="btn btn-sm" onclick="completeTask(${t.id})">Done</button>` : ''}
+                                <button type="button" class="btn btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
+                            </td>
+                        </tr>`;
+                    });
                     tbody.innerHTML = rows.join('');
                 }
             } catch (err) {
-                showToast('Failed to load tasks: ' + err.message);
+                if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="empty-state-cell" style="color:var(--danger);">Could not load tasks: ${escapeHtml(err.message)}</td></tr>`;
+                showToast('Could not load tasks: ' + err.message);
             }
         }
 
         async function createTask() {
-            const title = document.getElementById('taskTitle').value;
-            const description = document.getElementById('taskDesc').value;
-            const priority = document.getElementById('taskPriority').value;
-            if (!title) return showToast('Task title required');
+            const titleEl = document.getElementById('taskTitle');
+            const descEl = document.getElementById('taskDesc');
+            const prioEl = document.getElementById('taskPriority');
+            const btn = document.getElementById('createTaskBtn');
+            const title = (titleEl?.value || '').trim();
+            const description = (descEl?.value || '').trim();
+            const priority = prioEl?.value || 'medium';
+            if (!title) {
+                showToast('Please enter a task title.');
+                if (titleEl) titleEl.focus();
+                return;
+            }
+            if (btn) btn.disabled = true;
             try {
                 await apiJson('/api/tasks', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({title, description, priority, status: 'pending'})
                 });
-                document.getElementById('taskTitle').value = '';
-                document.getElementById('taskDesc').value = '';
-                loadTasks();
-                showToast('Task created');
+                if (titleEl) titleEl.value = '';
+                if (descEl) descEl.value = '';
+                await loadTasks();
+                showToast('Task added.');
             } catch (err) {
-                showToast('Create task failed: ' + err.message);
+                showToast('Could not add task: ' + err.message);
+            } finally {
+                if (btn) btn.disabled = false;
             }
         }
 
@@ -10502,45 +11201,70 @@
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({id})
                 });
-                loadTasks();
+                await loadTasks();
+                showToast('Task marked done.');
             } catch (err) {
-                showToast('Complete task failed: ' + err.message);
+                showToast('Could not update task: ' + err.message);
             }
         }
 
         async function deleteTask(id) {
             try {
-                await apiJson('/api/tasks?id=' + id, {method: 'DELETE'});
-                loadTasks();
+                await apiJson('/api/tasks?id=' + encodeURIComponent(id), {method: 'DELETE'});
+                await loadTasks();
+                showToast('Task deleted.');
             } catch (err) {
-                showToast('Delete task failed: ' + err.message);
+                showToast('Could not delete task: ' + err.message);
             }
         }
 
         async function loadFiles() {
+            const tbody = document.getElementById('fileTableBody');
             try {
                 const data = await apiJson('/api/files');
-                const tbody = document.getElementById('fileTableBody');
                 if (tbody) {
-                    const rows = (data.files || []).map(f => `<tr>
+                    const list = Array.isArray(data.files) ? data.files : [];
+                    if (!list.length) {
+                        tbody.innerHTML = `<tr><td colspan="3" class="empty-state-cell">Workspace shelf is empty. Drop in a PDF, CSV, note, or draft to inspect and ask questions against it.</td></tr>`;
+                        return;
+                    }
+                    const rows = list.map(f => `<tr>
                         <td class="mono"><b>${escapeHtml(f.name)}</b></td>
-                        <td class="tabular">${f.size_bytes}</td>
-                        <td>
-                            <button class="btn btn-sm" onclick="viewFile('${encodeURIComponent(f.name)}')">View</button>
-                            ${f.extension === '.csv' ? `<button class="btn btn-secondary btn-sm" onclick="inspectCsv('${encodeURIComponent(f.name)}')">CSV</button>` : ''}
-                            ${f.extension === '.json' ? `<button class="btn btn-secondary btn-sm" onclick="inspectJson('${encodeURIComponent(f.name)}')">JSON</button>` : ''}
+                        <td class="tabular" style="text-align:right; color:var(--text-secondary);">${formatFileSizeHuman(f.size_bytes)}</td>
+                        <td style="white-space:nowrap;">
+                            <button type="button" class="btn btn-sm" onclick="viewFile('${encodeURIComponent(f.name)}')">Open</button>
+                            ${f.extension === '.csv' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="inspectCsv('${encodeURIComponent(f.name)}')">CSV</button>` : ''}
+                            ${f.extension === '.json' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="inspectJson('${encodeURIComponent(f.name)}')">JSON</button>` : ''}
+                            <button type="button" class="btn btn-danger btn-sm" onclick="deleteFileUi('${encodeURIComponent(f.name)}')">Delete</button>
                         </td>
                     </tr>`);
                     tbody.innerHTML = rows.join('');
                 }
             } catch (err) {
-                showToast('Failed to load workspace files: ' + err.message);
+                if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="empty-state-cell" style="color:var(--danger);">Could not load files: ${escapeHtml(err.message)}</td></tr>`;
+                showToast('Could not load files: ' + err.message);
+            }
+        }
+
+        async function deleteFileUi(encodedFilename) {
+            const filename = decodeURIComponent(encodedFilename);
+            try {
+                await apiJson('/api/files?filename=' + encodeURIComponent(filename), { method: 'DELETE' });
+                const viewer = document.getElementById('fileViewerContent');
+                if (viewer && viewer.textContent && viewer.textContent.includes(filename)) {
+                    viewer.textContent = 'Choose "Open" on any file above to read it here.';
+                }
+                await loadFiles();
+                showToast(`Deleted ${filename}.`);
+            } catch (err) {
+                showToast('Could not delete file: ' + err.message);
             }
         }
 
         async function viewFile(encodedFilename) {
             const filename = decodeURIComponent(encodedFilename);
             const viewer = document.getElementById('fileViewerContent');
+            if (viewer) viewer.textContent = 'Loading file...';
             try {
                 const data = await apiJson('/api/files/read', {
                     method: 'POST',
@@ -10550,7 +11274,7 @@
                 if (data.status === 'success') {
                     viewer.innerHTML = `<h3>${escapeHtml(filename)}</h3><pre>${escapeHtml(data.content)}</pre>`;
                 } else {
-                    viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(data.message)}</span>`;
+                    viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(data.message || 'Could not open file.')}</span>`;
                 }
             } catch (err) {
                 if (viewer) viewer.innerHTML = `<span style="color:var(--danger);">${escapeHtml(err.message)}</span>`;
@@ -10590,10 +11314,16 @@
         async function uploadDocument() {
             const filenameInput = document.getElementById('newDocFilename');
             const contentInput = document.getElementById('newDocContent');
+            const btn = document.getElementById('saveDocBtn');
             if (!filenameInput || !contentInput) return;
             const filename = filenameInput.value.trim();
             const content = contentInput.value;
-            if (!filename) return showToast('Enter a document filename.');
+            if (!filename) {
+                showToast('Please enter a filename first.');
+                filenameInput.focus();
+                return;
+            }
+            if (btn) btn.disabled = true;
             try {
                 const data = await apiJson('/api/files/create', {
                     method: 'POST',
@@ -10604,44 +11334,68 @@
                     showToast('Document saved.');
                     filenameInput.value = '';
                     contentInput.value = '';
-                    loadFiles();
+                    await loadFiles();
                 } else {
-                    showToast('Error: ' + (data.message || data.error));
+                    showToast('Could not save document: ' + (data.message || data.error || 'Unknown error'));
                 }
             } catch (err) {
-                showToast('Upload error: ' + err.message);
+                showToast('Could not save document: ' + err.message);
+            } finally {
+                if (btn) btn.disabled = false;
             }
         }
 
         async function uploadFilesFromDevice() {
             const fileInput = document.getElementById('deviceFileInput');
-            if (!fileInput || fileInput.files.length === 0) return showToast('Select files first.');
+            const btn = document.getElementById('uploadFilesBtn');
+            if (!fileInput || fileInput.files.length === 0) return showToast('Choose a file first.');
+            if (btn) { btn.disabled = true; btn.textContent = 'Uploading...'; }
             let uploadedCount = 0;
-            for (let i = 0; i < fileInput.files.length; i++) {
-                const file = fileInput.files[i];
-                await new Promise((resolve) => {
-                    const reader = new FileReader();
-                    reader.onerror = () => resolve();
-                    reader.onload = async function(e) {
-                        try {
-                            const res = await fetch('/api/files/upload', {
-                                method: 'POST',
-                                headers: {'Content-Type': 'application/json'},
-                                body: JSON.stringify({filename: file.name, content_base64: String(e.target.result || '')})
-                            });
-                            if (res.ok) {
-                                const data = await res.json();
-                                if (data.status === 'success') uploadedCount++;
+            const failedNames = [];
+            try {
+                const sigHeader = (typeof window.getVisionDeviceSignature === 'function')
+                    ? await window.getVisionDeviceSignature()
+                    : '';
+                for (let i = 0; i < fileInput.files.length; i++) {
+                    const file = fileInput.files[i];
+                    await new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.onerror = () => { failedNames.push(file.name); resolve(); };
+                        reader.onload = async function(e) {
+                            try {
+                                const res = await fetch('/api/files/upload', {
+                                    method: 'POST',
+                                    credentials: 'same-origin',
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        ...(sigHeader ? {'x-device-signature': sigHeader} : {}),
+                                        ...(typeof currentDeviceId !== 'undefined' && currentDeviceId ? {'x-device-id': String(currentDeviceId)} : {})
+                                    },
+                                    body: JSON.stringify({filename: file.name, content_base64: String(e.target.result || '')})
+                                });
+                                const data = await res.json().catch(() => ({}));
+                                if (res.ok && data.status === 'success') uploadedCount++;
+                                else failedNames.push(file.name);
+                            } catch {
+                                failedNames.push(file.name);
                             }
-                        } catch {}
-                        resolve();
-                    };
-                    reader.readAsDataURL(file);
-                });
+                            resolve();
+                        };
+                        reader.readAsDataURL(file);
+                    });
+                }
+                if (failedNames.length && uploadedCount === 0) {
+                    showToast(`Upload failed for ${failedNames.join(', ')}. Check the file type and try again.`);
+                } else if (failedNames.length) {
+                    showToast(`Uploaded ${uploadedCount} file(s); failed: ${failedNames.join(', ')}.`);
+                } else {
+                    showToast(`Uploaded ${uploadedCount} file(s).`);
+                }
+                fileInput.value = '';
+                await loadFiles();
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'Upload Selected Files'; }
             }
-            showToast(`Uploaded ${uploadedCount} file(s).`);
-            fileInput.value = '';
-            loadFiles();
         }
 
         window.__liveDeviceTelemetry = window.__liveDeviceTelemetry || {
@@ -10827,7 +11581,7 @@
             const textEl = document.getElementById('proactiveNudgeText');
             if (!banner || !textEl) return;
             try {
-                const data = await fetch('/api/mindscape/nudges').then(r => r.json());
+                const data = await fetch('/api/mindscape/nudges', { credentials: 'same-origin' }).then(r => r.json());
                 window.__liveDeviceTelemetry.deadlines_count = Number((data && data.nudge_count) || 0);
                 renderDeviceTelemetryPills();
                 if (data && Number(data.nudge_count) > 0 && data.summary) {
@@ -12116,7 +12870,7 @@
 
             let dueSoonReminders = [];
             try {
-                const remRes = await fetch('/api/reminders?status=pending').then(r => r.json()).catch(() => ({ reminders: [] }));
+                const remRes = await fetch('/api/reminders?status=pending', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({ reminders: [] }));
                 const list = Array.isArray(remRes.reminders) ? remRes.reminders : [];
                 const nowMs = Date.now();
                 const horizonMs = nowMs + 60 * 60 * 1000;
@@ -12242,7 +12996,11 @@
 
         async function refreshSyncMirror() {
             try {
-                const snap = await fetch('/api/sync/snapshot').then(r => r.json()).catch(() => null);
+                const sig = typeof window.getVisionDeviceSignature === 'function' ? await window.getVisionDeviceSignature() : '';
+                const headers = {};
+                if (sig) headers['x-device-signature'] = sig;
+                if (typeof currentDeviceId !== 'undefined' && currentDeviceId) headers['x-device-id'] = String(currentDeviceId);
+                const snap = await fetch('/api/sync/snapshot', { credentials: 'same-origin', headers }).then(r => r.json()).catch(() => null);
                 if (!snap || snap.status !== 'success') return;
                 await mirrorSnapshotToIndexedDb(snap);
                 renderHubSnapshot(snap);
@@ -12634,22 +13392,25 @@
 
         async function configureOwnerPin() {
             const pin = (document.getElementById('ownerPinInput')?.value || '').trim();
-            if (!pin) return showToast('Enter a 4–32 character PIN.');
+            if (!pin || pin.length < 4) return showToast('Enter a PIN with at least 4 characters.');
             if (!ownerSessionToken) await initOwnerAutoLogin();
             const headers = { 'Content-Type': 'application/json' };
             if (ownerSessionToken) headers['Authorization'] = `Bearer ${ownerSessionToken}`;
             const res = await fetch('/api/account/pin', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers,
                 body: JSON.stringify({ pin })
-            }).then(r => r.json()).catch(() => ({ status: 'error' }));
-            showToast(res.message || 'PIN updated.');
+            }).then(r => r.json()).catch(() => ({ status: 'error', message: 'Could not save PIN.' }));
+            showToast(res.message || res.error || 'PIN saved.');
         }
 
         async function loginWithOwnerPin() {
             const pin = (document.getElementById('ownerPinInput')?.value || '').trim();
+            if (!pin) return showToast('Enter your PIN first.');
             const res = await fetch('/api/account/login', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     pin,
@@ -12664,10 +13425,10 @@
                 updateOwnerStatusUi();
                 const ov = document.getElementById('deviceLockOverlay');
                 if (ov) ov.style.display = 'none';
-                showToast('PIN verified & device bound to Duke.');
+                showToast('PIN verified and device linked.');
                 refreshSyncMirror();
             } else {
-                showToast(res.message || 'PIN verification failed.');
+                showToast(res.message || res.error || 'That PIN did not match.');
             }
         }
 
@@ -12675,6 +13436,7 @@
             const pin = (document.getElementById('lockOverlayPinInput')?.value || '').trim();
             const res = await fetch('/api/account/login', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ pin, browser_id: currentDeviceId, platform: currentDevicePlatform })
             }).then(r => r.json()).catch(() => ({ status: 'error' }));
@@ -12684,23 +13446,25 @@
                 if (ov) ov.style.display = 'none';
                 showToast('Device unlocked.');
             } else {
-                showToast(res.message || 'Invalid PIN.');
+                showToast(res.message || res.error || 'Invalid PIN.');
             }
         }
 
         async function sendCrossDeviceAction(device, action, confirmed, message) {
             const res = await fetch('/api/devices/command', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ device, action, confirmed, message })
-            }).then(r => r.json()).catch(() => ({ message: 'Device command failed.' }));
-            showToast(res.message || 'Command dispatched.');
+            }).then(r => r.json()).catch(() => ({ message: 'Could not reach that device right now.' }));
+            showToast(res.message || res.error || 'Command sent.');
         }
 
         async function toggleConnectApp(appId, connectNow) {
             const endpoint = connectNow ? '/api/apps/connect' : '/api/apps/disconnect';
             const res = await fetch(endpoint, {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ app_id: appId })
             }).then(r => r.json()).catch(() => ({}));
@@ -12708,17 +13472,18 @@
                 showToast(`${appId}: ${connectNow ? 'Connected' : 'Disconnected'}`);
                 refreshSyncMirror();
             } else {
-                showToast(res.message || res.error || 'App update failed.');
+                showToast(res.message || res.error || 'Could not update app connection.');
             }
         }
 
         async function triggerWelcomeHome() {
             const res = await fetch('/api/home/control', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ target: 'welcome_home', action: 'arrive', confirmed: true })
             }).then(r => r.json()).catch(() => ({}));
-            showToast(res.message || 'Welcome Home updated.');
+            showToast(res.message || res.error || 'Welcome Home scene updated.');
             refreshSyncMirror();
         }
 
@@ -12726,10 +13491,11 @@
             const pin = (document.getElementById('ownerPinInput')?.value || '').trim();
             const res = await fetch('/api/home/control', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ target, action, confirmed: Boolean(requiresConfirm), pin: pin || undefined })
             }).then(r => r.json()).catch(() => ({}));
-            showToast(res.message || 'Updated.');
+            showToast(res.message || res.error || 'Updated.');
             refreshSyncMirror();
         }
 
@@ -12747,16 +13513,20 @@
             if (Number.isFinite(sleep) && sleep > 0) body.sleep_hours = sleep;
             if (Number.isFinite(temp) && temp > 0) body.temp_c = temp;
             if (contact) body.emergency_contact = contact;
+            if (Object.keys(body).length === 0) {
+                return showToast('Enter at least one wellness detail to save.');
+            }
             const res = await fetch('/api/vitals', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body)
             }).then(r => r.json()).catch(() => ({}));
             if (res.status === 'success') {
-                showToast('Vitals synced.');
+                showToast('Wellness log saved.');
                 refreshSyncMirror();
             } else {
-                showToast(res.error || res.message || 'Vitals update failed.');
+                showToast(res.error || res.message || 'Could not save wellness log.');
             }
         }
 
@@ -12849,14 +13619,19 @@
         }
 
         function toggleHoloStageDock() {
+            const dock = document.getElementById('holoStageDock');
             const vp = document.getElementById('holoStageViewport');
             const btn = document.getElementById('holoStageCollapseBtn');
             if (!vp) return;
-            const hidden = vp.style.display === 'none';
-            vp.style.display = hidden ? 'block' : 'none';
-            if (btn) btn.textContent = hidden ? 'Hide 3D' : 'Show 3D';
-            if (hidden && window.__visionHoloStage) {
-                window.__visionHoloStage.resize();
+            const isGuided = document.body.getAttribute('data-experience-mode') === 'guided';
+            const currentlyHidden = isGuided
+                ? !(dock && dock.classList.contains('user-expanded'))
+                : vp.style.display === 'none';
+            if (dock) dock.classList.toggle('user-expanded', currentlyHidden);
+            vp.style.display = currentlyHidden ? 'block' : 'none';
+            if (btn) btn.textContent = currentlyHidden ? 'Hide 3D view' : 'Show 3D view';
+            if (currentlyHidden && window.__visionHoloStage) {
+                requestAnimationFrame(() => window.__visionHoloStage.resize());
             }
         }
 
@@ -13106,9 +13881,7 @@
                     const prims = Array.isArray(payload.proceduralPrimitives) && payload.proceduralPrimitives.length > 0
                         ? payload.proceduralPrimitives
                         : [{ shape: 'box', position: [0, 0.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1], wireframe: false }];
-                    const baseGrid = new THREE.GridHelper(3.2, 10, accentColor.getHex(), 0x1e293b);
-                    baseGrid.position.y = -0.15;
-                    stageGroup.add(baseGrid);
+                    const cadGroup = new THREE.Group();
                     prims.forEach((p, idx) => {
                         let geo = null;
                         if (p.shape === 'sphere') geo = new THREE.SphereGeometry(0.5, 18, 14);
@@ -13130,11 +13903,32 @@
                         const pos = Array.isArray(p.position) ? p.position : [0, 0.5, 0];
                         const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
                         const scl = Array.isArray(p.scale) ? p.scale : [1, 1, 1];
-                        mesh.position.set(Number(pos[0]) || 0, (Number(pos[1]) || 0) - 0.15, Number(pos[2]) || 0);
+                        mesh.position.set(Number(pos[0]) || 0, (Number(pos[1]) || 0), Number(pos[2]) || 0);
                         mesh.rotation.set(Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0);
-                        mesh.scale.set(Number(scl[0]) || 1, Number(scl[1]) || 1, Number(scl[2]) || 1);
-                        stageGroup.add(mesh);
+                        mesh.scale.set(Math.max(0.02, Number(scl[0]) || 1), Math.max(0.02, Number(scl[1]) || 1), Math.max(0.02, Number(scl[2]) || 1));
+                        cadGroup.add(mesh);
                     });
+                    const cadBox = new THREE.Box3().setFromObject(cadGroup);
+                    const cadSize = new THREE.Vector3();
+                    const cadCenter = new THREE.Vector3();
+                    cadBox.getSize(cadSize);
+                    cadBox.getCenter(cadCenter);
+                    const maxSpan = Math.max(cadSize.x, cadSize.y, cadSize.z, 0.1);
+                    if (maxSpan > 2.4 || maxSpan < 0.7) {
+                        const fit = 2.0 / maxSpan;
+                        cadGroup.scale.setScalar(fit);
+                    }
+                    const fittedBox = new THREE.Box3().setFromObject(cadGroup);
+                    const fittedCenter = new THREE.Vector3();
+                    fittedBox.getCenter(fittedCenter);
+                    cadGroup.position.x -= fittedCenter.x;
+                    cadGroup.position.z -= fittedCenter.z;
+                    cadGroup.position.y -= (fittedBox.min.y + 0.15);
+                    stageGroup.add(cadGroup);
+
+                    const baseGrid = new THREE.GridHelper(3.4, 10, accentColor.getHex(), 0x1e293b);
+                    baseGrid.position.y = -0.15;
+                    stageGroup.add(baseGrid);
                     targetZoomDist = 3.85;
                 } else if (mode === 'TELEMETRY_TOPOLOGY') {
                     const graph = payload.telemetryGraph || {
@@ -13587,13 +14381,18 @@
             try {
                 const res = await fetch('/api/myapps/permissions/confirm', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ confirmation_id: cid, approved: Boolean(approved) })
                 });
-                const data = await res.json();
-                showToast(data.message || (data.record && data.record.status === 'approved' ? `K.E.V.I.N. approved: ${data.record.app_name} executed.` : 'K.E.V.I.N. denied action.'));
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    showToast(data.message || (approved ? 'Action approved.' : 'Action canceled.'));
+                } else {
+                    showToast(data.message || data.error || 'Could not confirm that action.');
+                }
             } catch {
-                showToast('Could not submit K.E.V.I.N. confirmation.');
+                showToast('Could not submit confirmation right now.');
             }
         }
 
@@ -13751,6 +14550,7 @@
             if (!label) return showToast('Enter an app name first.');
             const res = await fetch('/api/myapps/add', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ label, url: url || undefined })
             }).then(r => r.json()).catch(err => ({ error: err.message }));
@@ -13759,58 +14559,58 @@
                 const uEl = document.getElementById('myAppUrlInput');
                 if (lEl) lEl.value = '';
                 if (uEl) uEl.value = '';
-                showToast(`Added ${label} to MyApps.`);
+                showToast(`Added ${label}.`);
                 refreshSyncMirror();
             } else {
-                showHudRuntimeError(res.message || res.error || 'Blocked MyApp');
-                showToast(res.message || res.error || 'Blocked');
+                showToast(res.message || res.error || 'Could not add that app.');
             }
         }
 
         async function removeCustomMyAppUi(appId) {
             const res = await fetch(`/api/myapps/${encodeURIComponent(appId)}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                credentials: 'same-origin'
             }).then(r => r.json()).catch(() => ({}));
-            showToast(res.message || 'MyApp removed and access revoked.');
+            showToast(res.message || 'App removed.');
             refreshSyncMirror();
         }
 
         async function toggleV7HubState(connected) {
             const res = await fetch('/api/hub/status', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ connected: Boolean(connected), host: connected ? 'pi-hub.local' : undefined })
             }).then(r => r.json()).catch(() => ({}));
-            showToast(res.hub?.status_label || (connected ? 'Hub linked.' : 'Not connected yet.'));
+            showToast(res.hub?.status_label || (connected ? 'Home bridge connected.' : 'Home bridge disconnected.'));
             refreshSyncMirror();
         }
 
         async function toggleV7WearableState(connected) {
             const res = await fetch('/api/wearable/status', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ connected: Boolean(connected), mode: connected ? 'bluetooth' : 'offline' })
             }).then(r => r.json()).catch(() => ({}));
-            showToast(res.wearable?.status_label || (connected ? 'Wearable connected.' : 'Not connected yet.'));
+            showToast(res.wearable?.status_label || (connected ? 'Wearable connected.' : 'Wearable disconnected.'));
             refreshSyncMirror();
         }
 
         async function loadHubSnapshot() {
             await refreshSyncMirror();
             try {
-                const statusRes = await fetch('/api/hub/status').then(r => r.json()).catch(() => null);
+                const statusRes = await fetch('/api/hub/status', { credentials: 'same-origin' }).then(r => r.json()).catch(() => null);
                 const hubEl = document.getElementById('v7HubStatusReadout');
                 if (hubEl && statusRes && statusRes.bridge) {
                     const b = statusRes.bridge;
-                    const devNames = Array.isArray(b.devices) && b.devices.length
-                        ? b.devices.map(d => `${d.label || d.device_id} (${d.online ? 'online' : 'offline'})`).join(', ')
-                        : 'none';
+                    const devCount = Array.isArray(b.devices) ? b.devices.length : 0;
                     const pendingCount = Array.isArray(statusRes.pending_confirmations) ? statusRes.pending_confirmations.length : 0;
-                    const ackText = b.last_ack_at ? `${b.last_ack_at}${b.last_ack_device_id ? ` (${b.last_ack_device_id})` : ''}` : 'none yet';
-                    hubEl.textContent = `Bridge connected: ${b.connected ? 'yes' : 'no'} · Last ack: ${ackText} · Devices: ${devNames} · Pending confirmations: ${pendingCount} · WSS: ${b.ws_path || '/ws/hologram'} (env: ${b.auth_token_env || 'VISION_BRIDGE_TOKEN'})`;
+                    hubEl.textContent = b.connected
+                        ? `Connected · ${devCount} device${devCount === 1 ? '' : 's'}${pendingCount ? ` · ${pendingCount} waiting for approval` : ''}`
+                        : `Not connected yet${devCount ? ` · ${devCount} device${devCount === 1 ? '' : 's'} registered` : ''}.`;
                 }
             } catch {}
-            showToast('Connected Hub synchronized.');
         }
 
         async function initOwnerAutoLogin() {
@@ -13871,7 +14671,7 @@
             const modal = document.getElementById('globalPermissionsModal');
             if (!modal) return;
             try {
-                const data = await fetch('/api/permissions').then(r => r.json()).catch(() => ({}));
+                const data = await fetch('/api/permissions', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({}));
                 applyPermissionsToModal(data.permissions || {});
             } catch {}
             const drawer = document.getElementById('sideMenuDrawer');
@@ -13886,7 +14686,7 @@
 
         async function saveGlobalPermissions() {
             if (!ownerSessionToken) await initOwnerAutoLogin();
-            if (!ownerSessionToken) return showToast('Owner session required.');
+            if (!ownerSessionToken) return showToast('Please sign in first.');
             const inputs = document.querySelectorAll('#globalPermissionsList input[data-perm-scope]');
             const permissions = {};
             inputs.forEach(inp => {
@@ -13895,6 +14695,7 @@
             try {
                 const res = await fetch('/api/permissions/grant', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: {
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${ownerSessionToken}`
@@ -13903,10 +14704,10 @@
                 });
                 const data = await res.json().catch(() => ({}));
                 if (res.ok && data.status === 'success') {
-                    showToast('Global permissions updated.');
+                    showToast('Permissions saved.');
                     closeGlobalPermissionsModal();
                 } else {
-                    showToast('Permission update failed: ' + (data.message || data.error || 'Error'));
+                    showToast('Could not save permissions: ' + (data.message || data.error || 'Error'));
                 }
             } catch (err) {
                 showToast('Permission save error: ' + err.message);
@@ -13915,7 +14716,7 @@
 
         async function submitFamilyTrackingOptIn() {
             if (!ownerSessionToken) await initOwnerAutoLogin();
-            if (!ownerSessionToken) return showToast('Owner session required.');
+            if (!ownerSessionToken) return showToast('Please sign in first.');
             const memberId = (document.getElementById('familyMemberIdInput')?.value || '').trim();
             const label = (document.getElementById('familyMemberLabelInput')?.value || '').trim();
             const phrase = (document.getElementById('familyOptInPhraseInput')?.value || '').trim();
@@ -13923,6 +14724,7 @@
             try {
                 const res = await fetch('/api/permissions/family-optin', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: {
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${ownerSessionToken}`
@@ -13931,23 +14733,24 @@
                 });
                 const data = await res.json().catch(() => ({}));
                 if (res.ok && data.status === 'success') {
-                    showToast(`Family opt-in saved for ${label || memberId}.`);
+                    showToast(`Consent saved for ${label || memberId}.`);
                     const phraseEl = document.getElementById('familyOptInPhraseInput');
                     if (phraseEl) phraseEl.value = '';
                 } else {
-                    showToast(data.message || data.error || 'Opt-in phrase "I opt in" required.');
+                    showToast(data.message || data.error || 'Please type "I opt in" to confirm.');
                 }
             } catch (err) {
-                showToast('Family opt-in error: ' + err.message);
+                showToast('Consent save error: ' + err.message);
             }
         }
 
         async function revokeAllPermissions() {
             if (!ownerSessionToken) await initOwnerAutoLogin();
-            if (!ownerSessionToken) return showToast('Owner session required.');
+            if (!ownerSessionToken) return showToast('Please sign in first.');
             try {
                 const res = await fetch('/api/permissions/revoke-all', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: {
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${ownerSessionToken}`
@@ -13957,9 +14760,9 @@
                 const data = await res.json().catch(() => ({}));
                 if (res.ok && data.status === 'success') {
                     applyPermissionsToModal(data.permissions || {});
-                    showToast('All permissions & device opt-ins revoked.');
+                    showToast('All permissions revoked.');
                 } else {
-                    showToast('Revoke failed: ' + (data.message || data.error || 'Error'));
+                    showToast('Could not revoke permissions: ' + (data.message || data.error || 'Error'));
                 }
             } catch (err) {
                 showToast('Revoke error: ' + err.message);
@@ -13990,6 +14793,7 @@
             await loadMindscapeAgents();
             loadStatus();
             await loadProactiveNudges();
+            await refreshVisionBriefing();
             await initLiveDeviceTelemetry();
             refreshQueueBadges();
 
@@ -14031,8 +14835,11 @@
             if (clearBtn) clearBtn.addEventListener('click', clearChat);
             const chatInput = document.getElementById('chatInput');
             if (chatInput) {
-                chatInput.addEventListener('keypress', (e) => {
-                    if (e.key === 'Enter') sendChat();
+                chatInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                        e.preventDefault();
+                        sendChat();
+                    }
                 });
             }
             document.addEventListener('click', (e) => {
@@ -14042,7 +14849,15 @@
                 }
             });
             document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape') closeComposerAttachMenu();
+                if (e.key === 'Escape') {
+                    closeComposerAttachMenu();
+                    const drawer = document.getElementById('sideMenuDrawer');
+                    if (drawer) drawer.classList.remove('open');
+                    closeGlobalPermissionsModal();
+                    closeMyProfileDrawer();
+                    closeSetupSummaryModal();
+                    closeHoloImageModal();
+                }
             });
 
             const messagesDiv = document.getElementById('messages');
@@ -14192,91 +15007,91 @@
     <div id="sideMenuDrawer" class="side-menu-drawer" onclick="if(event.target===this) toggleSideMenuDrawer()">
         <div class="side-menu-content">
             <div class="side-menu-header">
-                <span class="side-menu-title">V.I.S.I.O.N. MINDSCAPE</span>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()">✕</button>
+                <span class="side-menu-title">V.I.S.I.O.N.</span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSideMenuDrawer()" aria-label="Close menu">✕</button>
             </div>
             <div class="side-menu-links">
-                <button type="button" id="sideNavChatBtn" class="side-menu-link active" onclick="switchTabModal('chat', this)">HUD (Main Stage)</button>
-                <button type="button" id="sideNavMindscapeBtn" class="side-menu-link" onclick="switchTabModal('mindscape', this)">Ops Lab &amp; Diagnostics</button>
-                <button type="button" id="sideNavMemBtn" class="side-menu-link" onclick="switchTabModal('memory', this)">Memory Bank</button>
+                <button type="button" id="sideNavChatBtn" class="side-menu-link active" onclick="switchTabModal('chat', this)">Chat</button>
+                <button type="button" id="sideNavMemBtn" class="side-menu-link" onclick="switchTabModal('memory', this)">Notes</button>
                 <button type="button" id="sideNavTasksBtn" class="side-menu-link" onclick="switchTabModal('tasks', this)">Tasks &amp; Reminders</button>
-                <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Workspace Files</button>
-                <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this); loadHubSnapshot();">Connected Hub &amp; Devices</button>
+                <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Files</button>
+                <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this)">Devices &amp; Home</button>
+                <button type="button" id="sideNavMindscapeBtn" class="side-menu-link ops-advanced-only" onclick="switchTabModal('mindscape', this)">Advanced Tools</button>
                 <div class="side-menu-divider"></div>
-                <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Link Devices</button>
-                <button type="button" id="openSetupSummaryBtn" class="side-menu-link" onclick="openSetupSummaryModal()">Setup &amp; Readiness Status</button>
-                <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Global Permissions &amp; Opt-In</button>
-                <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Owner Profile</button>
+                <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Devices</button>
+                <button type="button" id="openSetupSummaryBtn" class="side-menu-link" onclick="openSetupSummaryModal()">Setup Status</button>
+                <button type="button" id="openGlobalPermsBtn" class="side-menu-link" onclick="openGlobalPermissionsModal()">Permissions</button>
+                <button type="button" id="syncOwnerProfileBtn" class="side-menu-link" onclick="syncOwnerAccountNow()">Sync Account</button>
                 <button type="button" id="revokeAllPermsBtn" class="side-menu-link" style="color:#fca5a5;" onclick="revokeAllPermissions()">Revoke All Permissions</button>
             </div>
-            <div id="ownerAccountStatusLabel" style="margin-top:auto; font-size:0.74rem; color:var(--text-secondary); padding-top:8px; border-top:1px solid var(--border);">Single-Owner Profile: Standby</div>
+            <div id="ownerAccountStatusLabel" style="margin-top:auto; font-size:0.76rem; color:var(--text-secondary); padding-top:8px; border-top:1px solid var(--border);">Account: Ready</div>
         </div>
     </div>
 
     <!-- Remote Device Lock Overlay -->
     <div id="deviceLockOverlay" role="dialog" aria-modal="true" aria-label="Device Locked" style="position:fixed; inset:0; background:rgba(2,6,23,0.96); z-index:4000; display:none; align-items:center; justify-content:center; padding:16px;">
         <div class="card" style="max-width:360px; width:100%; border-color:var(--accent-border); text-align:center;">
-            <h2>V.I.S.I.O.N. Device Lock</h2>
-            <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px;">Locked cleanly via cross-device command. Enter your Owner PIN (if set) or unlock.</p>
+            <h2>Device Locked</h2>
+            <p style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:12px;">Enter your PIN to unlock this device.</p>
             <form onsubmit="return false">
-                <input type="password" id="lockOverlayPinInput" placeholder="Owner PIN" autocomplete="current-password" style="margin-bottom:10px;">
-                <button type="button" class="btn" onclick="unlockLockOverlay()">Unlock Device</button>
+                <input type="password" id="lockOverlayPinInput" placeholder="Your PIN" autocomplete="current-password" style="margin-bottom:10px;">
+                <button type="submit" class="btn" onclick="unlockLockOverlay()">Unlock</button>
             </form>
         </div>
     </div>
 
     <!-- Global Permissions & Family Opt-In Modal -->
-    <div id="globalPermissionsModal" role="dialog" aria-modal="true" aria-label="Global Permissions and Family Opt-In" onclick="if(event.target===this) closeGlobalPermissionsModal()" style="position:fixed; inset:0; background:rgba(2,6,23,0.8); z-index:3200; display:none; align-items:center; justify-content:center; padding:16px;">
+    <div id="globalPermissionsModal" role="dialog" aria-modal="true" aria-label="Permissions" onclick="if(event.target===this) closeGlobalPermissionsModal()" style="position:fixed; inset:0; background:rgba(2,6,23,0.8); z-index:3200; display:none; align-items:center; justify-content:center; padding:16px;">
         <div class="card" style="max-width:460px; width:100%; margin:0; max-height:90vh; overflow-y:auto; border-color:var(--accent-border);">
             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-                <h2 style="margin:0;">Global Permissions</h2>
+                <h2 style="margin:0; border:none; padding:0;">Permissions</h2>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="closeGlobalPermissionsModal()">Close</button>
             </div>
-            <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">Manage device capabilities for the single verified owner session.</p>
+            <p style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:10px;">Choose which features V.I.S.I.O.N. can use on your devices.</p>
             <div id="globalPermissionsList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
                 <button type="button" class="btn btn-sm" onclick="saveGlobalPermissions()">Save Permissions</button>
-                <button type="button" class="btn btn-danger btn-sm" onclick="revokeAllPermissions()">Revoke All Permissions</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="revokeAllPermissions()">Revoke All</button>
             </div>
             <div style="border-top:1px solid var(--border); padding-top:12px;">
-                <h3 style="font-size:0.88rem; margin:0 0 6px 0;">Opt-In Family Tracking</h3>
-                <p style="font-size:0.76rem; color:var(--text-secondary); margin-bottom:8px;">Strict mutual consent only. Type <strong class="mono">I opt in</strong> below to register an explicit family device consent.</p>
+                <h3 style="font-size:0.88rem; margin:0 0 6px 0;">Family Device Consent</h3>
+                <p style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:8px;">Type <strong>I opt in</strong> below only when everyone agrees to share a device status.</p>
                 <div style="display:flex; flex-direction:column; gap:8px;">
-                    <input type="text" id="familyMemberIdInput" placeholder="Member ID (e.g. family_home_tablet)">
-                    <input type="text" id="familyMemberLabelInput" placeholder="Display Name (optional)">
-                    <input type="text" id="familyOptInPhraseInput" placeholder='Type exact consent phrase: I opt in'>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="submitFamilyTrackingOptIn()">Submit Family Opt-In</button>
+                    <input type="text" id="familyMemberIdInput" placeholder="Device or member name (e.g. living_room_tablet)">
+                    <input type="text" id="familyMemberLabelInput" placeholder="Friendly label (optional)">
+                    <input type="text" id="familyOptInPhraseInput" placeholder='Type: I opt in'>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="submitFamilyTrackingOptIn()">Save Consent</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Guest Mode Banner (ephemeral chat-only, hidden on linked devices) -->
-    <div id="guestModeBanner" role="status" aria-live="polite" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:3200; display:none; align-items:center; gap:10px; padding:7px 14px; border-radius:8px; background:rgba(15,23,42,0.95); border:1px solid rgba(56,189,248,0.5); color:#e0f2fe; font-size:0.76rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:95vw; flex-wrap:wrap;">
-        <span>Guest Mode — All 24 Faces (chat-only). Chats clear when closed.</span>
-        <button type="button" class="btn btn-sm" onclick="exitGuestAndOpenAccountModal()">Unlock Full V.I.S.I.O.N.</button>
+    <!-- Guest Mode Banner -->
+    <div id="guestModeBanner" role="status" aria-live="polite" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:3200; display:none; align-items:center; gap:10px; padding:7px 14px; border-radius:8px; background:rgba(15,23,42,0.95); border:1px solid rgba(56,189,248,0.5); color:#e0f2fe; font-size:0.78rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:95vw; flex-wrap:wrap;">
+        <span>Guest mode — chats clear when you close this tab.</span>
+        <button type="button" class="btn btn-sm" onclick="exitGuestAndOpenAccountModal()">Sign in or create account</button>
     </div>
 
-    <!-- Link To My Existing Account / Welcome Back / Create New Fleet / Guest / Reset PIN Modal -->
+    <!-- Sign In / Link Account Modal -->
     <div id="accountLinkModal" role="dialog" aria-modal="true" aria-label="Account Access" style="position:fixed; inset:0; background:rgba(2,6,23,0.9); z-index:3500; display:none; align-items:center; justify-content:center; padding:16px;">
         <div class="card" style="max-width:450px; width:100%; margin:0; border-color:var(--accent-border);">
-            <h2 id="accountLinkModalTitle" style="margin:0 0 6px 0;">Sign In / Link Account</h2>
-            <p id="accountLinkModalHint" style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:12px;">Continue as Guest (chat-only across all 24 Faces), link to your existing account with a 6-digit Link Code, or create your own fleet.</p>
+            <h2 id="accountLinkModalTitle" style="margin:0 0 6px 0;">Sign In or Create Account</h2>
+            <p id="accountLinkModalHint" style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:12px;">Sign in once to stay signed in on this device, link another device with a 6-digit code, or try as a guest.</p>
             <form id="accountAuthForm" onsubmit="return false" style="display:flex; flex-direction:column; gap:8px;">
-                <input type="text" id="linkCodeInput" placeholder="6-digit Link Code from any linked device" inputmode="numeric" maxlength="6">
-                <input type="text" id="linkUsernameInput" placeholder="Username (immutable once created)" autocomplete="username">
+                <input type="text" id="linkCodeInput" placeholder="6-digit link code (from another device)" inputmode="numeric" maxlength="6">
+                <input type="text" id="linkUsernameInput" placeholder="Username" autocomplete="username">
                 <input type="password" id="linkPinInput" placeholder="PIN (4+ characters)" autocomplete="current-password">
-                <textarea id="resetRecoveryCodeInput" rows="2" placeholder="Enter your 12-word Recovery Code (space separated)" style="display:none; font-size:0.78rem;"></textarea>
+                <textarea id="resetRecoveryCodeInput" rows="2" placeholder="12-word recovery code (separated by spaces)" style="display:none; font-size:0.78rem;"></textarea>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                    <button type="button" id="submitLinkPrimaryBtn" class="btn btn-sm" onclick="submitLinkExistingDevice()">Link To My Existing Account</button>
-                    <button type="button" id="submitUnlockFleetBtn" class="btn btn-sm" style="display:none;" onclick="submitUnlockFleet()">Unlock My Fleet</button>
-                    <button type="button" id="createPermanentAccountBtn" class="btn btn-sm" style="display:none;" onclick="submitCreatePermanentAccount()">Create My Fleet</button>
+                    <button type="button" id="submitLinkPrimaryBtn" class="btn btn-sm" onclick="submitLinkExistingDevice()">Link Device</button>
+                    <button type="button" id="submitUnlockFleetBtn" class="btn btn-sm" style="display:none;" onclick="submitUnlockFleet()">Sign In</button>
+                    <button type="button" id="createPermanentAccountBtn" class="btn btn-sm" style="display:none;" onclick="submitCreatePermanentAccount()">Create Account</button>
                     <button type="button" id="submitResetPinBtn" class="btn btn-sm" style="display:none;" onclick="submitResetPinWithCode()">Reset PIN</button>
-                    <button type="button" id="continueAsGuestBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="enterGuestModeUI()">Continue as Guest</button>
-                    <button type="button" id="toggleNewFleetModeBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="toggleCreateFleetMode()">New Person? Create Your Own Fleet</button>
+                    <button type="button" id="continueAsGuestBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="enterGuestModeUI()">Try as Guest</button>
+                    <button type="button" id="toggleNewFleetModeBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="toggleCreateFleetMode()">Create a New Account</button>
                     <button type="button" id="forgotPinModeBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="openResetPinMode()">Forgot PIN?</button>
                 </div>
-                <div id="accountLinkFeedback" style="font-size:0.76rem; color:var(--text-secondary); min-height:1.1em;"></div>
+                <div id="accountLinkFeedback" style="font-size:0.78rem; color:var(--text-secondary); min-height:1.1em;"></div>
             </form>
             <div id="recoveryCodeRevealPanel" style="display:none; flex-direction:column; gap:10px;">
                 <p id="recoveryCodeRevealHint" style="font-size:0.78rem; color:var(--text-secondary); margin:0;">Save this 12-word Recovery Code somewhere safe. It is shown only once and lets you reset your PIN if you forget it.</p>
@@ -14402,16 +15217,25 @@
                     } catch { resolve(null); }
                 });
             }
+            let cachedDeviceSig = '';
             async function idbSet(key, val) {
                 const db = await openSigDb();
                 if (!db) return;
-                try {
-                    const tx = db.transaction('kv', 'readwrite');
-                    tx.objectStore('kv').put(val, key);
-                } catch {}
+                return new Promise((resolve) => {
+                    try {
+                        const tx = db.transaction('kv', 'readwrite');
+                        tx.objectStore('kv').put(val, key);
+                        tx.oncomplete = () => resolve();
+                        tx.onerror = () => resolve();
+                        tx.onabort = () => resolve();
+                    } catch { resolve(); }
+                });
             }
             window.getVisionDeviceSignature = async function () {
-                let sig = localStorage.getItem(SIG_KEY) || await idbGet(SIG_KEY);
+                if (cachedDeviceSig) return cachedDeviceSig;
+                let sig = null;
+                try { sig = localStorage.getItem(SIG_KEY); } catch {}
+                if (!sig) sig = await idbGet(SIG_KEY);
                 if (!sig) {
                     const ua = navigator.userAgent || '';
                     const scr = (screen.width || 0) + 'x' + (screen.height || 0);
@@ -14419,10 +15243,25 @@
                     const rand = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2);
                     sig = 'sig_' + btoa(unescape(encodeURIComponent(scr + '|' + tz + '|' + ua.slice(0, 40)))).replace(/[^a-zA-Z0-9]/g, '').slice(0, 20) + '_' + rand.slice(0, 12);
                 }
-                localStorage.setItem(SIG_KEY, sig);
+                cachedDeviceSig = sig;
+                try { localStorage.setItem(SIG_KEY, sig); } catch {}
                 await idbSet(SIG_KEY, sig);
                 return sig;
             };
+            function buildVisionDeviceHeaders(sig, extra) {
+                const devId = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? String(currentDeviceId) : '';
+                return Object.assign(
+                    {},
+                    sig ? { 'x-device-signature': sig } : {},
+                    devId ? { 'x-device-id': devId } : {},
+                    extra || {}
+                );
+            }
+            async function refreshPostAuthState() {
+                try { if (typeof initOwnerAutoLogin === 'function') await initOwnerAutoLogin(); } catch {}
+                try { if (typeof refreshSyncMirror === 'function') await refreshSyncMirror(); } catch {}
+                try { if (typeof loadStatus === 'function') loadStatus(); } catch {}
+            }
             function detectPlatformLabel() {
                 const ua = navigator.userAgent || '';
                 if (/android/i.test(ua)) return 'android';
@@ -14610,7 +15449,10 @@
                 if (!modal) return;
                 modal.style.display = 'flex';
                 const sig = await window.getVisionDeviceSignature();
-                const res = await fetch('/api/profile', { headers: { 'x-device-signature': sig } });
+                const res = await fetch('/api/profile', {
+                    credentials: 'same-origin',
+                    headers: buildVisionDeviceHeaders(sig)
+                });
                 if (!res.ok) return;
                 const data = await res.json();
                 const p = data.profile || {};
@@ -14655,7 +15497,8 @@
                 const sig = await window.getVisionDeviceSignature();
                 const res = await fetch('/api/profile', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-device-signature': sig },
+                    credentials: 'same-origin',
+                    headers: buildVisionDeviceHeaders(sig, { 'Content-Type': 'application/json' }),
                     body: JSON.stringify({
                         display_name: document.getElementById('profileDisplayName').value.trim(),
                         gender: document.getElementById('profileGender').value,
@@ -14677,7 +15520,12 @@
                 }, () => {});
             };
             async function accountFetchJson(url, options) {
-                const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+                const rawOpts = Object.assign({ credentials: 'same-origin' }, options || {});
+                const devId = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? String(currentDeviceId) : '';
+                if (devId) {
+                    rawOpts.headers = Object.assign({ 'x-device-id': devId }, rawOpts.headers || {});
+                }
+                const opts = rawOpts;
                 let lastErr = null;
                 for (let attempt = 0; attempt < 2; attempt++) {
                     try {
@@ -14740,6 +15588,7 @@
                         username: document.getElementById('linkUsernameInput').value.trim(),
                         pin: document.getElementById('linkPinInput').value.trim(),
                         link_code: document.getElementById('linkCodeInput').value.trim(),
+                        device_id: (typeof currentDeviceId !== 'undefined' ? currentDeviceId : undefined),
                         platform: detectPlatformLabel()
                     })
                 });
@@ -14752,6 +15601,7 @@
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
                     if (typeof showToast === 'function') showToast(data.message);
+                    void refreshPostAuthState();
                 } else if (fb) {
                     fb.textContent = data.message || data.error || 'Unable to link device.';
                 }
@@ -14765,6 +15615,7 @@
                     body: JSON.stringify({
                         username: document.getElementById('linkUsernameInput').value.trim(),
                         pin: document.getElementById('linkPinInput').value.trim(),
+                        device_id: (typeof currentDeviceId !== 'undefined' ? currentDeviceId : undefined),
                         platform: detectPlatformLabel()
                     })
                 });
@@ -14776,6 +15627,7 @@
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
                     if (typeof showToast === 'function') showToast(data.message);
+                    void refreshPostAuthState();
                 } else if (fb) {
                     fb.textContent = data.message || data.error || 'Invalid PIN.';
                 }
@@ -14790,6 +15642,7 @@
                         username: document.getElementById('linkUsernameInput').value.trim(),
                         recovery_code: document.getElementById('resetRecoveryCodeInput').value.trim(),
                         new_pin: document.getElementById('linkPinInput').value.trim(),
+                        device_id: (typeof currentDeviceId !== 'undefined' ? currentDeviceId : undefined),
                         platform: detectPlatformLabel()
                     })
                 });
@@ -14800,6 +15653,7 @@
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (lbl && data.user) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
                     showRecoveryCodeReveal(data.new_recovery_code, data.message);
+                    void refreshPostAuthState();
                 } else if (fb) {
                     fb.textContent = data.message || data.error || 'Could not reset PIN.';
                 }
@@ -14823,6 +15677,7 @@
                         body: JSON.stringify({
                             username,
                             pin,
+                            device_id: (typeof currentDeviceId !== 'undefined' ? currentDeviceId : undefined),
                             platform: detectPlatformLabel()
                         })
                     });
@@ -14839,6 +15694,18 @@
                             document.getElementById('accountLinkModal').style.display = 'none';
                             if (typeof showToast === 'function') showToast(data.message);
                         }
+                        void refreshPostAuthState();
+                    } else if (data && data.code === 'DEVICE_ALREADY_LINKED') {
+                        if (typeof showToast === 'function') showToast(data.message || 'This device is already signed in.');
+                        await bootstrapPermanentSession();
+                    } else if (data && data.code === 'USERNAME_TAKEN') {
+                        applyAccountModalMode('needs_link', {
+                            allow_create_new_user: true,
+                            allow_guest: true,
+                            message: data.message || 'That account already exists — sign in with your PIN or Link Code.'
+                        });
+                        const uInp = document.getElementById('linkUsernameInput');
+                        if (uInp) uInp.value = username;
                     } else if (fb) {
                         fb.textContent = data.message || data.error || 'Unable to create fleet.';
                     }
@@ -15006,13 +15873,22 @@
                 const endWatch = window.visionBeginColdStartWatch();
                 try {
                     const sig = await window.getVisionDeviceSignature();
-                    const res = await fetch('/api/account/session', { headers: { 'x-device-signature': sig } });
+                    const res = await fetch('/api/account/session', {
+                        credentials: 'same-origin',
+                        headers: buildVisionDeviceHeaders(sig)
+                    });
                     if (!res.ok) return;
                     window.visionMarkServerReady();
                     const data = await res.json();
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (data.status === 'authenticated' && data.user) {
+                        window.__visionGuestMode = false;
+                        const banner = document.getElementById('guestModeBanner');
+                        if (banner) banner.style.display = 'none';
+                        const modal = document.getElementById('accountLinkModal');
+                        if (modal) modal.style.display = 'none';
                         if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                        void refreshPostAuthState();
                     } else if (data.status === 'welcome_back' && data.needs_pin) {
                         applyAccountModalMode('welcome_back', data);
                     } else if (data.needs_link) {

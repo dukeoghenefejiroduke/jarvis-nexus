@@ -7,7 +7,7 @@ import { Agent } from "../src/agent.js";
 import { ContextManager } from "../src/context.js";
 import { FileManager } from "../src/fileManager.js";
 import { MindscapeService } from "../src/mindscape.js";
-import { MockModelProvider } from "../src/models.js";
+import { MockModelProvider } from "./helpers/testModelProvider.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore, registerBuiltinSkills } from "../src/stores.js";
 import { ToolRegistry } from "../src/tools.js";
 import {

@@ -3,6 +3,7 @@ import path from "node:path";
 import { Config } from "./config.js";
 import { ContextManager } from "./context.js";
 import { FileManager } from "./fileManager.js";
+import { generateImageWithGemini, parseDataUrlImage } from "./geminiProvider.js";
 import { analyzeVisualFrameWithCloud } from "./groqProvider.js";
 import { MindscapeService, UserProfile } from "./mindscape.js";
 import type { MongoPersistenceManager } from "./mongoPersistence.js";
@@ -909,6 +910,28 @@ export class ToolRegistry {
     );
 
     this.register(
+      "delete_file",
+      "Delete a file inside the sandboxed workspace directory.",
+      {
+        type: "object",
+        properties: {
+          filename: { type: "string", description: "Workspace filename to delete." },
+        },
+        required: ["filename"],
+      },
+      (args) => {
+        const filename = String(args.filename || "").trim();
+        if (!filename) {
+          return { status: "error", message: "Filename is required." };
+        }
+        const ok = this.fileManager.deleteFile(filename);
+        return ok
+          ? { status: "success", deleted: true, filename, message: `Deleted workspace file '${filename}'.` }
+          : { status: "not_found", deleted: false, filename, message: `File '${filename}' was not found in the workspace.` };
+      }
+    );
+
+    this.register(
       "inspect_csv",
       "Inspect a CSV file (row count, columns, sample rows, and numeric statistics).",
       {
@@ -1438,70 +1461,120 @@ export class ToolRegistry {
         required: [],
       },
       async (args) => {
-        const scaffold = this.mindscape.analyzeVisualMediaOffline({
-          prompt: args.prompt ? String(args.prompt) : undefined,
-          mime_type: args.mime_type ? String(args.mime_type) : undefined,
-          size_kb: args.size_kb !== undefined ? Number(args.size_kb) : undefined,
-          label: args.label ? String(args.label) : undefined,
-          image_data: args.image_data ? String(args.image_data) : undefined,
-          mode: args.mode === "inspect" ? "inspect" : "scan",
-        });
-
-        if (args.image_data) {
-          const cloudRes = await analyzeVisualFrameWithCloud({
-            image_data: String(args.image_data),
-            prompt: args.prompt ? String(args.prompt) : undefined,
-            label: args.label ? String(args.label) : undefined,
-          });
-          if (cloudRes.ok && cloudRes.analysis) {
-            return {
-              ...scaffold,
-              provider_mode: cloudRes.provider_mode,
-              analysis: cloudRes.analysis,
-              observation: cloudRes.analysis,
-            };
-          }
-          const errStr = cloudRes.error || "No cloud vision provider configured or reachable.";
-          const isMissingKey = /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing|not configured/i.test(
-            errStr
-          );
-          const reason = cloudRes.rate_limited
-            ? `Rate limit / quota exhausted across active vision cloud models (${errStr}).`
-            : isMissingKey
-              ? `Missing or invalid vision API key (${errStr}).`
-              : `Network or connection failure during vision analysis (${errStr}).`;
-          const nextSteps = cloudRes.rate_limited
-            ? "Wait for the rate-limit cooldown to expire, add a backup key, or retry shortly."
-            : isMissingKey
-              ? "Configure GROQ_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY in your environment and restart."
-              : "Check device connectivity and retry.";
-          const offlineText =
-            `OFFLINE MODE ACTIVE\n\n` +
-            `**Reason**: ${reason}\n\n` +
-            `**Next Steps**: ${nextSteps}\n\n` +
-            `*(Note: Synthetic visual observations are disabled in Offline Mode to prevent fabricated answers.)*`;
+        const rawImage = args.image_data ? String(args.image_data).trim() : "";
+        const parsedImage = rawImage ? parseDataUrlImage(rawImage) : null;
+        if (!parsedImage) {
           return {
-            ...scaffold,
-            status: "offline",
-            offline: true,
-            provider_mode: cloudRes.rate_limited
-              ? "Rate Limited Fallback (OFFLINE MODE ACTIVE - Vision Rate Limit 429)"
-              : isMissingKey
-                ? "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)"
-                : "Offline Fallback (OFFLINE MODE ACTIVE - Vision Network Failure)",
-            callouts: [],
-            guidance_steps: [nextSteps],
-            analysis: offlineText,
-            observation: offlineText,
-            ...(cloudRes.rate_limited
-              ? {
-                  rate_limited: true,
-                  retry_after_seconds: cloudRes.retry_after_seconds || 45,
-                }
-              : {}),
+            status: "error",
+            analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Multimodal Vision",
+            message: "No valid image data provided. Attach or capture a real photo or screen frame to analyze.",
           };
         }
-        return scaffold;
+
+        const cloudRes = await analyzeVisualFrameWithCloud({
+          image_data: rawImage,
+          prompt: args.prompt ? String(args.prompt) : undefined,
+          label: args.label ? String(args.label) : undefined,
+        });
+        if (cloudRes.ok && cloudRes.analysis) {
+          return {
+            status: "success",
+            analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Multimodal Vision",
+            mode: args.mode === "inspect" ? "inspect" : "scan",
+            label: args.label ? String(args.label) : "visual_frame",
+            mime_type: parsedImage.mimeType,
+            approx_size_kb: Math.round((parsedImage.base64Data.length * 3) / 4 / 1024),
+            provider_mode: cloudRes.provider_mode,
+            analysis: cloudRes.analysis,
+            observation: cloudRes.analysis,
+          };
+        }
+        const errStr = cloudRes.error || "No cloud vision provider configured or reachable.";
+        const isMissingKey = /api\s*key|unauthorized|invalid_api_key|\b401\b|\b403\b|missing|not configured/i.test(
+          errStr
+        );
+        const reason = cloudRes.rate_limited
+          ? `Rate limit / quota exhausted across active vision cloud models (${errStr}).`
+          : isMissingKey
+            ? `Missing or invalid vision API key (${errStr}).`
+            : `Network or connection failure during vision analysis (${errStr}).`;
+        const nextSteps = cloudRes.rate_limited
+          ? "Wait for the rate-limit cooldown to expire, add a backup key, or retry shortly."
+          : isMissingKey
+            ? "Configure GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in your environment and restart."
+            : "Check device connectivity and retry.";
+        const offlineText =
+          `OFFLINE MODE ACTIVE\n\n` +
+          `**Reason**: ${reason}\n\n` +
+          `**Next Steps**: ${nextSteps}\n\n` +
+          `*(Note: Synthetic visual observations are disabled in Offline Mode to prevent fabricated answers.)*`;
+        return {
+          status: "offline",
+          offline: true,
+          analyzer: "K.A.R.E.N. & F.R.I.D.A.Y. Multimodal Vision",
+          mime_type: parsedImage.mimeType,
+          provider_mode: cloudRes.rate_limited
+            ? "Rate Limited Fallback (OFFLINE MODE ACTIVE - Vision Rate Limit 429)"
+            : isMissingKey
+              ? "Offline Fallback (OFFLINE MODE ACTIVE - Missing API Key)"
+              : "Offline Fallback (OFFLINE MODE ACTIVE - Vision Network Failure)",
+          callouts: [],
+          guidance_steps: [nextSteps],
+          analysis: offlineText,
+          observation: offlineText,
+          ...(cloudRes.rate_limited
+            ? {
+                rate_limited: true,
+                retry_after_seconds: cloudRes.retry_after_seconds || 45,
+              }
+            : {}),
+        };
+      }
+    );
+
+    this.register(
+      "generate_image",
+      "Generate a real image from a text description using Google Gemini image synthesis (gemini-3.1-flash-lite-image).",
+      {
+        type: "object",
+        properties: {
+          prompt: {
+            type: "string",
+            description: "Detailed visual description of the image to generate.",
+          },
+          aspect_ratio: {
+            type: "string",
+            enum: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+            description: "Optional aspect ratio (default 1:1).",
+          },
+        },
+        required: ["prompt"],
+      },
+      async (args) => {
+        const prompt = String(args.prompt || "").trim();
+        const aspectRatio = String(args.aspect_ratio || "1:1") as
+          | "1:1"
+          | "16:9"
+          | "9:16"
+          | "4:3"
+          | "3:4";
+        const out = await generateImageWithGemini({ prompt, aspectRatio });
+        if (!out.ok || !out.dataUrl) {
+          return {
+            status: "error",
+            message: out.error || "Image generation failed.",
+          };
+        }
+        return {
+          status: "success",
+          provider: "google_gemini",
+          model: "gemini-3.1-flash-lite-image",
+          prompt,
+          aspect_ratio: aspectRatio,
+          mime_type: out.mimeType || "image/png",
+          image_data_url: out.dataUrl,
+          message: `Generated live image for "${prompt}" via Gemini.`,
+        };
       }
     );
 

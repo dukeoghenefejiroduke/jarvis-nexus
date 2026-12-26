@@ -22,7 +22,8 @@ import { ContextManager } from "../src/context.js";
 import { FileManager } from "../src/fileManager.js";
 import { compileHologramContract } from "../src/hologramCompiler.js";
 import { MindscapeService } from "../src/mindscape.js";
-import { MockModelProvider, RouterModelProvider } from "../src/models.js";
+import { RouterModelProvider } from "../src/models.js";
+import { MockModelProvider } from "./helpers/testModelProvider.js";
 import { AuditManager, MemoryStore, SkillRegistry, TaskStore } from "../src/stores.js";
 import { ToolRegistry } from "../src/tools.js";
 
@@ -30,7 +31,7 @@ function setupEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-6bugs-"));
   const ws = path.join(dir, "ws");
   fs.mkdirSync(ws, { recursive: true });
-  const coreMemory = new CoreBrainMemory(path.join(dir, "core.db"));
+  const coreMemory = new CoreBrainMemory({ dbPath: path.join(dir, "core.db") });
   const memoryStore = new MemoryStore();
   const taskStore = new TaskStore();
   const skillRegistry = new SkillRegistry();

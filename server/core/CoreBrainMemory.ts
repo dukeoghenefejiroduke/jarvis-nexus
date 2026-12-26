@@ -623,6 +623,9 @@ export class CoreBrainMemory {
     stateDir?: string;
     allowUnconfiguredVaultOnBoot?: boolean;
   }) {
+    if (options !== undefined && (typeof options !== "object" || options === null)) {
+      throw new TypeError("CoreBrainMemory expects an options object { dbPath?, stateDir?, allowUnconfiguredVaultOnBoot? }.");
+    }
     if (options?.allowUnconfiguredVaultOnBoot) {
       const status = getHealthNotesVaultStatus();
       if (!status.configured && isProductionVaultEnv()) {

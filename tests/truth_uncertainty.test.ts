@@ -56,7 +56,7 @@ test("Task 4: Search payloads always carry source and date metadata for HUD", as
   const offlineRes = await webSearchQuick("weather in Abuja", async () => {
     throw new Error("offline");
   });
-  assert.equal(offlineRes.status, "success");
+  assert.equal(offlineRes.status, "error");
   assert.ok(typeof offlineRes.source === "string" && offlineRes.source.length > 0);
   assert.ok(typeof offlineRes.date === "string" && offlineRes.date.length > 0);
   assert.equal(offlineRes.epistemicTag, "searched");

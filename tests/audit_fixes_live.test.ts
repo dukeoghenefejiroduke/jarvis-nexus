@@ -17,7 +17,8 @@ import {
 import { ContextManager } from "../src/context.js";
 import { FileManager } from "../src/fileManager.js";
 import { MindscapeService } from "../src/mindscape.js";
-import { type BaseModelProvider, type ChatMessage, MockModelProvider, type ModelResponse, type ToolDefinition } from "../src/models.js";
+import { type BaseModelProvider, type ChatMessage, type ModelResponse, type ToolDefinition } from "../src/models.js";
+import { MockModelProvider } from "./helpers/testModelProvider.js";
 import { MongoPersistenceManager } from "../src/mongoPersistence.js";
 import {
   AuditManager,

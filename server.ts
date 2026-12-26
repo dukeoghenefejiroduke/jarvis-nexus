@@ -5,7 +5,7 @@ import http, { type Server as HttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Agent, executeToolGuarded } from "./src/agent.js";
+import { Agent, executeToolGuarded, resolveMindscapeRoute } from "./src/agent.js";
 import {
   Config,
   GEMINI_FLASH_MODELS,
@@ -22,8 +22,12 @@ import { engineHealthTracker } from "./src/engineHealth.js";
 import { FileManager } from "./src/fileManager.js";
 import {
   GeminiProvider,
+  generateImageWithGemini,
   type ImageAttachment,
+  mapAgentToGeminiVoice,
   parseDataUrlImage,
+  synthesizeSpeechWithGemini,
+  transcribeAudioWithGemini,
 } from "./src/geminiProvider.js";
 import { compileHologramContract } from "./src/hologramCompiler.js";
 import {
@@ -56,7 +60,7 @@ import {
   VISION_8_ENGINES,
   VISION_24_FACES,
 } from "./src/mindscape.js";
-import { getModelProvider, MockModelProvider, RouterModelProvider } from "./src/models.js";
+import { type BaseModelProvider, getModelProvider, RouterModelProvider } from "./src/models.js";
 import {
   MongoPersistenceManager,
   type PermissionScope,
@@ -212,9 +216,6 @@ function getProviderMode(): string {
   const openrouterOk = isValidSecretKey(Config.OPENROUTER_API_KEY);
   const nebiusConfigured = isValidSecretKey(Config.NEBIUS_API_KEY);
 
-  if (Config.MODEL_PROVIDER === "mock") {
-    return "Offline Mock Fallback";
-  }
   if (Config.MODEL_PROVIDER === "groq") {
     return groqOk
       ? `Groq: active (${Config.GROQ_MODEL})`
@@ -280,17 +281,20 @@ export interface ServerContext {
   systemWatchdog: SystemWatchdog;
   initPersistence: () => Promise<void>;
   hydrateCloudState: () => ReturnType<CoreBrainMemory["hydrateFromCloudMirror"]>;
+  setCloudHydrationPromise: (p: Promise<unknown>) => void;
   attachWebSocketBridge: (server: HttpServer) => () => void;
 }
 
 export function createMindscapeApp(options?: {
   workspaceDir?: string;
   stateDir?: string;
+  dataDir?: string;
   dbPath?: string;
   seedWorkspace?: boolean;
   whisperFetchFn?: GroqFetchFn;
   visionRouter?: RouterModelProvider;
   modelProvider?: string;
+  provider?: BaseModelProvider;
   enableCron?: boolean;
   persistentAdapter?: PersistentBackendAdapter;
   allowUnconfiguredVaultOnBoot?: boolean;
@@ -302,11 +306,27 @@ export function createMindscapeApp(options?: {
   const observability = new ObservabilityTracker();
   const allowedCorsOrigins = parseAllowedOrigins();
 
+  let cloudHydrationPromise: Promise<unknown> | null = null;
+  const setCloudHydrationPromise = (p: Promise<unknown>) => {
+    cloudHydrationPromise = p;
+  };
+  const waitForCloudReady = async (): Promise<void> => {
+    if (!cloudHydrationPromise) return;
+    try {
+      await Promise.race([
+        cloudHydrationPromise,
+        new Promise((resolve) => setTimeout(resolve, 4500)),
+      ]);
+    } catch {
+      // Proceed with local SQLite if cloud hydration fails or times out
+    }
+  };
+
   function getClientIp(req: Request): string {
     let ip = req.socket.remoteAddress || "unknown";
     if (
       ["true", "1", "yes"].includes(
-        (process.env.JARVIS_TRUST_PROXY || "").toLowerCase()
+        (process.env.JARVIS_TRUST_PROXY || "true").toLowerCase()
       )
     ) {
       const xff = req.headers["x-forwarded-for"];
@@ -322,6 +342,7 @@ export function createMindscapeApp(options?: {
   );
   const resolvedStateDir =
     options?.stateDir ||
+    options?.dataDir ||
     (options?.workspaceDir
       ? path.join(path.dirname(fileManager.workspaceDir), `${path.basename(fileManager.workspaceDir)}_state`)
       : path.join(path.dirname(fileManager.workspaceDir), "state"));
@@ -499,7 +520,8 @@ export function createMindscapeApp(options?: {
   );
   toolRegistry.attachDeviceInfrastructure({ wsHub, mongoPersistence, timerStore });
   const agent = new Agent(
-    options?.modelProvider ? getModelProvider(options.modelProvider) : getModelProvider(),
+    options?.provider ??
+      (options?.modelProvider ? getModelProvider(options.modelProvider) : getModelProvider()),
     toolRegistry,
     contextManager,
     undefined,
@@ -841,6 +863,7 @@ export function createMindscapeApp(options?: {
       res.setHeader("Vary", "Origin");
       if (reqOrigin && allowedCorsOrigins.includes(reqOrigin)) {
         res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
       } else if (reqOrigin) {
         const host = String(req.headers["x-forwarded-host"] || req.get("host") || "")
           .split(",")[0]
@@ -854,6 +877,7 @@ export function createMindscapeApp(options?: {
         }
         if (sameHost) {
           res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+          res.setHeader("Access-Control-Allow-Credentials", "true");
         } else if (req.method !== "GET" && req.method !== "HEAD") {
           res.status(403).json({ status: "error", error: "CORS origin not allowed." });
           return;
@@ -880,12 +904,13 @@ export function createMindscapeApp(options?: {
       if (allowReflected) {
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
       }
     }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, Authorization, X-Operator-Token, X-Device-Signature, X-Device-Id"
+      "Content-Type, Authorization, X-Operator-Token, X-Device-Signature, X-Device-Id, X-Session-Token"
     );
     const deployMeta = getDeploymentInfo();
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -894,7 +919,6 @@ export function createMindscapeApp(options?: {
     res.setHeader("X-App-Version", deployMeta.version);
     res.setHeader("X-Build-Id", deployMeta.build_id);
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self)");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("X-DNS-Prefetch-Control", "off");
@@ -1285,6 +1309,31 @@ export function createMindscapeApp(options?: {
       return;
     }
 
+    if (req.body?.force_browser !== true && isValidSecretKey(Config.GEMINI_API_KEY)) {
+      const voiceName = mapAgentToGeminiVoice(agentKey, meta.voiceHint);
+      const gemTts = await synthesizeSpeechWithGemini({
+        text,
+        voiceName,
+        apiKey: Config.GEMINI_API_KEY,
+      });
+      if (gemTts.ok && gemTts.audioBase64) {
+        res.json({
+          status: "gemini_ready",
+          engine: "gemini_tts",
+          model: "gemini-3.8-flash-lite-tts",
+          voiceName: gemTts.voiceName || voiceName,
+          mimeType: gemTts.mimeType || "audio/wav",
+          audio_base64: gemTts.audioBase64,
+          voiceTag: meta.voiceTag,
+          voicePitch: meta.voicePitch,
+          voiceRate: meta.voiceRate,
+          voiceHint: meta.voiceHint,
+          selectedAI: meta.codename,
+        });
+        return;
+      }
+    }
+
     if (modelExists && process.env.PIPER_BIN) {
       res.json({
         status: "piper_ready",
@@ -1311,6 +1360,37 @@ export function createMindscapeApp(options?: {
       voiceRate: meta.voiceRate,
       voiceHint: meta.voiceHint,
       selectedAI: meta.codename,
+    });
+  });
+
+  app.post("/api/images/generate", async (req: Request, res: Response) => {
+    const prompt = String(req.body?.prompt || "").trim();
+    const aspectRatio = String(req.body?.aspect_ratio || "1:1") as
+      | "1:1"
+      | "16:9"
+      | "9:16"
+      | "4:3"
+      | "3:4";
+    if (!prompt) {
+      res.status(400).json({ status: "error", error: "Image prompt is required." });
+      return;
+    }
+    const imgOut = await generateImageWithGemini({ prompt, aspectRatio });
+    if (!imgOut.ok || !imgOut.dataUrl) {
+      res.status(isValidSecretKey(Config.GEMINI_API_KEY) ? 502 : 503).json({
+        status: "error",
+        error: imgOut.error || "Image generation failed.",
+      });
+      return;
+    }
+    res.json({
+      status: "success",
+      provider: "google_gemini",
+      model: "gemini-3.1-flash-lite-image",
+      prompt,
+      aspect_ratio: aspectRatio,
+      mime_type: imgOut.mimeType || "image/png",
+      image_data_url: imgOut.dataUrl,
     });
   });
 
@@ -1364,11 +1444,9 @@ export function createMindscapeApp(options?: {
       gemini_model: Config.GEMINI_MODEL,
       gemini_flash_models: GEMINI_FLASH_MODELS,
       live_providers_summary:
-        Config.MODEL_PROVIDER === "mock"
-          ? "Offline Mock Fallback"
-          : activeSummaryList.length > 0
-            ? activeSummaryList.join(" · ")
-            : "Local Tactical Mode",
+        activeSummaryList.length > 0
+          ? activeSummaryList.join(" · ")
+          : "Local Tactical Mode",
       qloo_configured: qlooConfigured,
       qloo_mode: qlooConfigured
         ? "Live Qloo API Active"
@@ -1441,7 +1519,7 @@ export function createMindscapeApp(options?: {
           return;
         }
 
-        const result = await transcribeAudioWithGroq({
+        let result = await transcribeAudioWithGroq({
           audioBuffer,
           mimeType,
           filename,
@@ -1449,12 +1527,30 @@ export function createMindscapeApp(options?: {
           fetchFn: options?.whisperFetchFn,
         });
 
+        if (!result.ok && !options?.whisperFetchFn && isValidSecretKey(Config.GEMINI_API_KEY)) {
+          const gemRes = await transcribeAudioWithGemini({
+            audioBuffer,
+            mimeType,
+            language,
+            apiKey: Config.GEMINI_API_KEY,
+          });
+          if (gemRes.ok && gemRes.text) {
+            result = {
+              ok: true,
+              text: gemRes.text,
+              model: gemRes.model,
+            };
+          }
+        }
+
         if (result.rate_limited) {
           res.status(429).json(result);
           return;
         }
         if (!result.ok) {
-          res.status(isValidSecretKey(Config.GROQ_API_KEY) ? 502 : 503).json(result);
+          res.status(
+            isValidSecretKey(Config.GROQ_API_KEY) || isValidSecretKey(Config.GEMINI_API_KEY) ? 502 : 503
+          ).json(result);
           return;
         }
         res.json(result);
@@ -2180,6 +2276,31 @@ export function createMindscapeApp(options?: {
     }
   });
 
+  app.delete("/api/files", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({
+        success: false,
+        error: "File deletion is disabled in Public Demo mode.",
+      });
+      return;
+    }
+    const filename = String(req.query.filename || req.body?.filename || "").trim();
+    if (!filename) {
+      res.status(400).json({ success: false, error: "Filename is required." });
+      return;
+    }
+    try {
+      const ok = fileManager.deleteFile(filename);
+      if (!ok) {
+        res.status(404).json({ success: false, error: `File '${filename}' not found.` });
+        return;
+      }
+      res.json({ success: true, filename });
+    } catch (err) {
+      res.status(400).json({ success: false, error: safeExceptionMessage(err) });
+    }
+  });
+
   // ---- Single-Owner Account Auto-Login, MongoDB Sync & Global Permissions ----
   const requireOwnerAuth = (req: Request, res: Response): boolean => {
     const authHeader = String(req.headers.authorization || "");
@@ -2196,7 +2317,8 @@ export function createMindscapeApp(options?: {
     return true;
   };
 
-  app.get("/api/account/status", (_req: Request, res: Response) => {
+  app.get("/api/account/status", async (_req: Request, res: Response) => {
+    await waitForCloudReady();
     res.json(mongoPersistence.getPublicStatus());
   });
 
@@ -2247,7 +2369,7 @@ export function createMindscapeApp(options?: {
       isHttps ? "SameSite=None" : "SameSite=Lax",
       ...(isHttps ? ["Secure", "Partitioned"] : []),
     ];
-    res.setHeader("Set-Cookie", attrs.join("; "));
+    res.append("Set-Cookie", attrs.join("; "));
   };
 
   const clearRecoveryCookie = (req: Request, res: Response): void => {
@@ -2262,7 +2384,7 @@ export function createMindscapeApp(options?: {
       `SameSite=${isHttps ? "None" : "Lax"}`,
       ...(isHttps ? ["Secure", "Partitioned"] : []),
     ];
-    res.setHeader("Set-Cookie", attrs.join("; "));
+    res.append("Set-Cookie", attrs.join("; "));
   };
 
   const computeIpUaHash = (req: Request): string => {
@@ -2305,7 +2427,8 @@ export function createMindscapeApp(options?: {
 
   const resolveActiveUserForRequest = (req: Request) => {
     const cookies = parseCookies(req);
-    const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || "";
+    const headerSessionToken = String(req.headers["x-session-token"] || "").trim();
+    const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || headerSessionToken || "";
     const hardwareSignature = String(
       req.headers["x-device-signature"] || req.body?.hardware_signature || ""
     ).trim();
@@ -2344,10 +2467,14 @@ export function createMindscapeApp(options?: {
     return !resolved.user.has_pin;
   };
 
-  app.get("/api/account/session", (req: Request, res: Response) => {
+  app.get("/api/account/session", async (req: Request, res: Response) => {
+    await waitForCloudReady();
     const primary = coreMemory.getPrimaryUser();
     const resolved = resolveActiveUserForRequest(req);
     if (resolved.user && isFullyAuthenticatedSession(resolved)) {
+      if (resolved.recoveryToken) {
+        setRecoveryCookie(req, res, resolved.recoveryToken);
+      }
       const profile = coreMemory.getUserProfile(resolved.user.user_id);
       const devices = coreMemory.listUserDevices(resolved.user.user_id);
       res.json({
@@ -2360,6 +2487,7 @@ export function createMindscapeApp(options?: {
         all_devices_are_owners: true,
         matched_by: resolved.matchedBy,
         is_owner_device: true,
+        ...(resolved.recoveryToken ? { session_token: resolved.recoveryToken } : {}),
         user: resolved.user,
         device: resolved.device,
         profile,
@@ -2421,15 +2549,17 @@ export function createMindscapeApp(options?: {
     });
   });
 
-  const handleRegisterFleet = (req: Request, res: Response): void => {
+  const handleRegisterFleet = async (req: Request, res: Response): Promise<void> => {
     if (!isValidMutationOrigin(req)) {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
     }
+    await waitForCloudReady();
     try {
       assertSafeMongoValue(req.body || {});
       const cookies = parseCookies(req);
-      const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || "";
+      const recoveryToken =
+        cookies[RECOVERY_COOKIE_NAME] || String(req.headers["x-session-token"] || "").trim();
       const username = String(req.body?.username || "").trim();
       const pin = req.body?.pin ? String(req.body.pin).trim() : undefined;
       const platform = String(req.body?.platform || "web").trim();
@@ -2489,12 +2619,14 @@ export function createMindscapeApp(options?: {
         online: true,
       });
       setRecoveryCookie(req, res, registered.recoveryToken);
+      void syncStoresToPersistence().catch(() => {});
       res.json({
         status: "success",
         account_status: "created",
         is_owner_device: true,
         allow_guest: false,
         device_is_linked: true,
+        session_token: registered.recoveryToken,
         recovery_code: registered.recoveryCode,
         user: registered.user,
         device: registered.device,
@@ -2510,11 +2642,12 @@ export function createMindscapeApp(options?: {
   app.post("/api/account/register", handleRegisterFleet);
   app.post("/api/account/create", handleRegisterFleet);
 
-  app.post("/api/account/unlock", (req: Request, res: Response) => {
+  app.post("/api/account/unlock", async (req: Request, res: Response) => {
     if (!isValidMutationOrigin(req)) {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
     }
+    await waitForCloudReady();
     try {
       assertSafeMongoValue(req.body || {});
       const pin = String(req.body?.pin || "").trim();
@@ -2556,11 +2689,13 @@ export function createMindscapeApp(options?: {
         online: true,
       });
       setRecoveryCookie(req, res, linked.recoveryToken);
+      void syncStoresToPersistence().catch(() => {});
       res.json({
         status: "success",
         is_owner_device: true,
         device_is_linked: true,
         allow_guest: false,
+        session_token: linked.recoveryToken,
         user: targetUser,
         device: linked.device,
         devices: coreMemory.listUserDevices(targetUser.user_id),
@@ -2577,11 +2712,12 @@ export function createMindscapeApp(options?: {
     }
   });
 
-  app.post("/api/account/reset-pin", (req: Request, res: Response) => {
+  app.post("/api/account/reset-pin", async (req: Request, res: Response) => {
     if (!isValidMutationOrigin(req)) {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
     }
+    await waitForCloudReady();
     try {
       assertSafeMongoValue(req.body || {});
       const resolved = resolveActiveUserForRequest(req);
@@ -2620,6 +2756,7 @@ export function createMindscapeApp(options?: {
 
       // If this device is unlinked or already belongs to this user, restore its authenticated session cookie.
       let restoredDevice = null;
+      let restoredSessionToken: string | undefined;
       if (!resolved.device || resolved.user?.user_id === out.user.user_id) {
         const linked = coreMemory.linkOrRecoverDevice({
           userId: out.user.user_id,
@@ -2631,11 +2768,14 @@ export function createMindscapeApp(options?: {
           online: true,
         });
         restoredDevice = linked.device;
+        restoredSessionToken = linked.recoveryToken;
         setRecoveryCookie(req, res, linked.recoveryToken);
       }
+      void syncStoresToPersistence().catch(() => {});
 
       res.json({
         status: "success",
+        ...(restoredSessionToken ? { session_token: restoredSessionToken } : {}),
         user: out.user,
         device: restoredDevice,
         new_recovery_code: out.newRecoveryCode,
@@ -2778,10 +2918,12 @@ export function createMindscapeApp(options?: {
       res.status(403).json({ status: "error", error: "Origin mismatch." });
       return;
     }
+    await waitForCloudReady();
     try {
       assertSafeMongoValue(req.body || {});
       const cookies = parseCookies(req);
-      const recoveryToken = cookies[RECOVERY_COOKIE_NAME] || "";
+      const recoveryToken =
+        cookies[RECOVERY_COOKIE_NAME] || String(req.headers["x-session-token"] || "").trim();
       const linkCode = String(req.body?.link_code || req.body?.code || "").trim();
       const username = String(req.body?.username || "").trim();
       const pin = String(req.body?.pin || "").trim();
@@ -2889,9 +3031,11 @@ export function createMindscapeApp(options?: {
         online: true,
       });
       setRecoveryCookie(req, res, linked.recoveryToken);
+      void syncStoresToPersistence().catch(() => {});
       res.json({
         status: "success",
         is_owner_device: Boolean(linked.device.is_owner_device),
+        session_token: linked.recoveryToken,
         user: matchedUser,
         device: linked.device,
         deduplicated: linked.deduplicated,
@@ -4175,6 +4319,30 @@ export function createMindscapeApp(options?: {
     }
   });
 
+  app.post("/api/myapps/permissions/confirm", (req: Request, res: Response) => {
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", error: "App confirmations are disabled in Public Demo mode." });
+      return;
+    }
+    const confirmationId = String(req.body?.confirmation_id || "").trim();
+    if (!confirmationId) {
+      res.status(400).json({ status: "error", error: "confirmation_id is required." });
+      return;
+    }
+    const approved = Boolean(req.body?.approved);
+    const out = hardwareBridge.resolveMyAppConfirmation(confirmationId, approved);
+    if (!out.found) {
+      res.status(404).json({ status: "error", message: out.message });
+      return;
+    }
+    broadcastSync("apps_update", { pending_confirmations: hardwareBridge.getPendingConfirmations() });
+    res.json({
+      status: "success",
+      message: out.message,
+      record: out.record,
+    });
+  });
+
   // ---- V7 Local Hub (Pi/Mini-PC WiFi/Zigbee/Matter) & Wearable (Earbuds + Watch) ----
   app.get("/api/hub/status", (_req: Request, res: Response) => {
     const bridge = wsHub.getBridgeDiagnostics();
@@ -4819,8 +4987,13 @@ export function createMindscapeApp(options?: {
       !isGuestChat && isFullyAuthenticatedSession(resolvedChatAccount)
         ? resolvedChatAccount.user!.user_id
         : "";
+    const rawGuestSessionId = String(req.body?.session_id || req.body?.device_id || "")
+      .trim()
+      .slice(0, 80);
     const coreSessionId = isGuestChat
-      ? `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      ? rawGuestSessionId
+        ? `guest_${crypto.createHash("sha256").update(rawGuestSessionId).digest("hex").slice(0, 16)}`
+        : `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
       : String(req.body?.session_id || req.body?.device_id || "default").slice(0, 80);
 
     const rawClientAppState =
@@ -5108,6 +5281,84 @@ export function createMindscapeApp(options?: {
     });
   });
 
+  app.post("/api/chat/stream", async (req: Request, res: Response) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const sendSse = (event: string, payload: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const message = String(req.body?.message || "").trim();
+      const explicitAgent = req.body?.agentId ? String(req.body.agentId) : undefined;
+      const imagesInput = Array.isArray(req.body?.images) ? req.body.images : [];
+      const isGuestChat = Boolean(req.body?.guest);
+      const activeUserRecord = isGuestChat ? null : resolveActiveUserForRequest(req);
+      const activeChatUserId = isGuestChat ? "guest_user" : ((activeUserRecord?.user as { id?: string })?.id || "default_user");
+      const coreSessionId = `core_${activeChatUserId}`;
+
+      if (!message && imagesInput.length === 0) {
+        sendSse("error", { message: "Message or images are required." });
+        res.end();
+        return;
+      }
+
+      sendSse("status", { status: "routing", message: "Analyzing intent and routing through V.I.S.I.O.N. Mindscape..." });
+
+      const parsedImages = imagesInput
+        .map((img: unknown) => {
+          if (typeof img === "string") return parseDataUrlImage(img);
+          if (img && typeof img === "object" && "base64Data" in img && "mimeType" in img) {
+            return img as { base64Data: string; mimeType: string; label?: string };
+          }
+          return null;
+        })
+        .filter(Boolean) as Array<{ base64Data: string; mimeType: string; label?: string }>;
+
+      const routed = resolveMindscapeRoute(message, parsedImages.length > 0, explicitAgent);
+      const activeAgent = getMindscapeAgentMeta(routed.primary);
+
+      sendSse("status", { status: "executing", agent: routed.primary, message: `Summoning ${activeAgent.codename}...` });
+
+      const replyText = await agent.chat(message, {
+        agent: routed.primary,
+        userId: activeChatUserId,
+        sessionId: coreSessionId,
+        images: parsedImages,
+        guestMode: isGuestChat,
+      });
+
+      const finalProviderMode = getProviderMode();
+      const toolActivity: unknown[] = [];
+
+      const chunkSize = 48;
+      for (let i = 0; i < replyText.length; i += chunkSize) {
+        const chunk = replyText.slice(i, i + chunkSize);
+        sendSse("delta", { text: chunk });
+        await new Promise((r) => setTimeout(r, 12));
+      }
+
+      sendSse("done", {
+        reply: replyText,
+        response: replyText,
+        provider_mode: finalProviderMode,
+        active_agent: activeAgent.id,
+        agent_face: agent.getActiveFace(),
+        agent_avatar: activeAgent.accentColor || "",
+        tool_activity: toolActivity,
+        app_state: agent.getLastAppState(),
+      });
+      res.end();
+    } catch (err: unknown) {
+      const errMessage = err instanceof Error ? err.message : String(err);
+      sendSse("error", { message: errMessage });
+      res.end();
+    }
+  });
+
   app.get("/api/vision/memory", (_req: Request, res: Response) => {
     res.json({
       active_image_id: agent.getActiveImageId(),
@@ -5134,18 +5385,21 @@ export function createMindscapeApp(options?: {
     const label = String(req.body?.label || "hud_frame");
     const mode = req.body?.mode === "inspect" ? "inspect" : "scan";
 
+    const parsed = imageData ? parseDataUrlImage(imageData) : null;
+    if (!parsed) {
+      res.status(400).json({
+        status: "error",
+        message: "No valid image data provided. Please attach or capture a valid image frame first.",
+      });
+      return;
+    }
+
     const structuralScaffold = mindscape.analyzeVisualMediaOffline({
       prompt,
       label,
       image_data: imageData,
       mode,
     });
-
-    const parsed = imageData ? parseDataUrlImage(imageData) : null;
-    if (!parsed) {
-      res.json(structuralScaffold);
-      return;
-    }
 
     const router = options?.visionRouter ?? new RouterModelProvider();
     try {
@@ -6191,6 +6445,7 @@ export function createMindscapeApp(options?: {
     systemWatchdog,
     initPersistence,
     hydrateCloudState: () => coreMemory.hydrateFromCloudMirror(mongoPersistence),
+    setCloudHydrationPromise,
     attachWebSocketBridge: (server: HttpServer) =>
       attachWizeyWebSocketBridge(server, wsHub),
   };
@@ -6210,6 +6465,7 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
     systemWatchdog,
     initPersistence,
     hydrateCloudState,
+    setCloudHydrationPromise,
   } = createMindscapeApp({ enableCron: true, allowUnconfiguredVaultOnBoot: true });
   const port = Number(process.env.PORT) || 3000;
   const httpServer = http.createServer(app);
@@ -6225,20 +6481,21 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
   });
 
   if ((process.env.MONGODB_URI || "").trim()) {
-    void (async () => {
+    const bootHydration = (async () => {
       try {
         await Promise.race([
           initPersistence(),
-          new Promise((resolve) => setTimeout(resolve, 5000)),
+          new Promise((resolve) => setTimeout(resolve, 4000)),
         ]);
         await Promise.race([
           hydrateCloudState(),
-          new Promise((resolve) => setTimeout(resolve, 5000)),
+          new Promise((resolve) => setTimeout(resolve, 4000)),
         ]);
       } catch (err) {
         console.warn("[CLOUD HYDRATE] Proceeding with local SQLite:", err instanceof Error ? err.message : String(err));
       }
     })();
+    setCloudHydrationPromise(bootHydration);
   }
 
   httpServer.on("error", (err) => {

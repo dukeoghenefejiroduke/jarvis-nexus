@@ -520,7 +520,72 @@ export function buildProceduralPrimitivesForSubject(subjectText: string): Proced
     ];
   }
 
-  if (/\b(?:rover|car|vehicle|robot|arm|kinematics|servo|actuator)\b/.test(s)) {
+  if (/\b(?:coffee\s+mug|mug|tea\s*cup|coffee\s+cup)\b/.test(s)) {
+    return [
+      { shape: "cylinder", position: [0, 0.14, 0], rotation: [0, 0, 0], scale: [0.64, 0.12, 0.64], wireframe: false, label: "base_foot_ring" },
+      { shape: "cylinder", position: [0, 0.88, 0], rotation: [0, 0, 0], scale: [0.72, 1.4, 0.72], wireframe: false, label: "ceramic_cup_body" },
+      { shape: "torus", position: [0, 1.56, 0], rotation: [Math.PI / 2, 0, 0], scale: [0.7, 0.7, 0.08], wireframe: false, label: "lip_rim_torus" },
+      { shape: "cylinder", position: [0, 1.42, 0], rotation: [0, 0, 0], scale: [0.62, 0.06, 0.62], wireframe: false, label: "coffee_liquid_surface" },
+      { shape: "box", position: [0.82, 1.24, 0], rotation: [0, 0, 0], scale: [0.34, 0.11, 0.14], wireframe: false, label: "handle_upper_lug" },
+      { shape: "cylinder", position: [0.98, 0.88, 0], rotation: [0, 0, 0], scale: [0.14, 0.72, 0.14], wireframe: false, label: "handle_grip_arc" },
+      { shape: "box", position: [0.8, 0.52, 0], rotation: [0, 0, 0], scale: [0.34, 0.11, 0.14], wireframe: false, label: "handle_lower_lug" },
+    ];
+  }
+
+  if (/\b(?:solar\s+panel|photovoltaic|pv\s+panel|solar\s+array|solar\s+module)\b/.test(s)) {
+    return [
+      { shape: "box", position: [0, 0.12, 0], rotation: [0, 0, 0], scale: [1.55, 0.12, 1.2], wireframe: false, label: "mounting_base_rail" },
+      { shape: "cylinder", position: [-0.52, 0.52, -0.32], rotation: [-0.25, 0, 0], scale: [0.1, 0.85, 0.1], wireframe: false, label: "rear_tilt_strut_left" },
+      { shape: "cylinder", position: [0.52, 0.52, -0.32], rotation: [-0.25, 0, 0], scale: [0.1, 0.85, 0.1], wireframe: false, label: "rear_tilt_strut_right" },
+      { shape: "box", position: [0, 0.88, 0], rotation: [0.52, 0, 0], scale: [1.95, 0.08, 1.4], wireframe: false, label: "aluminum_frame_tray" },
+      { shape: "box", position: [0, 0.93, 0.02], rotation: [0.52, 0, 0], scale: [1.82, 0.05, 1.26], wireframe: true, label: "photovoltaic_cell_matrix" },
+      { shape: "box", position: [0, 0.25, -0.1], rotation: [0, 0, 0], scale: [0.42, 0.18, 0.3], wireframe: false, label: "junction_inverter_box" },
+    ];
+  }
+
+  if (/\b(?:vase|bottle|flask|pitcher|carafe)\b/.test(s)) {
+    return [
+      { shape: "cylinder", position: [0, 0.14, 0], rotation: [0, 0, 0], scale: [0.76, 0.14, 0.76], wireframe: false, label: "vessel_base_pad" },
+      { shape: "cylinder", position: [0, 0.68, 0], rotation: [0, 0, 0], scale: [0.95, 0.96, 0.95], wireframe: false, label: "lower_curved_body" },
+      { shape: "cone", position: [0, 1.38, 0], rotation: [0, 0, 0], scale: [0.95, 0.48, 0.95], wireframe: false, label: "shoulder_taper_cone" },
+      { shape: "cylinder", position: [0, 1.72, 0], rotation: [0, 0, 0], scale: [0.36, 0.44, 0.36], wireframe: false, label: "neck_cylinder" },
+      { shape: "torus", position: [0, 1.94, 0], rotation: [Math.PI / 2, 0, 0], scale: [0.4, 0.4, 0.08], wireframe: false, label: "top_lip_collar" },
+    ];
+  }
+
+  if (
+    (/\b(?:human|human_figure|person|avatar|figure|mannequin|human\s+body)\b/.test(s) ||
+      (!/\biron\s+man\b/.test(s) && /\b(?:man|woman|boy|girl|astronaut|athlete|soldier|dancer)\b/.test(s))) &&
+    !/\b(?:robot|android|mech|mecha|cyborg|robot_arm|visor)\b/.test(s)
+  ) {
+    return [
+      { shape: "sphere", position: [0, 1.92, 0], rotation: [0, 0, 0], scale: [0.34, 0.36, 0.34], wireframe: false, label: "human_head" },
+      { shape: "cylinder", position: [0, 1.66, 0], rotation: [0, 0, 0], scale: [0.15, 0.16, 0.15], wireframe: false, label: "neck_column" },
+      { shape: "box", position: [0, 1.32, 0], rotation: [0, 0, 0], scale: [0.48, 0.56, 0.28], wireframe: false, label: "chest_torso" },
+      { shape: "box", position: [0, 0.94, 0], rotation: [0, 0, 0], scale: [0.4, 0.22, 0.26], wireframe: false, label: "waist_pelvis" },
+      { shape: "cylinder", position: [-0.34, 1.24, 0], rotation: [0, 0, -0.08], scale: [0.13, 0.54, 0.13], wireframe: false, label: "arm_left" },
+      { shape: "cylinder", position: [0.34, 1.24, 0], rotation: [0, 0, 0.08], scale: [0.13, 0.54, 0.13], wireframe: false, label: "arm_right" },
+      { shape: "cylinder", position: [-0.14, 0.48, 0], rotation: [0, 0, 0], scale: [0.16, 0.74, 0.16], wireframe: false, label: "leg_left" },
+      { shape: "cylinder", position: [0.14, 0.48, 0], rotation: [0, 0, 0], scale: [0.16, 0.74, 0.16], wireframe: false, label: "leg_right" },
+      { shape: "box", position: [-0.14, 0.08, 0.06], rotation: [0, 0, 0], scale: [0.14, 0.08, 0.24], wireframe: false, label: "foot_left" },
+      { shape: "box", position: [0.14, 0.08, 0.06], rotation: [0, 0, 0], scale: [0.14, 0.08, 0.24], wireframe: false, label: "foot_right" },
+    ];
+  }
+
+  if (/\b(?:car|vehicle|sedan|coupe|sports\s*car|truck|suv)\b/.test(s) && !/\brover\b/.test(s)) {
+    return [
+      { shape: "box", position: [0, 0.36, 0], rotation: [0, 0, 0], scale: [1.02, 0.34, 1.92], wireframe: false, label: "wide_body_chassis" },
+      { shape: "box", position: [0, 0.7, -0.08], rotation: [0, 0, 0], scale: [0.78, 0.36, 0.86], wireframe: false, label: "cockpit_greenhouse" },
+      { shape: "box", position: [0, 0.9, -0.08], rotation: [0, 0, 0], scale: [0.72, 0.06, 0.78], wireframe: false, label: "roof_plate" },
+      { shape: "cylinder", position: [-0.56, 0.28, 0.64], rotation: [0, 0, Math.PI / 2], scale: [0.36, 0.2, 0.36], wireframe: false, label: "wheel_front_left" },
+      { shape: "cylinder", position: [0.56, 0.28, 0.64], rotation: [0, 0, Math.PI / 2], scale: [0.36, 0.2, 0.36], wireframe: false, label: "wheel_front_right" },
+      { shape: "cylinder", position: [-0.56, 0.28, -0.64], rotation: [0, 0, Math.PI / 2], scale: [0.36, 0.2, 0.36], wireframe: false, label: "wheel_rear_left" },
+      { shape: "cylinder", position: [0.56, 0.28, -0.64], rotation: [0, 0, Math.PI / 2], scale: [0.36, 0.2, 0.36], wireframe: false, label: "wheel_rear_right" },
+      { shape: "box", position: [0, 0.64, -0.88], rotation: [0, 0, 0], scale: [1.06, 0.08, 0.24], wireframe: false, label: "rear_spoiler_wing" },
+    ];
+  }
+
+  if (/\b(?:rover|robot|robot_arm|arm|kinematics|servo|actuator)\b/.test(s)) {
     return [
       { shape: "box", position: [0, 0.55, 0], rotation: [0, 0, 0], scale: [1.5, 0.32, 0.96], wireframe: false, label: "chassis_frame" },
       { shape: "cylinder", position: [-0.52, 0.25, 0.55], rotation: [Math.PI / 2, 0, 0], scale: [0.28, 0.16, 0.28], wireframe: false, label: "wheel_fl" },
@@ -623,12 +688,33 @@ export function classifyHologramMode(input: CompileHologramInput): HologramMode 
   }
 
   // 2. Procedural 3D CAD / Physical object / Robotics kinematics
+  const cadExec = (input.toolExecutions || []).find(
+    (e) => e.tool === "generate_3d_script" || e.tool === "simulate_kinematics"
+  );
+  const cadExecResult =
+    cadExec && cadExec.result && typeof cadExec.result === "object"
+      ? (cadExec.result as Record<string, unknown>)
+      : null;
+  const cadExecFailedOrBlocked = Boolean(
+    cadExecResult &&
+      (cadExecResult.status === "blocked" ||
+        cadExecResult.status === "error" ||
+        cadExecResult.status === "degraded" ||
+        cadExecResult.code === "GUEST_MODE_RESTRICTED" ||
+        cadExecResult.ultron_validated === false)
+  );
+  const isClarificationPrompt =
+    !tools.includes("generate_3d_script") &&
+    /\bone quick detail before i render\b/i.test(input.spokenResponse || "");
+
   if (
-    tools.includes("generate_3d_script") ||
-    tools.includes("simulate_kinematics") ||
-    /\b(?:3d|cad|stl|mesh|three\.?js|build123d|blueprint|prototype|arc\s*reactor|reactor|chair|drone|house|table|desk|rover|robot(?:\s+arm)?|bracket|gear|helmet|spaceship|circuit\s*board|enclosure|molecule|print(?:er)?\s+bed|kinematics|servo)\b/i.test(
-      lower
-    )
+    !cadExecFailedOrBlocked &&
+    !isClarificationPrompt &&
+    (tools.includes("generate_3d_script") ||
+      tools.includes("simulate_kinematics") ||
+      /\b(?:3d|cad|stl|mesh|three\.?js|build123d|blueprint|prototype|arc\s*reactor|reactor|chair|drone|house|table|desk|rover|robot(?:\s+arm)?|bracket|gear|helmet|spaceship|circuit\s*board|enclosure|molecule|print(?:er)?\s+bed|kinematics|servo)\b/i.test(
+        lower
+      ))
   ) {
     return "PROCEDURAL_3D_CAD";
   }
@@ -803,9 +889,23 @@ export function compileHologramContract(input: CompileHologramInput): Holographi
       sourceLabel: input.imageLabel || "Uploaded Visual Frame",
     };
   } else if (hologramMode === "PROCEDURAL_3D_CAD") {
-    proceduralPrimitives = buildProceduralPrimitivesForSubject(
-      `${input.userMessage}\n${input.spokenResponse}`
-    );
+    const genExec = (input.toolExecutions || []).find((e) => e.tool === "generate_3d_script");
+    const genRes =
+      genExec && genExec.result && typeof genExec.result === "object"
+        ? (genExec.result as Record<string, unknown>)
+        : null;
+    if (
+      genRes &&
+      genRes.status === "success" &&
+      Array.isArray(genRes.preview_primitives) &&
+      genRes.preview_primitives.length >= 3
+    ) {
+      proceduralPrimitives = (genRes.preview_primitives as ProceduralPrimitiveSpec[]).slice(0, 12);
+    } else {
+      proceduralPrimitives = buildProceduralPrimitivesForSubject(
+        `${input.userMessage}\n${input.spokenResponse}`
+      );
+    }
   } else if (hologramMode === "TELEMETRY_TOPOLOGY") {
     telemetryGraph = buildTelemetryTopology(input);
   }

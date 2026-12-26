@@ -41,8 +41,9 @@ export const GROQ_GUARD_MODELS = [
   "openai/gpt-oss-safeguard-20b",
 ] as const;
 export const GEMINI_FLASH_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-helium",
   "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
 ] as const;
 export const OPENROUTER_FREE_MODELS = [
   "openrouter/free",
@@ -189,22 +190,6 @@ export const Config = {
   },
   get MODEL_PROVIDER(): string {
     const explicit = (process.env.MODEL_PROVIDER || "").trim().toLowerCase();
-    if (
-      process.env.FORCE_MOCK === "true" ||
-      explicit === "force_mock"
-    ) {
-      return "mock";
-    }
-    const hasAnyCloudKey =
-      isValidSecretKey(this.GROQ_API_KEY) ||
-      isValidSecretKey(this.MISTRAL_API_KEY) ||
-      isValidSecretKey(this.CEREBRAS_API_KEY) ||
-      isValidSecretKey(this.OPENROUTER_API_KEY) ||
-      isValidSecretKey(this.GEMINI_API_KEY) ||
-      isValidSecretKey(this.NEBIUS_API_KEY);
-    if (explicit === "mock") {
-      return hasAnyCloudKey ? "auto" : "mock";
-    }
     const validModes = new Set([
       "auto",
       "groq",

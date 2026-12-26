@@ -16,7 +16,7 @@ import {
   validateMemoryWriteCandidate,
 } from "../src/invariants.js";
 import { MindscapeService } from "../src/mindscape.js";
-import { MockModelProvider } from "../src/models.js";
+import { MockModelProvider } from "./helpers/testModelProvider.js";
 import { AuditManager, MemoryStore, ReminderStore, SkillRegistry, TaskStore, registerBuiltinSkills } from "../src/stores.js";
 import { ToolRegistry } from "../src/tools.js";
 

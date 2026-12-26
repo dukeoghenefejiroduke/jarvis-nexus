@@ -22,7 +22,7 @@ import {
   validateMemoryWriteCandidate,
 } from "../src/invariants.js";
 import { MindscapeService } from "../src/mindscape.js";
-import { MockModelProvider } from "../src/models.js";
+import { MockModelProvider } from "./helpers/testModelProvider.js";
 import { AuditManager, MemoryStore, ReminderStore, SkillRegistry, TaskStore } from "../src/stores.js";
 import { ToolRegistry } from "../src/tools.js";
 import { CoreBrainMemory } from "../server/core/CoreBrainMemory.js";
@@ -34,7 +34,7 @@ function makeTempHarness() {
   fs.mkdirSync(wsDir, { recursive: true });
   fs.mkdirSync(stateDir, { recursive: true });
   const dbPath = path.join(stateDir, "core.db");
-  const coreMem = new CoreBrainMemory(dbPath);
+  const coreMem = new CoreBrainMemory({ dbPath });
   const user = coreMem.createOrGetPermanentUser({ username: "OwnerAcct" }).user;
   const memStore = new MemoryStore(path.join(stateDir, "memories.json"));
   const taskStore = new TaskStore(path.join(stateDir, "tasks.json"));

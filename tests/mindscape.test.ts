@@ -52,9 +52,9 @@ import {
 } from "../src/mindscape.js";
 import {
   BaseModelProvider,
-  MockModelProvider,
   RouterModelProvider,
 } from "../src/models.js";
+import { MockModelProvider } from "./helpers/testModelProvider.js";
 import { MongoPersistenceManager } from "../src/mongoPersistence.js";
 import { ProtocolEngine } from "../src/protocols.js";
 import {
@@ -5804,8 +5804,16 @@ test("55. Regression guards: uncapped 42-item queue, per-item JOCASTA gate, relo
         throw err;
       },
     };
+    const unconfiguredProvider = {
+      isConfigured: () => false,
+      generate: async () => {
+        throw new Error("unconfigured");
+      },
+    } as unknown as BaseModelProvider;
     const cascadeRouter = new RouterModelProvider({
       groq: all413Groq as unknown as BaseModelProvider,
+      gemini: unconfiguredProvider as never,
+      openrouter: unconfiguredProvider as never,
       groqLite: {
         name: "groq-lite",
         isConfigured: () => true,
@@ -5821,6 +5829,8 @@ test("55. Regression guards: uncapped 42-item queue, per-item JOCASTA gate, relo
 
     const all413Router = new RouterModelProvider({
       groq: all413Groq as unknown as BaseModelProvider,
+      gemini: unconfiguredProvider as never,
+      openrouter: unconfiguredProvider as never,
       groqLite: all413Groq as unknown as BaseModelProvider,
     });
     const recoveryAgent = new Agent(all413Router, tools, context, undefined, 8, ms);
