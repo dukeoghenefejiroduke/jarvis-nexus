@@ -6628,22 +6628,24 @@ test("60. EarPods hands-free mode (disconnected vs connected 2-sentence), SSE /a
     const port = (server.address() as { port: number }).port;
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // EarPods with NO active device session -> exact prompt
+    // EarPods with NO active device session -> still answers normally (connected device is not compulsory)
     const noDevChat = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: "Check my battery health",
+        message: "Calculate 15 * 4",
         earpods_mode: true,
         active_device_session: false,
       }),
     }).then((r) => r.json());
-    assert.equal(
-      noDevChat.response,
-      "No device connected, Sir. Please open V.I.S.I.O.N. on any device."
+    assert.doesNotMatch(
+      String(noDevChat.response || ""),
+      /No device connected, Sir\. Please open V\.I\.S\.I\.O\.N\. on any device\./i
     );
+    assert.match(String(noDevChat.response || ""), /60/);
+    assert.doesNotMatch(String(noDevChat.response || ""), /Want full details on screen\?/i);
 
-    // EarPods WITH active device session -> concise 2-sentence reply + "Want full details on screen?"
+    // EarPods WITH active device session -> full response without forced "Want full details on screen?" suffix
     const earpodsChat = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -6653,10 +6655,11 @@ test("60. EarPods hands-free mode (disconnected vs connected 2-sentence), SSE /a
         active_device_session: true,
       }),
     }).then((r) => r.json());
-    assert.match(earpodsChat.response, /Want full details on screen\?$/);
-    const bodyWithoutPrompt = earpodsChat.response.replace(/Want full details on screen\?$/i, "").trim();
-    const sentenceCount = bodyWithoutPrompt.split(/(?<=[.!?])\s+/).filter(Boolean).length;
-    assert.ok(sentenceCount <= 2, `Expected max 2 sentences in EarPods mode, got ${sentenceCount}`);
+    assert.doesNotMatch(String(earpodsChat.response || ""), /Want full details on screen\?/i);
+    assert.doesNotMatch(
+      String(earpodsChat.response || ""),
+      /No device connected, Sir\. Please open V\.I\.S\.I\.O\.N\. on any device\./i
+    );
 
     // Snapshot & SSE stream
     const snap = await fetch(`${baseUrl}/api/sync/snapshot`).then((r) => r.json());

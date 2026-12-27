@@ -11798,19 +11798,7 @@ export class Agent {
     }
 
     const formatEarPods = (rawReply: string): string => {
-      const clamped = clampMaxFourSteps(rawReply);
-      if (!options?.earpodsMode) return clamped;
-      const clean = clamped
-        .replace(/```[\s\S]*?```/g, "")
-        .replace(/\|[^\n]+\|/g, "")
-        .replace(/\*\*([^*]+)\*\*/g, "$1")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (/Want full details on screen\?$/i.test(clean)) return clean;
-      const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
-      const twoSentences = sentences.slice(0, 2).join(" ") || clean.slice(0, 200);
-      return `${twoSentences.replace(/[.!?\s]+$/, "")}. Want full details on screen?`;
+      return clampMaxFourSteps(rawReply);
     };
 
     const incomingImages = options?.images && options.images.length > 0 ? options.images : [];
@@ -11849,29 +11837,6 @@ export class Agent {
         // Do not push blocked refusal turns into rolling LLM history so future chats stay clean
         return out;
       }
-    }
-
-    if (options?.earpodsMode && options?.hasConnectedDevice === false) {
-      const noConnMsg = "No device connected, Sir. Please open V.I.S.I.O.N. on any device.";
-      this.activeAgent = "wizey";
-      this.lastPipeline = ["wizey"];
-      this.lastToolsUsed = [];
-      this.lastToolExecutions = [];
-      this.lastHandoffs = [
-        {
-          agentId: "wizey",
-          codename: MINDSCAPE_AGENTS.wizey.codename,
-          designation: MINDSCAPE_AGENTS.wizey.designation,
-          toolsUsed: [],
-          latency_ms: 0,
-          summary: noConnMsg,
-        },
-      ];
-      this.lastProviderMode = "Active (EarPods Session Check)";
-      this.lastInferenceLatencyMs = 0;
-      this.messages.push({ role: "user", content: userMessage });
-      this.messages.push({ role: "assistant", content: noConnMsg });
-      return noConnMsg;
     }
 
     const hasNewImages = incomingImages.length > 0;
