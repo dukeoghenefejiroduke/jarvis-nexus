@@ -50,7 +50,9 @@ import {
   validateMemoryWriteCandidate,
 } from "./src/invariants.js";
 import { HomeHubRegistry } from "./src/homeHub.js";
+import { LocalAssistantSuite } from "./src/localAssistantSuite.js";
 import { ObservabilityTracker } from "./src/observability.js";
+import { routeSuiteChatCommand } from "./src/suiteChatRouter.js";
 import {
   getMindscapeAgentMeta,
   MCU_24_AI_ROSTER,
@@ -279,6 +281,7 @@ export interface ServerContext {
   coreMemory: CoreBrainMemory;
   hardwareBridge: HardwareSyncBridge;
   systemWatchdog: SystemWatchdog;
+  assistantSuite: LocalAssistantSuite;
   initPersistence: () => Promise<void>;
   hydrateCloudState: () => ReturnType<CoreBrainMemory["hydrateFromCloudMirror"]>;
   setCloudHydrationPromise: (p: Promise<unknown>) => void;
@@ -568,6 +571,39 @@ export function createMindscapeApp(options?: {
     wsHub,
     backupDir: path.join(resolvedStateDir, "backups"),
     enableCron: Boolean(options?.enableCron),
+  });
+  let assistantSuite!: LocalAssistantSuite;
+  assistantSuite = new LocalAssistantSuite({
+    stateDir: resolvedStateDir,
+    taskStore,
+    reminderStore,
+    broadcastSse: broadcastSync,
+    enableScheduler: Boolean(options?.enableCron),
+    defaultTimezone: "Africa/Lagos",
+    onRoutineTrigger: async (routine, action) => {
+      const savedCity = memoryStore.getMemory("home_city")?.value || memoryStore.getMemory("city")?.value || null;
+      const result = await routeSuiteChatCommand({
+        message: action,
+        ownerId: routine.owner_id,
+        isGuest: false,
+        suite: assistantSuite,
+        fileManager,
+        timerStore,
+        savedCity,
+        timezone: routine.timezone,
+      });
+      if (result.handled && result.response) {
+        broadcastSync("routine_result", {
+          routine_id: routine.id,
+          owner_id: routine.owner_id,
+          name: routine.name,
+          action,
+          response: result.response,
+          suite_action: result.suite_action || null,
+          ran_at: new Date().toISOString(),
+        });
+      }
+    },
   });
 
   const extractProjectsFromMemoryStore = (): ProjectBuildRecord[] => {
@@ -2222,6 +2258,405 @@ export function createMindscapeApp(options?: {
 
   app.get("/api/mindscape/nudges", (_req: Request, res: Response) => {
     res.json(mindscape.checkProactiveNudges());
+  });
+
+  // ==================== LOCAL ASSISTANT SUITE ROUTES (18 FEATURES) ====================
+  const resolveSuiteOwnerId = (req: Request): string => {
+    const resolved = resolveActiveUserForRequest(req);
+    if (isFullyAuthenticatedSession(resolved) && resolved.user?.user_id) {
+      return resolved.user.user_id;
+    }
+    return "primary";
+  };
+
+  // 1. Routines / Automations
+  app.get("/api/suite/routines", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Viewing routines")) return;
+    res.json({ status: "success", routines: assistantSuite.listRoutines(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/routines", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Creating routines")) return;
+    try {
+      const actions = Array.isArray(req.body?.actions)
+        ? req.body.actions.map((x: unknown) => String(x))
+        : String(req.body?.action || "").split(/\s*;\s*/).filter(Boolean);
+      const routine = assistantSuite.createRoutine({
+        owner_id: resolveSuiteOwnerId(req),
+        name: String(req.body?.name || ""),
+        trigger_time: String(req.body?.trigger_time || ""),
+        actions,
+        timezone: req.body?.timezone ? String(req.body.timezone) : undefined,
+      });
+      res.json({ status: "success", routine });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid routine" });
+    }
+  });
+  app.patch("/api/suite/routines/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Updating routines")) return;
+    const updated = assistantSuite.setRoutineEnabled(
+      resolveSuiteOwnerId(req),
+      Number(req.params.id),
+      Boolean(req.body?.enabled)
+    );
+    res.status(updated ? 200 : 404).json({ status: updated ? "success" : "not_found", routine: updated });
+  });
+  app.delete("/api/suite/routines/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Deleting routines")) return;
+    const ok = assistantSuite.deleteRoutine(resolveSuiteOwnerId(req), Number(req.params.id));
+    res.status(ok ? 200 : 404).json({ status: ok ? "success" : "not_found" });
+  });
+
+  // 2. Proactive Daily Check-in
+  app.get("/api/suite/checkin", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Daily check-in")) return;
+    const owner = resolveSuiteOwnerId(req);
+    res.json({ status: "success", config: assistantSuite.getCheckInConfig(owner), preview: assistantSuite.buildCheckInMessage(owner) });
+  });
+  app.put("/api/suite/checkin", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Daily check-in")) return;
+    const config = assistantSuite.setCheckInConfig(resolveSuiteOwnerId(req), {
+      enabled: typeof req.body?.enabled === "boolean" ? req.body.enabled : undefined,
+      time: typeof req.body?.time === "string" ? req.body.time : undefined,
+      timezone: typeof req.body?.timezone === "string" ? req.body.timezone : undefined,
+    });
+    res.json({ status: "success", config });
+  });
+
+  // 3. Calendar + ICS + CalDAV
+  app.get("/api/suite/calendar", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Calendar")) return;
+    const upcomingOnly = String(req.query.upcoming || "") === "true";
+    res.json({ status: "success", events: assistantSuite.listCalendarEvents(resolveSuiteOwnerId(req), upcomingOnly) });
+  });
+  app.post("/api/suite/calendar", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Calendar")) return;
+    try {
+      const event = assistantSuite.createCalendarEvent({
+        owner_id: resolveSuiteOwnerId(req),
+        title: String(req.body?.title || ""),
+        start_at: String(req.body?.start_at || ""),
+        end_at: req.body?.end_at ? String(req.body.end_at) : null,
+        location: req.body?.location ? String(req.body.location) : null,
+        notes: req.body?.notes ? String(req.body.notes) : null,
+      });
+      res.json({ status: "success", event });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid event" });
+    }
+  });
+  app.delete("/api/suite/calendar/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Calendar")) return;
+    const ok = assistantSuite.deleteCalendarEvent(resolveSuiteOwnerId(req), Number(req.params.id));
+    res.status(ok ? 200 : 404).json({ status: ok ? "success" : "not_found" });
+  });
+  app.post("/api/suite/calendar/import-ics", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Calendar import")) return;
+    try {
+      const out = assistantSuite.importIcsText(resolveSuiteOwnerId(req), String(req.body?.ics || ""));
+      res.json({ status: "success", ...out });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "ICS import failed" });
+    }
+  });
+  app.post("/api/suite/calendar/sync-caldav", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "CalDAV sync")) return;
+    try {
+      const out = await assistantSuite.syncCalDavUrl(resolveSuiteOwnerId(req), String(req.body?.url || ""));
+      res.json({ status: "success", ...out });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "CalDAV sync failed" });
+    }
+  });
+  app.get("/api/suite/calendar/export.ics", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Calendar export")) return;
+    res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="vision-calendar.ics"');
+    res.send(assistantSuite.exportIcsText(resolveSuiteOwnerId(req)));
+  });
+
+  // 4. Email Reader (IMAP, no password leaked)
+  app.get("/api/suite/email/config", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Email Reader")) return;
+    res.json({ status: "success", ...assistantSuite.getEmailConfigSummary(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/email/config", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Email Reader")) return;
+    try {
+      const summary = assistantSuite.saveEmailConfig({
+        owner_id: resolveSuiteOwnerId(req),
+        host: String(req.body?.host || ""),
+        port: req.body?.port ? Number(req.body.port) : 993,
+        user: String(req.body?.user || ""),
+        pass: String(req.body?.pass || ""),
+        tls: req.body?.tls !== false,
+      });
+      res.json({ status: "success", ...summary });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid IMAP config" });
+    }
+  });
+  app.get("/api/suite/email/unread", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Email Reader")) return;
+    const limit = Math.max(1, Math.min(25, Number(req.query.limit || 10)));
+    const result = await assistantSuite.listUnreadEmails(resolveSuiteOwnerId(req), limit);
+    res.json({ status: result.error && !result.configured ? "unconfigured" : result.error ? "error" : "success", ...result });
+  });
+  app.get("/api/suite/email/:uid", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Email Reader")) return;
+    const result = await assistantSuite.readEmailByUid(resolveSuiteOwnerId(req), Number(req.params.uid));
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // 5. News Briefing (public no-key RSS)
+  app.get("/api/suite/news", async (req: Request, res: Response) => {
+    const owner = isGuestAccess(req) ? "primary" : resolveSuiteOwnerId(req);
+    const topicParam = String(req.query.topics || "").trim();
+    const topics = topicParam ? topicParam.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+    const briefing = await assistantSuite.getNewsBriefing(owner, topics, 8);
+    res.json({ ...briefing, available_topics: assistantSuite.getAvailableNewsTopics() });
+  });
+  app.put("/api/suite/news/topics", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Saving news topics")) return;
+    const topics = Array.isArray(req.body?.topics) ? req.body.topics.map((x: unknown) => String(x)) : [];
+    res.json({ status: "success", topics: assistantSuite.setNewsTopics(resolveSuiteOwnerId(req), topics) });
+  });
+
+  // 6. Weather Briefing (Open-Meteo, no API key)
+  app.get("/api/suite/weather", async (req: Request, res: Response) => {
+    const city = String(req.query.city || "").trim();
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    const coords =
+      typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat) && Number.isFinite(lon)
+        ? { lat, lon, timezone: req.query.timezone ? String(req.query.timezone) : undefined }
+        : undefined;
+    res.json(await assistantSuite.getWeatherBriefing(city, coords));
+  });
+
+  // 7. Music Search (Audius + Radio Browser + YT embed)
+  app.get("/api/suite/music/search", async (req: Request, res: Response) => {
+    const q = String(req.query.q || "").trim();
+    res.json(await assistantSuite.searchPlayableMusic(q));
+  });
+
+  // 8. Translate
+  app.post("/api/suite/translate", async (req: Request, res: Response) => {
+    const text = String(req.body?.text || "");
+    const target = String(req.body?.target || "");
+    const source = String(req.body?.source || "en");
+    res.json(await assistantSuite.translateText(text, target, source));
+  });
+
+  // 9. Unit / Currency / Fast Math
+  app.get("/api/suite/convert", async (req: Request, res: Response) => {
+    const value = Number(req.query.value);
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const unitRes = assistantSuite.convertUnits(value, from, to);
+    if (unitRes.status === "success") {
+      res.json({ ...unitRes, kind: "unit" });
+      return;
+    }
+    const curRes = await assistantSuite.convertCurrency(value, from, to);
+    res.json({ ...curRes, kind: "currency" });
+  });
+
+  // 10. Notes / Ideas (separate from profile)
+  app.get("/api/suite/notes", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Notes")) return;
+    res.json({ status: "success", notes: assistantSuite.listNotes(resolveSuiteOwnerId(req), String(req.query.q || "")) });
+  });
+  app.post("/api/suite/notes", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Notes")) return;
+    try {
+      const note = assistantSuite.saveNote(
+        resolveSuiteOwnerId(req),
+        String(req.body?.content || ""),
+        req.body?.title ? String(req.body.title) : undefined,
+        Array.isArray(req.body?.tags) ? req.body.tags.map((x: unknown) => String(x)) : []
+      );
+      res.json({ status: "success", note });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid note" });
+    }
+  });
+  app.delete("/api/suite/notes/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Notes")) return;
+    const ok = assistantSuite.deleteNote(resolveSuiteOwnerId(req), Number(req.params.id));
+    res.status(ok ? 200 : 404).json({ status: ok ? "success" : "not_found" });
+  });
+
+  // 11. Alarms
+  app.get("/api/suite/alarms", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Alarms")) return;
+    res.json({ status: "success", alarms: assistantSuite.listAlarms(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/alarms", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Alarms")) return;
+    try {
+      const alarm = assistantSuite.createAlarm(
+        resolveSuiteOwnerId(req),
+        String(req.body?.time || ""),
+        String(req.body?.label || "Alarm"),
+        Array.isArray(req.body?.repeat_days) ? req.body.repeat_days.map((x: unknown) => String(x)) : []
+      );
+      res.json({ status: "success", alarm });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid alarm" });
+    }
+  });
+  app.post("/api/suite/alarms/:id/snooze", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Alarms")) return;
+    const alarm = assistantSuite.snoozeAlarm(resolveSuiteOwnerId(req), Number(req.params.id), Number(req.body?.minutes || 5));
+    res.status(alarm ? 200 : 404).json({ status: alarm ? "success" : "not_found", alarm });
+  });
+  app.delete("/api/suite/alarms/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Alarms")) return;
+    const ok = assistantSuite.cancelAlarm(resolveSuiteOwnerId(req), Number(req.params.id));
+    res.status(ok ? 200 : 404).json({ status: ok ? "success" : "not_found" });
+  });
+
+  // 13. Local Photos
+  app.get("/api/suite/photos", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Photos")) return;
+    res.json({ status: "success", photos: assistantSuite.listPhotos(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/photos", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Photos")) return;
+    try {
+      const photo = assistantSuite.savePhotoDataUrl(
+        resolveSuiteOwnerId(req),
+        String(req.body?.data_url || ""),
+        req.body?.description ? String(req.body.description) : undefined
+      );
+      res.json({ status: "success", photo });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid photo" });
+    }
+  });
+  app.get("/api/suite/photos/:id/file", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Photos")) return;
+    const file = assistantSuite.getPhotoFilePath(resolveSuiteOwnerId(req), Number(req.params.id));
+    if (!file) {
+      res.status(404).json({ status: "not_found" });
+      return;
+    }
+    res.setHeader("Content-Type", file.mimeType);
+    res.sendFile(file.fullPath);
+  });
+  app.delete("/api/suite/photos/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Photos")) return;
+    const ok = assistantSuite.deletePhoto(resolveSuiteOwnerId(req), Number(req.params.id));
+    res.status(ok ? 200 : 404).json({ status: ok ? "success" : "not_found" });
+  });
+
+  // 14. Navigation (OpenStreetMap Nominatim + OSRM)
+  app.post("/api/suite/navigate", async (req: Request, res: Response) => {
+    const dest = String(req.body?.destination || "");
+    const origin =
+      req.body?.origin_coords &&
+      typeof req.body.origin_coords.lat === "number" &&
+      typeof req.body.origin_coords.lon === "number"
+        ? { lat: req.body.origin_coords.lat, lon: req.body.origin_coords.lon }
+        : String(req.body?.origin || "");
+    const profile =
+      req.body?.profile === "walking" || req.body?.profile === "cycling" ? req.body.profile : "driving";
+    res.json(await assistantSuite.getNavigationRoute(origin, dest, profile));
+  });
+
+  // 15. Focus Mode
+  app.get("/api/suite/focus", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Focus Mode")) return;
+    res.json({ status: "success", session: assistantSuite.getActiveFocusSession(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/focus/start", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Focus Mode")) return;
+    const session = assistantSuite.startFocusSession(
+      resolveSuiteOwnerId(req),
+      Number(req.body?.minutes || 25),
+      String(req.body?.label || "Focus session")
+    );
+    res.json({ status: "success", session });
+  });
+  app.post("/api/suite/focus/stop", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Focus Mode")) return;
+    res.json({ status: "success", stopped: assistantSuite.stopFocusSession(resolveSuiteOwnerId(req)) });
+  });
+
+  // 16. Multi-Device Conversation Handoff
+  app.get("/api/suite/handoff", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Conversation handoff")) return;
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit || 40)));
+    res.json({ status: "success", messages: assistantSuite.getHandoffHistory(resolveSuiteOwnerId(req), limit) });
+  });
+
+  // 17. Voice Shortcuts
+  app.get("/api/suite/shortcuts", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Voice shortcuts")) return;
+    res.json({ status: "success", shortcuts: assistantSuite.listVoiceShortcuts(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/shortcuts", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Voice shortcuts")) return;
+    try {
+      const actions = Array.isArray(req.body?.actions)
+        ? req.body.actions.map((x: unknown) => String(x))
+        : String(req.body?.action || "").split(/\s*;\s*/).filter(Boolean);
+      const shortcut = assistantSuite.saveVoiceShortcut(
+        resolveSuiteOwnerId(req),
+        String(req.body?.trigger_phrase || ""),
+        actions
+      );
+      res.json({ status: "success", shortcut });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid shortcut" });
+    }
+  });
+  app.delete("/api/suite/shortcuts/:id", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Voice shortcuts")) return;
+    const ok = assistantSuite.deleteVoiceShortcut(resolveSuiteOwnerId(req), Number(req.params.id));
+    res.status(ok ? 200 : 404).json({ status: ok ? "success" : "not_found" });
+  });
+
+  // 18. Emergency SOS (ntfy, confirmation-gated)
+  app.get("/api/suite/emergency/config", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Emergency SOS config")) return;
+    res.json({ status: "success", config: assistantSuite.getEmergencyConfig(resolveSuiteOwnerId(req)) });
+  });
+  app.post("/api/suite/emergency/config", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Emergency SOS config")) return;
+    try {
+      const config = assistantSuite.saveEmergencyConfig({
+        owner_id: resolveSuiteOwnerId(req),
+        contact_label: String(req.body?.contact_label || ""),
+        ntfy_topic: String(req.body?.ntfy_topic || ""),
+        ntfy_server: req.body?.ntfy_server ? String(req.body.ntfy_server) : undefined,
+        include_location: req.body?.include_location !== false,
+      });
+      res.json({ status: "success", config });
+    } catch (err) {
+      res.status(400).json({ status: "error", error: err instanceof Error ? err.message : "Invalid emergency config" });
+    }
+  });
+  app.post("/api/suite/emergency/sos", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Emergency SOS")) return;
+    const owner = resolveSuiteOwnerId(req);
+    const loc =
+      req.body?.location && typeof req.body.location.lat === "number" && typeof req.body.location.lon === "number"
+        ? { lat: req.body.location.lat, lon: req.body.location.lon }
+        : null;
+    if (req.body?.confirm === true || req.body?.immediate === true) {
+      const sent = await assistantSuite.sendSosAlert({
+        owner_id: owner,
+        message: req.body?.message ? String(req.body.message) : undefined,
+        location: loc,
+        fromPendingConfirmation: req.body?.confirm === true && !req.body?.immediate,
+      });
+      res.status(sent.ok ? 200 : 400).json(sent);
+      return;
+    }
+    const conf = assistantSuite.requestSosConfirmation(owner, String(req.body?.message || "Owner requested SOS."), loc);
+    res.json({ status: "confirmation_required", ...conf });
   });
 
   app.get("/api/files", (req: Request, res: Response) => {
@@ -5081,6 +5516,73 @@ export function createMindscapeApp(options?: {
     };
     const isOfflineClient = Boolean(req.body?.offline ?? clientAppState?.offline);
 
+    // Local Assistant Suite fast-path (18 self-hosted features; never intercepts core gates/profile/hardware)
+    if (images.length === 0 && combinedMsg) {
+      const suiteOwner = activeChatUserId || "primary";
+      const clientLocation =
+        req.body?.location &&
+        typeof req.body.location.lat === "number" &&
+        typeof req.body.location.lon === "number"
+          ? { lat: Number(req.body.location.lat), lon: Number(req.body.location.lon) }
+          : null;
+      const savedCityMem =
+        !isGuestChat
+          ? memoryStore.getMemory("home_city")?.value ||
+            memoryStore.getMemory("city")?.value ||
+            null
+          : null;
+      const suiteHit = await routeSuiteChatCommand({
+        message: combinedMsg,
+        ownerId: suiteOwner,
+        isGuest: isGuestChat,
+        suite: assistantSuite,
+        fileManager,
+        timerStore,
+        location: clientLocation,
+        savedCity: savedCityMem,
+        timezone: clientAppState.timezone || "Africa/Lagos",
+      });
+      if (suiteHit.handled && suiteHit.response) {
+        if (!isGuestChat && !isPublicDemo()) {
+          assistantSuite.appendHandoffMessage({
+            owner_id: suiteOwner,
+            role: "user",
+            content: combinedMsg,
+            device_id: req.body?.device_id ? String(req.body.device_id) : null,
+          });
+          assistantSuite.appendHandoffMessage({
+            owner_id: suiteOwner,
+            role: "assistant",
+            content: suiteHit.response,
+            persona: "V.I.S.I.O.N.",
+            device_id: req.body?.device_id ? String(req.body.device_id) : null,
+          });
+        }
+        const speakBundle = buildSpeakText(suiteHit.response, { allowDetail: false, slowMode: false, emergency: suiteHit.feature === "emergency_sos" });
+        res.json({
+          response: suiteHit.response,
+          displayText: suiteHit.response,
+          speakText: speakBundle.speakText,
+          voice_rate_recommended: speakBundle.rate,
+          voice_pitch_recommended: speakBundle.pitch,
+          guest_mode: isGuestChat,
+          voice_mode: voiceMode,
+          earpods_mode: earpodsMode,
+          active_agent: "vision",
+          persona_codename: "V.I.S.I.O.N.",
+          agent_codename: "V.I.S.I.O.N.",
+          suite_feature: suiteHit.feature || null,
+          suite_action: suiteHit.suite_action || null,
+          tool_activity: [],
+          auto_launch_actions: [],
+          device_bridge_actions: [],
+          route_trace: { primary: "vision", pipeline: ["vision"], reason: `Local suite: ${suiteHit.feature || "command"}`, latency_ms: 0, tools_used: [], fallback_used: false },
+          app_state: clientAppState,
+        });
+        return;
+      }
+    }
+
     const responseText = await agent.chat(
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
       {
@@ -5113,6 +5615,20 @@ export function createMindscapeApp(options?: {
     const activePersonaKey = agent.getLastPersonaCodename() || activeAgent;
     const agentMeta = getMindscapeAgentMeta(activePersonaKey);
     if (!isGuestChat && !isPublicDemo()) {
+      const handoffOwner = activeChatUserId || "primary";
+      assistantSuite.appendHandoffMessage({
+        owner_id: handoffOwner,
+        role: "user",
+        content: combinedMsg || "[visual_frame]",
+        device_id: req.body?.device_id ? String(req.body.device_id) : null,
+      });
+      assistantSuite.appendHandoffMessage({
+        owner_id: handoffOwner,
+        role: "assistant",
+        content: responseText,
+        persona: agent.getLastPersonaCodename() || agentMeta.codename,
+        device_id: req.body?.device_id ? String(req.body.device_id) : null,
+      });
       await mongoPersistence.appendSyncedChat({
         role: "user",
         content: combinedMsg || "[visual_frame]",
@@ -5448,6 +5964,60 @@ export function createMindscapeApp(options?: {
 
       sendSse("status", { status: "executing", agent: routed.primary, message: `Summoning ${activeAgent.codename}...` });
 
+      if (parsedImages.length === 0 && message) {
+        const suiteOwner = activeChatUserId || "primary";
+        const clientLocation =
+          req.body?.location &&
+          typeof req.body.location.lat === "number" &&
+          typeof req.body.location.lon === "number"
+            ? { lat: Number(req.body.location.lat), lon: Number(req.body.location.lon) }
+            : null;
+        const savedCity = !isGuestChat
+          ? memoryStore.getMemory("home_city")?.value || memoryStore.getMemory("city")?.value || null
+          : null;
+        const suiteHit = await routeSuiteChatCommand({
+          message,
+          ownerId: suiteOwner,
+          isGuest: isGuestChat,
+          suite: assistantSuite,
+          fileManager,
+          timerStore,
+          location: clientLocation,
+          savedCity,
+          timezone: "Africa/Lagos",
+        });
+        if (suiteHit.handled && suiteHit.response) {
+          if (!isGuestChat && !isPublicDemo()) {
+            assistantSuite.appendHandoffMessage({
+              owner_id: suiteOwner,
+              role: "user",
+              content: message,
+              device_id: req.body?.device_id ? String(req.body.device_id) : null,
+            });
+            assistantSuite.appendHandoffMessage({
+              owner_id: suiteOwner,
+              role: "assistant",
+              content: suiteHit.response,
+              persona: "V.I.S.I.O.N.",
+              device_id: req.body?.device_id ? String(req.body.device_id) : null,
+            });
+          }
+          sendSse("delta", { text: suiteHit.response });
+          sendSse("done", {
+            reply: suiteHit.response,
+            response: suiteHit.response,
+            guest_mode: isGuestChat,
+            provider_mode: "Local Assistant Suite",
+            active_agent: "vision",
+            suite_feature: suiteHit.feature || null,
+            suite_action: suiteHit.suite_action || null,
+            tool_activity: [],
+          });
+          res.end();
+          return;
+        }
+      }
+
       const replyText = await agent.chat(message, {
         agent: routed.primary,
         userId: activeChatUserId || undefined,
@@ -5455,6 +6025,23 @@ export function createMindscapeApp(options?: {
         images: parsedImages,
         guestMode: isGuestChat,
       });
+
+      if (!isGuestChat && !isPublicDemo()) {
+        const handoffOwner = activeChatUserId || "primary";
+        assistantSuite.appendHandoffMessage({
+          owner_id: handoffOwner,
+          role: "user",
+          content: message || "[visual_frame]",
+          device_id: req.body?.device_id ? String(req.body.device_id) : null,
+        });
+        assistantSuite.appendHandoffMessage({
+          owner_id: handoffOwner,
+          role: "assistant",
+          content: replyText,
+          persona: agent.getLastPersonaCodename() || activeAgent.codename,
+          device_id: req.body?.device_id ? String(req.body.device_id) : null,
+        });
+      }
 
       const finalProviderMode = getProviderMode();
       const toolActivity: unknown[] = [];
@@ -6575,6 +7162,7 @@ export function createMindscapeApp(options?: {
     coreMemory,
     hardwareBridge,
     systemWatchdog,
+    assistantSuite,
     initPersistence,
     hydrateCloudState: () => coreMemory.hydrateFromCloudMirror(mongoPersistence),
     setCloudHydrationPromise,
@@ -6593,6 +7181,7 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
     wsHub,
     coreMemory,
     hardwareBridge,
+    assistantSuite,
     persistentCoordinator,
     systemWatchdog,
     initPersistence,
@@ -6639,6 +7228,7 @@ if (isEntrypoint && process.env.START_SERVER !== "false") {
     console.log(`Received ${signal}, shutting down V.I.S.I.O.N. Mindscape Server...`);
     systemWatchdog.stop();
     hardwareBridge.stop();
+    assistantSuite.close();
     coreMemory.close();
     detachWsBridge();
     httpServer.close(() => {

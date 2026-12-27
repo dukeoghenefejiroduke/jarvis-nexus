@@ -6726,6 +6726,24 @@
                 }
 
                 try {
+                    if (!payload.location && navigator.geolocation && navigator.permissions && navigator.permissions.query) {
+                        try {
+                            const perm = await navigator.permissions.query({ name: 'geolocation' });
+                            if (perm && perm.state === 'granted') {
+                                const pos = await new Promise((resolve) => {
+                                    const t = setTimeout(() => resolve(null), 900);
+                                    navigator.geolocation.getCurrentPosition(
+                                        (p) => { clearTimeout(t); resolve(p); },
+                                        () => { clearTimeout(t); resolve(null); },
+                                        { maximumAge: 120000, timeout: 800, enableHighAccuracy: false }
+                                    );
+                                });
+                                if (pos && pos.coords) {
+                                    payload.location = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+                                }
+                            }
+                        } catch {}
+                    }
                     const sigHeader = (typeof window.getVisionDeviceSignature === 'function')
                         ? await window.getVisionDeviceSignature()
                         : '';
@@ -7017,6 +7035,10 @@
                     }
                 }
             });
+
+            if (data.suite_action && typeof window.handleSuiteAction === 'function') {
+                window.handleSuiteAction(data.suite_action);
+            }
 
             loadProactiveNudges({ speakIfDue: false });
         }
@@ -13279,6 +13301,15 @@
                         refreshSyncMirror();
                     });
                 });
+                ['alarm_ring', 'focus_complete', 'calendar_reminder', 'proactive_checkin', 'routine_trigger', 'routine_result', 'handoff_update'].forEach((evName) => {
+                    syncEventSource.addEventListener(evName, (evt) => {
+                        if (typeof window.handleSuiteSseEvent === 'function') {
+                            try {
+                                window.handleSuiteSseEvent(evName, JSON.parse(evt.data || '{}'));
+                            } catch {}
+                        }
+                    });
+                });
             } catch {}
         }
 
@@ -15287,6 +15318,7 @@
                 <button type="button" id="sideNavTasksBtn" class="side-menu-link" onclick="switchTabModal('tasks', this)">Tasks &amp; Reminders</button>
                 <button type="button" id="sideNavFilesBtn" class="side-menu-link" onclick="switchTabModal('files', this)">Files</button>
                 <button type="button" id="sideNavHubBtn" class="side-menu-link" onclick="switchTabModal('hub', this)">Devices &amp; Home</button>
+                <button type="button" id="sideNavSuiteBtn" class="side-menu-link" onclick="toggleSideMenuDrawer(); openAssistantSuiteModal('routines');">Assistant Suite</button>
                 <button type="button" id="sideNavMindscapeBtn" class="side-menu-link ops-advanced-only" onclick="switchTabModal('mindscape', this)">Advanced Tools</button>
                 <div class="side-menu-divider"></div>
                 <button type="button" id="openMyProfileBtn" class="side-menu-link" onclick="openMyProfileDrawer()">My Profile &amp; Devices</button>
@@ -16178,6 +16210,668 @@
                 bootstrapPermanentSession();
             }
         })();
+    </script>
+    <!-- Compact Live Music Player Bar (Audius / Radio Browser / YouTube Embed) -->
+    <div id="suiteMusicBar" style="display:none; position:fixed; left:50%; transform:translateX(-50%); bottom:76px; z-index:2600; width:min(540px, calc(100vw - 24px)); background:rgba(9,16,32,0.96); border:1px solid var(--accent-border); border-radius:12px; padding:8px 12px; box-shadow:0 12px 32px rgba(0,0,0,0.55); color:#f8fafc;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div style="min-width:0; flex:1;">
+                <div id="suiteMusicTitle" style="font-size:0.84rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Not playing</div>
+                <div id="suiteMusicArtist" style="font-size:0.72rem; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+            </div>
+            <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="suiteMusicCommand('prev')">Prev</button>
+            <button type="button" id="suiteMusicPlayPauseBtn" class="btn" style="padding:4px 10px; font-size:0.78rem;" onclick="suiteMusicToggle()">Pause</button>
+            <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="suiteMusicCommand('next')">Next</button>
+            <input type="range" id="suiteMusicVolume" min="0" max="1" step="0.05" value="0.8" style="width:72px;" oninput="suiteMusicSetVolume(this.value)" aria-label="Music Volume">
+            <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="suiteMusicCommand('stop')">Close</button>
+        </div>
+        <audio id="suiteAudioEl" style="display:none;" preload="none"></audio>
+        <iframe id="suiteYoutubeEl" style="display:none; width:100%; height:140px; border:0; border-radius:8px; margin-top:8px;" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin" title="Embedded Music Player"></iframe>
+    </div>
+
+    <!-- Assistant Suite Modal (18 Self-Hosted / No-Key Features) -->
+    <div id="assistantSuiteModal" role="dialog" aria-modal="true" aria-label="Assistant Suite" style="display:none; position:fixed; inset:0; background:rgba(2,6,23,0.88); z-index:3800; align-items:center; justify-content:center; padding:14px;" onclick="if(event.target===this) closeAssistantSuiteModal()">
+        <div class="card" style="width:min(760px, 100%); max-height:88vh; overflow:hidden; display:flex; flex-direction:column; border-color:var(--accent-border);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h2 style="margin:0;">Assistant Suite</h2>
+                <button type="button" class="btn-secondary" style="padding:4px 10px;" onclick="closeAssistantSuiteModal()">Close</button>
+            </div>
+            <div id="suiteTabBar" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('routines')">Routines</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('calendar')">Calendar</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('notes')">Notes</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('alarms')">Alarms &amp; Stopwatch</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('focus')">Focus</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('shortcuts')">Shortcuts</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('news')">News &amp; Weather</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('email')">Email (IMAP)</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('navigate')">Navigate</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('photos')">Photos</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('sos')">SOS (ntfy)</button>
+                <button type="button" class="btn-secondary" onclick="selectSuiteTab('handoff')">Handoff</button>
+            </div>
+            <div id="suiteTabContent" style="overflow-y:auto; flex:1; font-size:0.86rem; padding-right:4px;"></div>
+        </div>
+    </div>
+
+    <script>
+    (() => {
+        let suiteTracks = [];
+        let suiteTrackIdx = 0;
+        let suiteStreamErrors = 0;
+        let suiteFocusEndsAtMs = 0;
+        let suitePendingSosMsg = '';
+        let swInterval = null;
+        let swElapsedMs = 0;
+        let swStartedAt = 0;
+        let swRunning = false;
+        let swLaps = [];
+        let activeSuiteTab = 'routines';
+
+        function byId(id) {
+            return document.getElementById(id);
+        }
+
+        function valOf(id) {
+            const el = byId(id);
+            return el ? String(el.value || '') : '';
+        }
+
+        function safeText(v) {
+            return String(v == null ? '' : v)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function isHttpsUrl(url) {
+            return typeof url === 'string' && /^https:\/\//i.test(url.trim());
+        }
+
+        function isFocusMutingNow() {
+            return suiteFocusEndsAtMs > Date.now();
+        }
+
+        function suiteHeaders(extra) {
+            const h = Object.assign({ 'Content-Type': 'application/json' }, extra || {});
+            try {
+                const guest = Boolean(window.__visionGuestMode) || (typeof isGuestModeActive === 'function' && isGuestModeActive());
+                if (guest) h['x-guest-mode'] = 'true';
+            } catch {}
+            return h;
+        }
+
+        async function suiteFetch(url, opts) {
+            const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}, { headers: suiteHeaders(opts && opts.headers) }));
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || data.error || ('Request failed (' + res.status + ')'));
+            return data;
+        }
+
+        async function runSuiteUi(fn) {
+            try {
+                return await fn();
+            } catch (err) {
+                const msg = (err && err.message) || 'Action failed';
+                showSuiteAlert('Suite Error', msg, '', { urgent: true });
+            }
+        }
+
+        function playSuiteChime() {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                [523.25, 659.25, 783.99].forEach((freq, i) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.value = freq;
+                    gain.gain.value = 0.08;
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(ctx.currentTime + i * 0.18);
+                    osc.stop(ctx.currentTime + i * 0.18 + 0.25);
+                });
+            } catch {}
+            try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch {}
+        }
+
+        function speakInLanguage(text, bcp47) {
+            try {
+                if (!('speechSynthesis' in window) || !text) return;
+                window.speechSynthesis.cancel();
+                const u = new SpeechSynthesisUtterance(String(text));
+                u.lang = bcp47 || 'en-US';
+                const voices = window.speechSynthesis.getVoices() || [];
+                const match = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith((u.lang || '').slice(0, 2).toLowerCase()));
+                if (match) u.voice = match;
+                window.speechSynthesis.speak(u);
+            } catch {}
+        }
+
+        function showSuiteAlert(title, body, speakMsg, opts) {
+            const urgent = Boolean(opts && opts.urgent);
+            if (!urgent && isFocusMutingNow()) return;
+            playSuiteChime();
+            if (speakMsg) speakInLanguage(speakMsg, 'en-US');
+            try {
+                if (window.Notification && Notification.permission === 'granted') {
+                    new Notification(title, { body });
+                }
+            } catch {}
+            if (typeof showToast === 'function') showToast(title + ': ' + body);
+        }
+
+        // ---- Music Player ----
+        function wireAudioEvents() {
+            const audio = byId('suiteAudioEl');
+            if (!audio || audio.dataset.suiteWired === '1') return;
+            audio.dataset.suiteWired = '1';
+            audio.onended = () => {
+                suiteStreamErrors = 0;
+                if (suiteTracks.length > 1) {
+                    suiteTrackIdx = (suiteTrackIdx + 1) % suiteTracks.length;
+                    renderMusicTrack();
+                } else {
+                    const btn = byId('suiteMusicPlayPauseBtn');
+                    if (btn) btn.textContent = 'Play';
+                }
+            };
+            audio.onerror = () => {
+                if (!suiteTracks.length) return;
+                suiteStreamErrors += 1;
+                if (suiteStreamErrors < suiteTracks.length && suiteStreamErrors < 4) {
+                    suiteTrackIdx = (suiteTrackIdx + 1) % suiteTracks.length;
+                    if (typeof showToast === 'function') showToast('Stream unavailable, skipping to next track…');
+                    renderMusicTrack();
+                } else {
+                    const btn = byId('suiteMusicPlayPauseBtn');
+                    if (btn) btn.textContent = 'Play';
+                    if (typeof showToast === 'function') showToast('Audio stream could not be played. Try another query or track.');
+                }
+            };
+        }
+
+        function renderMusicTrack() {
+            wireAudioEvents();
+            const bar = byId('suiteMusicBar');
+            const audio = byId('suiteAudioEl');
+            const yt = byId('suiteYoutubeEl');
+            const titleEl = byId('suiteMusicTitle');
+            const artistEl = byId('suiteMusicArtist');
+            const btn = byId('suiteMusicPlayPauseBtn');
+            if (!bar || !audio || !yt || !titleEl || !artistEl || !btn) return;
+            const track = suiteTracks[suiteTrackIdx];
+            if (!track) {
+                bar.style.display = 'none';
+                audio.pause();
+                audio.src = '';
+                yt.style.display = 'none';
+                yt.src = '';
+                suiteStreamErrors = 0;
+                return;
+            }
+            bar.style.display = 'block';
+            titleEl.textContent = track.title || 'Audio';
+            artistEl.textContent = (track.artist || '') + ' · ' + (track.source || '');
+            if (track.source === 'youtube' && isHttpsUrl(track.embed_url)) {
+                audio.pause();
+                audio.src = '';
+                yt.src = track.embed_url;
+                yt.style.display = 'block';
+                btn.textContent = 'Playing';
+                suiteStreamErrors = 0;
+            } else if (isHttpsUrl(track.stream_url)) {
+                yt.style.display = 'none';
+                yt.src = '';
+                audio.src = track.stream_url;
+                const volEl = byId('suiteMusicVolume');
+                audio.volume = Number(volEl ? volEl.value : 0.8);
+                audio.play().then(() => {
+                    suiteStreamErrors = 0;
+                    btn.textContent = 'Pause';
+                }).catch(() => {
+                    btn.textContent = 'Play';
+                    if (typeof showToast === 'function') showToast('Tap Play on the audio bar to start playback.');
+                });
+            } else {
+                btn.textContent = 'Play';
+                if (typeof showToast === 'function') showToast('Track URL was blocked for safety.');
+            }
+        }
+
+        window.suiteMusicToggle = function () {
+            const audio = byId('suiteAudioEl');
+            const btn = byId('suiteMusicPlayPauseBtn');
+            if (!audio || !btn || !audio.src) return;
+            if (audio.paused) {
+                audio.play().then(() => { suiteStreamErrors = 0; btn.textContent = 'Pause'; }).catch(() => {
+                    if (typeof showToast === 'function') showToast('Playback blocked by browser. Click again to allow audio.');
+                });
+            } else {
+                audio.pause();
+                btn.textContent = 'Play';
+            }
+        };
+
+        window.suiteMusicSetVolume = function (val) {
+            const audio = byId('suiteAudioEl');
+            if (audio) audio.volume = Math.max(0, Math.min(1, Number(val) || 0));
+        };
+
+        window.suiteMusicCommand = function (cmd, val) {
+            const audio = byId('suiteAudioEl');
+            const btn = byId('suiteMusicPlayPauseBtn');
+            if (cmd === 'pause') { if (audio) audio.pause(); if (btn) btn.textContent = 'Play'; }
+            else if (cmd === 'play') { if (audio) audio.play().then(() => { suiteStreamErrors = 0; if (btn) btn.textContent = 'Pause'; }).catch(() => { if (typeof showToast === 'function') showToast('Tap Play on the audio bar to start playback.'); }); }
+            else if (cmd === 'stop') { suiteTracks = []; suiteTrackIdx = 0; suiteStreamErrors = 0; renderMusicTrack(); }
+            else if (cmd === 'next' && suiteTracks.length) { suiteStreamErrors = 0; suiteTrackIdx = (suiteTrackIdx + 1) % suiteTracks.length; renderMusicTrack(); }
+            else if (cmd === 'prev' && suiteTracks.length) { suiteStreamErrors = 0; suiteTrackIdx = (suiteTrackIdx - 1 + suiteTracks.length) % suiteTracks.length; renderMusicTrack(); }
+            else if (cmd === 'volume' && typeof val === 'number') {
+                const volEl = byId('suiteMusicVolume');
+                if (volEl) volEl.value = String(val);
+                window.suiteMusicSetVolume(val);
+            }
+        };
+
+        // ---- Camera Photo & Screen Helper ----
+        async function captureMediaFrame(mode) {
+            try {
+                if (!navigator.mediaDevices) throw new Error('Media capture is not available in this browser.');
+                const stream = mode === 'screen'
+                    ? await navigator.mediaDevices.getDisplayMedia({ video: true })
+                    : await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                const video = document.createElement('video');
+                video.srcObject = stream;
+                video.muted = true;
+                await video.play();
+                await new Promise((r) => setTimeout(r, 250));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.min(960, video.videoWidth || 640);
+                canvas.height = Math.round(canvas.width * ((video.videoHeight || 480) / (video.videoWidth || 640)));
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                stream.getTracks().forEach((t) => t.stop());
+                let desc = '';
+                try {
+                    const vis = await suiteFetch('/api/vision/analyze', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            image_data: dataUrl,
+                            prompt: mode === 'screen' ? 'Describe what is visible on this screen concisely.' : 'Describe what is visible in this photo concisely.',
+                        }),
+                    });
+                    desc = vis.analysis || vis.description || vis.summary || '';
+                } catch {}
+                if (mode === 'photo') {
+                    await suiteFetch('/api/suite/photos', {
+                        method: 'POST',
+                        body: JSON.stringify({ data_url: dataUrl, description: desc || null }),
+                    }).catch(() => {});
+                }
+                showSuiteAlert(mode === 'screen' ? 'Screen Check' : 'Photo Saved', desc || 'Capture complete.', desc || '', { urgent: true });
+            } catch (err) {
+                showSuiteAlert('Permission Required', (err && err.message) || 'Camera/screen access was denied.', '', { urgent: true });
+            }
+        }
+
+        // ---- Stopwatch ----
+        function swFormat(ms) {
+            const totalSec = Math.floor(ms / 1000);
+            const h = Math.floor(totalSec / 3600);
+            const m = Math.floor((totalSec % 3600) / 60);
+            const s = totalSec % 60;
+            const cs = Math.floor((ms % 1000) / 10);
+            return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(cs).padStart(2, '0');
+        }
+        window.suiteSwControl = function (cmd) {
+            if (cmd === 'start' && !swRunning) {
+                swRunning = true;
+                swStartedAt = Date.now();
+                swInterval = setInterval(() => {
+                    const el = byId('suiteSwDisplay');
+                    if (el) el.textContent = swFormat(swElapsedMs + (Date.now() - swStartedAt));
+                }, 80);
+            } else if ((cmd === 'stop' || cmd === 'pause') && swRunning) {
+                swElapsedMs += Date.now() - swStartedAt;
+                swRunning = false;
+                clearInterval(swInterval);
+            } else if (cmd === 'reset') {
+                swRunning = false;
+                clearInterval(swInterval);
+                swElapsedMs = 0;
+                swLaps = [];
+            } else if (cmd === 'lap') {
+                const cur = swRunning ? swElapsedMs + (Date.now() - swStartedAt) : swElapsedMs;
+                swLaps.push(swFormat(cur));
+            }
+            const el = byId('suiteSwDisplay');
+            if (el) el.textContent = swFormat(swRunning ? swElapsedMs + (Date.now() - swStartedAt) : swElapsedMs);
+            const lapEl = byId('suiteSwLaps');
+            if (lapEl) lapEl.innerHTML = swLaps.map((l, i) => '<div>Lap ' + (i + 1) + ': ' + safeText(l) + '</div>').join('');
+        };
+
+        // ---- Chat Action & SSE Handlers ----
+        window.handleSuiteAction = function (action) {
+            if (!action || !action.type) return;
+            const p = action.payload || {};
+            if (action.type === 'music_play' && Array.isArray(p.tracks)) {
+                suiteTracks = p.tracks;
+                suiteTrackIdx = Number(p.index || 0);
+                suiteStreamErrors = 0;
+                renderMusicTrack();
+            } else if (action.type === 'music_control') {
+                window.suiteMusicCommand(p.command, p.value);
+            } else if (action.type === 'speak_translation') {
+                speakInLanguage(p.text, p.lang);
+            } else if (action.type === 'take_photo') {
+                captureMediaFrame('photo');
+            } else if (action.type === 'describe_screen') {
+                captureMediaFrame('screen');
+            } else if (action.type === 'stopwatch_control') {
+                window.suiteSwControl(p.command);
+            } else if (action.type === 'open_suite_tab' && p.tab) {
+                window.openAssistantSuiteModal(p.tab);
+            } else if (action.type === 'start_focus') {
+                const mins = Number(p.minutes || 25);
+                suiteFocusEndsAtMs = Date.now() + Math.max(1, mins) * 60000;
+                playSuiteChime();
+            } else if (action.type === 'alarm_set' || action.type === 'timer_set') {
+                playSuiteChime();
+            }
+        };
+
+        window.handleSuiteSseEvent = function (evName, payload) {
+            const d = payload || {};
+            if (evName === 'alarm_ring') {
+                showSuiteAlert('Alarm', d.label || 'Alarm', d.speak || 'Alarm ringing', { urgent: true });
+            } else if (evName === 'focus_complete') {
+                suiteFocusEndsAtMs = 0;
+                showSuiteAlert('Focus Complete', d.label || 'Done', d.speak || 'Focus session complete', { urgent: true });
+                if (activeSuiteTab === 'focus' && byId('assistantSuiteModal') && byId('assistantSuiteModal').style.display === 'flex') {
+                    renderSuiteTab('focus');
+                }
+            } else if (evName === 'calendar_reminder') {
+                showSuiteAlert('Upcoming Event', d.title || 'Event in 10 minutes', d.speak || '', { urgent: true });
+            } else if (evName === 'proactive_checkin') {
+                showSuiteAlert('Daily Check-In', d.message || '', d.message || '');
+            } else if (evName === 'routine_trigger') {
+                showSuiteAlert('Routine', d.name || 'Triggered', 'Running routine ' + (d.name || ''));
+            } else if (evName === 'routine_result') {
+                const summary = Array.isArray(d.results) ? d.results.join(' · ') : (d.summary || 'Finished');
+                showSuiteAlert('Routine Done: ' + (d.name || 'Routine'), summary, '');
+            } else if (evName === 'handoff_update' && activeSuiteTab === 'handoff' && byId('assistantSuiteModal') && byId('assistantSuiteModal').style.display === 'flex') {
+                renderSuiteTab('handoff');
+            }
+        };
+
+        // Hydrate active Focus state on load without blocking or leaking errors for guests
+        suiteFetch('/api/suite/focus').then((data) => {
+            if (data && data.session && data.session.remaining_seconds > 0) {
+                suiteFocusEndsAtMs = Date.now() + Number(data.session.remaining_seconds) * 1000;
+            }
+        }).catch(() => {});
+
+        // ---- Suite Modal Tabs ----
+        window.openAssistantSuiteModal = function (tab) {
+            const modal = byId('assistantSuiteModal');
+            if (modal) modal.style.display = 'flex';
+            window.selectSuiteTab(tab || activeSuiteTab || 'routines');
+        };
+        window.closeAssistantSuiteModal = function () {
+            const modal = byId('assistantSuiteModal');
+            if (modal) modal.style.display = 'none';
+        };
+        window.selectSuiteTab = function (tab) {
+            activeSuiteTab = tab;
+            renderSuiteTab(tab);
+        };
+
+        async function renderSuiteTab(tab) {
+            const box = byId('suiteTabContent');
+            if (!box) return;
+            box.innerHTML = '<div style="color:#94a3b8;">Loading...</div>';
+            try {
+                if (tab === 'routines') {
+                    const data = await suiteFetch('/api/suite/routines');
+                    const rows = (data.routines || []).map((r) =>
+                        '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);">' +
+                        '<div><strong>' + safeText(r.name) + '</strong> (' + safeText(r.trigger_time) + ')<div style="font-size:0.75rem;color:#94a3b8;">' + safeText((r.actions || []).join('; ')) + '</div></div>' +
+                        '<div style="display:flex;gap:6px;">' +
+                        '<button type="button" class="btn-secondary" onclick="suiteRoutineToggle(' + Number(r.id) + ',' + (!r.enabled) + ')">' + (r.enabled ? 'Pause' : 'Resume') + '</button>' +
+                        '<button type="button" class="btn-secondary" onclick="suiteRoutineDel(' + Number(r.id) + ')">Delete</button>' +
+                        '</div></div>'
+                    ).join('');
+                    box.innerHTML =
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;">' +
+                        '<input id="srName" placeholder="Routine name">' +
+                        '<input id="srTime" placeholder="Time (e.g. 07:00 or 7am)">' +
+                        '<input id="srAction" placeholder="Action(s) separated by ;">' +
+                        '<button type="button" class="btn" onclick="suiteRoutineAdd()">Add Routine</button></div>' +
+                        (rows || '<div style="color:#94a3b8;">No routines yet.</div>');
+                } else if (tab === 'calendar') {
+                    const data = await suiteFetch('/api/suite/calendar');
+                    const rows = (data.events || []).map((e) =>
+                        '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);">' +
+                        '<div><strong>' + safeText(e.title) + '</strong><div style="font-size:0.75rem;color:#94a3b8;">' + safeText(new Date(e.start_at).toLocaleString()) + '</div></div>' +
+                        '<button type="button" class="btn-secondary" onclick="suiteCalDel(' + Number(e.id) + ')">Delete</button></div>'
+                    ).join('');
+                    box.innerHTML =
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;">' +
+                        '<input id="scTitle" placeholder="Event title">' +
+                        '<input id="scStart" placeholder="Date/time (e.g. tomorrow 2pm or ISO)">' +
+                        '<div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn" onclick="suiteCalAdd()">Add Event</button>' +
+                        '<a class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;" href="/api/suite/calendar/export.ics">Export ICS</a>' +
+                        '<label class="btn-secondary" style="cursor:pointer;display:inline-flex;align-items:center;">Import .ics File<input id="scIcsFile" type="file" accept=".ics,text/calendar" style="display:none;" onchange="suiteCalImportFile(this)"></label></div>' +
+                        '<input id="scCalUrl" placeholder="CalDAV / ICS URL"><button type="button" class="btn-secondary" onclick="suiteCalSync()">Sync CalDAV / ICS</button></div>' +
+                        (rows || '<div style="color:#94a3b8;">No events yet.</div>');
+                } else if (tab === 'notes') {
+                    const data = await suiteFetch('/api/suite/notes');
+                    const rows = (data.notes || []).map((n) =>
+                        '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);">' +
+                        '<div>' + safeText(n.content) + '</div>' +
+                        '<button type="button" class="btn-secondary" onclick="suiteNoteDel(' + Number(n.id) + ')">Delete</button></div>'
+                    ).join('');
+                    box.innerHTML =
+                        '<div style="font-size:0.74rem;color:#94a3b8;margin-bottom:6px;">Stored separately from your profile.</div>' +
+                        '<div style="display:flex;gap:6px;margin-bottom:10px;"><input id="snText" placeholder="Note or idea"><button type="button" class="btn" onclick="suiteNoteAdd()">Save</button></div>' +
+                        (rows || '<div style="color:#94a3b8;">No notes saved.</div>');
+                } else if (tab === 'alarms') {
+                    const data = await suiteFetch('/api/suite/alarms');
+                    const rows = (data.alarms || []).map((a) =>
+                        '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);">' +
+                        '<div><strong>' + safeText(a.label) + '</strong> — ' + safeText(new Date(a.fire_at).toLocaleString()) + ' [' + safeText(a.status) + ']</div>' +
+                        '<button type="button" class="btn-secondary" onclick="suiteAlarmDel(' + Number(a.id) + ')">Cancel</button></div>'
+                    ).join('');
+                    box.innerHTML =
+                        '<div style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">' +
+                        '<div style="font-weight:600;margin-bottom:4px;">Stopwatch</div>' +
+                        '<div id="suiteSwDisplay" style="font-size:1.3rem;font-family:monospace;margin-bottom:6px;">' + swFormat(swRunning ? swElapsedMs + (Date.now() - swStartedAt) : swElapsedMs) + '</div>' +
+                        '<div style="display:flex;gap:6px;"><button type="button" class="btn" onclick="suiteSwControl(\'start\')">Start</button><button type="button" class="btn-secondary" onclick="suiteSwControl(\'pause\')">Pause</button><button type="button" class="btn-secondary" onclick="suiteSwControl(\'lap\')">Lap</button><button type="button" class="btn-secondary" onclick="suiteSwControl(\'reset\')">Reset</button></div>' +
+                        '<div id="suiteSwLaps" style="margin-top:6px;font-size:0.78rem;color:#94a3b8;"></div></div>' +
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;"><input id="saTime" placeholder="Time (e.g. 6am or tomorrow 07:30)"><input id="saLabel" placeholder="Label"><button type="button" class="btn" onclick="suiteAlarmAdd()">Set Alarm</button></div>' +
+                        (rows || '<div style="color:#94a3b8;">No alarms set.</div>');
+                } else if (tab === 'focus') {
+                    const data = await suiteFetch('/api/suite/focus');
+                    const s = data.session;
+                    suiteFocusEndsAtMs = s && s.remaining_seconds > 0 ? Date.now() + Number(s.remaining_seconds) * 1000 : 0;
+                    box.innerHTML = (s
+                        ? '<div style="margin-bottom:10px;">Active: <strong>' + safeText(s.label) + '</strong> (' + Math.ceil((s.remaining_seconds || 0) / 60) + ' min left) — non-urgent alerts muted.</div><button type="button" class="btn-secondary" onclick="suiteFocusStop()">Stop Focus</button>'
+                        : '<div style="display:grid;gap:6px;"><input id="sfMins" type="number" value="25" min="1" max="240"><input id="sfLabel" placeholder="Focus label"><button type="button" class="btn" onclick="suiteFocusStart()">Start Focus Mode</button></div>');
+                } else if (tab === 'shortcuts') {
+                    const data = await suiteFetch('/api/suite/shortcuts');
+                    const rows = (data.shortcuts || []).map((s) =>
+                        '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);">' +
+                        '<div><strong>"' + safeText(s.trigger_phrase) + '"</strong> → ' + safeText((s.actions || []).join('; ')) + '</div>' +
+                        '<button type="button" class="btn-secondary" onclick="suiteScDel(' + Number(s.id) + ')">Delete</button></div>'
+                    ).join('');
+                    box.innerHTML =
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;"><input id="sscTrig" placeholder="Trigger phrase"><input id="sscAct" placeholder="Action(s) separated by ;"><button type="button" class="btn" onclick="suiteScAdd()">Save Shortcut</button></div>' +
+                        (rows || '<div style="color:#94a3b8;">No voice shortcuts yet.</div>');
+                } else if (tab === 'news') {
+                    const news = await suiteFetch('/api/suite/news');
+                    const items = (news.headlines || []).map((h) => '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong>' + safeText(h.title) + '</strong><div style="font-size:0.74rem;color:#94a3b8;">' + safeText(h.source) + ' · ' + safeText(h.topic) + '</div></div>').join('');
+                    box.innerHTML =
+                        '<div style="display:flex;gap:6px;margin-bottom:8px;"><input id="swCity" placeholder="City for Open-Meteo weather"><button type="button" class="btn" onclick="suiteWeatherCheck()">Weather</button></div>' +
+                        '<div id="suiteWeatherOut" style="margin-bottom:10px;font-size:0.84rem;"></div>' +
+                        '<div style="display:flex;gap:6px;margin-bottom:8px;"><input id="sNewsTopics" value="' + safeText((news.topics || []).join(',')) + '" placeholder="Topics: world,tech,science,business,nigeria,sports"><button type="button" class="btn-secondary" onclick="suiteNewsSave()">Save Topics</button></div>' +
+                        (items || '<div style="color:#94a3b8;">No headlines loaded.</div>');
+                } else if (tab === 'email') {
+                    const cfg = await suiteFetch('/api/suite/email/config');
+                    const reentryHtml = cfg.needs_reentry
+                        ? '<div style="margin-bottom:8px;padding:6px 8px;border:1px solid #f59e0b;border-radius:6px;color:#fcd34d;font-size:0.78rem;">Saved IMAP password could not be unlocked after restart. Please re-enter your app password and click Save IMAP (or set a persistent MINDSCAPE_VAULT_KEY).</div>'
+                        : '';
+                    box.innerHTML =
+                        '<div style="margin-bottom:8px;color:#94a3b8;">Status: ' + (cfg.configured ? 'Configured (' + safeText(cfg.host) + ')' : 'Not configured') + '</div>' +
+                        reentryHtml +
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;">' +
+                        '<input id="seHost" placeholder="IMAP host" value="' + safeText(cfg.host || '') + '">' +
+                        '<input id="sePort" type="number" placeholder="Port (993)" value="' + safeText(cfg.port || 993) + '">' +
+                        '<input id="seUser" placeholder="Email username" value="' + safeText(cfg.user || '') + '">' +
+                        '<input id="sePass" type="password" placeholder="App password (stored encrypted)">' +
+                        '<div style="display:flex;gap:6px;"><button type="button" class="btn" onclick="suiteEmailSave()">Save IMAP</button><button type="button" class="btn-secondary" onclick="suiteEmailUnread()">Check Unread</button></div></div>' +
+                        '<div id="suiteEmailList"></div>' +
+                        '<div id="suiteEmailBody" style="margin-top:10px;"></div>';
+                } else if (tab === 'navigate') {
+                    box.innerHTML =
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;"><input id="sNavFrom" placeholder="Origin"><input id="sNavTo" placeholder="Destination"><button type="button" class="btn" onclick="suiteNavGo()">Get OSM Route</button></div>' +
+                        '<div id="suiteNavOut"></div>';
+                } else if (tab === 'photos') {
+                    const data = await suiteFetch('/api/suite/photos');
+                    const rows = (data.photos || []).map((p) =>
+                        '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);gap:8px;">' +
+                        '<img src="/api/suite/photos/' + Number(p.id) + '/file" style="width:60px;height:45px;object-fit:cover;border-radius:6px;" alt="Saved capture">' +
+                        '<div style="flex:1;font-size:0.78rem;">' + safeText(p.description || p.filename) + '</div>' +
+                        '<button type="button" class="btn-secondary" onclick="suitePhotoDel(' + Number(p.id) + ')">Delete</button></div>'
+                    ).join('');
+                    box.innerHTML =
+                        '<div style="display:flex;gap:6px;margin-bottom:10px;"><button type="button" class="btn" onclick="window.handleSuiteAction({type:\'take_photo\',payload:{}})">Take Photo</button><button type="button" class="btn-secondary" onclick="window.handleSuiteAction({type:\'describe_screen\',payload:{}})">Describe Screen</button></div>' +
+                        (rows || '<div style="color:#94a3b8;">No saved photos yet.</div>');
+                } else if (tab === 'sos') {
+                    const data = await suiteFetch('/api/suite/emergency/config');
+                    const c = data.config || {};
+                    box.innerHTML =
+                        '<div style="font-size:0.78rem;color:#fca5a5;margin-bottom:8px;">ntfy sends push alerts only — it does not dial 112/911. Always dial emergency services directly in immediate danger.</div>' +
+                        '<div style="display:grid;gap:6px;margin-bottom:10px;">' +
+                        '<input id="ssLabel" placeholder="Contact label" value="' + safeText(c.contact_label || '') + '">' +
+                        '<input id="ssTopic" placeholder="ntfy topic" value="' + safeText(c.ntfy_topic || '') + '">' +
+                        '<input id="ssServer" placeholder="ntfy server (default https://ntfy.sh)" value="' + safeText(c.ntfy_server || 'https://ntfy.sh') + '">' +
+                        '<div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn" onclick="suiteSosSave()">Save SOS Config</button>' +
+                        '<button type="button" class="btn-secondary" onclick="suiteSosRequestTest()">Send Test Alert (Confirm)</button></div></div>' +
+                        '<div id="suiteSosConfirmBox"></div>';
+                } else if (tab === 'handoff') {
+                    const data = await suiteFetch('/api/suite/handoff?limit=25');
+                    const rows = (data.messages || []).map((m) =>
+                        '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong>' + safeText(m.role) + '</strong>: ' + safeText(String(m.content || '').slice(0, 260)) + '</div>'
+                    ).join('');
+                    box.innerHTML = rows || '<div style="color:#94a3b8;">No synced account messages yet.</div>';
+                }
+            } catch (err) {
+                box.innerHTML = '<div style="color:#fca5a5;">' + safeText((err && err.message) || 'Unavailable') + '</div>';
+            }
+        }
+
+        // Actions
+        window.suiteRoutineAdd = () => runSuiteUi(async () => { await suiteFetch('/api/suite/routines', { method: 'POST', body: JSON.stringify({ name: valOf('srName'), trigger_time: valOf('srTime'), action: valOf('srAction') }) }); renderSuiteTab('routines'); });
+        window.suiteRoutineToggle = (id, en) => runSuiteUi(async () => { await suiteFetch('/api/suite/routines/' + Number(id), { method: 'PATCH', body: JSON.stringify({ enabled: Boolean(en) }) }); renderSuiteTab('routines'); });
+        window.suiteRoutineDel = (id) => runSuiteUi(async () => { await suiteFetch('/api/suite/routines/' + Number(id), { method: 'DELETE' }); renderSuiteTab('routines'); });
+        window.suiteCalAdd = () => runSuiteUi(async () => { await suiteFetch('/api/suite/calendar', { method: 'POST', body: JSON.stringify({ title: valOf('scTitle'), start_at: valOf('scStart') }) }); renderSuiteTab('calendar'); });
+        window.suiteCalDel = (id) => runSuiteUi(async () => { await suiteFetch('/api/suite/calendar/' + Number(id), { method: 'DELETE' }); renderSuiteTab('calendar'); });
+        window.suiteCalSync = () => runSuiteUi(async () => { const out = await suiteFetch('/api/suite/calendar/sync-caldav', { method: 'POST', body: JSON.stringify({ url: valOf('scCalUrl') }) }); showSuiteAlert('Calendar Sync', 'Imported ' + Number(out.imported || 0) + ' event(s).', '', { urgent: true }); renderSuiteTab('calendar'); });
+        window.suiteCalImportFile = (input) => runSuiteUi(async () => {
+            const file = input && input.files && input.files[0];
+            if (!file) return;
+            const text = await file.text();
+            const out = await suiteFetch('/api/suite/calendar/import-ics', { method: 'POST', body: JSON.stringify({ ics: text }) });
+            showSuiteAlert('ICS Imported', 'Imported ' + Number(out.imported || 0) + ' event(s).', '', { urgent: true });
+            renderSuiteTab('calendar');
+        });
+        window.suiteNoteAdd = () => runSuiteUi(async () => { await suiteFetch('/api/suite/notes', { method: 'POST', body: JSON.stringify({ content: valOf('snText') }) }); renderSuiteTab('notes'); });
+        window.suiteNoteDel = (id) => runSuiteUi(async () => { await suiteFetch('/api/suite/notes/' + Number(id), { method: 'DELETE' }); renderSuiteTab('notes'); });
+        window.suiteAlarmAdd = () => runSuiteUi(async () => { await suiteFetch('/api/suite/alarms', { method: 'POST', body: JSON.stringify({ time: valOf('saTime'), label: valOf('saLabel') || 'Alarm' }) }); renderSuiteTab('alarms'); });
+        window.suiteAlarmDel = (id) => runSuiteUi(async () => { await suiteFetch('/api/suite/alarms/' + Number(id), { method: 'DELETE' }); renderSuiteTab('alarms'); });
+        window.suiteFocusStart = () => runSuiteUi(async () => {
+            const mins = Number(valOf('sfMins') || 25);
+            await suiteFetch('/api/suite/focus/start', { method: 'POST', body: JSON.stringify({ minutes: mins, label: valOf('sfLabel') || 'Focus session' }) });
+            suiteFocusEndsAtMs = Date.now() + Math.max(1, mins) * 60000;
+            renderSuiteTab('focus');
+        });
+        window.suiteFocusStop = () => runSuiteUi(async () => { await suiteFetch('/api/suite/focus/stop', { method: 'POST' }); suiteFocusEndsAtMs = 0; renderSuiteTab('focus'); });
+        window.suiteScAdd = () => runSuiteUi(async () => { await suiteFetch('/api/suite/shortcuts', { method: 'POST', body: JSON.stringify({ trigger_phrase: valOf('sscTrig'), action: valOf('sscAct') }) }); renderSuiteTab('shortcuts'); });
+        window.suiteScDel = (id) => runSuiteUi(async () => { await suiteFetch('/api/suite/shortcuts/' + Number(id), { method: 'DELETE' }); renderSuiteTab('shortcuts'); });
+        window.suiteNewsSave = () => runSuiteUi(async () => { await suiteFetch('/api/suite/news/topics', { method: 'PUT', body: JSON.stringify({ topics: valOf('sNewsTopics').split(',').map((s) => s.trim()).filter(Boolean) }) }); renderSuiteTab('news'); });
+        window.suiteWeatherCheck = () => runSuiteUi(async () => {
+            const out = byId('suiteWeatherOut');
+            const w = await suiteFetch('/api/suite/weather?city=' + encodeURIComponent(valOf('swCity')));
+            if (out) out.textContent = (w.summary || '').replace(/\*\*/g, '');
+        });
+        window.suiteEmailSave = () => runSuiteUi(async () => { await suiteFetch('/api/suite/email/config', { method: 'POST', body: JSON.stringify({ host: valOf('seHost'), port: Number(valOf('sePort') || 993), user: valOf('seUser'), pass: valOf('sePass'), tls: true }) }); renderSuiteTab('email'); });
+        window.suiteEmailUnread = () => runSuiteUi(async () => {
+            const el = byId('suiteEmailList');
+            const bodyEl = byId('suiteEmailBody');
+            if (bodyEl) bodyEl.innerHTML = '';
+            const r = await suiteFetch('/api/suite/email/unread');
+            if (!el) return;
+            const rows = (r.emails || []).map((m) =>
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border);">' +
+                '<div style="flex:1;"><strong>' + safeText(m.subject) + '</strong><div style="font-size:0.74rem;color:#94a3b8;">' + safeText(m.from) + '</div></div>' +
+                '<div style="display:flex;gap:4px;">' +
+                '<button type="button" class="btn-secondary" onclick="suiteEmailOpen(' + Number(m.uid) + ',false)">Read</button>' +
+                '<button type="button" class="btn-secondary" onclick="suiteEmailOpen(' + Number(m.uid) + ',true)">Summarize</button>' +
+                '</div></div>'
+            ).join('');
+            el.innerHTML = rows || safeText(r.error || 'No unread emails.');
+        });
+        window.suiteEmailOpen = (uid, summarizeOnly) => runSuiteUi(async () => {
+            const bodyEl = byId('suiteEmailBody');
+            const r = await suiteFetch('/api/suite/email/' + Number(uid));
+            if (!bodyEl) return;
+            if (!r.ok) {
+                bodyEl.innerHTML = '<div style="color:#fca5a5;">' + safeText(r.error || 'Could not load email.') + '</div>';
+                return;
+            }
+            const text = String(summarizeOnly ? (r.summary || r.body || '') : (r.body || r.summary || ''));
+            bodyEl.innerHTML =
+                '<div style="padding:8px;border:1px solid var(--border);border-radius:6px;">' +
+                '<div style="font-weight:600;">' + safeText(r.subject || '(no subject)') + '</div>' +
+                '<div style="font-size:0.74rem;color:#94a3b8;margin-bottom:6px;">From: ' + safeText(r.from || '') + '</div>' +
+                '<div style="white-space:pre-wrap;font-size:0.82rem;max-height:180px;overflow-y:auto;">' + safeText(text) + '</div>' +
+                '</div>';
+            speakInLanguage((r.subject ? r.subject + '. ' : '') + text.slice(0, 400), 'en-US');
+        });
+        window.suiteNavGo = () => runSuiteUi(async () => {
+            const el = byId('suiteNavOut');
+            const r = await suiteFetch('/api/suite/navigate', { method: 'POST', body: JSON.stringify({ origin: valOf('sNavFrom'), destination: valOf('sNavTo') }) });
+            if (!el) return;
+            const linkHtml = isHttpsUrl(r.osm_url)
+                ? '<br><a href="' + safeText(r.osm_url) + '" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a>'
+                : '';
+            el.innerHTML = r.status === 'success'
+                ? '<strong>' + safeText(r.distance_km) + ' km · ' + safeText(r.duration_minutes) + ' min</strong><br>' + (r.steps || []).slice(0, 6).map(safeText).join('<br>') + linkHtml
+                : safeText(r.error || 'Route failed');
+        });
+        window.suitePhotoDel = (id) => runSuiteUi(async () => { await suiteFetch('/api/suite/photos/' + Number(id), { method: 'DELETE' }); renderSuiteTab('photos'); });
+        window.suiteSosSave = () => runSuiteUi(async () => { await suiteFetch('/api/suite/emergency/config', { method: 'POST', body: JSON.stringify({ contact_label: valOf('ssLabel'), ntfy_topic: valOf('ssTopic'), ntfy_server: valOf('ssServer') }) }); renderSuiteTab('sos'); });
+        window.suiteSosRequestTest = () => runSuiteUi(async () => {
+            const box = byId('suiteSosConfirmBox');
+            suitePendingSosMsg = 'Test alert from V.I.S.I.O.N. SOS panel.';
+            const r = await suiteFetch('/api/suite/emergency/sos', { method: 'POST', body: JSON.stringify({ message: suitePendingSosMsg }) });
+            if (box) {
+                box.innerHTML =
+                    '<div style="padding:8px;border:1px solid #ef4444;border-radius:6px;margin-top:6px;">' +
+                    '<div style="font-size:0.8rem;margin-bottom:6px;">' + safeText(r.prompt || 'Confirm sending SOS alert to your configured ntfy contact?') + '</div>' +
+                    '<div style="display:flex;gap:6px;"><button type="button" class="btn" onclick="suiteSosConfirmSend()">Confirm &amp; Send</button>' +
+                    '<button type="button" class="btn-secondary" onclick="suiteSosCancel()">Cancel</button></div></div>';
+            }
+        });
+        window.suiteSosConfirmSend = () => runSuiteUi(async () => {
+            const r = await suiteFetch('/api/suite/emergency/sos', { method: 'POST', body: JSON.stringify({ confirm: true, message: suitePendingSosMsg }) });
+            const box = byId('suiteSosConfirmBox');
+            if (box) box.innerHTML = '<div style="color:#86efac;font-size:0.8rem;">' + safeText(r.message || 'Test alert sent.') + '</div>';
+            showSuiteAlert('SOS Alert', r.message || 'Sent.', '', { urgent: true });
+        });
+        window.suiteSosCancel = () => {
+            const box = byId('suiteSosConfirmBox');
+            if (box) box.innerHTML = '';
+        };
+    })();
     </script>
 </body>
 </html>

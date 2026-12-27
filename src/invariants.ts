@@ -261,7 +261,8 @@ export function isVoiceCorrectionDirective(rawText: string): boolean {
     /^(?:please\s+)?(?:correct|fix|remap|map)\s+(?:my\s+|the\s+|that\s+)?(?:voice|speech|stt|mic|heard|transcript(?:ion)?)\s+(?:word|phrase|term|input|transcript(?:ion)?|mistake|error|text|output)?\b/i.test(s) ||
     /\b(?:ignore|forget|discard|drop|undo|disregard)\s+(?:that\s+|the\s+|my\s+)?(?:last\s+|previous\s+)?(?:voice|speech|stt|mic|transcript(?:ion)?)\s+(?:mistake|error|misheard|misrecognition|input|text|glitch|command|line)\b/i.test(s) ||
     /\b(?:that(?:'s| is| was)?\s+not\s+what\s+i\s+said|didn'?t\s+say\s+that|you\s+(?:misheard|misunderstood|misrecognized|mistranscribed|got\s+my\s+(?:voice|speech|words?|transcript(?:ion)?)\s+wrong)|(?:voice|speech|stt|mic|dictation|transcript(?:ion)?)\s+(?:heard|got|wrote|typed|transcribed|picked\s+up|captured)\s+(?:it|that|me|the\s+word)?\s*wrong|wrong\s+word\s+(?:was\s+)?(?:heard|transcribed|captured|picked\s+up)|speech[- ]to[- ]text\s+(?:error|mistake|fix|correction)|voice\s+(?:misread|typo|mistake|error|misrecognition))\b/i.test(s) ||
-    /\b(?:whenever|every\s+time)\s+(?:i\s+say|the\s+mic\s+hears|voice\s+hears|you\s+hear)\s+.+?\s*(?:means?|should\s+(?:be|mean|read|say)|transcribe\s+as|spell\s+as|turn\s+into)\b/i.test(s)
+    /\b(?:whenever|every\s+time)\s+(?:i\s+say|the\s+mic\s+hears|voice\s+hears|you\s+hear)\s+.+?\s*(?:means?|should\s+(?:be|mean|read|say)|transcribe\s+as|spell\s+as|turn\s+into)\b/i.test(s) ||
+    /\b(?:stop|quit|don'?t|do\s+not|never)\s+(?:interrupt(?:ing)?|cut(?:ting)?\s+off|talk(?:ing)?\s+over)\s+(?:my\s+)?(?:voice|me|speech|words?)\b/i.test(s)
   );
 }
 
