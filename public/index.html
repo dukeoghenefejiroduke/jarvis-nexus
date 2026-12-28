@@ -2778,6 +2778,141 @@
             flex-shrink: 0;
             white-space: nowrap;
         }
+
+        /* Non-shifting Floating Notification Dock (replaces in-flow layout-pushing banners) */
+        #hudFloatingNoticeDock {
+            position: fixed;
+            top: 64px;
+            right: 16px;
+            width: min(360px, calc(100vw - 24px));
+            max-height: calc(100vh - 156px);
+            overflow-y: auto;
+            scrollbar-width: none;
+            z-index: 3150;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            pointer-events: none;
+        }
+        #hudFloatingNoticeDock::-webkit-scrollbar { display: none; }
+
+        @keyframes hudNoticeSlideIn {
+            from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        #hudFloatingNoticeDock .notice-card {
+            pointer-events: auto;
+            margin: 0 !important;
+            padding: 8px 10px 8px 12px;
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.92);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-size: 0.78rem;
+            line-height: 1.35;
+            animation: hudNoticeSlideIn 0.18s ease-out;
+        }
+
+        #hudFloatingNoticeDock .notice-card.notice-accent,
+        #hudFloatingNoticeDock .wake-summon-banner {
+            border-color: var(--accent-border);
+            border-left: 3px solid var(--accent);
+            background: rgba(15, 23, 42, 0.94);
+        }
+
+        #hudFloatingNoticeDock .notice-card.notice-nudge,
+        #hudFloatingNoticeDock .proactive-nudge-banner {
+            border-color: rgba(234, 179, 8, 0.38);
+            border-left: 3px solid #eab308;
+            background: rgba(15, 23, 42, 0.94);
+        }
+
+        #hudFloatingNoticeDock .notice-card.notice-error {
+            border-color: rgba(239, 68, 68, 0.58);
+            border-left: 3px solid #ef4444;
+            background: rgba(42, 16, 20, 0.94);
+            color: #fecaca;
+        }
+
+        #hudFloatingNoticeDock .notice-card.notice-warn {
+            border-color: rgba(245, 158, 11, 0.55);
+            border-left: 3px solid #f59e0b;
+            background: rgba(34, 24, 12, 0.94);
+            color: #fef3c7;
+        }
+
+        #hudFloatingNoticeDock .notice-card.notice-info {
+            border-color: rgba(56, 189, 248, 0.52);
+            border-left: 3px solid #38bdf8;
+            background: rgba(10, 28, 42, 0.94);
+            color: #e0f2fe;
+        }
+
+        #hudFloatingNoticeDock .wake-summon-left,
+        #hudFloatingNoticeDock .proactive-nudge-text {
+            min-width: 0;
+        }
+
+        #hudFloatingNoticeDock .wake-summon-text {
+            font-size: 0.78rem;
+            font-weight: 500;
+        }
+
+        #hudFloatingNoticeDock .notice-actions {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            flex-shrink: 0;
+        }
+
+        .notice-close-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            padding: 0;
+            border-radius: 6px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+            line-height: 1;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+        }
+        .notice-close-btn:hover {
+            background: rgba(255, 255, 255, 0.14);
+            color: var(--text-primary);
+            border-color: rgba(148, 163, 184, 0.45);
+        }
+
+        @media (max-width: 640px) {
+            #hudFloatingNoticeDock {
+                top: 58px;
+                left: 10px;
+                right: 10px;
+                width: auto;
+                max-height: 44vh;
+            }
+            #guestModeBanner {
+                left: 10px !important;
+                right: 10px !important;
+                max-width: none !important;
+                justify-content: space-between;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            #hudFloatingNoticeDock .notice-card {
+                animation: none;
+            }
+        }
     </style>
 </head>
 <body class="hud-chat-viewport" data-theme="synthezoid" data-experience-mode="guided">
@@ -2983,51 +3118,77 @@
                     </div>
                 </div>
 
-                <div id="wakeSummonBanner" class="wake-summon-banner" role="status" aria-live="polite">
-                    <div class="wake-summon-left">
-                        <span class="wake-summon-dot" aria-hidden="true"></span>
-                        <span id="wakeSummonText" class="wake-summon-text">Wake listening ready.</span>
-                    </div>
-                    <div class="wake-summon-actions">
-                        <button id="wakeActivateMicBtn" type="button" class="btn btn-sm" style="display:none;" onclick="resumeDuplexFromWakeBanner()">Turn on mic</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissWakeSummonBanner()">Dismiss</button>
-                    </div>
-                </div>
-
-                <div id="hudRuntimeErrorBanner" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(239,68,68,0.65); background:rgba(127,29,29,0.28); color:#fecaca; font-size:0.82rem;">
-                    <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
-                        <strong style="font-size:0.78rem; color:#fca5a5;">Something went wrong</strong>
-                        <span id="hudRuntimeErrorMsg" style="word-break:break-word;"></span>
-                    </div>
-                    <div style="display:flex; gap:6px; flex-shrink:0;">
-                        <button id="hudRuntimeFixBtn" type="button" class="btn btn-sm" onclick="attemptHudAutoFix()">Retry</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissHudRuntimeError()">Dismiss</button>
-                    </div>
-                </div>
-
-                <div id="kevinConfirmBanner" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(245,158,11,0.65); background:rgba(120,53,15,0.28); color:#fef3c7; font-size:0.82rem;">
-                    <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
-                        <strong style="font-size:0.78rem; color:#fbbf24;">Confirmation needed</strong>
-                        <span id="kevinConfirmMsg" style="word-break:break-word;">Please confirm before running this app action.</span>
-                    </div>
-                    <div style="display:flex; gap:6px; flex-shrink:0;">
-                        <button type="button" class="btn btn-sm" onclick="resolveKevinPendingAction(true)">Approve</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="resolveKevinPendingAction(false)">Cancel</button>
-                    </div>
-                </div>
-
-                <div id="voiceLowConfBanner" role="status" aria-live="polite" style="display:none; flex-direction:column; gap:8px; padding:10px 14px; margin:6px 0; border-radius:10px; border:1px solid rgba(56,189,248,0.55); background:rgba(14,116,144,0.18); font-size:0.82rem;">
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                        <span id="voiceLowConfHeardText">I heard: "". Is that right?</span>
-                        <div style="display:flex; gap:6px;">
-                            <button type="button" class="btn btn-sm" onclick="confirmLowConfidenceSpeech(true)">Yes</button>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="showLowConfFixInput()">Edit</button>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="confirmLowConfidenceSpeech(false)">Cancel</button>
+                <div id="hudFloatingNoticeDock" role="region" aria-label="Notifications">
+                    <div id="wakeSummonBanner" class="wake-summon-banner notice-card notice-accent" role="status" aria-live="polite" onmouseenter="pauseNoticeAutoHide('wakeSummonBanner')" onmouseleave="resumeNoticeAutoHide('wakeSummonBanner')">
+                        <div class="wake-summon-left">
+                            <span class="wake-summon-dot" aria-hidden="true"></span>
+                            <span id="wakeSummonText" class="wake-summon-text">Wake listening ready.</span>
+                        </div>
+                        <div class="wake-summon-actions notice-actions">
+                            <button id="wakeActivateMicBtn" type="button" class="btn btn-sm" style="display:none;" onclick="resumeDuplexFromWakeBanner()">Turn on mic</button>
+                            <button type="button" class="notice-close-btn" onclick="dismissWakeSummonBanner()" aria-label="Dismiss" title="Dismiss">&times;</button>
                         </div>
                     </div>
-                    <div id="voiceLowConfFixWrap" style="display:none; gap:6px; align-items:center;">
-                        <input type="text" id="voiceLowConfFixInput" placeholder="Type what you meant to say..." style="flex:1; min-width:180px;">
-                        <button type="button" class="btn btn-sm" onclick="submitLowConfSpeechFix()">Send</button>
+
+                    <div id="hudRuntimeErrorBanner" class="notice-card notice-error" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:8px;">
+                        <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
+                            <strong style="font-size:0.75rem; color:#fca5a5;">Something went wrong</strong>
+                            <span id="hudRuntimeErrorMsg" style="word-break:break-word;"></span>
+                        </div>
+                        <div class="notice-actions">
+                            <button id="hudRuntimeFixBtn" type="button" class="btn btn-sm" onclick="attemptHudAutoFix()">Retry</button>
+                            <button type="button" class="notice-close-btn" onclick="dismissHudRuntimeError()" aria-label="Dismiss" title="Dismiss">&times;</button>
+                        </div>
+                    </div>
+
+                    <div id="kevinConfirmBanner" class="notice-card notice-warn" role="alert" aria-live="assertive" style="display:none; align-items:center; justify-content:space-between; gap:8px;">
+                        <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
+                            <strong style="font-size:0.75rem; color:#fbbf24;">Confirmation needed</strong>
+                            <span id="kevinConfirmMsg" style="word-break:break-word;">Please confirm before running this app action.</span>
+                        </div>
+                        <div class="notice-actions">
+                            <button type="button" class="btn btn-sm" onclick="resolveKevinPendingAction(true)">Approve</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="resolveKevinPendingAction(false)">Cancel</button>
+                        </div>
+                    </div>
+
+                    <div id="voiceLowConfBanner" class="notice-card notice-info" role="status" aria-live="polite" style="display:none; flex-direction:column; gap:6px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                            <span id="voiceLowConfHeardText" style="min-width:0; flex:1;">I heard: "". Is that right?</span>
+                            <div class="notice-actions">
+                                <button type="button" class="btn btn-sm" onclick="confirmLowConfidenceSpeech(true)">Yes</button>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="showLowConfFixInput()">Edit</button>
+                                <button type="button" class="notice-close-btn" onclick="confirmLowConfidenceSpeech(false)" aria-label="Cancel" title="Cancel">&times;</button>
+                            </div>
+                        </div>
+                        <div id="voiceLowConfFixWrap" style="display:none; gap:6px; align-items:center;">
+                            <input type="text" id="voiceLowConfFixInput" placeholder="Type what you meant to say..." style="flex:1; min-width:140px;">
+                            <button type="button" class="btn btn-sm" onclick="submitLowConfSpeechFix()">Send</button>
+                        </div>
+                    </div>
+
+                    <div id="proactiveNudgeBanner" class="proactive-nudge-banner notice-card notice-nudge" role="status" aria-live="polite" onmouseenter="pauseNoticeAutoHide('proactiveNudgeBanner')" onmouseleave="resumeNoticeAutoHide('proactiveNudgeBanner')">
+                        <div id="proactiveNudgeText" class="proactive-nudge-text"></div>
+                        <div class="proactive-nudge-actions notice-actions">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('tasks')">Reminders</button>
+                            <button type="button" class="notice-close-btn" onclick="dismissProactiveNudge()" aria-label="Dismiss" title="Dismiss">&times;</button>
+                        </div>
+                    </div>
+
+                    <div id="resumeDuplexBanner" class="notice-card notice-warn" style="display:none; align-items:center; justify-content:space-between; gap:8px;">
+                        <span style="font-size:0.78rem; font-weight:500;">Voice paused while away.</span>
+                        <div class="notice-actions">
+                            <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume</button>
+                            <button type="button" class="notice-close-btn" onclick="this.closest('#resumeDuplexBanner').style.display='none'" aria-label="Dismiss" title="Dismiss">&times;</button>
+                        </div>
+                    </div>
+
+                    <div id="rateLimitQueueBanner" class="notice-card notice-warn" style="display:none; align-items:center; justify-content:space-between; gap:8px;">
+                        <span id="rateLimitQueueText" style="font-size:0.78rem; font-weight:500; min-width:0; flex:1;">Waiting a moment before retrying your message.</span>
+                        <div class="notice-actions">
+                            <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry</button>
+                            <button type="button" class="notice-close-btn" onclick="this.closest('#rateLimitQueueBanner').style.display='none'" aria-label="Dismiss" title="Dismiss">&times;</button>
+                        </div>
                     </div>
                 </div>
 
@@ -3048,14 +3209,6 @@
                         <button id="analyzeFrameBtn" class="btn btn-success btn-sm" style="display:none;" onclick="analyzeAttachedVisual()">Describe image</button>
                         <button id="downloadFrameBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="downloadAttachedImage()" aria-label="Download attached image">Download</button>
                         <button class="btn btn-danger btn-sm" onclick="clearVisualMedia()">Remove</button>
-                    </div>
-                </div>
-
-                <div id="proactiveNudgeBanner" class="proactive-nudge-banner" role="status" aria-live="polite">
-                    <div id="proactiveNudgeText" class="proactive-nudge-text"></div>
-                    <div class="proactive-nudge-actions">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="switchTab('tasks')">View reminders</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissProactiveNudge()">Dismiss</button>
                     </div>
                 </div>
 
@@ -3113,16 +3266,6 @@
                         <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Solve a game theory Nash equilibrium payoff matrix')">Decision Matrix</button>
                         <button class="btn btn-secondary btn-sm ops-advanced-only" onclick="setPrompt('Create a point-in-time snapshot checkpoint')">Save Checkpoint</button>
                         <button class="btn btn-secondary btn-sm" onclick="setPrompt('Generate a 3D dining table with 4 legs and 2 chairs in Three.js')">3D Scene</button>
-                    </div>
-
-                    <div id="resumeDuplexBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(234,179,8,0.18); border:1px solid var(--accent); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-                        <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Hands-free voice paused while away.</span>
-                        <button type="button" class="btn btn-sm" onclick="resumeDuplexVoiceAfterReturn()">Resume voice</button>
-                    </div>
-
-                    <div id="rateLimitQueueBanner" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-                        <span id="rateLimitQueueText" style="font-size:0.8rem; font-weight:600; color:var(--text-primary);">Waiting a moment before retrying your message.</span>
-                        <button type="button" id="retryQueueNowBtn" class="btn btn-sm" onclick="retryQueuedRequestsNow()">Retry now</button>
                     </div>
 
                     <div id="composerFileChips" class="composer-file-chips" aria-label="Attached files"></div>
@@ -3678,6 +3821,10 @@
         let lastSpokenNudgeKey = '';
         let lastBargeInAt = 0;
         let lastSpeechEndedAt = 0;
+        let lastDeviceMediaEndedAt = 0;
+        let vadLoudSinceMs = 0;
+        let activeAssistantSpeechText = '';
+        let lastAssistantSpeechText = '';
         let systemBeepingNow = false;
         let beepBlankingUntil = 0;
         let speechWatchdogTimer = null;
@@ -5067,6 +5214,20 @@
                 showToast("Didn't catch that — please repeat.");
                 return;
             }
+            const mediaState = typeof getDeviceMediaAudioState === 'function' ? getDeviceMediaAudioState() : { anyMediaPlaying: false, isTtsSpeaking: false };
+            // Ignore self-echo (device hearing its own recent or active spoken reply)
+            if (typeof isLikelySelfEchoTranscript === 'function' && isLikelySelfEchoTranscript(rawClean)) {
+                updateVoiceSttDiag({ transcript: rawClean, confidence: confNum, rejected: true });
+                return;
+            }
+            // While device music/video/embed plays, require explicit wake/command intent & high confidence
+            if (mediaState.anyMediaPlaying && source !== 'low_conf_confirmed') {
+                const isCmd = typeof isExplicitUserCommandWhileMediaPlays === 'function' && isExplicitUserCommandWhileMediaPlays(rawClean);
+                if (!isCmd || (confNum !== null && confNum > 0 && confNum < 0.75)) {
+                    updateVoiceSttDiag({ transcript: rawClean, confidence: confNum, rejected: true });
+                    return;
+                }
+            }
             if (confNum !== null && confNum > 0 && confNum < 0.65 && source !== 'low_conf_confirmed') {
                 updateVoiceSttDiag({ transcript: rawClean, confidence: confNum, rejected: true });
                 promptLowConfidenceSpeech(rawClean, confNum, source || 'voice_in');
@@ -5075,7 +5236,9 @@
             const clean = stripHudWakeWord(rawClean);
             if (!clean) {
                 updateVoiceSttDiag({ transcript: rawClean, confidence: confNum, rejected: true });
-                showToast('Wake word heard — please repeat your command.');
+                if (!mediaState.anyMediaPlaying) {
+                    showToast('Wake word heard — please repeat your command.');
+                }
                 return;
             }
             const lowerClean = clean.toLowerCase();
@@ -5262,7 +5425,42 @@
             ], 'sine');
         }
 
+        const noticeAutoHideTimers = new Map();
+        const noticeAutoHideDurations = new Map();
+
+        function clearNoticeAutoHide(id) {
+            const t = noticeAutoHideTimers.get(id);
+            if (t) {
+                clearTimeout(t);
+                noticeAutoHideTimers.delete(id);
+            }
+        }
+
+        function scheduleNoticeAutoHide(id, ms) {
+            clearNoticeAutoHide(id);
+            const delay = Math.max(2500, Number(ms) || 8000);
+            noticeAutoHideDurations.set(id, delay);
+            const timer = setTimeout(() => {
+                noticeAutoHideTimers.delete(id);
+                const el = document.getElementById(id);
+                if (el) el.classList.remove('visible');
+            }, delay);
+            noticeAutoHideTimers.set(id, timer);
+        }
+
+        function pauseNoticeAutoHide(id) {
+            clearNoticeAutoHide(id);
+        }
+
+        function resumeNoticeAutoHide(id) {
+            const el = document.getElementById(id);
+            if (!el || !el.classList.contains('visible')) return;
+            const prev = noticeAutoHideDurations.get(id) || 8000;
+            scheduleNoticeAutoHide(id, Math.min(prev, 5000));
+        }
+
         function dismissWakeSummonBanner() {
+            clearNoticeAutoHide('wakeSummonBanner');
             const banner = document.getElementById('wakeSummonBanner');
             if (banner) banner.classList.remove('visible');
         }
@@ -5381,7 +5579,10 @@
             if (bannerText) {
                 bannerText.textContent = `${greetingText}${trailingCommand ? ` ("${trailingCommand}")` : ''}`;
             }
-            if (banner) banner.classList.add('visible');
+            if (banner) {
+                banner.classList.add('visible');
+                scheduleNoticeAutoHide('wakeSummonBanner', duplexActive ? 8000 : 16000);
+            }
 
             if (!duplexActive) {
                 await toggleDuplexVoice();
@@ -5389,8 +5590,10 @@
             if (!duplexActive) {
                 if (micBtn) micBtn.style.display = 'inline-block';
                 setHudCoreState('idle', 'Wake summon ready · Tap "Activate Duplex Mic" or Orb to allow audio.');
+                scheduleNoticeAutoHide('wakeSummonBanner', 16000);
             } else if (micBtn) {
                 micBtn.style.display = 'none';
+                scheduleNoticeAutoHide('wakeSummonBanner', 8000);
             }
 
             if (trailingCommand) {
@@ -5542,6 +5745,83 @@
             syncIdleOrStandbyCoreState();
         }
 
+        function getDeviceMediaAudioState() {
+            const suiteAudio = document.getElementById('suiteAudioEl');
+            const standaloneAudio = document.getElementById('fmStandaloneAudio');
+            const fmVideo = document.getElementById('fmVideoEl');
+            const ytEl = document.getElementById('suiteYoutubeEl');
+            const isElAudible = (el) => Boolean(el && !el.paused && !el.ended && !el.muted && Number(el.volume || 0) > 0 && (el.currentSrc || el.src));
+            const isMusicPlaying = isElAudible(suiteAudio);
+            const isStandaloneAudioPlaying = isElAudible(standaloneAudio);
+            const isVideoPlaying = isElAudible(fmVideo);
+            const isYoutubePlaying = Boolean(ytEl && ytEl.style.display !== 'none' && ytEl.src && ytEl.src.trim().length > 0);
+            const isTtsSpeaking = Boolean(
+                duplexSpeakingNow ||
+                ('speechSynthesis' in window && window.speechSynthesis.speaking) ||
+                (window.__ttsQueueController && typeof window.__ttsQueueController.isPlaying === 'function' && window.__ttsQueueController.isPlaying())
+            );
+            const isBeeping = Boolean(systemBeepingNow || Date.now() < beepBlankingUntil);
+            const anyMediaPlaying = isMusicPlaying || isStandaloneAudioPlaying || isVideoPlaying || isYoutubePlaying;
+            let estimatedRefRms = 0;
+            if (isBeeping) estimatedRefRms = Math.max(speakerOutputRefRms, 0.08);
+            if (isTtsSpeaking) estimatedRefRms = Math.max(estimatedRefRms, currentSpeakerVolume * 0.085);
+            if (isMusicPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(suiteAudio.volume || 0.8) * 0.14);
+            if (isStandaloneAudioPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(standaloneAudio.volume || 0.8) * 0.14);
+            if (isVideoPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(fmVideo.volume || 0.8) * 0.14);
+            if (isYoutubePlaying) estimatedRefRms = Math.max(estimatedRefRms, 0.14);
+            return {
+                isTtsSpeaking,
+                isMusicPlaying,
+                isStandaloneAudioPlaying,
+                isVideoPlaying,
+                isYoutubePlaying,
+                isBeeping,
+                anyMediaPlaying,
+                anyDeviceAudio: isTtsSpeaking || anyMediaPlaying || isBeeping,
+                estimatedRefRms,
+            };
+        }
+
+        function normalizeSpeechTokens(text) {
+            return String(text || '')
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 3);
+        }
+
+        function isLikelySelfEchoTranscript(transcript) {
+            const now = Date.now();
+            const recentWindow = lastSpeechEndedAt > 0 && (now - lastSpeechEndedAt < 5000);
+            const refText = (duplexSpeakingNow ? activeAssistantSpeechText : '') + ' ' + (recentWindow || duplexSpeakingNow ? lastAssistantSpeechText : '');
+            const cleanRef = refText.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!cleanRef) return false;
+            const heardRaw = String(transcript || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!heardRaw) return false;
+            // Contiguous substring match (4+ words or >=18 chars) is almost certainly device self-echo
+            const heardWords = heardRaw.split(/\s+/).filter(Boolean);
+            if ((heardWords.length >= 3 || heardRaw.length >= 16) && cleanRef.includes(heardRaw)) {
+                return true;
+            }
+            const tokens = normalizeSpeechTokens(heardRaw);
+            if (tokens.length < 2) return false;
+            const refSet = new Set(normalizeSpeechTokens(cleanRef));
+            let matched = 0;
+            for (const tok of tokens) {
+                if (refSet.has(tok)) matched++;
+            }
+            return matched / tokens.length >= 0.55;
+        }
+
+        function isExplicitUserCommandWhileMediaPlays(transcript) {
+            const clean = String(transcript || '').trim();
+            if (!clean) return false;
+            if (/^(?:hey|yo|ok|okay)?\s*(?:vision|jarvis|friday|edith|karen|ultron)\b/i.test(clean)) return true;
+            if (isHandsFreeStopCommand(clean)) return true;
+            if (/^(?:pause|stop|resume|mute|unmute|next|skip|previous|prev|louder|quieter|volume)\b/i.test(clean)) return true;
+            return false;
+        }
+
         function runVadLoop() {
             if (!duplexActive || !vadAnalyser || !vadDataArray) return;
             vadAnalyser.getByteTimeDomainData(vadDataArray);
@@ -5553,10 +5833,12 @@
             const rawMicRms = Math.sqrt(sumSq / vadDataArray.length);
             const profile = getActiveAudioEchoProfile();
             const now = Date.now();
-            const isSpeakingOrBusy = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking) || Boolean(activeChatAbortController);
+            const mediaState = getDeviceMediaAudioState();
+            const isSpeakingNow = mediaState.isTtsSpeaking;
+            const isSpeakingOrBusy = isSpeakingNow || Boolean(activeChatAbortController);
 
-            // Real Web Audio reference tap for app-generated tones + output-envelope estimate during speechSynthesis (browser TTS does not expose raw PCM)
-            let refRms = 0;
+            // Real Web Audio reference tap for app-generated tones + active device audio estimate (TTS, music, video, YT embed)
+            let refRms = mediaState.estimatedRefRms;
             if (activeToneRefAnalyser && activeToneRefDataArray) {
                 activeToneRefAnalyser.getByteTimeDomainData(activeToneRefDataArray);
                 let refSumSq = 0;
@@ -5564,11 +5846,7 @@
                     const rn = (activeToneRefDataArray[j] - 128) / 128;
                     refSumSq += rn * rn;
                 }
-                refRms = Math.sqrt(refSumSq / activeToneRefDataArray.length);
-            } else if (systemBeepingNow) {
-                refRms = Math.max(speakerOutputRefRms, 0.08);
-            } else if (duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking)) {
-                refRms = currentSpeakerVolume * 0.085;
+                refRms = Math.max(refRms, Math.sqrt(refSumSq / activeToneRefDataArray.length));
             }
             speakerOutputRefRms = refRms;
 
@@ -5577,13 +5855,28 @@
             const rms = Math.max(0, rawMicRms - subtracted);
 
             const inSpeechEndBlanking = lastSpeechEndedAt > 0 && (now - lastSpeechEndedAt < profile.speechEndBlankingMs);
-            if (systemBeepingNow || now < beepBlankingUntil || inSpeechEndBlanking) {
+            const inMediaEndBlanking = lastDeviceMediaEndedAt > 0 && (now - lastDeviceMediaEndedAt < 900);
+            if (mediaState.isBeeping || inSpeechEndBlanking || inMediaEndBlanking) {
                 earpodBargeInFrames = 0;
+                vadLoudSinceMs = 0;
                 vadRafId = requestAnimationFrame(runVadLoop);
                 return;
             }
-            if (!duplexSpeakingNow && !activeChatAbortController) {
+            // NEVER let music, video, or embedded player audio trip VAD or visually pulse as user speech
+            if (mediaState.anyMediaPlaying) {
                 earpodBargeInFrames = 0;
+                vadLoudSinceMs = 0;
+                const fillEl = document.getElementById('vadFill');
+                if (fillEl) {
+                    fillEl.style.width = '0%';
+                    fillEl.style.background = 'var(--success)';
+                }
+                vadRafId = requestAnimationFrame(runVadLoop);
+                return;
+            }
+            if (!isSpeakingNow && !activeChatAbortController) {
+                earpodBargeInFrames = 0;
+                vadLoudSinceMs = 0;
                 setHudAudioLevel(Math.min(1, rms * 6.0));
             }
             const fill = document.getElementById('vadFill');
@@ -5596,17 +5889,27 @@
                 return;
             }
 
-            if (isSpeakingOrBusy) {
-                const exceedsHumanThreshold = rms >= profile.bargeInThreshold;
+            if (isSpeakingOrBusy && isSpeakingNow) {
+                // During AI speech require strong residual energy well above speaker bleed for >= 320ms real time
+                const strictBargeThreshold = Math.max(profile.bargeInThreshold * 1.45, refRms * 0.65);
+                const exceedsHumanThreshold = rms >= strictBargeThreshold;
                 if (exceedsHumanThreshold) {
+                    if (vadLoudSinceMs === 0) vadLoudSinceMs = now;
                     earpodBargeInFrames++;
-                    if (earpodBargeInFrames >= profile.sustainedFramesRequired && now - lastBargeInAt > profile.bargeInCooldownMs) {
+                    const sustainedMs = now - vadLoudSinceMs;
+                    if (
+                        earpodBargeInFrames >= profile.sustainedFramesRequired &&
+                        sustainedMs >= 320 &&
+                        now - lastBargeInAt > profile.bargeInCooldownMs
+                    ) {
                         earpodBargeInFrames = 0;
+                        vadLoudSinceMs = 0;
                         lastBargeInAt = now;
                         bargeInInterrupt('vad_barge_in');
                     }
                 } else {
                     earpodBargeInFrames = 0;
+                    vadLoudSinceMs = 0;
                     // On echo detection (bleed below loud human interruption), duck speaker volume slightly and KEEP SPEAKING
                     const echoDetected = (rawMicRms >= profile.echoDetectThreshold || subtracted >= profile.echoDetectThreshold) && rawMicRms > 0.015;
                     if (echoDetected && (now - lastEchoDuckAt > 650)) {
@@ -5626,6 +5929,9 @@
                         }
                     }
                 }
+            } else {
+                earpodBargeInFrames = 0;
+                vadLoudSinceMs = 0;
             }
             vadRafId = requestAnimationFrame(runVadLoop);
         }
@@ -5647,7 +5953,8 @@
                 duplexRecognition.interimResults = false;
                 duplexRecognition.onstart = function() {
                     duplexRecognitionRunning = true;
-                    if (!duplexSpeakingNow && !duplexChatInFlight) {
+                    const mediaState = getDeviceMediaAudioState();
+                    if (!mediaState.isTtsSpeaking && !mediaState.anyMediaPlaying && !duplexChatInFlight) {
                         setHudCoreState('listening');
                     }
                 };
@@ -5655,11 +5962,13 @@
                     speechRecErrorCount = 0;
                     const now = Date.now();
                     const profile = getActiveAudioEchoProfile();
-                    const speakingNow = duplexSpeakingNow || ('speechSynthesis' in window && window.speechSynthesis.speaking);
+                    const mediaState = getDeviceMediaAudioState();
+                    const speakingNow = mediaState.isTtsSpeaking;
+                    const inMediaEndBlanking = lastDeviceMediaEndedAt > 0 && (now - lastDeviceMediaEndedAt < 900);
                     if (
-                        systemBeepingNow ||
-                        now < beepBlankingUntil ||
+                        mediaState.isBeeping ||
                         speakingNow ||
+                        inMediaEndBlanking ||
                         (profile.muteMicWhileSpeaking && speakingNow) ||
                         (Date.now() - lastSpeechEndedAt < 380) ||
                         (lastSpeechEndedAt > 0 && now - lastSpeechEndedAt < profile.speechEndBlankingMs)
@@ -5671,12 +5980,26 @@
                         const transcript = last[0].transcript.trim();
                         const conf = typeof last[0].confidence === 'number' ? last[0].confidence : 1;
                         if (transcript) {
-                            if (conf > 0 && conf < 0.65) {
+                            // Never interrupt or treat device's own echo as user speech
+                            if (isLikelySelfEchoTranscript(transcript)) {
+                                updateVoiceSttDiag({ transcript, confidence: conf, rejected: true });
+                                return;
+                            }
+                            // While music/video/embed plays, ignore lyrics/noise unless it is a clear wake/control command
+                            if (mediaState.anyMediaPlaying) {
+                                if (!isExplicitUserCommandWhileMediaPlays(transcript) || (conf > 0 && conf < 0.75)) {
+                                    updateVoiceSttDiag({ transcript, confidence: conf, rejected: true });
+                                    return;
+                                }
+                            } else if (conf > 0 && conf < 0.65) {
                                 updateVoiceSttDiag({ transcript, confidence: conf, rejected: true });
                                 promptLowConfidenceSpeech(transcript, conf, 'duplex');
                                 return;
                             }
-                            bargeInInterrupt('speech_final');
+                            // Only halt active TTS speech — never stop music/video here unless the command asks for it
+                            if (speakingNow || activeChatAbortController) {
+                                bargeInInterrupt('speech_final');
+                            }
                             handleVoiceTranscript(transcript, 'duplex', conf);
                         } else {
                             updateVoiceSttDiag({ transcript: '', confidence: conf, rejected: true });
@@ -11936,6 +12259,7 @@
         }
 
         function dismissProactiveNudge() {
+            clearNoticeAutoHide('proactiveNudgeBanner');
             const banner = document.getElementById('proactiveNudgeBanner');
             if (banner) banner.classList.remove('visible');
         }
@@ -11952,6 +12276,7 @@
                 if (data && Number(data.nudge_count) > 0 && data.summary) {
                     textEl.textContent = data.summary;
                     banner.classList.add('visible');
+                    scheduleNoticeAutoHide('proactiveNudgeBanner', 12000);
                     const nudges = Array.isArray(data.nudges) ? data.nudges : [];
                     const hasReminderOrUrgent = nudges.some(n => n.kind === 'reminder' || n.priority === 'critical' || n.priority === 'high');
                     const nudgeKey = JSON.stringify(nudges.slice(0, 3).map(n => `${n.kind}:${n.title}:${n.detail}`));
@@ -12673,6 +12998,8 @@
 
             const wasSpeaking = duplexSpeakingNow;
             duplexSpeakingNow = true;
+            activeAssistantSpeechText = String(text || '').slice(0, 600);
+            lastAssistantSpeechText = activeAssistantSpeechText;
             pauseDuplexRecognitionForSpeech();
             const speakerLabel = opts.codename ? `${opts.codename} speaking...` : 'Voice cadence active...';
             setHudCoreState('speaking', speakerLabel);
@@ -12727,6 +13054,7 @@
                 recommendedPitch: opts.recommendedPitch,
                 maxChunkChars: opts.maxChunkChars || 110,
                 onChunkStart: (chunkIdx, chunkText) => {
+                    if (chunkText) activeAssistantSpeechText = String(chunkText).slice(0, 400);
                     const activateSegment = () => highlightChunkInBubble(chunkIdx, chunkText);
                     activateSegment();
                 },
@@ -12739,8 +13067,10 @@
                     if (sessionId !== activeSpeechSessionId) return;
                     clearSpeechHighlights();
                     duplexSpeakingNow = false;
+                    activeAssistantSpeechText = '';
                     lastSpeechEndedAt = Date.now();
                     earpodBargeInFrames = 0;
+                    vadLoudSinceMs = 0;
                     speakerOutputRefRms = 0;
                     stopSyntheticAudioPulse();
                     syncIdleOrStandbyCoreState();
@@ -13448,6 +13778,7 @@
                 if (banner && textEl && !textEl.textContent.trim()) {
                     textEl.textContent = checkInText;
                     banner.classList.add('visible');
+                    scheduleNoticeAutoHide('proactiveNudgeBanner', 12000);
                 }
                 return;
             }
@@ -15679,10 +16010,10 @@
         </div>
     </div>
 
-    <!-- Guest Mode Banner -->
-    <div id="guestModeBanner" role="status" aria-live="polite" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:3200; display:none; align-items:center; gap:10px; padding:7px 14px; border-radius:8px; background:rgba(15,23,42,0.95); border:1px solid rgba(56,189,248,0.5); color:#e0f2fe; font-size:0.78rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:95vw; flex-wrap:wrap;">
-        <span>Guest mode (limited): chat only &middot; 20 msgs/min &middot; 1,200 char max &middot; no saved notes, files, uploads, or device controls.</span>
-        <button type="button" class="btn btn-sm" onclick="exitGuestAndOpenAccountModal()">Sign in or create account</button>
+    <!-- Guest Mode Chip (non-blocking bottom-left floating pill) -->
+    <div id="guestModeBanner" role="status" aria-live="polite" style="position:fixed; bottom:12px; left:12px; z-index:3200; display:none; align-items:center; gap:8px; padding:6px 12px; border-radius:999px; background:rgba(15,23,42,0.92); backdrop-filter:blur(12px); border:1px solid rgba(56,189,248,0.45); color:#e0f2fe; font-size:0.74rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); max-width:min(420px, calc(100vw - 24px)); flex-wrap:nowrap;">
+        <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Guest mode &middot; chat only</span>
+        <button type="button" class="btn btn-sm" style="flex-shrink:0;" onclick="exitGuestAndOpenAccountModal()">Sign in</button>
     </div>
 
     <!-- Sign In / Link Account Modal -->
@@ -15777,9 +16108,9 @@
         </div>
     </div>
 
-    <!-- Non-intrusive Cold-Start Banner (>2.5s initial wake on Render) -->
-    <div id="coldStartBanner" role="status" aria-live="polite" style="position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:4500; display:none; align-items:center; gap:8px; padding:8px 14px; border-radius:999px; background:rgba(15,23,42,0.94); border:1px solid rgba(56,189,248,0.55); color:#e0f2fe; font-size:0.78rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); pointer-events:none;">
-        <span style="width:8px; height:8px; border-radius:50%; background:#38bdf8; display:inline-block;"></span>
+    <!-- Non-intrusive Cold-Start Pill (>2.5s initial wake on Render) -->
+    <div id="coldStartBanner" role="status" aria-live="polite" style="position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:4500; display:none; align-items:center; gap:8px; padding:7px 14px; border-radius:999px; background:rgba(15,23,42,0.92); backdrop-filter:blur(12px); border:1px solid rgba(56,189,248,0.5); color:#e0f2fe; font-size:0.76rem; box-shadow:0 8px 24px rgba(0,0,0,0.45); pointer-events:none;">
+        <span style="width:7px; height:7px; border-radius:50%; background:#38bdf8; display:inline-block;"></span>
         <span id="coldStartBannerText">Waking Core Brain on Render...</span>
     </div>
 
@@ -16739,11 +17070,13 @@
                 syncMusicProgressUi();
             });
             audio.addEventListener('pause', () => {
+                try { if (typeof lastDeviceMediaEndedAt !== 'undefined') lastDeviceMediaEndedAt = Date.now(); } catch {}
                 const btn = byId('suiteMusicPlayPauseBtn');
                 if (btn) btn.textContent = 'Play';
                 syncMusicProgressUi();
             });
             audio.onended = () => {
+                try { if (typeof lastDeviceMediaEndedAt !== 'undefined') lastDeviceMediaEndedAt = Date.now(); } catch {}
                 suiteStreamErrors = 0;
                 if (suiteTracks.length > 1) {
                     suiteTrackIdx = (suiteTrackIdx + 1) % suiteTracks.length;
@@ -17477,9 +17810,21 @@
             audio.dataset.fmWired = '1';
             ['timeupdate', 'loadedmetadata', 'play', 'pause', 'ended', 'volumechange'].forEach((ev) => {
                 audio.addEventListener(ev, () => {
+                    if (ev === 'pause' || ev === 'ended') {
+                        try { if (typeof lastDeviceMediaEndedAt !== 'undefined') lastDeviceMediaEndedAt = Date.now(); } catch {}
+                    }
                     if (state.kind === 'audio') syncAudioUi(audio);
                 });
             });
+            const vid = el('fmVideoEl');
+            if (vid && vid.dataset.fmWired !== '1') {
+                vid.dataset.fmWired = '1';
+                ['pause', 'ended'].forEach((ev) => {
+                    vid.addEventListener(ev, () => {
+                        try { if (typeof lastDeviceMediaEndedAt !== 'undefined') lastDeviceMediaEndedAt = Date.now(); } catch {}
+                    });
+                });
+            }
         }
 
         window.openFullscreenMedia = function (opts) {

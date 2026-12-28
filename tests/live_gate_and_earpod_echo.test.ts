@@ -283,4 +283,83 @@ test("earpod and phone speaker echo profiles stay distinct with subtraction, bla
   assert.match(html, /activeMicMonitorGainNode\.gain\.value\s*=\s*0/);
   assert.match(html, /applyActiveAudioModeToStream/);
   assert.match(html, /Date\.now\(\)\s*-\s*lastSpeechEndedAt\s*<\s*380/);
+  assert.match(html, /getDeviceMediaAudioState/);
+  assert.match(html, /isLikelySelfEchoTranscript/);
 });
+
+test("device media playback and brief spikes never trigger false barge-in or premature listening", () => {
+  // Active music/video playback ignores even loud speaker bleed on the mic
+  const mediaStep = evaluateEchoStep({
+    mode: "phone_speaker",
+    rawMicRms: 0.42,
+    speakerRefRms: 0.12,
+    isSpeaking: false,
+    isMediaPlaying: true,
+    systemBeepingNow: false,
+    nowMs: 10000,
+    beepBlankingUntilMs: 0,
+    lastSpeechEndedAtMs: 0,
+    lastBargeInAtMs: 0,
+    consecutiveLoudFrames: 5,
+    currentSpeakerVolume: 1.0,
+  });
+  assert.equal(mediaStep.micIgnored, true);
+  assert.equal(mediaStep.shouldInterrupt, false);
+  assert.equal(mediaStep.shouldStopSpeech, false);
+  assert.equal(mediaStep.shouldSwitchToListening, false);
+
+  // Room-reverb tail immediately after media pauses stays blanked
+  const tailStep = evaluateEchoStep({
+    mode: "earpods",
+    rawMicRms: 0.3,
+    speakerRefRms: 0,
+    isSpeaking: true,
+    systemBeepingNow: false,
+    nowMs: 10500,
+    beepBlankingUntilMs: 0,
+    lastSpeechEndedAtMs: 0,
+    lastMediaEndedAtMs: 10000,
+    lastBargeInAtMs: 0,
+    consecutiveLoudFrames: 4,
+    currentSpeakerVolume: 1.0,
+  });
+  assert.equal(tailStep.inBlankingWindow, true);
+  assert.equal(tailStep.shouldInterrupt, false);
+
+  // Brief 40ms spike does NOT interrupt when real-time duration guard (320ms) is set
+  const spikeStep = evaluateEchoStep({
+    mode: "earpods",
+    rawMicRms: 0.35,
+    speakerRefRms: 0.085,
+    isSpeaking: true,
+    systemBeepingNow: false,
+    nowMs: 12000,
+    beepBlankingUntilMs: 0,
+    lastSpeechEndedAtMs: 0,
+    lastBargeInAtMs: 0,
+    consecutiveLoudFrames: 3,
+    currentSpeakerVolume: 1.0,
+    loudDurationMs: 40,
+    minLoudDurationMs: 320,
+  });
+  assert.equal(spikeStep.shouldInterrupt, false);
+
+  // Sustained 360ms user speech clearly interrupts AI speech
+  const realUserStep = evaluateEchoStep({
+    mode: "earpods",
+    rawMicRms: 0.35,
+    speakerRefRms: 0.085,
+    isSpeaking: true,
+    systemBeepingNow: false,
+    nowMs: 12400,
+    beepBlankingUntilMs: 0,
+    lastSpeechEndedAtMs: 0,
+    lastBargeInAtMs: 0,
+    consecutiveLoudFrames: 3,
+    currentSpeakerVolume: 1.0,
+    loudDurationMs: 360,
+    minLoudDurationMs: 320,
+  });
+  assert.equal(realUserStep.shouldInterrupt, true);
+});
+

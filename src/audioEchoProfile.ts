@@ -127,13 +127,17 @@ export interface EchoStepInput {
   rawMicRms: number;
   speakerRefRms: number;
   isSpeaking: boolean;
+  isMediaPlaying?: boolean;
   systemBeepingNow: boolean;
   nowMs: number;
   beepBlankingUntilMs: number;
   lastSpeechEndedAtMs: number;
+  lastMediaEndedAtMs?: number;
   lastBargeInAtMs: number;
   consecutiveLoudFrames: number;
   currentSpeakerVolume: number;
+  loudDurationMs?: number;
+  minLoudDurationMs?: number;
 }
 
 export interface EchoStepResult {
@@ -161,10 +165,29 @@ export function evaluateEchoStep(input: EchoStepInput): EchoStepResult {
   const subtracted = refRms * profile.speakerOutputSubtractionGain;
   const residualRms = Math.max(0, rawMic - subtracted);
 
+  const inMediaBlanking =
+    Boolean(input.lastMediaEndedAtMs && input.lastMediaEndedAtMs > 0 && input.nowMs - input.lastMediaEndedAtMs < 900);
+
   const inBlankingWindow =
     input.systemBeepingNow ||
     input.nowMs < input.beepBlankingUntilMs ||
+    inMediaBlanking ||
     (input.lastSpeechEndedAtMs > 0 && input.nowMs - input.lastSpeechEndedAtMs < profile.speechEndBlankingMs);
+
+  // Never interrupt active music/video playback from raw mic energy alone (speaker output mimics speech)
+  if (input.isMediaPlaying) {
+    return {
+      residualRms,
+      inBlankingWindow: true,
+      echoDetected: rawMic > 0.015,
+      micIgnored: true,
+      nextSpeakerVolume: input.currentSpeakerVolume,
+      nextConsecutiveLoudFrames: 0,
+      shouldInterrupt: false,
+      shouldStopSpeech: false,
+      shouldSwitchToListening: false,
+    };
+  }
 
   if (inBlankingWindow) {
     return {
@@ -199,8 +222,17 @@ export function evaluateEchoStep(input: EchoStepInput): EchoStepResult {
     ? input.consecutiveLoudFrames + 1
     : 0;
   const cooldownElapsed = input.nowMs - input.lastBargeInAtMs > profile.bargeInCooldownMs;
+  const durationSatisfied =
+    typeof input.minLoudDurationMs === "number" && input.minLoudDurationMs > 0
+      ? (input.loudDurationMs ?? 0) >= input.minLoudDurationMs
+      : true;
 
-  if (exceedsHumanThreshold && nextConsecutiveLoudFrames >= profile.sustainedFramesRequired && cooldownElapsed) {
+  if (
+    exceedsHumanThreshold &&
+    nextConsecutiveLoudFrames >= profile.sustainedFramesRequired &&
+    durationSatisfied &&
+    cooldownElapsed
+  ) {
     return {
       residualRms,
       inBlankingWindow: false,
