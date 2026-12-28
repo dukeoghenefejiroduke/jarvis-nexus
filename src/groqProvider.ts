@@ -1136,6 +1136,19 @@ export class GroqProvider implements BaseModelProvider {
           tools,
           hasBackup
         );
+        const hasText = typeof res.content === "string" && res.content.trim().length > 0;
+        const hasCalls = Array.isArray(res.tool_calls) && res.tool_calls.length > 0;
+        if (!hasText && !hasCalls) {
+          const emptyErr = new Error(
+            `${this.providerName} returned an empty response on ${currentModel}.`
+          ) as RateLimitAwareError;
+          if (hasBackup) {
+            this.setCooldown(currentModel, 30_000);
+            lastError = emptyErr;
+            continue;
+          }
+          throw emptyErr;
+        }
         return res;
       } catch (err: unknown) {
         const error = (err instanceof Error ? err : new Error(String(err))) as RateLimitAwareError;

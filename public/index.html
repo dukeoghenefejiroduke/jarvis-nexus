@@ -16300,10 +16300,29 @@
         }
 
         async function suiteFetch(url, opts) {
-            const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts || {}, { headers: suiteHeaders(opts && opts.headers) }));
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.message || data.error || ('Request failed (' + res.status + ')'));
-            return data;
+            const reqOpts = Object.assign({ credentials: 'same-origin' }, opts || {}, { headers: suiteHeaders(opts && opts.headers) });
+            let lastErr = null;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const res = await fetch(url, reqOpts);
+                    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
+                        await new Promise((r) => setTimeout(r, 350));
+                        continue;
+                    }
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.message || data.error || ('Request failed (' + res.status + ')'));
+                    return data;
+                } catch (err) {
+                    lastErr = err;
+                    const isTransient = err && (err.name === 'TypeError' || /network|failed to fetch|load failed/i.test(String(err.message || '')));
+                    if (attempt === 0 && isTransient) {
+                        await new Promise((r) => setTimeout(r, 350));
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+            throw lastErr || new Error('Request failed');
         }
 
         async function runSuiteUi(fn) {

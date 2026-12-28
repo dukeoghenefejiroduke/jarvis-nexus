@@ -59,9 +59,35 @@ function isShortCounterTestEntry(rec: { key: string; value: unknown; category?: 
   );
 }
 
+function readHighWaterSeq(persistPath?: string): number {
+  if (!persistPath) return 0;
+  const seqPath = `${persistPath}.seq`;
+  if (!fs.existsSync(seqPath)) return 0;
+  try {
+    const val = Number(fs.readFileSync(seqPath, "utf-8").trim());
+    return Number.isInteger(val) && val > 0 ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeHighWaterSeq(persistPath: string | undefined, lastId: number): void {
+  if (!persistPath || !Number.isInteger(lastId) || lastId <= 0) return;
+  const seqPath = `${persistPath}.seq`;
+  try {
+    const current = readHighWaterSeq(persistPath);
+    if (lastId <= current) return;
+    fs.mkdirSync(path.dirname(seqPath), { recursive: true });
+    fs.writeFileSync(seqPath, String(lastId), "utf-8");
+  } catch {
+    // ignore disk write errors
+  }
+}
+
 export class MemoryStore {
   private memories = new Map<string, MemoryRecord>();
   private nextId = 1;
+  private lastMemoryId = 0;
   private quarantinedLegacy: QuarantinedFactRecord[] = [];
   private cleanupStats: MemoryCleanupStats = {
     quarantined: 0,
@@ -75,6 +101,8 @@ export class MemoryStore {
   }
 
   private loadFromDisk(): void {
+    this.lastMemoryId = Math.max(this.lastMemoryId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastMemoryId + 1);
     if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as MemoryRecord[];
@@ -95,6 +123,7 @@ export class MemoryStore {
         JSON.stringify(this.exportState(), null, 2),
         "utf-8"
       );
+      writeHighWaterSeq(this.persistPath, this.lastMemoryId);
     } catch {
       // ignore disk write errors
     }
@@ -168,8 +197,11 @@ export class MemoryStore {
       existing.category = category;
       existing.updated_at = now;
     } else {
+      const id = Math.max(this.nextId, this.lastMemoryId + 1);
+      this.nextId = id + 1;
+      this.lastMemoryId = id;
       this.memories.set(validated.key, {
-        id: this.nextId++,
+        id,
         key: validated.key,
         value: validated.value,
         category,
@@ -398,7 +430,8 @@ export class MemoryStore {
       this.memories.set(cleanRec.key, cleanRec);
       if (cleanRec.id > maxId) maxId = cleanRec.id;
     }
-    this.nextId = maxId + 1;
+    this.lastMemoryId = Math.max(this.lastMemoryId, maxId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastMemoryId + 1);
 
     const totalQuarantined = [...extraQuarantined, ...result.quarantined];
     if (totalQuarantined.length > 0) {
@@ -434,7 +467,8 @@ export class MemoryStore {
       this.memories.set(r.key.trim(), { ...r, key: r.key.trim() });
       if (r.id > maxId) maxId = r.id;
     }
-    this.nextId = maxId + 1;
+    this.lastMemoryId = Math.max(this.lastMemoryId, maxId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastMemoryId + 1);
     this.cleanLegacyMemories(persist);
     if (persist) this.saveToDisk();
   }
@@ -478,12 +512,15 @@ export interface TaskRecord {
 export class TaskStore {
   private tasks = new Map<number, TaskRecord>();
   private nextId = 1;
+  private lastTaskId = 0;
 
   constructor(private persistPath?: string) {
     this.loadFromDisk();
   }
 
   private loadFromDisk(): void {
+    this.lastTaskId = Math.max(this.lastTaskId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastTaskId + 1);
     if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as TaskRecord[];
@@ -504,6 +541,7 @@ export class TaskStore {
         JSON.stringify(this.exportState(), null, 2),
         "utf-8"
       );
+      writeHighWaterSeq(this.persistPath, this.lastTaskId);
     } catch {
       // ignore disk write errors
     }
@@ -532,7 +570,9 @@ export class TaskStore {
       throw new Error("Rejected task title by memory gate (instruction, prompt fragment, or invalid content).");
     }
     const now = new Date().toISOString().replace("T", " ").slice(0, 19);
-    const id = this.nextId++;
+    const id = Math.max(this.nextId, this.lastTaskId + 1);
+    this.nextId = id + 1;
+    this.lastTaskId = id;
     this.tasks.set(id, {
       id,
       title,
@@ -681,7 +721,8 @@ export class TaskStore {
       this.tasks.set(t.id, t);
       if (t.id > maxId) maxId = t.id;
     }
-    this.nextId = maxId + 1;
+    this.lastTaskId = Math.max(this.lastTaskId, maxId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastTaskId + 1);
     if (persist && (removed > 0 || deduplicated > 0 || this.tasks.size !== before)) {
       this.saveToDisk();
     }
@@ -696,7 +737,8 @@ export class TaskStore {
       this.tasks.set(r.id, { ...r });
       if (r.id > maxId) maxId = r.id;
     }
-    this.nextId = maxId + 1;
+    this.lastTaskId = Math.max(this.lastTaskId, maxId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastTaskId + 1);
     this.cleanLegacyTasks(persist);
   }
 
@@ -1139,12 +1181,15 @@ export interface TimerRecord {
 export class TimerStore {
   private timers = new Map<number, TimerRecord>();
   private nextId = 1;
+  private lastTimerId = 0;
 
   constructor(private persistPath?: string) {
     this.loadFromDisk();
   }
 
   private loadFromDisk(): void {
+    this.lastTimerId = Math.max(this.lastTimerId, readHighWaterSeq(this.persistPath));
+    this.nextId = Math.max(this.nextId, this.lastTimerId + 1);
     if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistPath, "utf-8")) as TimerRecord[];
@@ -1154,7 +1199,8 @@ export class TimerStore {
           this.timers.set(t.id, { ...t });
           if (t.id > maxId) maxId = t.id;
         }
-        this.nextId = maxId + 1;
+        this.lastTimerId = Math.max(this.lastTimerId, maxId);
+        this.nextId = Math.max(this.nextId, this.lastTimerId + 1);
       }
     } catch {
       // ignore corrupted timer file
@@ -1166,6 +1212,7 @@ export class TimerStore {
     try {
       fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
       fs.writeFileSync(this.persistPath, JSON.stringify(this.listTimers(), null, 2), "utf-8");
+      writeHighWaterSeq(this.persistPath, this.lastTimerId);
     } catch {
       // ignore disk write errors
     }
@@ -1187,7 +1234,9 @@ export class TimerStore {
     const secs = Math.max(1, Math.min(86400, Math.round(Number(durationSeconds) || 60)));
     const nowMs = Date.now();
     const endsAtMs = nowMs + secs * 1000;
-    const id = this.nextId++;
+    const id = Math.max(this.nextId, this.lastTimerId + 1);
+    this.nextId = id + 1;
+    this.lastTimerId = id;
     const rec: TimerRecord = {
       id,
       label: (label || "Timer").trim().slice(0, 80) || "Timer",

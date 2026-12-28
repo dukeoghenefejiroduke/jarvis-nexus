@@ -56,9 +56,236 @@ function guestBlocked(featureLabel: string): SuiteChatResult {
   return {
     handled: true,
     feature: featureLabel,
-    response: `${featureLabel} requires a signed-in account. Guest Mode stays isolated and does not save personal data.`,
+    response: `${featureLabel} requires a signed-in account. This is a signed-out guest session, so it stays isolated and does not save or read personal data.`,
     suite_action: null,
   };
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  couple: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  ninety: 90,
+};
+
+function parseWordOrDigitNumber(token: string): number | null {
+  const clean = token.trim().toLowerCase();
+  if (/^\d+(?:\.\d+)?$/.test(clean)) return Number(clean);
+  if (clean in NUMBER_WORDS) return NUMBER_WORDS[clean];
+  const parts = clean.split(/[\s-]+/).filter(Boolean);
+  if (parts.length === 2 && parts[0] in NUMBER_WORDS && parts[1] in NUMBER_WORDS) {
+    return NUMBER_WORDS[parts[0]] + NUMBER_WORDS[parts[1]];
+  }
+  return null;
+}
+
+function parseTimerIntent(raw: string): { seconds: number; display: string; label: string } | null {
+  const cleaned = raw.replace(/[?!.]+$/g, "").trim();
+  const lower = cleaned.toLowerCase();
+
+  // Require clear timer / countdown / clock intent
+  const hasTimerWord = /\b(?:timer|countdown|count\s+down|stopwatch|time\s+me|on\s+the\s+clock|set\s+(?:a\s+)?clock|alarm\s+in)\b/i.test(lower);
+  if (!hasTimerWord) return null;
+  if (/\bstopwatch\b/i.test(lower)) return null;
+
+  // Special fractional phrases
+  if (/\bhalf\s+(?:an?\s+)?hour\b/i.test(lower)) {
+    return { seconds: 1800, display: "30 minutes", label: "Timer" };
+  }
+  if (/\b(?:a\s+)?quarter\s+(?:of\s+an?\s+)?hour\b/i.test(lower)) {
+    return { seconds: 900, display: "15 minutes", label: "Timer" };
+  }
+
+  // Match compound or single duration anywhere in the utterance
+  const numPattern =
+    "(?:\\d+(?:\\.\\d+)?|(?:twenty|thirty|forty|fifty|sixty|ninety)[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine)|a|an|one|two|couple(?:\\s+of)?|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|ninety)";
+  const unitPattern = "(seconds?|secs?|sec|s|minutes?|mins?|min|m|hours?|hrs?|hr|h)";
+  const durRe = new RegExp(`\\b(${numPattern})\\s*[-]?\\s*${unitPattern}\\b`, "gi");
+  let totalSec = 0;
+  const matchedLabels: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = durRe.exec(cleaned)) !== null) {
+    const rawNum = m[1].replace(/\s+of$/i, "").trim();
+    const val = parseWordOrDigitNumber(rawNum);
+    if (val === null || !Number.isFinite(val) || val <= 0) continue;
+    const unit = m[2].toLowerCase();
+    if (unit.startsWith("h")) {
+      totalSec += val * 3600;
+      matchedLabels.push(`${val} ${val === 1 ? "hour" : "hours"}`);
+    } else if (unit.startsWith("m")) {
+      totalSec += val * 60;
+      matchedLabels.push(`${val} ${val === 1 ? "minute" : "minutes"}`);
+    } else {
+      totalSec += val;
+      matchedLabels.push(`${val} ${val === 1 ? "second" : "seconds"}`);
+    }
+  }
+  if (totalSec <= 0) return null;
+
+  const labelMatch = cleaned.match(/\b(?:called|labeled|named)\s+(.+)$/i);
+  const label = labelMatch ? labelMatch[1].trim().slice(0, 80) : "Timer";
+  return {
+    seconds: Math.max(1, Math.min(86400, Math.round(totalSec))),
+    display: matchedLabels.join(" "),
+    label: label || "Timer",
+  };
+}
+
+function isWeatherIntent(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  // Defer compound time+weather requests to the core orchestrator so both are answered together
+  if (/\btime\b/i.test(lower) && /\b(?:weather|forecast|temperature|temp\b)\b/i.test(lower)) {
+    return false;
+  }
+  // Never hijack creative/media generation requests that merely mention weather words as a topic
+  if (
+    /\b(?:generate|create|compose|write|draw|paint|render|synthesize|produce|make\s+(?:a|an|me))\b/i.test(lower) &&
+    /\b(?:image|picture|photo|portrait|artwork|wallpaper|video|clip|mp4|mp3|wav|song|music|audio|track|beat|melody|poem|story|novel|essay|script|lyrics|film|movie)\b/i.test(lower)
+  ) {
+    return false;
+  }
+  if (/\b(?:about|of|featuring|depicting|titled|called|named)\s+(?:the\s+|a\s+|an\s+)?(?:rain|storm|thunderstorm|snow|wind|clouds?|sun|fog|drizzle|weather)\b/i.test(lower) && !/\b(?:weather|forecast|temperature|temp\b|degrees?|celsius|fahrenheit|humidity|chance\s+of\s+rain|will\s+it\s+rain)\b/i.test(lower)) {
+    return false;
+  }
+  if (/\b(?:weather|forecast|temperature|temp\b|rainfall|rain(?:ing|y)?|precipitation|humidity|wind(?:y|\s+speed)?|drizzle|thunderstorm|storm(?:y)?|snow(?:ing|y)?|sunny|cloudy|overcast|foggy|heat\s*index|feels\s+like)\b/i.test(lower)) {
+    return true;
+  }
+  if (/\b(?:how|is\s+it|will\s+it)\b.*\b(?:hot|cold|warm|cool|chilly|freezing|humid|dry|wet)\b/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+const NON_PLACE_TOKENS_RE =
+  /^(?:the|my|this|that|current|local|live|today'?s?|tomorrow'?s?|tonight'?s?|outside|here|now|right|time|date|clock|day|week|month|year|morning|afternoon|evening|night|area|future|general|short|advance|case|order|degrees?|celsius|fahrenheit|percent|weather|forecast|temperature|temp|conditions|report|briefing|update|summary|news|and|or|is|are|was|will|be|like|please|what|whats|how|hows|tell|me|for|in|at|of|about|around|near)$/i;
+
+function isPlausiblePlaceCandidate(cand: string): boolean {
+  const trimmed = cand.replace(/^[,;:\s]+|[,;:\s]+$/g, "").trim();
+  if (trimmed.length < 2) return false;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 6) return false;
+  // Reject candidates composed only of filler/temporal/weather words or trailing conjunctions
+  if (/^(?:and|or|with|without|the|a|an)$/i.test(words[words.length - 1])) return false;
+  if (/^(?:time|date|weather|forecast|temperature|news)\b/i.test(words[0])) return false;
+  if (words.every((w) => NON_PLACE_TOKENS_RE.test(w))) return false;
+  if (/^(?:the\s+)?my\s+area$/i.test(trimmed)) return false;
+  return true;
+}
+
+function extractWeatherPlace(raw: string): string {
+  const cleaned = raw.replace(/[?!.]+$/g, "").trim();
+  const stripTail = (s: string) =>
+    s
+      .replace(
+        /\s+(?:today|tomorrow|tonight|right\s+now|now|currently|this\s+(?:morning|afternoon|evening|week|weekend)|outside|at\s+the\s+moment|please|jarvis|friday|vision|buddy|sir|boss)\s*$/i,
+        ""
+      )
+      .replace(/^(?:the|my)\s+/i, "")
+      .replace(/[,;:]+$/g, "")
+      .trim();
+
+  // Pattern 1: explicit preposition anywhere followed by place name
+  const prepRe = /\b(?:in|at|for|around|near|of)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s,'-]{1,60})/gi;
+  let lastPlace = "";
+  let m: RegExpExecArray | null;
+  while ((m = prepRe.exec(cleaned)) !== null) {
+    let cand = m[1].trim();
+    for (let i = 0; i < 4; i++) {
+      const next = stripTail(cand);
+      if (next === cand) break;
+      cand = next;
+    }
+    if (isPlausiblePlaceCandidate(cand)) {
+      lastPlace = cand;
+    }
+  }
+  if (lastPlace) return lastPlace;
+
+  // Pattern 2: "<place> weather/forecast/temperature"
+  const leadMatch = cleaned.match(/^(?:(?:check|show|get|give\s+me)\s+)?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s,'-]{1,50}?)\s+(?:weather|forecast|temperature|temp|conditions)\b/i);
+  if (leadMatch) {
+    let cand = leadMatch[1].trim();
+    for (let i = 0; i < 6; i++) {
+      const next = stripTail(
+        cand.replace(/^(?:what(?:'s|\s+is)|how(?:'s|\s+is)|tell\s+me|check|show|get|the|a|an|current|local|live|today'?s?|tomorrow'?s?|right\s+now)\s+/i, "")
+      );
+      if (next === cand) break;
+      cand = next;
+    }
+    if (isPlausiblePlaceCandidate(cand)) {
+      return cand;
+    }
+  }
+
+  // Pattern 3: "weather/forecast <place>" without preposition
+  const tailMatch = cleaned.match(/\b(?:weather|forecast|temperature)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s,'-]{1,50})$/i);
+  if (tailMatch) {
+    let cand = tailMatch[1].trim();
+    for (let i = 0; i < 4; i++) {
+      const next = stripTail(cand);
+      if (next === cand) break;
+      cand = next;
+    }
+    if (isPlausiblePlaceCandidate(cand)) {
+      return cand;
+    }
+  }
+  return "";
+}
+
+function detectMusicPlayIntent(raw: string): { isPlay: boolean; query: string } {
+  const cleaned = raw.replace(/[?!.]+$/g, "").trim();
+  const lower = cleaned.toLowerCase();
+
+  // Exclude games, sports, acting roles, instruments, and educational "how to" queries
+  if (/\b(?:chess|checkers|tic[\s-]?tac|soccer|football|basketball|tennis|cricket|golf|cards|poker|video\s+games?|board\s+games?|a\s+game|games|the\s+role|role\s+of|devil'?s\s+advocate|along\b|fair\b|safe\b|dumb\b|it\s+cool|by\s+ear|pretend|how\s+to\s+play|learn\s+to\s+play)\b/i.test(lower)) {
+    return { isPlay: false, query: "" };
+  }
+  if (/^play\s+with\b/i.test(lower)) return { isPlay: false, query: "" };
+
+  const audioNounRe = /\b(?:music|song|songs|track|tracks|tune|tunes|audio|radio|station|fm|beat|beats|soundtrack|playlist|melody|melodies|jams?|vibes?|album|artist|podcast)\b/i;
+  const playVerbRe = /\b(?:play|put\s+on|spin|queue|stream|start|drop|blast|turn\s+on|cue|launch|load|let(?:'s|\s+us)\s+(?:hear|listen)|want\s+to\s+(?:hear|listen)|wanna\s+(?:hear|listen)|give\s+me|need)\b/i;
+  const urlMatch = cleaned.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)[a-zA-Z0-9_-]{11}/i);
+
+  const isPlay =
+    Boolean(urlMatch) ||
+    (playVerbRe.test(lower) && audioNounRe.test(lower)) ||
+    /^play\s+/i.test(lower) ||
+    /^spin\s+(?!up\b|off\b|around\b|out\b)/i.test(lower) ||
+    /^put\s+on\s+(?:some(?:thing)?|anything)\b/i.test(lower) ||
+    /^(?:listen|listening)\s+to\s+/i.test(lower);
+
+  if (!isPlay) return { isPlay: false, query: "" };
+  if (urlMatch) return { isPlay: true, query: urlMatch[0] };
+
+  const query = cleaned
+    .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey\s+|yo\s+|jarvis\s+|friday\s+|vision\s+)*/gi, "")
+    .replace(/^(?:play|put\s+on|spin|queue|stream|start|drop|blast|turn\s+on|cue|launch|load|give\s+me|let(?:'s|\s+us)\s+(?:hear|listen\s+to)|i\s+(?:want|wanna|would\s+like|'d\s+like)\s+to\s+(?:hear|listen\s+to)|listen\s+to)\s+/i, "")
+    .replace(/\b(?:for\s+me|right\s+now|please|now|some|any|a|an|the|music|songs?|tracks?|tunes?|audio)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return { isPlay: true, query };
 }
 
 export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<SuiteChatResult> {
@@ -68,7 +295,8 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
 
   // Never hijack existing core gates, profile saves, tasks, reminders, or hardware commands
   if (isVoiceCorrectionDirective(raw)) return { handled: false };
-  if (isTaskCreationCommand(raw) || isReminderCreationCommand(raw)) return { handled: false };
+  if (isTaskCreationCommand(raw)) return { handled: false };
+  if (isReminderCreationCommand(raw) && !parseTimerIntent(raw)) return { handled: false };
   if (isHardwareVolumeOnly(raw)) return { handled: false };
 
   // 18. Emergency SOS confirmation follow-up
@@ -394,20 +622,21 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
     };
   }
 
-  // 6. Weather Briefing (Open-Meteo, today + tomorrow, no API key)
-  if (/\b(?:what(?:'s|\s+is)\s+(?:the\s+)?weather(?:\s+today|\s+tomorrow)?|weather\s+briefing|weather\s+today|weather\s+tomorrow)\b/i.test(lower)) {
-    const cityMatch = raw.match(/\bweather(?:\s+today|\s+tomorrow|\s+briefing)?\s+(?:in|for|at)\s+([a-zA-Z0-9 ,.-]{2,60})/i);
-    const city = cityMatch ? cityMatch[1].replace(/[?.!]+$/, "").trim() : ctx.savedCity || "";
+  // 6. Weather Briefing (General intent + fuzzy geocoding + retry + place context memory)
+  if (isWeatherIntent(raw)) {
+    const explicitPlace = extractWeatherPlace(raw);
+    const recalledPlace = explicitPlace || ctx.suite.getLastWeatherCity(ctx.ownerId) || ctx.savedCity || "";
     const fc = await ctx.suite.getWeatherBriefing(
-      city,
-      !cityMatch && ctx.location ? { lat: ctx.location.lat, lon: ctx.location.lon, timezone: ctx.timezone } : undefined
+      recalledPlace,
+      !explicitPlace && ctx.location ? { lat: ctx.location.lat, lon: ctx.location.lon, timezone: ctx.timezone } : undefined,
+      ctx.ownerId
     );
     return { handled: true, feature: "weather_briefing", response: fc.summary };
   }
 
-  // 7. Music Control (Audius + Radio Browser + YouTube embed)
-  const musicCtrlMatch = raw.match(/^(?:pause|stop|resume|next|skip|previous|prev)\s+(?:the\s+)?(?:music|song|track|radio|player)$|^music\s+(pause|play|next|prev|stop)$/i);
-  if (musicCtrlMatch || /^(?:next\s+track|next\s+song|pause\s+music|stop\s+music|resume\s+music)$/i.test(raw)) {
+  // 7. Music Control (General intent + guaranteed playable fallback)
+  const musicCtrlMatch = raw.match(/^(?:pause|stop|resume|next|skip|previous|prev)\s+(?:the\s+)?(?:music|song|track|radio|player|audio|tune)$|^music\s+(pause|play|next|prev|stop)$/i);
+  if (musicCtrlMatch || /^(?:next\s+(?:track|song|tune)|skip\s+(?:track|song|this)|pause\s+(?:music|audio|song|track)|stop\s+(?:music|audio|song|track)|resume\s+(?:music|audio|song|track))$/i.test(raw)) {
     const cmd =
       /next|skip/i.test(lower)
         ? "next"
@@ -425,7 +654,7 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
       suite_action: { type: "music_control", payload: { command: cmd } },
     };
   }
-  const musicVolMatch = raw.match(/^(?:set\s+)?(?:music|player|radio)\s+volume\s+(?:to\s+)?(\d{1,3})%?$/i);
+  const musicVolMatch = raw.match(/^(?:set\s+)?(?:music|player|radio|audio)\s+volume\s+(?:to\s+)?(\d{1,3})%?$/i);
   if (musicVolMatch) {
     const vol = Math.max(0, Math.min(100, Number(musicVolMatch[1])));
     return {
@@ -435,16 +664,11 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
       suite_action: { type: "music_control", payload: { command: "volume", value: vol / 100 } },
     };
   }
-  const playMusicMatch = raw.match(/^play\s+(?:some\s+)?(?:music|radio|song|track|audio)?\s*(.*)$/i);
-  if (
-    playMusicMatch &&
-    /^play\b/i.test(raw) &&
-    !/\bplay\s+(?:a\s+game|games|chess|checkers|tic|soccer|football|basketball|tennis|cricket|golf|cards|poker|with\b|role\b|the\s+role\b|devil'?s\s+advocate|along\b|fair\b|safe\b|dumb\b|it\s+cool|by\s+ear|video\s+games?)\b/i.test(lower)
-  ) {
-    const q = (playMusicMatch[1] || "").trim();
-    const res = await ctx.suite.searchPlayableMusic(q);
+  const musicIntent = detectMusicPlayIntent(raw);
+  if (musicIntent.isPlay) {
+    const res = await ctx.suite.searchPlayableMusic(musicIntent.query);
     if (res.status === "error" || res.tracks.length === 0) {
-      return { handled: true, feature: "music_control", response: res.error || "Could not find a playable audio stream right now." };
+      return { handled: true, feature: "music_control", response: res.error || "Could not reach playable audio streams right now." };
     }
     const first = res.tracks[0];
     return {
@@ -472,7 +696,7 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
   }
 
   // 9. Unit & Currency conversions (<1s local + cached no-key rates)
-  const convMatch = raw.match(/^(?:convert\s+)?(-?\d+(?:\.\d+)?)\s*([a-zA-Z/°]{1,12})\s+(?:to|in|into)\s+([a-zA-Z/°]{1,12})[?.!]*$/i);
+  const convMatch = raw.match(/^(?:(?:what(?:'s|\s+is)|how\s+much\s+is|convert)\s+)?(-?\d+(?:\.\d+)?)\s*([a-zA-Z/°]{1,12})\s+(?:to|in|into)\s+([a-zA-Z/°]{1,12})[?.!]*$/i);
   if (convMatch) {
     const val = Number(convMatch[1]);
     const from = convMatch[2].replace(/°/g, "");
@@ -503,17 +727,19 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
       return { handled: true, feature: "alarm", response: err instanceof Error ? err.message : "Could not set alarm." };
     }
   }
-  const timerMatch = raw.match(/^(?:set|start)\s+(?:a\s+)?timer\s+(?:for\s+)?(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)(?:\s+(?:for|labeled|called)\s+(.+))?$/i);
-  if (timerMatch) {
-    const num = Number(timerMatch[1]);
-    const unit = timerMatch[2].toLowerCase();
-    const secs = unit.startsWith("h") ? num * 3600 : unit.startsWith("m") ? num * 60 : num;
-    const label = timerMatch[3]?.trim() || "Timer";
-    const timer = ctx.timerStore.setTimer(secs, label);
+  const timerIntent = parseTimerIntent(raw);
+  if (timerIntent) {
+    let timer;
+    try {
+      timer = ctx.timerStore.setTimer(timerIntent.seconds, timerIntent.label);
+    } catch {
+      // Automatic single retry on transient failure
+      timer = ctx.timerStore.setTimer(timerIntent.seconds, timerIntent.label);
+    }
     return {
       handled: true,
       feature: "timer",
-      response: `Timer **#${timer.id}** started for **${timerMatch[1]} ${timerMatch[2]}** (${timer.label}).`,
+      response: `Timer **#${timer.id}** started for **${timerIntent.display}** (${timer.label}).`,
       suite_action: { type: "timer_set", payload: { timer } },
     };
   }

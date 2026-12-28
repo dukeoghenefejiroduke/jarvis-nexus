@@ -161,8 +161,12 @@ export class NebiusProvider implements BaseModelProvider {
       };
     });
 
+    const normalizedContent =
+      typeof message.content === "string" && message.content.trim().length > 0
+        ? message.content
+        : null;
     return {
-      content: message.content ?? null,
+      content: normalizedContent,
       tool_calls: toolCalls,
       provider_mode: "Active (Nebius Token Factory / NVIDIA Nemotron)",
     };
@@ -608,7 +612,14 @@ export class RouterModelProvider implements BaseModelProvider {
         }
       }
       try {
-        return await cand.provider.generate(activeMsgs, activeSys, activeTools, options);
+        const out = await cand.provider.generate(activeMsgs, activeSys, activeTools, options);
+        const hasText = typeof out.content === "string" && out.content.trim().length > 0;
+        const hasCalls = Array.isArray(out.tool_calls) && out.tool_calls.length > 0;
+        if (!hasText && !hasCalls) {
+          recordTierFailure(cand.name, new Error(`${cand.name} returned empty output`));
+          continue;
+        }
+        return out;
       } catch (err) {
         recordTierFailure(cand.name, err);
         if (isPayloadTooLarge(err)) {

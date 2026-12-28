@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { FileManager } from "../src/fileManager.js";
+import { GroqProvider } from "../src/groqProvider.js";
 import { isVoiceCorrectionDirective } from "../src/invariants.js";
 import { LocalAssistantSuite } from "../src/localAssistantSuite.js";
-import { ReminderStore, TaskStore, TimerStore } from "../src/stores.js";
+import { RouterModelProvider } from "../src/models.js";
+import { MemoryStore, ReminderStore, TaskStore, TimerStore } from "../src/stores.js";
 import { routeSuiteChatCommand } from "../src/suiteChatRouter.js";
 
 function makeTempSuite() {
@@ -282,3 +284,285 @@ test("regression guards: voice correction directive, IMAP private-host block, CR
   }
 });
 
+test("provider failover cascades when upstream returns empty content and no tool calls", async () => {
+  const calls: string[] = [];
+  const fakeGroqFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || "{}"));
+    calls.push(String(body.model));
+    if (calls.length === 1) {
+      return new Response(
+        JSON.stringify({ choices: [{ message: { role: "assistant", content: "   ", tool_calls: [] } }] }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({ choices: [{ message: { role: "assistant", content: "Ready.", tool_calls: [] } }] }),
+      { status: 200 }
+    );
+  }) as typeof fetch;
+
+  const synthKeyA = "gsk_" + "9f2a7b4c8d1e6f0a3b5c7d9e";
+  const synthKeyB = "gsk_" + "4c1e8a2f7b6d0e3c9a5f1b8d";
+  const synthKeyC = "ms_" + "7d2b9e4f1a8c6b3d0f5e2a9c";
+
+  const provider = new GroqProvider({
+    providerName: "UnitA",
+    apiKey: synthKeyA,
+    baseUrl: "https://example.invalid/v1",
+    models: ["model-alpha", "model-beta"],
+    fetchFn: fakeGroqFetch,
+  });
+  const res = await provider.generate([{ role: "user", content: "status" }], "sys", []);
+  assert.deepEqual(calls, ["model-alpha", "model-beta"]);
+  assert.equal(res.content, "Ready.");
+
+  const emptyPrimary = new GroqProvider({
+    providerName: "Primary",
+    apiKey: synthKeyB,
+    baseUrl: "https://example.invalid/v1",
+    models: ["primary-only"],
+    fetchFn: (async () =>
+      new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "", tool_calls: [] } }] }), {
+        status: 200,
+      })) as typeof fetch,
+  });
+  const healthySecondary = new GroqProvider({
+    providerName: "Secondary",
+    apiKey: synthKeyC,
+    baseUrl: "https://example.invalid/v1",
+    models: ["secondary-ok"],
+    fetchFn: (async () =>
+      new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Fallback OK", tool_calls: [] } }] }), {
+        status: 200,
+      })) as typeof fetch,
+  });
+  const router = new RouterModelProvider({
+    groq: emptyPrimary,
+    mistral: healthySecondary as never,
+    cerebras: new GroqProvider({ providerName: "Cerebras", apiKey: "", models: ["x"] }) as never,
+    openrouter: new GroqProvider({ providerName: "OpenRouter", apiKey: "", models: ["openrouter/free"] }) as never,
+    openrouterVision: new GroqProvider({ providerName: "OpenRouter Vision", apiKey: "", models: ["openrouter/free"] }) as never,
+    gemini: { isConfigured: () => false } as never,
+    nebius: { isConfigured: () => false } as never,
+  });
+  const routed = await router.generate([{ role: "user", content: "ping" }], "sys", []);
+  assert.equal(routed.content, "Fallback OK");
+});
+
+test("monotonic IDs never reuse after delete and reload across stores and SQLite tables", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-seq-test-"));
+  try {
+    const tPath = path.join(dir, "tasks.json");
+    const ts1 = new TaskStore(tPath);
+    const t1 = ts1.createTask("item one");
+    const t2 = ts1.createTask("item two");
+    assert.ok(t2 > t1);
+    ts1.deleteTask(t2);
+    const ts2 = new TaskStore(tPath);
+    const t3 = ts2.createTask("item three");
+    assert.ok(t3 > t2, `Expected task id > ${t2}, got ${t3}`);
+
+    const mPath = path.join(dir, "memory.json");
+    const ms1 = new MemoryStore(mPath);
+    assert.equal(ms1.saveMemory("alpha_key", "1"), true);
+    assert.equal(ms1.saveMemory("beta_key", "2"), true);
+    const m1 = ms1.getMemory("alpha_key");
+    const m2 = ms1.getMemory("beta_key");
+    assert.ok(m1 && m2 && m2.id > m1.id);
+    ms1.deleteMemory("beta_key");
+    const ms2 = new MemoryStore(mPath);
+    assert.equal(ms2.saveMemory("gamma_key", "3"), true);
+    const m3 = ms2.getMemory("gamma_key");
+    assert.ok(m3 && m2 && m3.id > m2.id, `Expected memory id > ${m2?.id}, got ${m3?.id}`);
+
+    const tmPath = path.join(dir, "timers.json");
+    const tms1 = new TimerStore(tmPath);
+    const tm1 = tms1.setTimer(60, "first");
+    const tm2 = tms1.setTimer(120, "second");
+    tms1.cancelTimer(tm2.id);
+    const tms2 = new TimerStore(tmPath);
+    const tm3 = tms2.setTimer(90, "third");
+    assert.ok(tm3.id > tm2.id, `Expected timer id > ${tm2.id}, got ${tm3.id}`);
+
+    const suite1 = new LocalAssistantSuite({
+      stateDir: dir,
+      taskStore: ts2,
+      reminderStore: new ReminderStore(path.join(dir, "reminders.json")),
+      enableScheduler: false,
+    });
+    const n1 = suite1.saveNote("u1", "alpha");
+    const n2 = suite1.saveNote("u1", "beta");
+    suite1.deleteNote("u1", n2.id);
+    suite1.close();
+
+    const suite2 = new LocalAssistantSuite({
+      stateDir: dir,
+      taskStore: ts2,
+      reminderStore: new ReminderStore(path.join(dir, "reminders.json")),
+      enableScheduler: false,
+    });
+    const n3 = suite2.saveNote("u1", "gamma");
+    assert.ok(n3.id > n2.id, `Expected note id > ${n2.id}, got ${n3.id}`);
+    suite2.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("music falls back to playable generic streams and handles diverse play phrasings", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-music-fb-"));
+  const fallbackFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/tracks/search")) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    if (url.includes("/tracks/trending")) {
+      return new Response(
+        JSON.stringify({ data: [{ id: "tr99", title: "Generic Stream", duration: 210, user: { name: "Station" } }] }),
+        { status: 200 }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const suite = new LocalAssistantSuite({
+    stateDir: dir,
+    taskStore: new TaskStore(path.join(dir, "tasks.json")),
+    reminderStore: new ReminderStore(path.join(dir, "reminders.json")),
+    enableScheduler: false,
+    fetchImpl: fallbackFetch,
+  });
+  const fm = new FileManager(path.join(dir, "ws"));
+  const ts = new TimerStore(path.join(dir, "timers.json"));
+  try {
+    const phrasings = ["put on some audio", "spin a tune for me", "start playing obscurexyz123 tracks"];
+    for (const msg of phrasings) {
+      const out = await routeSuiteChatCommand({
+        message: msg,
+        ownerId: "u1",
+        isGuest: false,
+        suite,
+        fileManager: fm,
+        timerStore: ts,
+      });
+      assert.equal(out.handled, true, `Expected music intent for "${msg}"`);
+      assert.equal(out.feature, "music_control");
+      assert.equal(out.suite_action?.type, "music_play");
+    }
+  } finally {
+    suite.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("weather uses fuzzy geocoding, secondary provider fallback, and recalls prior place context", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-wx-fb-"));
+  let openMeteoCalls = 0;
+  const wxFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("geocoding-api.open-meteo.com")) {
+      return new Response(
+        JSON.stringify({
+          results: [{ name: "Northport", country: "GB", latitude: 51.5, longitude: -0.1, timezone: "Europe/London" }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes("api.open-meteo.com")) {
+      openMeteoCalls += 1;
+      return new Response("upstream down", { status: 503 });
+    }
+    if (url.includes("api.met.no")) {
+      return new Response(
+        JSON.stringify({
+          properties: {
+            timeseries: [
+              {
+                time: "2026-01-01T12:00:00Z",
+                data: {
+                  instant: { details: { air_temperature: 14, relative_humidity: 60, wind_speed: 5 } },
+                  next_1_hours: { summary: { symbol_code: "partlycloudy_day" } },
+                },
+              },
+              {
+                time: "2026-01-02T12:00:00Z",
+                data: {
+                  instant: { details: { air_temperature: 11 } },
+                  next_6_hours: { summary: { symbol_code: "lightrain" } },
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const suite = new LocalAssistantSuite({
+    stateDir: dir,
+    taskStore: new TaskStore(path.join(dir, "tasks.json")),
+    reminderStore: new ReminderStore(path.join(dir, "reminders.json")),
+    enableScheduler: false,
+    fetchImpl: wxFetch,
+  });
+  const fm = new FileManager(path.join(dir, "ws"));
+  const ts = new TimerStore(path.join(dir, "timers.json"));
+  try {
+    const turn1 = await routeSuiteChatCommand({
+      message: "what is the forecast outside in Northport",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager: fm,
+      timerStore: ts,
+    });
+    assert.equal(turn1.handled, true);
+    assert.equal(turn1.feature, "weather_briefing");
+    assert.match(turn1.response || "", /Northport/i);
+    assert.match(turn1.response || "", /14/);
+    assert.ok(openMeteoCalls >= 2, "Expected automatic single retry on Open-Meteo");
+
+    const turn2 = await routeSuiteChatCommand({
+      message: "will it rain tomorrow?",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager: fm,
+      timerStore: ts,
+    });
+    assert.equal(turn2.handled, true);
+    assert.equal(turn2.feature, "weather_briefing");
+    assert.match(turn2.response || "", /Northport/i);
+  } finally {
+    suite.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("timer intent supports digits, written number words, and varied phrasing", async () => {
+  const { suite, fileManager, timerStore, cleanup } = makeTempSuite();
+  try {
+    const cases: Array<{ msg: string; sec: number }> = [
+      { msg: "set a timer for five minutes", sec: 300 },
+      { msg: "90 seconds timer please", sec: 90 },
+      { msg: "count down half an hour", sec: 1800 },
+      { msg: "remind me in two hours with a timer", sec: 7200 },
+    ];
+    for (const c of cases) {
+      const out = await routeSuiteChatCommand({
+        message: c.msg,
+        ownerId: "u1",
+        isGuest: false,
+        suite,
+        fileManager,
+        timerStore,
+      });
+      assert.equal(out.handled, true, `Expected timer intent for "${c.msg}"`);
+      assert.equal(out.feature, "timer");
+      const timerPayload = out.suite_action?.payload?.timer as { duration_seconds?: number } | undefined;
+      assert.equal(timerPayload?.duration_seconds, c.sec, `Expected ${c.sec}s for "${c.msg}"`);
+    }
+  } finally {
+    cleanup();
+  }
+});

@@ -1397,6 +1397,8 @@ export function createMindscapeApp(options?: {
           voiceName: gemTts.voiceName || voiceName,
           mimeType: gemTts.mimeType || "audio/wav",
           audio_base64: gemTts.audioBase64,
+          piperInstalled: modelExists,
+          piperModel: safeModelFile,
           voiceTag: meta.voiceTag,
           voicePitch: meta.voicePitch,
           voiceRate: meta.voiceRate,
@@ -2424,14 +2426,16 @@ export function createMindscapeApp(options?: {
 
   // 6. Weather Briefing (Open-Meteo, no API key)
   app.get("/api/suite/weather", async (req: Request, res: Response) => {
-    const city = String(req.query.city || "").trim();
+    const owner = isGuestAccess(req) ? undefined : resolveSuiteOwnerId(req);
+    const cityParam = String(req.query.city || "").trim();
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
     const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
     const coords =
       typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat) && Number.isFinite(lon)
         ? { lat, lon, timezone: req.query.timezone ? String(req.query.timezone) : undefined }
         : undefined;
-    res.json(await assistantSuite.getWeatherBriefing(city, coords));
+    const city = cityParam || (!coords && owner ? assistantSuite.getLastWeatherCity(owner) || "" : "");
+    res.json(await assistantSuite.getWeatherBriefing(city, coords, owner));
   });
 
   // 7. Music Search (Audius + Radio Browser + YT embed)

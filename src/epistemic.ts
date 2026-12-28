@@ -28,13 +28,15 @@ export function formatEpistemicVoice(
   const body = String(text || "").trim();
   const skipMemoryPrefix =
     tag === "memory" &&
-    /^(?:here\s+is\s+what\s+i\s+remember|i\s+don['’]?t\s+(?:have|know)|nothing\s+saved|no\s+(?:tasks|reminders|memory|memories)|you\s+have\s+no)/i.test(
+    /^(?:[-*•]\s|here\s+is\s+what\s+i\s+remember|i\s+don['’]?t\s+(?:have|know)|nothing\s+saved|no\s+(?:tasks|reminders|memory|memories)|you\s+have\s+no)/i.test(
       body
     );
   const lcFirst = body
     ? body[0] === "I" && /^I(?:['’\s]|$)/.test(body)
       ? body
-      : `${body[0].toLowerCase()}${body.slice(1)}`
+      : body.length > 1 && /^[A-Z][a-z]/.test(body)
+        ? `${body[0].toLowerCase()}${body.slice(1)}`
+        : body
     : body;
   const formatted =
     !body

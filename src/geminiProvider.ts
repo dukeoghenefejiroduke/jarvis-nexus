@@ -85,26 +85,22 @@ function buildInteractionSteps(messages: ChatMessage[]): InteractionContentBlock
   const steps: InteractionContentBlock[] = [];
   for (const msg of messages) {
     if (msg.role === "tool") {
-      const callId = msg.tool_call_id || `call_${msg.name || "tool"}`;
       steps.push({
-        type: "function_result",
-        call_id: callId,
-        ...(msg.name ? { name: msg.name } : {}),
-        result: String(msg.content || ""),
+        type: "text",
+        text: `[Tool Result - ${msg.name || "tool"}]: ${String(msg.content || "")}`,
       });
     } else if (msg.role === "assistant") {
       if (msg.content) {
         steps.push({ type: "text", text: msg.content });
       }
-      if (Array.isArray(msg.tool_calls)) {
-        for (const tc of msg.tool_calls) {
-          steps.push({
-            type: "function_call",
-            id: tc.id || `call_${tc.name}`,
-            name: tc.name,
-            arguments: tc.arguments || {},
-          });
-        }
+      if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+        const callSummary = msg.tool_calls
+          .map((tc) => `${tc.name}(${JSON.stringify(tc.arguments || {})})`)
+          .join("; ");
+        steps.push({
+          type: "text",
+          text: `[Called tool(s): ${callSummary}]`,
+        });
       }
     } else if (msg.role === "user") {
       if (msg.images && msg.images.length > 0) {
@@ -139,6 +135,23 @@ function parseInteractionOutputs(interaction: unknown): {
   const rec = (interaction && typeof interaction === "object"
     ? interaction
     : {}) as {
+    output_text?: string;
+    steps?: Array<{
+      type?: string;
+      id?: string;
+      name?: string;
+      arguments?: Record<string, unknown>;
+      content?: Array<{
+        type?: string;
+        text?: string;
+        annotations?: Array<{
+          type?: string;
+          title?: string;
+          url?: string;
+        }>;
+      }>;
+      result?: unknown;
+    }>;
     outputs?: Array<{
       type?: string;
       text?: string;
@@ -152,24 +165,65 @@ function parseInteractionOutputs(interaction: unknown): {
       }>;
     }>;
   };
-  const outputs = Array.isArray(rec.outputs) ? rec.outputs : [];
+
   const textParts: string[] = [];
   const toolCalls: ToolCall[] = [];
   const citations: Array<{ title: string; url: string }> = [];
   const seenUrls = new Set<string>();
+  const addCitation = (title?: unknown, url?: unknown) => {
+    const cleanUrl = typeof url === "string" ? url.trim() : "";
+    if (!cleanUrl || seenUrls.has(cleanUrl)) return;
+    seenUrls.add(cleanUrl);
+    citations.push({
+      title: String(title || cleanUrl).trim(),
+      url: cleanUrl,
+    });
+  };
 
+  // Current @google/genai Interactions API returns `steps`
+  const steps = Array.isArray(rec.steps) ? rec.steps : [];
+  for (const step of steps) {
+    if (!step || typeof step !== "object") continue;
+    if (step.type === "model_output" && Array.isArray(step.content)) {
+      for (const part of step.content) {
+        if (!part || typeof part !== "object") continue;
+        if (part.type === "text" && typeof part.text === "string" && part.text) {
+          textParts.push(part.text);
+          if (Array.isArray(part.annotations)) {
+            for (const ann of part.annotations) {
+              if (ann && (ann.type === "url_citation" || ann.url)) {
+                addCitation(ann.title, ann.url);
+              }
+            }
+          }
+        }
+      }
+    } else if (step.type === "function_call" && step.name) {
+      toolCalls.push({
+        id: step.id || `call_gemini_${toolCalls.length + 1}`,
+        name: step.name,
+        arguments: (step.arguments as Record<string, unknown>) || {},
+      });
+    } else if (step.type === "google_search_result" && Array.isArray(step.result)) {
+      for (const item of step.result) {
+        if (item && typeof item === "object") {
+          const it = item as { title?: unknown; url?: unknown };
+          addCitation(it.title, it.url);
+        }
+      }
+    }
+  }
+
+  // Legacy `outputs` shape (kept for backward compatibility with older test doubles)
+  const outputs = Array.isArray(rec.outputs) ? rec.outputs : [];
   for (const out of outputs) {
     if (!out || typeof out !== "object") continue;
     if (out.type === "text" && typeof out.text === "string" && out.text) {
       textParts.push(out.text);
       if (Array.isArray(out.annotations)) {
         for (const ann of out.annotations) {
-          if (ann && ann.type === "url_citation" && ann.url && !seenUrls.has(ann.url)) {
-            seenUrls.add(ann.url);
-            citations.push({
-              title: String(ann.title || ann.url).trim(),
-              url: String(ann.url).trim(),
-            });
+          if (ann && ann.type === "url_citation") {
+            addCitation(ann.title, ann.url);
           }
         }
       }
@@ -182,11 +236,56 @@ function parseInteractionOutputs(interaction: unknown): {
     }
   }
 
+  const combinedText =
+    textParts.length > 0
+      ? textParts.join("")
+      : typeof rec.output_text === "string" && rec.output_text
+        ? rec.output_text
+        : null;
+
   return {
-    text: textParts.length > 0 ? textParts.join("") : null,
+    text: combinedText,
     toolCalls,
     citations,
   };
+}
+
+function extractMediaFromInteraction(
+  interaction: unknown,
+  kind: "audio" | "image"
+): { data: string; mime_type?: string } | null {
+  const rec = (interaction && typeof interaction === "object" ? interaction : {}) as {
+    output_audio?: { data?: string; mime_type?: string };
+    output_image?: { data?: string; mime_type?: string };
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; data?: string; mime_type?: string }>;
+    }>;
+    outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+  };
+
+  const helper = kind === "audio" ? rec.output_audio : rec.output_image;
+  if (helper?.data) return { data: helper.data, mime_type: helper.mime_type };
+
+  if (Array.isArray(rec.steps)) {
+    for (let i = rec.steps.length - 1; i >= 0; i--) {
+      const step = rec.steps[i];
+      if (step?.type === "model_output" && Array.isArray(step.content)) {
+        for (const part of step.content) {
+          if (part?.type === kind && part.data) {
+            return { data: part.data, mime_type: part.mime_type };
+          }
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(rec.outputs)) {
+    const found = rec.outputs.find((o) => o && o.type === kind && o.data);
+    if (found?.data) return { data: found.data, mime_type: found.mime_type };
+  }
+
+  return null;
 }
 
 export class GeminiProvider implements BaseModelProvider {
@@ -260,8 +359,16 @@ export class GeminiProvider implements BaseModelProvider {
     const ai = this.clientOverride ?? createStandardGeminiClient(this.apiKey);
     const hasTools = Boolean(tools && tools.length > 0);
     const now = Date.now();
-    const available = this.models.filter((m) => (this.modelCooldowns.get(m) ?? 0) <= now);
-    const candidates = available.length > 0 ? available : [this.models[0]];
+    const baseModels =
+      !this.clientOverride && _options?.preferFastLiteModel
+        ? [
+            ...this.models.filter((m) => /flash-lite/i.test(m)),
+            ...this.models.filter((m) => /helium/i.test(m)),
+            ...this.models.filter((m) => !/flash-lite|helium/i.test(m)),
+          ]
+        : this.models;
+    const available = baseModels.filter((m) => (this.modelCooldowns.get(m) ?? 0) <= now);
+    const candidates = available.length > 0 ? available : [baseModels[0]];
     let lastErr: Error | null = null;
 
     // Support injected unit-test doubles that only expose models.generateContent
@@ -394,7 +501,11 @@ export class GeminiProvider implements BaseModelProvider {
         system_instruction: systemPrompt,
         store: false,
       };
-      if (!isGemini4OrHelium(candidateModel)) {
+      if (isGemini4OrHelium(candidateModel)) {
+        params.generation_config = {
+          thinking_level: "low",
+        };
+      } else {
         params.generation_config = {
           temperature: hasTools ? 0.65 : 0.85,
           top_p: 0.94,
@@ -404,17 +515,23 @@ export class GeminiProvider implements BaseModelProvider {
         params.tools = interactionTools;
       }
 
+      const hasNextCandidate = candidateModel !== candidates[candidates.length - 1];
+      const effectiveTimeoutMs =
+        !this.clientOverride && hasNextCandidate
+          ? Math.min(this.timeoutMs, 8_000)
+          : this.timeoutMs;
+
       const attemptStart = Date.now();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const timeoutPromise = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             const timeoutErr = new Error(
-              `Gemini request timeout after ${this.timeoutMs}ms on ${candidateModel}`
+              `Gemini request timeout after ${effectiveTimeoutMs}ms on ${candidateModel}`
             );
             timeoutErr.name = "TimeoutError";
             reject(timeoutErr);
-          }, this.timeoutMs);
+          }, effectiveTimeoutMs);
         });
         const interaction = await Promise.race([
           interactionsClient.interactions.create(params),
@@ -426,6 +543,13 @@ export class GeminiProvider implements BaseModelProvider {
         );
 
         const parsed = parseInteractionOutputs(interaction);
+        const hasText = typeof parsed.text === "string" && parsed.text.trim().length > 0;
+        const hasCalls = Array.isArray(parsed.toolCalls) && parsed.toolCalls.length > 0;
+        if (!hasText && !hasCalls && hasNextCandidate) {
+          this.modelCooldowns.set(candidateModel, Date.now() + 30_000);
+          lastErr = new Error(`Gemini returned an empty response on ${candidateModel}.`);
+          continue;
+        }
         return {
           content: parsed.text,
           tool_calls: parsed.toolCalls,
@@ -461,6 +585,7 @@ export class GeminiProvider implements BaseModelProvider {
           (error as Error & { retryAfterSeconds?: number }).retryAfterSeconds = 60;
         }
         if (isTimeout || isTransientOverload) {
+          this.modelCooldowns.set(candidateModel, Date.now() + 180_000);
           (error as Error & { isTimeoutOrOverload?: boolean }).isTimeoutOrOverload = true;
         }
         if (
@@ -526,7 +651,11 @@ export class GeminiProvider implements BaseModelProvider {
         stream: true,
         store: false,
       };
-      if (!isGemini4OrHelium(candidateModel)) {
+      if (isGemini4OrHelium(candidateModel)) {
+        params.generation_config = {
+          thinking_level: "low",
+        };
+      } else {
         params.generation_config = {
           temperature: hasTools ? 0.65 : 0.85,
           top_p: 0.94,
@@ -549,7 +678,7 @@ export class GeminiProvider implements BaseModelProvider {
         let finalInteraction: unknown = null;
 
         for await (const chunk of stream) {
-          if (chunk.event_type === "content.delta") {
+          if (chunk.event_type === "step.delta" || chunk.event_type === "content.delta") {
             if (chunk.delta?.type === "text" && chunk.delta.text) {
               textChunks.push(chunk.delta.text);
               yield { type: "delta", text: chunk.delta.text, model: candidateModel };
@@ -560,7 +689,10 @@ export class GeminiProvider implements BaseModelProvider {
                 arguments: chunk.delta.arguments || {},
               });
             }
-          } else if (chunk.event_type === "interaction.complete" && chunk.interaction) {
+          } else if (
+            (chunk.event_type === "interaction.completed" || chunk.event_type === "interaction.complete") &&
+            chunk.interaction
+          ) {
             finalInteraction = chunk.interaction;
           }
         }
@@ -581,10 +713,12 @@ export class GeminiProvider implements BaseModelProvider {
         const error = err instanceof Error ? err : new Error(String(err));
         lastErr = error;
         const isRateLimit = /429|quota|rate limit|resource_exhausted/i.test(error.message);
-        const isRetryable =
-          isRateLimit || /404|not found|unsupported|503|unavailable|overloaded|502|504|timeout/i.test(error.message);
+        const isTimeoutOrOverload = /503|unavailable|overloaded|502|504|timeout/i.test(error.message);
+        const isRetryable = isRateLimit || isTimeoutOrOverload || /404|not found|unsupported/i.test(error.message);
         if (isRateLimit) {
           this.modelCooldowns.set(candidateModel, Date.now() + 60_000);
+        } else if (isTimeoutOrOverload) {
+          this.modelCooldowns.set(candidateModel, Date.now() + 180_000);
         }
         if (isRetryable && !this.clientOverride) {
           continue;
@@ -618,9 +752,10 @@ export async function geminiGoogleSearch(options: {
   const ai = createStandardGeminiClient(apiKey);
   try {
     const interaction = await (ai.interactions.create as (p: Record<string, unknown>) => Promise<unknown>)({
-      model: "gemini-4-hydrogen",
+      model: "gemini-helium",
       input: `Search the web and provide an accurate, concise, up-to-date factual answer for: ${cleanQuery}`,
       tools: [{ type: "google_search" }],
+      generation_config: { thinking_level: "low" },
       store: false,
     });
     const parsed = parseInteractionOutputs(interaction);
@@ -736,25 +871,18 @@ export async function synthesizeSpeechWithGemini(options: {
   const voice = options.voiceName || "Charon";
   const audioAi = createAudioGeminiClient(apiKey);
   try {
-    const interaction = (await (audioAi.interactions.create as (p: Record<string, unknown>) => Promise<unknown>)({
+    const interaction = await (audioAi.interactions.create as (p: Record<string, unknown>) => Promise<unknown>)({
       model: "gemini-3.8-flash-lite-tts",
-      input: cleanText,
-      generation_config: {
-        speech_config: { voice },
-      },
+      input: [{ type: "text", text: cleanText }],
       response_format: {
         type: "audio",
-        mime_type: "audio/wav",
+      },
+      generation_config: {
+        speech_config: [{ language: "en-US", voice }],
       },
       store: false,
-    })) as {
-      outputs?: Array<{
-        type?: string;
-        data?: string;
-        mime_type?: string;
-      }>;
-    };
-    const audioOut = (interaction.outputs || []).find((o) => o && o.type === "audio" && o.data);
+    });
+    const audioOut = extractMediaFromInteraction(interaction, "audio");
     if (!audioOut?.data) {
       return { ok: false, error: "No audio bytes returned by Gemini TTS." };
     }
@@ -794,7 +922,7 @@ export async function generateImageWithGemini(options: {
 
   const ai = createStandardGeminiClient(apiKey);
   try {
-    const interaction = (await (ai.interactions.create as (p: Record<string, unknown>) => Promise<unknown>)({
+    const interaction = await (ai.interactions.create as (p: Record<string, unknown>) => Promise<unknown>)({
       model: "gemini-3.1-flash-lite-image",
       input: cleanPrompt,
       response_format: {
@@ -802,14 +930,8 @@ export async function generateImageWithGemini(options: {
         aspect_ratio: options.aspectRatio || "1:1",
       },
       store: false,
-    })) as {
-      outputs?: Array<{
-        type?: string;
-        data?: string;
-        mime_type?: string;
-      }>;
-    };
-    const imageOut = (interaction.outputs || []).find((o) => o && o.type === "image" && o.data);
+    });
+    const imageOut = extractMediaFromInteraction(interaction, "image");
     if (!imageOut?.data) {
       return { ok: false, error: "No image output returned by Gemini." };
     }

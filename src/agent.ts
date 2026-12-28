@@ -10649,7 +10649,9 @@ export class Agent {
         return { content: cadenceReply, toolsUsed: stageTools };
       }
 
-      let candidateContent = response.content || "I have completed this pipeline stage.";
+      let candidateContent =
+        response.content ||
+        "My apologies, Sir — I didn't receive a clear response from the model just now. Please ask once more.";
       if (isGenericRefusal(candidateContent)) {
         // Retry once cleanly with only the current turn (zero poisoned history) if the request is actually legal/safe
         const preCheck = preScreen(stageMessage);

@@ -177,11 +177,16 @@ test("API endpoints: /health, /api/config/hud (Pi vs Workstation), /api/roster, 
       voiceTag: string;
       selectedAI: string;
       engine: string;
+      audio_base64?: string;
     };
     assert.equal(ttsBody.selectedAI, "T.E.M.P.A.D.");
     assert.equal(ttsBody.voiceTag, "en-US-Digital");
     assert.equal(ttsBody.piperModel, "en_US-norman-medium.onnx");
-    assert.equal(ttsBody.engine, "web_speech_fallback");
+    assert.ok(
+      ttsBody.engine === "web_speech_fallback" ||
+        (ttsBody.engine === "gemini_tts" && Boolean(ttsBody.audio_base64)),
+      `Unexpected TTS engine: ${ttsBody.engine}`
+    );
 
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",

@@ -755,6 +755,35 @@ export class LocalAssistantSuite {
         fetched_at_ms INTEGER NOT NULL
       );
     `);
+    this.enforceMonotonicSequences();
+  }
+
+  private enforceMonotonicSequences(): void {
+    const seqTables = [
+      "routines",
+      "calendar_events",
+      "notes",
+      "alarms",
+      "focus_sessions",
+      "voice_shortcuts",
+      "photos",
+      "conversation_handoff",
+    ];
+    for (const tbl of seqTables) {
+      try {
+        const maxRow = this.db.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${tbl}`).get() as { max_id: number } | undefined;
+        const maxId = Number(maxRow?.max_id || 0);
+        if (maxId <= 0) continue;
+        const seqRow = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(tbl) as { seq: number } | undefined;
+        if (!seqRow) {
+          this.db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(tbl, maxId);
+        } else if (Number(seqRow.seq) < maxId) {
+          this.db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = ?").run(maxId, tbl);
+        }
+      } catch {
+        // ignore if sqlite_sequence is unavailable
+      }
+    }
   }
 
   private encryptSecret(plain: string): string {
@@ -798,6 +827,17 @@ export class LocalAssistantSuite {
          ON CONFLICT(owner_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
       )
       .run(normalizeOwner(ownerId), key, JSON.stringify(value), new Date().toISOString());
+  }
+
+  getLastWeatherCity(ownerId?: string): string | null {
+    const val = this.getSetting<string>(normalizeOwner(ownerId), "last_weather_city", "");
+    return typeof val === "string" && val.trim() ? val.trim() : null;
+  }
+
+  setLastWeatherCity(ownerId: string | undefined, city: string): void {
+    const clean = String(city || "").trim();
+    if (!clean) return;
+    this.setSetting(normalizeOwner(ownerId), "last_weather_city", clean.slice(0, 120));
   }
 
   startScheduler(): void {
@@ -1559,8 +1599,118 @@ export class LocalAssistantSuite {
     return { status: "success", topics: useTopics, headlines };
   }
 
-  // ==================== 6. WEATHER BRIEFING (OPEN-METEO, NO API KEY) ====================
-  async getWeatherBriefing(cityQuery: string, coords?: { lat: number; lon: number; timezone?: string }): Promise<WeatherForecastResult> {
+  // ==================== 6. WEATHER BRIEFING (OPEN-METEO + FUZZY GEO + RETRY + MET.NO FALLBACK) ====================
+  private buildPlaceQueryVariants(rawPlace: string): string[] {
+    const cleaned = String(rawPlace || "")
+      .replace(/[?!.,;:()[\]{}"']/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!cleaned) return [];
+    const variants: string[] = [];
+    const push = (v: string) => {
+      const t = v.trim();
+      if (t.length >= 2 && !variants.some((x) => x.toLowerCase() === t.toLowerCase())) {
+        variants.push(t);
+      }
+    };
+    push(cleaned);
+    const noLeadingPrep = cleaned.replace(/^(?:in|at|for|around|near|of|the)\s+/i, "").trim();
+    push(noLeadingPrep);
+    const commaParts = String(rawPlace || "").split(",").map((p) => p.trim()).filter(Boolean);
+    if (commaParts.length > 1) push(commaParts[0]);
+    const words = noLeadingPrep.split(/\s+/).filter((w) => w.length >= 2);
+    if (words.length > 1) {
+      push(words.slice(0, -1).join(" "));
+      push(words[0]);
+    }
+    return variants;
+  }
+
+  private pickBestGeoMatch(
+    query: string,
+    results: Array<{ name: string; country?: string; latitude: number; longitude: number; timezone?: string; population?: number }>
+  ) {
+    if (!results.length) return null;
+    const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    const q = norm(query);
+    const scored = results.map((r) => {
+      const n = norm(String(r.name || ""));
+      let score = 0;
+      if (n === q) score += 100;
+      else if (n.startsWith(q) || q.startsWith(n)) score += 60;
+      else if (n.includes(q) || q.includes(n)) score += 35;
+      score += Math.min(20, Math.log10(Math.max(10, Number(r.population || 10))));
+      return { r, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0]?.r ?? results[0];
+  }
+
+  private async geocodePlaceFuzzy(
+    rawPlace: string
+  ): Promise<{ lat: number; lon: number; name: string; timezone?: string } | null> {
+    const variants = this.buildPlaceQueryVariants(rawPlace);
+    for (const q of variants) {
+      try {
+        const geoUrl = validateSafePublicUrl(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`
+        );
+        const geoRes = await this.fetchImpl(geoUrl.toString(), {
+          headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (!geoRes.ok) continue;
+        const geoJson = (await geoRes.json()) as {
+          results?: Array<{
+            name: string;
+            country?: string;
+            latitude: number;
+            longitude: number;
+            timezone?: string;
+            population?: number;
+          }>;
+        };
+        const hit = this.pickBestGeoMatch(q, geoJson.results || []);
+        if (hit && typeof hit.latitude === "number" && typeof hit.longitude === "number") {
+          return {
+            lat: hit.latitude,
+            lon: hit.longitude,
+            name: hit.country ? `${hit.name}, ${hit.country}` : hit.name,
+            timezone: hit.timezone,
+          };
+        }
+      } catch {
+        // try next variant
+      }
+    }
+    // Secondary geocoder fallback (OpenStreetMap Nominatim)
+    try {
+      const nomUrl = validateSafePublicUrl(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(rawPlace)}&format=json&limit=1`
+      );
+      const nomRes = await this.fetchImpl(nomUrl.toString(), {
+        headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (nomRes.ok) {
+        const arr = (await nomRes.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+        const first = arr?.[0];
+        if (first && Number.isFinite(Number(first.lat)) && Number.isFinite(Number(first.lon))) {
+          const shortName = String(first.display_name || rawPlace).split(",").slice(0, 2).join(",").trim();
+          return { lat: Number(first.lat), lon: Number(first.lon), name: shortName || rawPlace };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  async getWeatherBriefing(
+    cityQuery: string,
+    coords?: { lat: number; lon: number; timezone?: string },
+    ownerId?: string
+  ): Promise<WeatherForecastResult> {
     const cleanCity = String(cityQuery || "").trim();
     let lat = coords?.lat;
     let lon = coords?.lon;
@@ -1577,99 +1727,148 @@ export class LocalAssistantSuite {
             current: null,
             today: null,
             tomorrow: null,
-            summary: "Tell me which city or allow location access to get the weather briefing.",
+            summary: "Tell me which location or allow location access to check the weather.",
             error: "missing_location",
           };
         }
-        const geoUrl = validateSafePublicUrl(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanCity)}&count=1&format=json`
-        );
-        const geoRes = await this.fetchImpl(geoUrl.toString(), {
-          headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
-          signal: AbortSignal.timeout(6_000),
-        });
-        if (!geoRes.ok) throw new Error(`Geocoding failed (HTTP ${geoRes.status})`);
-        const geoJson = (await geoRes.json()) as { results?: Array<{ name: string; country?: string; latitude: number; longitude: number; timezone?: string }> };
-        const hit = geoJson.results?.[0];
+        const hit = await this.geocodePlaceFuzzy(cleanCity);
         if (!hit) throw new Error(`Location "${cleanCity}" not found.`);
-        lat = hit.latitude;
-        lon = hit.longitude;
-        resolvedName = hit.country ? `${hit.name}, ${hit.country}` : hit.name;
+        lat = hit.lat;
+        lon = hit.lon;
+        resolvedName = hit.name;
         timezone = hit.timezone || timezone;
       }
 
-      const fcUrl = validateSafePublicUrl(
-        `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(lat))}&longitude=${encodeURIComponent(String(lon))}` +
-          `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
-          `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
-          `&timezone=${encodeURIComponent(timezone)}&forecast_days=2`
+      const fetchOpenMeteo = async (tzParam: string) => {
+        const fcUrl = validateSafePublicUrl(
+          `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(lat))}&longitude=${encodeURIComponent(String(lon))}` +
+            `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+            `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+            `&timezone=${encodeURIComponent(tzParam)}&forecast_days=2`
+        );
+        const fcRes = await this.fetchImpl(fcUrl.toString(), {
+          headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
+          signal: AbortSignal.timeout(7_000),
+        });
+        if (!fcRes.ok) throw new Error(`Open-Meteo HTTP ${fcRes.status}`);
+        return (await fcRes.json()) as {
+          timezone?: string;
+          current?: {
+            time?: string;
+            temperature_2m?: number;
+            apparent_temperature?: number;
+            relative_humidity_2m?: number;
+            wind_speed_10m?: number;
+            weather_code?: number;
+          };
+          daily?: {
+            time?: string[];
+            weather_code?: number[];
+            temperature_2m_max?: number[];
+            temperature_2m_min?: number[];
+            precipitation_probability_max?: number[];
+          };
+        };
+      };
+
+      let data: Awaited<ReturnType<typeof fetchOpenMeteo>> | null = null;
+      try {
+        data = await fetchOpenMeteo(timezone);
+      } catch {
+        // Automatic single retry with resolved coordinates and auto timezone
+        data = await fetchOpenMeteo("auto").catch(() => null);
+      }
+
+      if (data) {
+        const cur = data.current;
+        const daily = data.daily;
+        const current = cur && typeof cur.temperature_2m === "number"
+          ? {
+              temperature_c: cur.temperature_2m,
+              apparent_temperature_c: cur.apparent_temperature,
+              humidity_pct: cur.relative_humidity_2m,
+              wind_kmh: cur.wind_speed_10m,
+              condition: WMO_CODES[Number(cur.weather_code)] || "Clear",
+              observed_at: String(cur.time || new Date().toISOString()),
+            }
+          : null;
+        const today = daily?.time?.[0]
+          ? {
+              date: daily.time[0],
+              min_c: Number(daily.temperature_2m_min?.[0] ?? 0),
+              max_c: Number(daily.temperature_2m_max?.[0] ?? 0),
+              rain_prob_pct: daily.precipitation_probability_max?.[0],
+              condition: WMO_CODES[Number(daily.weather_code?.[0])] || "Clear",
+            }
+          : null;
+        const tomorrow = daily?.time?.[1]
+          ? {
+              date: daily.time[1],
+              min_c: Number(daily.temperature_2m_min?.[1] ?? 0),
+              max_c: Number(daily.temperature_2m_max?.[1] ?? 0),
+              rain_prob_pct: daily.precipitation_probability_max?.[1],
+              condition: WMO_CODES[Number(daily.weather_code?.[1])] || "Clear",
+            }
+          : null;
+        const parts: string[] = [];
+        if (current) parts.push(`Right now in **${resolvedName}**: ${current.temperature_c}°C, ${current.condition}${typeof current.humidity_pct === "number" ? `, humidity ${current.humidity_pct}%` : ""}.`);
+        if (today) parts.push(`Today: ${today.min_c}°C–${today.max_c}°C, ${today.condition}${typeof today.rain_prob_pct === "number" ? ` (${today.rain_prob_pct}% rain chance)` : ""}.`);
+        if (tomorrow) parts.push(`Tomorrow: ${tomorrow.min_c}°C–${tomorrow.max_c}°C, ${tomorrow.condition}${typeof tomorrow.rain_prob_pct === "number" ? ` (${tomorrow.rain_prob_pct}% rain chance)` : ""}.`);
+        if (ownerId && cleanCity) this.setLastWeatherCity(ownerId, resolvedName);
+        return {
+          status: "success",
+          city: resolvedName,
+          timezone: data.timezone || timezone,
+          provider: "open_meteo",
+          current,
+          today,
+          tomorrow,
+          summary: parts.join(" "),
+        };
+      }
+
+      // Secondary no-key forecast provider (MET Norway)
+      const metUrl = validateSafePublicUrl(
+        `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${encodeURIComponent(String(Number(lat).toFixed(4)))}&lon=${encodeURIComponent(String(Number(lon).toFixed(4)))}`
       );
-      const fcRes = await this.fetchImpl(fcUrl.toString(), {
+      const metRes = await this.fetchImpl(metUrl.toString(), {
         headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
         signal: AbortSignal.timeout(7_000),
       });
-      if (!fcRes.ok) throw new Error(`Open-Meteo HTTP ${fcRes.status}`);
-      const data = (await fcRes.json()) as {
-        timezone?: string;
-        current?: {
-          time?: string;
-          temperature_2m?: number;
-          apparent_temperature?: number;
-          relative_humidity_2m?: number;
-          wind_speed_10m?: number;
-          weather_code?: number;
-        };
-        daily?: {
-          time?: string[];
-          weather_code?: number[];
-          temperature_2m_max?: number[];
-          temperature_2m_min?: number[];
-          precipitation_probability_max?: number[];
+      if (!metRes.ok) throw new Error(`Fallback weather HTTP ${metRes.status}`);
+      const metJson = (await metRes.json()) as {
+        properties?: {
+          timeseries?: Array<{
+            time?: string;
+            data?: {
+              instant?: { details?: { air_temperature?: number; relative_humidity?: number; wind_speed?: number } };
+              next_6_hours?: { summary?: { symbol_code?: string } };
+            };
+          }>;
         };
       };
-      const cur = data.current;
-      const daily = data.daily;
-      const current = cur && typeof cur.temperature_2m === "number"
-        ? {
-            temperature_c: cur.temperature_2m,
-            apparent_temperature_c: cur.apparent_temperature,
-            humidity_pct: cur.relative_humidity_2m,
-            wind_kmh: cur.wind_speed_10m,
-            condition: WMO_CODES[Number(cur.weather_code)] || "Unknown",
-            observed_at: String(cur.time || new Date().toISOString()),
-          }
-        : null;
-      const today = daily?.time?.[0]
-        ? {
-            date: daily.time[0],
-            min_c: Number(daily.temperature_2m_min?.[0] ?? 0),
-            max_c: Number(daily.temperature_2m_max?.[0] ?? 0),
-            rain_prob_pct: daily.precipitation_probability_max?.[0],
-            condition: WMO_CODES[Number(daily.weather_code?.[0])] || "Unknown",
-          }
-        : null;
-      const tomorrow = daily?.time?.[1]
-        ? {
-            date: daily.time[1],
-            min_c: Number(daily.temperature_2m_min?.[1] ?? 0),
-            max_c: Number(daily.temperature_2m_max?.[1] ?? 0),
-            rain_prob_pct: daily.precipitation_probability_max?.[1],
-            condition: WMO_CODES[Number(daily.weather_code?.[1])] || "Unknown",
-          }
-        : null;
-      const parts: string[] = [];
-      if (current) parts.push(`Right now in **${resolvedName}**: ${current.temperature_c}°C, ${current.condition}${typeof current.humidity_pct === "number" ? `, humidity ${current.humidity_pct}%` : ""}.`);
-      if (today) parts.push(`Today: ${today.min_c}°C–${today.max_c}°C, ${today.condition}${typeof today.rain_prob_pct === "number" ? ` (${today.rain_prob_pct}% rain chance)` : ""}.`);
-      if (tomorrow) parts.push(`Tomorrow: ${tomorrow.min_c}°C–${tomorrow.max_c}°C, ${tomorrow.condition}${typeof tomorrow.rain_prob_pct === "number" ? ` (${tomorrow.rain_prob_pct}% rain chance)` : ""}.`);
+      const first = metJson.properties?.timeseries?.[0];
+      const details = first?.data?.instant?.details;
+      if (typeof details?.air_temperature !== "number") {
+        throw new Error("Weather forecast payload unavailable.");
+      }
+      const cond = String(first?.data?.next_6_hours?.summary?.symbol_code || "current conditions").replace(/_/g, " ");
+      if (ownerId && cleanCity) this.setLastWeatherCity(ownerId, resolvedName);
       return {
         status: "success",
         city: resolvedName,
-        timezone: data.timezone || timezone,
-        provider: "open_meteo",
-        current,
-        today,
-        tomorrow,
-        summary: parts.join(" "),
+        timezone,
+        provider: "met_no",
+        current: {
+          temperature_c: details.air_temperature,
+          humidity_pct: details.relative_humidity,
+          wind_kmh: typeof details.wind_speed === "number" ? Math.round(details.wind_speed * 3.6) : undefined,
+          condition: cond,
+          observed_at: String(first?.time || new Date().toISOString()),
+        },
+        today: null,
+        tomorrow: null,
+        summary: `Right now in **${resolvedName}**: ${details.air_temperature}°C, ${cond}${typeof details.relative_humidity === "number" ? `, humidity ${details.relative_humidity}%` : ""}.`,
       };
     } catch (err) {
       return {
@@ -1686,7 +1885,79 @@ export class LocalAssistantSuite {
     }
   }
 
-  // ==================== 7. MUSIC CONTROL (AUDIUS + RADIO BROWSER + YT EMBED) ====================
+  // ==================== 7. MUSIC CONTROL (AUDIUS + RADIO BROWSER + YT EMBED + GENERIC FALLBACK) ====================
+  private async fetchAudiusTracks(endpoint: string): Promise<MusicTrack[]> {
+    const out: MusicTrack[] = [];
+    try {
+      const url = validateSafePublicUrl(endpoint);
+      const res = await this.fetchImpl(url.toString(), {
+        headers: { Accept: "application/json", "User-Agent": "VISION-Mindscape/1.0" },
+        signal: AbortSignal.timeout(7_000),
+      });
+      if (!res.ok) return out;
+      const json = (await res.json()) as {
+        data?: Array<{
+          id: string;
+          title?: string;
+          duration?: number;
+          user?: { name?: string };
+          artwork?: { "150x150"?: string };
+        }>;
+      };
+      for (const item of json.data || []) {
+        if (!item?.id) continue;
+        out.push({
+          id: `audius_${item.id}`,
+          title: String(item.title || "Untitled track"),
+          artist: String(item.user?.name || "Audius Artist"),
+          source: "audius",
+          stream_url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(item.id)}/stream?app_name=vision_mindscape`,
+          embed_url: null,
+          duration_sec: typeof item.duration === "number" ? item.duration : undefined,
+          artwork_url: item.artwork?.["150x150"] || null,
+        });
+      }
+    } catch {
+      // fall through
+    }
+    return out;
+  }
+
+  private async fetchRadioTracks(endpoint: string): Promise<MusicTrack[]> {
+    const out: MusicTrack[] = [];
+    try {
+      const url = validateSafePublicUrl(endpoint);
+      const res = await this.fetchImpl(url.toString(), {
+        headers: { Accept: "application/json", "User-Agent": "VISION-Mindscape/1.0" },
+        signal: AbortSignal.timeout(7_000),
+      });
+      if (!res.ok) return out;
+      const list = (await res.json()) as Array<{
+        stationuuid: string;
+        name?: string;
+        country?: string;
+        url_resolved?: string;
+        favicon?: string;
+      }>;
+      for (const st of list || []) {
+        const stream = String(st.url_resolved || "").trim();
+        if (!/^https:\/\//i.test(stream)) continue;
+        out.push({
+          id: `radio_${st.stationuuid}`,
+          title: String(st.name || "Live Radio"),
+          artist: st.country ? `Radio · ${st.country}` : "Live Radio",
+          source: "radio",
+          stream_url: stream,
+          embed_url: null,
+          artwork_url: /^https:\/\//i.test(String(st.favicon || "")) ? String(st.favicon) : null,
+        });
+      }
+    } catch {
+      // fall through
+    }
+    return out;
+  }
+
   async searchPlayableMusic(query: string): Promise<{ status: "success" | "error"; tracks: MusicTrack[]; error?: string }> {
     const clean = String(query || "").trim();
     const ytMatch = clean.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
@@ -1708,86 +1979,64 @@ export class LocalAssistantSuite {
     }
 
     const tracks: MusicTrack[] = [];
-    // 1. Audius public discovery API (zero API key, direct playable stream URLs)
-    try {
-      const endpoint = clean
-        ? `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(clean)}&app_name=vision_mindscape&limit=8`
-        : `https://discoveryprovider.audius.co/v1/tracks/trending?app_name=vision_mindscape&limit=8`;
-      const url = validateSafePublicUrl(endpoint);
-      const res = await this.fetchImpl(url.toString(), {
-        headers: { Accept: "application/json", "User-Agent": "VISION-Mindscape/1.0" },
-        signal: AbortSignal.timeout(7_000),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          data?: Array<{
-            id: string;
-            title?: string;
-            duration?: number;
-            user?: { name?: string };
-            artwork?: { "150x150"?: string };
-          }>;
-        };
-        for (const item of json.data || []) {
-          if (!item?.id) continue;
-          tracks.push({
-            id: `audius_${item.id}`,
-            title: String(item.title || "Untitled track"),
-            artist: String(item.user?.name || "Audius Artist"),
-            source: "audius",
-            stream_url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(item.id)}/stream?app_name=vision_mindscape`,
-            embed_url: null,
-            duration_sec: typeof item.duration === "number" ? item.duration : undefined,
-            artwork_url: item.artwork?.["150x150"] || null,
-          });
-        }
+    const seenUrls = new Set<string>();
+    const appendUnique = (items: MusicTrack[]) => {
+      for (const t of items) {
+        const key = t.stream_url || t.embed_url || t.id;
+        if (!key || seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        tracks.push(t);
       }
-    } catch {
-      // fall through to Radio Browser
+    };
+
+    const distilled = clean
+      .replace(/\b(?:please|some|any|good|nice|music|songs?|tracks?|tunes?|audio|radio|station|fm|live|play|put|on|me|for|the|a|an|of|to|i|want|would|like|hear|listen|something)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    // 1. Specific Audius search
+    if (clean) {
+      appendUnique(
+        await this.fetchAudiusTracks(
+          `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(clean)}&app_name=vision_mindscape&limit=8`
+        )
+      );
+    }
+    // 2. Broader distilled keyword search on Audius
+    if (tracks.length === 0 && distilled && distilled.toLowerCase() !== clean.toLowerCase()) {
+      appendUnique(
+        await this.fetchAudiusTracks(
+          `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(distilled)}&app_name=vision_mindscape&limit=8`
+        )
+      );
+    }
+    // 3. Guaranteed generic playable fallback via Audius trending
+    if (tracks.length === 0) {
+      appendUnique(
+        await this.fetchAudiusTracks(
+          `https://discoveryprovider.audius.co/v1/tracks/trending?app_name=vision_mindscape&limit=8`
+        )
+      );
     }
 
-    // 2. Radio Browser fallback / radio stations (zero API key, live MP3/AAC streams)
+    // 4. Radio Browser specific search, then generic top-voted live stations
     if (tracks.length < 3 || /\bradio|station|fm\b/i.test(clean)) {
-      try {
-        const searchTerm = clean.replace(/\b(?:radio|station|fm|live|music|play)\b/gi, "").trim();
-        const url = validateSafePublicUrl(
-          searchTerm
-            ? `https://de1.api.radio-browser.info/json/stations/search?name=${encodeURIComponent(searchTerm)}&hidebroken=true&order=clickcount&reverse=true&limit=5`
-            : `https://de1.api.radio-browser.info/json/stations/topvote/5`
+      if (distilled) {
+        appendUnique(
+          await this.fetchRadioTracks(
+            `https://de1.api.radio-browser.info/json/stations/search?name=${encodeURIComponent(distilled)}&hidebroken=true&order=clickcount&reverse=true&limit=5`
+          )
         );
-        const res = await this.fetchImpl(url.toString(), {
-          headers: { Accept: "application/json", "User-Agent": "VISION-Mindscape/1.0" },
-          signal: AbortSignal.timeout(7_000),
-        });
-        if (res.ok) {
-          const list = (await res.json()) as Array<{
-            stationuuid: string;
-            name?: string;
-            country?: string;
-            url_resolved?: string;
-            favicon?: string;
-          }>;
-          for (const st of list || []) {
-            const stream = String(st.url_resolved || "").trim();
-            if (!/^https:\/\//i.test(stream)) continue;
-            tracks.push({
-              id: `radio_${st.stationuuid}`,
-              title: String(st.name || "Live Radio"),
-              artist: st.country ? `Radio · ${st.country}` : "Live Radio",
-              source: "radio",
-              stream_url: stream,
-              embed_url: null,
-              artwork_url: /^https:\/\//i.test(String(st.favicon || "")) ? String(st.favicon) : null,
-            });
-          }
-        }
-      } catch {
-        // ignore
+      }
+      if (tracks.length === 0) {
+        appendUnique(
+          await this.fetchRadioTracks(`https://de1.api.radio-browser.info/json/stations/topvote/5`)
+        );
       }
     }
 
     if (tracks.length === 0) {
-      return { status: "error", tracks: [], error: "No playable audio streams found right now." };
+      return { status: "error", tracks: [], error: "No playable audio streams reachable right now." };
     }
     return { status: "success", tracks };
   }

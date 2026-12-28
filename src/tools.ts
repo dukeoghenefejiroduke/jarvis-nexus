@@ -408,7 +408,7 @@ export class ToolRegistry {
         const hour = Number.isFinite(Number(hourPart)) ? Number(hourPart) % 24 : now.getHours();
         const period =
           hour < 5
-            ? "late night"
+            ? "night"
             : hour < 12
               ? "morning"
               : hour < 17
