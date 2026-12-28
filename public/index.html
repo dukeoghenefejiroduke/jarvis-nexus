@@ -1292,29 +1292,270 @@
         #holoImageModal {
             position: fixed;
             inset: 0;
-            z-index: 2250;
-            background: rgba(2, 6, 23, 0.88);
-            backdrop-filter: blur(8px);
+            z-index: 4200;
+            background: rgba(2, 6, 23, 0.96);
+            backdrop-filter: blur(14px);
             display: none;
             flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 18px;
-            gap: 12px;
+            align-items: stretch;
+            justify-content: space-between;
+            padding: 14px 16px;
+            gap: 10px;
+            color: var(--text-primary);
+            user-select: none;
         }
 
         #holoImageModal.open {
             display: flex;
         }
 
+        .fm-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            z-index: 2;
+        }
+
+        .fm-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            flex: 1;
+        }
+
+        .fm-stage {
+            position: relative;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            border-radius: 12px;
+            border: 1px solid rgba(56, 189, 248, 0.22);
+            background: radial-gradient(circle at 50% 45%, rgba(14, 116, 144, 0.16), rgba(2, 6, 23, 0.98) 70%);
+        }
+
         #holoImageModal img {
-            max-width: min(94vw, 980px);
-            max-height: 78vh;
-            border-radius: 10px;
-            border: 1px solid var(--accent-border);
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+            max-width: 100%;
+            max-height: 100%;
+            border-radius: 8px;
             object-fit: contain;
             background: #040711;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+            transition: transform 0.16s ease;
+            transform-origin: center center;
+            cursor: zoom-in;
+        }
+
+        #fmVideoEl {
+            display: none;
+            width: 100%;
+            height: 100%;
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            background: #000;
+            border-radius: 8px;
+        }
+
+        .fm-audio-stage {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            width: min(820px, 100%);
+            max-height: 100%;
+            padding: 18px 20px;
+            gap: 14px;
+            overflow-y: auto;
+        }
+
+        .fm-eq {
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            gap: 6px;
+            height: 68px;
+            padding: 8px 18px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(56, 189, 248, 0.28);
+        }
+
+        .fm-eq span {
+            width: 6px;
+            height: 14px;
+            border-radius: 4px;
+            background: linear-gradient(180deg, #38bdf8, #0284c7);
+            opacity: 0.55;
+            transition: height 0.18s ease, opacity 0.18s ease;
+        }
+
+        .fm-eq.playing span {
+            opacity: 1;
+            animation: fmEqPulse 0.9s ease-in-out infinite;
+        }
+
+        .fm-eq.playing span:nth-child(2) { animation-delay: 0.12s; }
+        .fm-eq.playing span:nth-child(3) { animation-delay: 0.24s; }
+        .fm-eq.playing span:nth-child(4) { animation-delay: 0.36s; }
+        .fm-eq.playing span:nth-child(5) { animation-delay: 0.18s; }
+        .fm-eq.playing span:nth-child(6) { animation-delay: 0.42s; }
+        .fm-eq.playing span:nth-child(7) { animation-delay: 0.08s; }
+
+        @keyframes fmEqPulse {
+            0%, 100% { height: 14px; }
+            50% { height: 50px; }
+        }
+
+        .fm-yt-wrap {
+            display: none;
+            width: min(920px, 100%);
+            aspect-ratio: 16 / 9;
+            max-height: 52vh;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid var(--accent-border);
+            background: #000;
+        }
+
+        .fm-yt-wrap iframe {
+            width: 100% !important;
+            height: 100% !important;
+            margin-top: 0 !important;
+            border: 0 !important;
+        }
+
+        .fm-queue {
+            width: 100%;
+            max-height: 170px;
+            overflow-y: auto;
+            border-top: 1px solid rgba(148, 163, 184, 0.2);
+            padding-top: 8px;
+            display: none;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .fm-queue-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 10px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.55);
+            border: 1px solid transparent;
+            color: var(--text-primary);
+            font-size: 0.8rem;
+            cursor: pointer;
+            text-align: left;
+            width: 100%;
+        }
+
+        .fm-queue-item:hover {
+            border-color: rgba(56, 189, 248, 0.4);
+        }
+
+        .fm-queue-item.active {
+            border-color: var(--accent-border);
+            background: rgba(14, 116, 144, 0.28);
+        }
+
+        .fm-nav-btn {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            z-index: 3;
+            background: rgba(2, 6, 23, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            color: #f8fafc;
+            width: 42px;
+            height: 42px;
+            border-radius: 999px;
+            font-size: 1.25rem;
+            cursor: pointer;
+            display: none;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .fm-nav-btn:hover {
+            border-color: var(--accent-border);
+            background: rgba(14, 116, 144, 0.45);
+        }
+
+        .fm-nav-prev { left: 12px; }
+        .fm-nav-next { right: 12px; }
+
+        .fm-controls {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            z-index: 2;
+        }
+
+        .fm-controls-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .fm-scrub-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: min(820px, 100%);
+            margin: 0 auto;
+            font-size: 0.74rem;
+            color: #cbd5e1;
+        }
+
+        .fm-scrub-row input[type="range"],
+        #suiteMusicProgress {
+            flex: 1;
+            accent-color: #38bdf8;
+            cursor: pointer;
+        }
+
+        .fm-caption {
+            text-align: center;
+            font-size: 0.8rem;
+            color: #cbd5e1;
+            max-width: min(92vw, 860px);
+            margin: 0 auto;
+            white-space: pre-wrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-height: 2.8em;
+        }
+
+        .chat-media-audio-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        #suiteMusicInfo {
+            cursor: pointer;
+            border-radius: 6px;
+            padding: 2px 4px;
+            transition: background 0.15s ease;
+        }
+
+        #suiteMusicInfo:hover {
+            background: rgba(56, 189, 248, 0.12);
+        }
+
+        #liveVideoPreview {
+            cursor: zoom-in;
         }
 
         .message.assistant {
@@ -2797,7 +3038,7 @@
 
                 <div id="mediaStrip" class="media-strip">
                     <div class="media-preview-box">
-                        <video id="liveVideoPreview" autoplay muted playsinline style="display:none;"></video>
+                        <video id="liveVideoPreview" autoplay muted playsinline style="display:none;" title="Click to open full screen" onclick="openFullscreenVideoEl(this, 'Live Camera / Screen Preview')"></video>
                         <img id="capturedImagePreview" alt="Attached image" style="display:none; cursor:zoom-in;" title="Click to enlarge" onclick="if(this.src) showHoloImageModal(this.src, attachedImageLabel || 'Attached Image')">
                         <div id="visionOverlayCallouts" class="vision-overlay-callouts" aria-live="polite"></div>
                     </div>
@@ -6624,7 +6865,7 @@
                 mediaPreviewParts.push(`<img src="${escapeHtml(userPreviewSrc)}" alt="${escapeHtml(userPreviewLabel)}" title="Click to inspect full image" onclick="showHoloImageModal(this.src, '${escapeJsString(userPreviewLabel)}')">`);
             }
             if (userAudioSrc) {
-                mediaPreviewParts.push(`<audio class="user-audio-player" controls preload="metadata" src="${escapeHtml(userAudioSrc)}"></audio>`);
+                mediaPreviewParts.push(`<div class="chat-media-audio-wrap"><audio class="user-audio-player" controls preload="metadata" src="${escapeHtml(userAudioSrc)}" ondblclick="openFullscreenAudioSrc(this.currentSrc || this.src, 'Voice Clip')"></audio><button type="button" class="btn btn-secondary btn-sm" onclick="openFullscreenAudioSrc('${escapeJsString(userAudioSrc)}', 'Voice Clip')" title="Open audio full screen">Full Screen</button></div>`);
             }
             const filePreviewChips = attachedComposerFiles.map(f => `<span class="composer-file-chip" style="margin-right:6px;"><span class="mono" style="color:var(--accent); font-weight:700;">FILE</span><span class="composer-file-chip-name">${escapeHtml(f.name)}</span></span>`).join('');
             const userMediaHtml = (mediaPreviewParts.length || filePreviewChips)
@@ -8764,7 +9005,18 @@
             return group;
         }
 
-        function showHoloImageModal(src, label) {
+        function showHoloImageModal(src, label, galleryOpts) {
+            if (typeof window.openFullscreenMedia === 'function') {
+                window.openFullscreenMedia({
+                    kind: 'image',
+                    src: src,
+                    title: label || 'Visual Frame Inspection',
+                    caption: (galleryOpts && galleryOpts.caption) || '',
+                    items: galleryOpts && Array.isArray(galleryOpts.items) ? galleryOpts.items : null,
+                    index: galleryOpts && typeof galleryOpts.index === 'number' ? galleryOpts.index : 0
+                });
+                return;
+            }
             const modal = document.getElementById('holoImageModal');
             const img = document.getElementById('holoImageModalImg');
             const titleEl = document.getElementById('holoImageModalTitle');
@@ -8775,6 +9027,10 @@
         }
 
         function closeHoloImageModal() {
+            if (typeof window.closeFullscreenMedia === 'function') {
+                window.closeFullscreenMedia();
+                return;
+            }
             const modal = document.getElementById('holoImageModal');
             const img = document.getElementById('holoImageModalImg');
             if (modal) modal.classList.remove('open');
@@ -15253,7 +15509,10 @@
                 <span id="holoInspectorTitle" class="holo-inspector-title">3D Assembly Schematic</span>
                 <span id="holoInspectorMeta" class="holo-inspector-meta">Interactive Wireframe</span>
             </div>
-            <button type="button" id="holoInspectorCloseBtn" class="btn btn-secondary btn-sm" onclick="closeHoloInspector()">Close (Esc)</button>
+            <div style="display:flex; gap:6px; align-items:center;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleElementFullscreen(document.getElementById('holoInspectorModal'), this)">Full Screen</button>
+                <button type="button" id="holoInspectorCloseBtn" class="btn btn-secondary btn-sm" onclick="closeHoloInspector()">Close (Esc)</button>
+            </div>
         </div>
         <div class="holo-inspector-stage">
             <canvas id="holoInspectorCanvas"></canvas>
@@ -15296,12 +15555,62 @@
             </div>
         </div>
     </div>
-    <div id="holoImageModal" role="dialog" aria-modal="true" aria-label="Visual Frame Inspection" onclick="if(event.target===this) closeHoloImageModal()">
-        <div style="display:flex; align-items:center; justify-content:space-between; width:min(94vw, 980px);">
-            <span id="holoImageModalTitle" class="mono" style="font-size:0.84rem; color:var(--text-primary); font-weight:600;">Visual Frame Inspection</span>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="closeHoloImageModal()">Close (Esc)</button>
+    <div id="holoImageModal" role="dialog" aria-modal="true" aria-label="Fullscreen Media Viewer" onclick="if(event.target===this) closeHoloImageModal()">
+        <div class="fm-header">
+            <div class="fm-title-wrap">
+                <span id="fmKindBadge" class="hud-badge hud-badge-info">MEDIA</span>
+                <span id="holoImageModalTitle" class="mono" style="font-size:0.86rem; color:var(--text-primary); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Visual Frame Inspection</span>
+                <span id="fmCounter" class="mono" style="font-size:0.74rem; color:#94a3b8;"></span>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <button type="button" id="fmNativeFsBtn" class="btn btn-secondary btn-sm" onclick="toggleElementFullscreen(document.getElementById('holoImageModal'), this)">Full Screen</button>
+                <button type="button" id="fmDownloadBtn" class="btn btn-secondary btn-sm" style="display:none;" onclick="fmDownloadCurrent()">Download</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeHoloImageModal()">Close (Esc)</button>
+            </div>
         </div>
-        <img id="holoImageModalImg" alt="Enlarged attached frame">
+        <div id="fmStage" class="fm-stage" onclick="if(event.target===this) closeHoloImageModal()">
+            <button type="button" id="fmPrevBtn" class="fm-nav-btn fm-nav-prev" onclick="fmStep(-1)" aria-label="Previous media">&lsaquo;</button>
+            <img id="holoImageModalImg" alt="Enlarged media" onclick="fmToggleQuickZoom()" onwheel="fmWheelZoom(event)">
+            <video id="fmVideoEl" controls playsinline></video>
+            <div id="fmAudioStage" class="fm-audio-stage">
+                <div id="fmEqBars" class="fm-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+                <div id="fmAudioTitle" style="font-size:1.18rem; font-weight:700; text-align:center; max-width:100%;">Not playing</div>
+                <div id="fmAudioSubtitle" style="font-size:0.84rem; color:#94a3b8; text-align:center;"></div>
+                <div id="fmYtWrap" class="fm-yt-wrap"></div>
+                <audio id="fmStandaloneAudio" preload="metadata" style="display:none;"></audio>
+                <div id="fmScrubRow" class="fm-scrub-row">
+                    <span id="fmTimeElapsed" class="mono">0:00</span>
+                    <input type="range" id="fmScrubSlider" min="0" max="100" step="0.1" value="0" aria-label="Seek media position" oninput="fmSeek(this.value)">
+                    <span id="fmTimeDuration" class="mono">0:00</span>
+                </div>
+                <div class="fm-controls-row">
+                    <button type="button" id="fmAudioPrevBtn" class="btn btn-secondary btn-sm" onclick="fmAudioPrev()">Prev</button>
+                    <button type="button" id="fmAudioPlayBtn" class="btn btn-sm" onclick="fmAudioToggle()">Play</button>
+                    <button type="button" id="fmAudioNextBtn" class="btn btn-secondary btn-sm" onclick="fmAudioNext()">Next</button>
+                    <button type="button" id="fmAudioMuteBtn" class="btn btn-secondary btn-sm" onclick="fmAudioToggleMute()">Mute</button>
+                    <input type="range" id="fmAudioVol" min="0" max="1" step="0.05" value="0.8" style="width:96px; accent-color:#38bdf8;" aria-label="Volume" oninput="fmAudioSetVolume(this.value)">
+                    <select id="fmAudioSpeed" class="btn btn-secondary btn-sm" aria-label="Playback speed" onchange="fmAudioSetSpeed(this.value)" style="display:none;">
+                        <option value="0.75">0.75x</option>
+                        <option value="1" selected>1x</option>
+                        <option value="1.25">1.25x</option>
+                        <option value="1.5">1.5x</option>
+                        <option value="2">2x</option>
+                    </select>
+                </div>
+                <div id="fmQueueList" class="fm-queue"></div>
+            </div>
+            <button type="button" id="fmNextBtn" class="fm-nav-btn fm-nav-next" onclick="fmStep(1)" aria-label="Next media">&rsaquo;</button>
+        </div>
+        <div class="fm-controls">
+            <div id="fmImageControls" class="fm-controls-row" style="display:none;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="fmZoomBy(-0.25)">Zoom -</button>
+                <span id="fmZoomLabel" class="mono" style="font-size:0.78rem; color:#cbd5e1; min-width:44px; text-align:center;">100%</span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="fmZoomBy(0.25)">Zoom +</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="fmRotateBy(90)">Rotate</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="fmResetTransform()">Reset</button>
+            </div>
+            <div id="fmCaption" class="fm-caption"></div>
+        </div>
     </div>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>
 
@@ -16212,20 +16521,26 @@
         })();
     </script>
     <!-- Compact Live Music Player Bar (Audius / Radio Browser / YouTube Embed) -->
-    <div id="suiteMusicBar" style="display:none; position:fixed; left:50%; transform:translateX(-50%); bottom:76px; z-index:2600; width:min(540px, calc(100vw - 24px)); background:rgba(9,16,32,0.96); border:1px solid var(--accent-border); border-radius:12px; padding:8px 12px; box-shadow:0 12px 32px rgba(0,0,0,0.55); color:#f8fafc;">
+    <div id="suiteMusicBar" style="display:none; position:fixed; left:50%; transform:translateX(-50%); bottom:76px; z-index:2600; width:min(580px, calc(100vw - 24px)); background:rgba(9,16,32,0.96); border:1px solid var(--accent-border); border-radius:12px; padding:8px 12px; box-shadow:0 12px 32px rgba(0,0,0,0.55); color:#f8fafc;">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <div style="min-width:0; flex:1;">
+            <div id="suiteMusicInfo" style="min-width:0; flex:1;" onclick="openFullscreenMusicPlayer()" title="Click to open full-screen player">
                 <div id="suiteMusicTitle" style="font-size:0.84rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Not playing</div>
                 <div id="suiteMusicArtist" style="font-size:0.72rem; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
             </div>
             <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="suiteMusicCommand('prev')">Prev</button>
             <button type="button" id="suiteMusicPlayPauseBtn" class="btn" style="padding:4px 10px; font-size:0.78rem;" onclick="suiteMusicToggle()">Pause</button>
             <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="suiteMusicCommand('next')">Next</button>
-            <input type="range" id="suiteMusicVolume" min="0" max="1" step="0.05" value="0.8" style="width:72px;" oninput="suiteMusicSetVolume(this.value)" aria-label="Music Volume">
+            <input type="range" id="suiteMusicVolume" min="0" max="1" step="0.05" value="0.8" style="width:68px;" oninput="suiteMusicSetVolume(this.value)" aria-label="Music Volume">
+            <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="openFullscreenMusicPlayer()" title="Expand full screen">Full</button>
             <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.78rem;" onclick="suiteMusicCommand('stop')">Close</button>
         </div>
+        <div id="suiteMusicScrubRow" style="display:flex; align-items:center; gap:8px; margin-top:6px; font-size:0.68rem; color:#94a3b8;">
+            <span id="suiteMusicElapsed" class="mono">0:00</span>
+            <input type="range" id="suiteMusicProgress" min="0" max="100" step="0.2" value="0" aria-label="Track progress" oninput="suiteMusicSeek(this.value)">
+            <span id="suiteMusicDuration" class="mono">0:00</span>
+        </div>
         <audio id="suiteAudioEl" style="display:none;" preload="none"></audio>
-        <iframe id="suiteYoutubeEl" style="display:none; width:100%; height:140px; border:0; border-radius:8px; margin-top:8px;" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin" title="Embedded Music Player"></iframe>
+        <iframe id="suiteYoutubeEl" style="display:none; width:100%; height:140px; border:0; border-radius:8px; margin-top:8px;" allow="autoplay; encrypted-media; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" title="Embedded Music Player"></iframe>
     </div>
 
     <!-- Assistant Suite Modal (18 Self-Hosted / No-Key Features) -->
@@ -16378,11 +16693,56 @@
             if (typeof showToast === 'function') showToast(title + ': ' + body);
         }
 
+        function fmtMediaTime(sec) {
+            if (!Number.isFinite(sec) || sec < 0) return '0:00';
+            const s = Math.floor(sec);
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const r = s % 60;
+            return h > 0 ? (h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')) : (m + ':' + String(r).padStart(2, '0'));
+        }
+
+        function syncMusicProgressUi() {
+            const audio = byId('suiteAudioEl');
+            if (!audio) return;
+            const cur = Number(audio.currentTime || 0);
+            const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+            const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+            const miniBar = byId('suiteMusicProgress');
+            const miniEl = byId('suiteMusicElapsed');
+            const miniDur = byId('suiteMusicDuration');
+            if (miniBar && document.activeElement !== miniBar) miniBar.value = String(pct);
+            if (miniEl) miniEl.textContent = fmtMediaTime(cur);
+            if (miniDur) miniDur.textContent = dur > 0 ? fmtMediaTime(dur) : '--:--';
+            if (window.__fmState && window.__fmState.kind === 'music' && typeof window.__fmSyncAudioUi === 'function') {
+                window.__fmSyncAudioUi(audio);
+            }
+        }
+
+        window.suiteMusicSeek = function (pct) {
+            const audio = byId('suiteAudioEl');
+            if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+            audio.currentTime = Math.max(0, Math.min(audio.duration, (Number(pct) / 100) * audio.duration));
+            syncMusicProgressUi();
+        };
+
         // ---- Music Player ----
         function wireAudioEvents() {
             const audio = byId('suiteAudioEl');
             if (!audio || audio.dataset.suiteWired === '1') return;
             audio.dataset.suiteWired = '1';
+            audio.addEventListener('timeupdate', syncMusicProgressUi);
+            audio.addEventListener('loadedmetadata', syncMusicProgressUi);
+            audio.addEventListener('play', () => {
+                const btn = byId('suiteMusicPlayPauseBtn');
+                if (btn) btn.textContent = 'Pause';
+                syncMusicProgressUi();
+            });
+            audio.addEventListener('pause', () => {
+                const btn = byId('suiteMusicPlayPauseBtn');
+                if (btn) btn.textContent = 'Play';
+                syncMusicProgressUi();
+            });
             audio.onended = () => {
                 suiteStreamErrors = 0;
                 if (suiteTracks.length > 1) {
@@ -16416,6 +16776,7 @@
             const titleEl = byId('suiteMusicTitle');
             const artistEl = byId('suiteMusicArtist');
             const btn = byId('suiteMusicPlayPauseBtn');
+            const scrubRow = byId('suiteMusicScrubRow');
             if (!bar || !audio || !yt || !titleEl || !artistEl || !btn) return;
             const track = suiteTracks[suiteTrackIdx];
             if (!track) {
@@ -16425,6 +16786,9 @@
                 yt.style.display = 'none';
                 yt.src = '';
                 suiteStreamErrors = 0;
+                if (window.__fmState && window.__fmState.kind === 'music' && typeof window.closeFullscreenMedia === 'function') {
+                    window.closeFullscreenMedia();
+                }
                 return;
             }
             bar.style.display = 'block';
@@ -16433,6 +16797,7 @@
             if (track.source === 'youtube' && isHttpsUrl(track.embed_url)) {
                 audio.pause();
                 audio.src = '';
+                if (scrubRow) scrubRow.style.display = 'none';
                 yt.src = track.embed_url;
                 yt.style.display = 'block';
                 btn.textContent = 'Playing';
@@ -16440,6 +16805,7 @@
             } else if (isHttpsUrl(track.stream_url)) {
                 yt.style.display = 'none';
                 yt.src = '';
+                if (scrubRow) scrubRow.style.display = 'flex';
                 audio.src = track.stream_url;
                 const volEl = byId('suiteMusicVolume');
                 audio.volume = Number(volEl ? volEl.value : 0.8);
@@ -16454,7 +16820,21 @@
                 btn.textContent = 'Play';
                 if (typeof showToast === 'function') showToast('Track URL was blocked for safety.');
             }
+            if (window.__fmState && window.__fmState.kind === 'music' && typeof window.__fmRefreshMusicStage === 'function') {
+                window.__fmRefreshMusicStage();
+            }
         }
+
+        window.__getSuiteMusicState = function () {
+            return { tracks: suiteTracks, index: suiteTrackIdx };
+        };
+
+        window.__suiteJumpToTrack = function (idx) {
+            if (!suiteTracks.length) return;
+            suiteStreamErrors = 0;
+            suiteTrackIdx = ((Number(idx) || 0) % suiteTracks.length + suiteTracks.length) % suiteTracks.length;
+            renderMusicTrack();
+        };
 
         window.suiteMusicToggle = function () {
             const audio = byId('suiteAudioEl');
@@ -16471,8 +16851,11 @@
         };
 
         window.suiteMusicSetVolume = function (val) {
+            const v = Math.max(0, Math.min(1, Number(val) || 0));
             const audio = byId('suiteAudioEl');
-            if (audio) audio.volume = Math.max(0, Math.min(1, Number(val) || 0));
+            if (audio) audio.volume = v;
+            const miniVol = byId('suiteMusicVolume');
+            if (miniVol && miniVol.value !== String(v)) miniVol.value = String(v);
         };
 
         window.suiteMusicCommand = function (cmd, val) {
@@ -16754,10 +17137,17 @@
                         '<div id="suiteNavOut"></div>';
                 } else if (tab === 'photos') {
                     const data = await suiteFetch('/api/suite/photos');
-                    const rows = (data.photos || []).map((p) =>
+                    const photos = Array.isArray(data.photos) ? data.photos : [];
+                    window.__suitePhotosGallery = photos.map((p) => ({
+                        src: '/api/suite/photos/' + Number(p.id) + '/file',
+                        title: p.filename || ('Photo #' + Number(p.id)),
+                        caption: p.description || '',
+                    }));
+                    const rows = photos.map((p, idx) =>
                         '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);gap:8px;">' +
-                        '<img src="/api/suite/photos/' + Number(p.id) + '/file" style="width:60px;height:45px;object-fit:cover;border-radius:6px;" alt="Saved capture">' +
-                        '<div style="flex:1;font-size:0.78rem;">' + safeText(p.description || p.filename) + '</div>' +
+                        '<img src="/api/suite/photos/' + Number(p.id) + '/file" data-photo-idx="' + idx + '" onclick="openSuitePhotoFullscreen(' + idx + ')" style="width:68px;height:50px;object-fit:cover;border-radius:6px;cursor:zoom-in;" title="Click to view full screen" alt="Saved capture">' +
+                        '<div style="flex:1;font-size:0.78rem;cursor:pointer;" onclick="openSuitePhotoFullscreen(' + idx + ')">' + safeText(p.description || p.filename) + '</div>' +
+                        '<button type="button" class="btn-secondary" onclick="openSuitePhotoFullscreen(' + idx + ')">Full</button>' +
                         '<button type="button" class="btn-secondary" onclick="suitePhotoDel(' + Number(p.id) + ')">Delete</button></div>'
                     ).join('');
                     box.innerHTML =
@@ -16890,6 +17280,514 @@
             const box = byId('suiteSosConfirmBox');
             if (box) box.innerHTML = '';
         };
+    })();
+    </script>
+
+    <!-- Unified Fullscreen Media Viewer & Player Controller -->
+    <script>
+    (() => {
+        const state = {
+            kind: null, // 'image' | 'video' | 'audio' | 'music'
+            items: null,
+            index: 0,
+            src: '',
+            title: '',
+            caption: '',
+            zoom: 1,
+            rotation: 0,
+            ytHomeParent: null,
+            ytHomeNext: null,
+        };
+        window.__fmState = state;
+
+        const el = (id) => document.getElementById(id);
+
+        function fmtTime(sec) {
+            if (!Number.isFinite(sec) || sec < 0) return '0:00';
+            const s = Math.floor(sec);
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const r = s % 60;
+            return h > 0 ? (h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')) : (m + ':' + String(r).padStart(2, '0'));
+        }
+
+        function applyImageTransform() {
+            const img = el('holoImageModalImg');
+            const zLabel = el('fmZoomLabel');
+            if (img) {
+                img.style.transform = `scale(${state.zoom}) rotate(${state.rotation}deg)`;
+                img.style.cursor = state.zoom > 1 ? 'zoom-out' : 'zoom-in';
+            }
+            if (zLabel) zLabel.textContent = Math.round(state.zoom * 100) + '%';
+        }
+
+        function restoreYoutubeIfMoved() {
+            const yt = el('suiteYoutubeEl');
+            if (yt && state.ytHomeParent) {
+                if (state.ytHomeNext && state.ytHomeNext.parentNode === state.ytHomeParent) {
+                    state.ytHomeParent.insertBefore(yt, state.ytHomeNext);
+                } else {
+                    state.ytHomeParent.appendChild(yt);
+                }
+                state.ytHomeParent = null;
+                state.ytHomeNext = null;
+            }
+        }
+
+        function getActiveAudio() {
+            return state.kind === 'music' ? el('suiteAudioEl') : el('fmStandaloneAudio');
+        }
+
+        function syncAudioUi(audio) {
+            if (!audio) return;
+            const eq = el('fmEqBars');
+            const playBtn = el('fmAudioPlayBtn');
+            const muteBtn = el('fmAudioMuteBtn');
+            const vol = el('fmAudioVol');
+            const slider = el('fmScrubSlider');
+            const elapsed = el('fmTimeElapsed');
+            const duration = el('fmTimeDuration');
+            const playing = !audio.paused && !audio.ended;
+            if (eq) eq.classList.toggle('playing', playing);
+            if (playBtn) playBtn.textContent = playing ? 'Pause' : 'Play';
+            if (muteBtn) muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+            if (vol && document.activeElement !== vol) vol.value = String(audio.volume);
+            const cur = Number(audio.currentTime || 0);
+            const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+            if (slider && document.activeElement !== slider) slider.value = String(dur > 0 ? Math.min(100, (cur / dur) * 100) : 0);
+            if (elapsed) elapsed.textContent = fmtTime(cur);
+            if (duration) duration.textContent = dur > 0 ? fmtTime(dur) : '--:--';
+        }
+        window.__fmSyncAudioUi = syncAudioUi;
+
+        function refreshMusicStage() {
+            const musicState = typeof window.__getSuiteMusicState === 'function' ? window.__getSuiteMusicState() : { tracks: [], index: 0 };
+            const tracks = musicState.tracks || [];
+            const idx = musicState.index || 0;
+            const track = tracks[idx];
+            const titleEl = el('fmAudioTitle');
+            const subEl = el('fmAudioSubtitle');
+            const mainTitle = el('holoImageModalTitle');
+            const counter = el('fmCounter');
+            const ytWrap = el('fmYtWrap');
+            const yt = el('suiteYoutubeEl');
+            const eq = el('fmEqBars');
+            const scrubRow = el('fmScrubRow');
+            const prevBtn = el('fmPrevBtn');
+            const nextBtn = el('fmNextBtn');
+            const audioPrev = el('fmAudioPrevBtn');
+            const audioNext = el('fmAudioNextBtn');
+            const speedSel = el('fmAudioSpeed');
+            const dlBtn = el('fmDownloadBtn');
+            const queueEl = el('fmQueueList');
+
+            if (!track) return;
+            state.src = track.stream_url || '';
+            state.title = track.title || 'Now Playing';
+            if (titleEl) titleEl.textContent = state.title;
+            if (subEl) subEl.textContent = [track.artist, track.source].filter(Boolean).join(' · ');
+            if (mainTitle) mainTitle.textContent = state.title;
+            if (counter) counter.textContent = tracks.length > 1 ? ((idx + 1) + ' / ' + tracks.length) : '';
+            if (speedSel) speedSel.style.display = 'none';
+            if (dlBtn) dlBtn.style.display = track.stream_url && /^https:\/\//i.test(track.stream_url) ? 'inline-flex' : 'none';
+            if (prevBtn) prevBtn.style.display = tracks.length > 1 ? 'flex' : 'none';
+            if (nextBtn) nextBtn.style.display = tracks.length > 1 ? 'flex' : 'none';
+            if (audioPrev) audioPrev.style.display = tracks.length > 1 ? 'inline-flex' : 'none';
+            if (audioNext) audioNext.style.display = tracks.length > 1 ? 'inline-flex' : 'none';
+
+            if (track.source === 'youtube' && yt && ytWrap) {
+                if (!state.ytHomeParent && yt.parentNode) {
+                    state.ytHomeParent = yt.parentNode;
+                    state.ytHomeNext = yt.nextSibling;
+                }
+                ytWrap.appendChild(yt);
+                yt.style.display = 'block';
+                ytWrap.style.display = 'block';
+                if (eq) eq.style.display = 'none';
+                if (scrubRow) scrubRow.style.display = 'none';
+            } else {
+                restoreYoutubeIfMoved();
+                if (ytWrap) ytWrap.style.display = 'none';
+                if (eq) eq.style.display = 'flex';
+                if (scrubRow) scrubRow.style.display = 'flex';
+                syncAudioUi(el('suiteAudioEl'));
+            }
+
+            if (queueEl) {
+                if (tracks.length > 1) {
+                    queueEl.style.display = 'flex';
+                    queueEl.innerHTML = '';
+                    tracks.forEach((t, i) => {
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.className = 'fm-queue-item' + (i === idx ? ' active' : '');
+                        const left = document.createElement('span');
+                        left.textContent = (i + 1) + '. ' + (t.title || 'Track');
+                        const right = document.createElement('span');
+                        right.style.color = '#94a3b8';
+                        right.style.fontSize = '0.72rem';
+                        right.textContent = t.artist || t.source || '';
+                        b.appendChild(left);
+                        b.appendChild(right);
+                        b.onclick = () => { if (typeof window.__suiteJumpToTrack === 'function') window.__suiteJumpToTrack(i); };
+                        queueEl.appendChild(b);
+                    });
+                } else {
+                    queueEl.style.display = 'none';
+                }
+            }
+        }
+        window.__fmRefreshMusicStage = refreshMusicStage;
+
+        function resetViewVisibility() {
+            const img = el('holoImageModalImg');
+            const vid = el('fmVideoEl');
+            const audStage = el('fmAudioStage');
+            const imgCtrls = el('fmImageControls');
+            const prevBtn = el('fmPrevBtn');
+            const nextBtn = el('fmNextBtn');
+            const dlBtn = el('fmDownloadBtn');
+            const counter = el('fmCounter');
+            const caption = el('fmCaption');
+            const standalone = el('fmStandaloneAudio');
+            const ytWrap = el('fmYtWrap');
+            const queueEl = el('fmQueueList');
+
+            restoreYoutubeIfMoved();
+            if (img) { img.style.display = 'none'; img.src = ''; }
+            if (vid) { vid.style.display = 'none'; vid.pause(); vid.srcObject = null; vid.removeAttribute('src'); vid.load(); }
+            if (standalone) { standalone.pause(); standalone.removeAttribute('src'); standalone.load(); }
+            if (audStage) audStage.style.display = 'none';
+            if (ytWrap) ytWrap.style.display = 'none';
+            if (queueEl) queueEl.style.display = 'none';
+            if (imgCtrls) imgCtrls.style.display = 'none';
+            if (prevBtn) prevBtn.style.display = 'none';
+            if (nextBtn) nextBtn.style.display = 'none';
+            if (dlBtn) dlBtn.style.display = 'none';
+            if (counter) counter.textContent = '';
+            if (caption) caption.textContent = '';
+            state.zoom = 1;
+            state.rotation = 0;
+            applyImageTransform();
+        }
+
+        function wireStandaloneAudio() {
+            const audio = el('fmStandaloneAudio');
+            if (!audio || audio.dataset.fmWired === '1') return;
+            audio.dataset.fmWired = '1';
+            ['timeupdate', 'loadedmetadata', 'play', 'pause', 'ended', 'volumechange'].forEach((ev) => {
+                audio.addEventListener(ev, () => {
+                    if (state.kind === 'audio') syncAudioUi(audio);
+                });
+            });
+        }
+
+        window.openFullscreenMedia = function (opts) {
+            if (!opts) return;
+            const modal = el('holoImageModal');
+            if (!modal) return;
+            resetViewVisibility();
+            state.kind = opts.kind || 'image';
+            state.items = Array.isArray(opts.items) && opts.items.length ? opts.items : null;
+            state.index = typeof opts.index === 'number' ? opts.index : 0;
+            state.src = opts.src || '';
+            state.title = opts.title || 'Media';
+            state.caption = opts.caption || '';
+
+            const badge = el('fmKindBadge');
+            const titleEl = el('holoImageModalTitle');
+            const captionEl = el('fmCaption');
+            const dlBtn = el('fmDownloadBtn');
+            const counter = el('fmCounter');
+            const prevBtn = el('fmPrevBtn');
+            const nextBtn = el('fmNextBtn');
+
+            if (titleEl) titleEl.textContent = state.title;
+            if (captionEl) captionEl.textContent = state.caption;
+
+            if (state.kind === 'image') {
+                const img = el('holoImageModalImg');
+                const imgCtrls = el('fmImageControls');
+                if (badge) badge.textContent = 'IMAGE';
+                if (img) {
+                    img.src = state.src;
+                    img.style.display = 'block';
+                }
+                if (imgCtrls) imgCtrls.style.display = 'flex';
+                if (dlBtn) dlBtn.style.display = 'inline-flex';
+                if (state.items && state.items.length > 1) {
+                    if (prevBtn) prevBtn.style.display = 'flex';
+                    if (nextBtn) nextBtn.style.display = 'flex';
+                    if (counter) counter.textContent = (state.index + 1) + ' / ' + state.items.length;
+                }
+            } else if (state.kind === 'video') {
+                const vid = el('fmVideoEl');
+                if (badge) badge.textContent = opts.stream ? 'LIVE VIDEO' : 'VIDEO';
+                if (vid) {
+                    vid.style.display = 'block';
+                    if (opts.stream) {
+                        vid.srcObject = opts.stream;
+                        vid.muted = true;
+                        vid.play().catch(() => {});
+                    } else if (state.src) {
+                        vid.src = state.src;
+                        vid.muted = false;
+                        vid.play().catch(() => {});
+                        if (dlBtn) dlBtn.style.display = 'inline-flex';
+                    }
+                }
+            } else if (state.kind === 'audio') {
+                wireStandaloneAudio();
+                const audStage = el('fmAudioStage');
+                const standalone = el('fmStandaloneAudio');
+                const eq = el('fmEqBars');
+                const scrubRow = el('fmScrubRow');
+                const audioPrev = el('fmAudioPrevBtn');
+                const audioNext = el('fmAudioNextBtn');
+                const speedSel = el('fmAudioSpeed');
+                if (badge) badge.textContent = 'AUDIO';
+                if (audStage) audStage.style.display = 'flex';
+                if (eq) eq.style.display = 'flex';
+                if (scrubRow) scrubRow.style.display = 'flex';
+                if (audioPrev) audioPrev.style.display = 'none';
+                if (audioNext) audioNext.style.display = 'none';
+                if (speedSel) { speedSel.style.display = 'inline-flex'; speedSel.value = '1'; }
+                if (el('fmAudioTitle')) el('fmAudioTitle').textContent = state.title;
+                if (el('fmAudioSubtitle')) el('fmAudioSubtitle').textContent = state.caption || 'Audio clip';
+                if (standalone && state.src) {
+                    standalone.src = state.src;
+                    standalone.volume = Number(el('fmAudioVol')?.value || 0.85);
+                    standalone.playbackRate = 1;
+                    standalone.play().catch(() => {});
+                    if (dlBtn) dlBtn.style.display = 'inline-flex';
+                }
+                syncAudioUi(standalone);
+            } else if (state.kind === 'music') {
+                if (badge) badge.textContent = 'NOW PLAYING';
+                const audStage = el('fmAudioStage');
+                if (audStage) audStage.style.display = 'flex';
+                refreshMusicStage();
+            }
+
+            modal.classList.add('open');
+        };
+
+        window.closeFullscreenMedia = function () {
+            const modal = el('holoImageModal');
+            try {
+                if (document.fullscreenElement && modal && (document.fullscreenElement === modal || modal.contains(document.fullscreenElement))) {
+                    document.exitFullscreen().catch(() => {});
+                }
+            } catch {}
+            resetViewVisibility();
+            state.kind = null;
+            state.items = null;
+            if (modal) modal.classList.remove('open');
+        };
+
+        window.openFullscreenMusicPlayer = function () {
+            const ms = typeof window.__getSuiteMusicState === 'function' ? window.__getSuiteMusicState() : { tracks: [] };
+            if (!ms.tracks || !ms.tracks.length) return;
+            window.openFullscreenMedia({ kind: 'music', title: 'Now Playing' });
+        };
+
+        window.openFullscreenAudioSrc = function (src, title) {
+            if (!src) return;
+            window.openFullscreenMedia({ kind: 'audio', src, title: title || 'Audio Clip' });
+        };
+
+        window.openFullscreenVideoEl = function (videoEl, title) {
+            if (!videoEl) return;
+            if (videoEl.srcObject) {
+                window.openFullscreenMedia({ kind: 'video', stream: videoEl.srcObject, title: title || 'Live Preview' });
+            } else if (videoEl.currentSrc || videoEl.src) {
+                window.openFullscreenMedia({ kind: 'video', src: videoEl.currentSrc || videoEl.src, title: title || 'Video' });
+            }
+        };
+
+        window.openSuitePhotoFullscreen = function (idx) {
+            const items = Array.isArray(window.__suitePhotosGallery) ? window.__suitePhotosGallery : [];
+            const i = Math.max(0, Math.min(items.length - 1, Number(idx) || 0));
+            const item = items[i];
+            if (!item) return;
+            window.openFullscreenMedia({ kind: 'image', src: item.src, title: item.title, caption: item.caption, items, index: i });
+        };
+
+        window.fmZoomBy = function (delta) {
+            state.zoom = Math.max(0.5, Math.min(4, Math.round((state.zoom + delta) * 100) / 100));
+            applyImageTransform();
+        };
+
+        window.fmToggleQuickZoom = function () {
+            state.zoom = state.zoom > 1.05 ? 1 : 2;
+            applyImageTransform();
+        };
+
+        window.fmWheelZoom = function (e) {
+            if (state.kind !== 'image') return;
+            e.preventDefault();
+            window.fmZoomBy(e.deltaY < 0 ? 0.2 : -0.2);
+        };
+
+        window.fmRotateBy = function (deg) {
+            state.rotation = (state.rotation + deg) % 360;
+            applyImageTransform();
+        };
+
+        window.fmResetTransform = function () {
+            state.zoom = 1;
+            state.rotation = 0;
+            applyImageTransform();
+        };
+
+        window.fmStep = function (dir) {
+            if (state.kind === 'music') {
+                if (typeof window.suiteMusicCommand === 'function') window.suiteMusicCommand(dir > 0 ? 'next' : 'prev');
+                return;
+            }
+            if (state.kind === 'image' && state.items && state.items.length > 1) {
+                state.index = (state.index + dir + state.items.length) % state.items.length;
+                const item = state.items[state.index];
+                state.src = item.src;
+                state.title = item.title || 'Image';
+                state.caption = item.caption || '';
+                state.zoom = 1;
+                state.rotation = 0;
+                const img = el('holoImageModalImg');
+                if (img) img.src = state.src;
+                if (el('holoImageModalTitle')) el('holoImageModalTitle').textContent = state.title;
+                if (el('fmCaption')) el('fmCaption').textContent = state.caption;
+                if (el('fmCounter')) el('fmCounter').textContent = (state.index + 1) + ' / ' + state.items.length;
+                applyImageTransform();
+            }
+        };
+
+        window.fmAudioToggle = function () {
+            if (state.kind === 'music' && typeof window.suiteMusicToggle === 'function') {
+                window.suiteMusicToggle();
+                return;
+            }
+            const a = getActiveAudio();
+            if (!a) return;
+            if (a.paused) a.play().catch(() => {}); else a.pause();
+        };
+
+        window.fmAudioPrev = function () {
+            if (state.kind === 'music' && typeof window.suiteMusicCommand === 'function') window.suiteMusicCommand('prev');
+        };
+
+        window.fmAudioNext = function () {
+            if (state.kind === 'music' && typeof window.suiteMusicCommand === 'function') window.suiteMusicCommand('next');
+        };
+
+        window.fmAudioToggleMute = function () {
+            const a = getActiveAudio();
+            if (!a) return;
+            a.muted = !a.muted;
+            syncAudioUi(a);
+        };
+
+        window.fmAudioSetVolume = function (val) {
+            if (state.kind === 'music' && typeof window.suiteMusicSetVolume === 'function') {
+                window.suiteMusicSetVolume(val);
+            }
+            const a = getActiveAudio();
+            if (a) { a.volume = Math.max(0, Math.min(1, Number(val) || 0)); a.muted = false; syncAudioUi(a); }
+        };
+
+        window.fmAudioSetSpeed = function (val) {
+            const a = el('fmStandaloneAudio');
+            if (a) a.playbackRate = Math.max(0.5, Math.min(2.5, Number(val) || 1));
+        };
+
+        window.fmSeek = function (pct) {
+            if (state.kind === 'music' && typeof window.suiteMusicSeek === 'function') {
+                window.suiteMusicSeek(pct);
+                return;
+            }
+            const a = el('fmStandaloneAudio');
+            if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
+            a.currentTime = Math.max(0, Math.min(a.duration, (Number(pct) / 100) * a.duration));
+            syncAudioUi(a);
+        };
+
+        window.fmDownloadCurrent = function () {
+            if (!state.src) return;
+            const a = document.createElement('a');
+            a.href = state.src;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.download = (state.title || 'media').replace(/[^\w.-]+/g, '_').slice(0, 64);
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        };
+
+        window.toggleElementFullscreen = async function (targetEl, btn) {
+            try {
+                if (!document.fullscreenElement) {
+                    if (targetEl && targetEl.requestFullscreen) {
+                        await targetEl.requestFullscreen();
+                        if (btn) btn.textContent = 'Exit Full';
+                    }
+                } else {
+                    await document.exitFullscreen();
+                    if (btn) btn.textContent = 'Full Screen';
+                }
+            } catch {}
+        };
+
+        document.addEventListener('fullscreenchange', () => {
+            const active = Boolean(document.fullscreenElement);
+            const btn = el('fmNativeFsBtn');
+            if (btn) btn.textContent = active ? 'Exit Full' : 'Full Screen';
+        });
+
+        // Delegated click handler: any image, video, or audio media element anywhere opens fullscreen cleanly
+        document.addEventListener('click', (e) => {
+            const t = e.target;
+            if (!(t instanceof HTMLElement)) return;
+            if (t.closest('#holoImageModal')) return;
+            if (t.tagName === 'IMG' && !t.getAttribute('onclick')) {
+                const img = t;
+                const rect = img.getBoundingClientRect();
+                if (rect.width >= 32 && rect.height >= 32 && img.currentSrc) {
+                    window.openFullscreenMedia({ kind: 'image', src: img.currentSrc, title: img.alt || 'Image' });
+                }
+            }
+        });
+
+        document.addEventListener('dblclick', (e) => {
+            const t = e.target;
+            if (!(t instanceof HTMLElement) || t.closest('#holoImageModal')) return;
+            if (t.tagName === 'VIDEO') window.openFullscreenVideoEl(t, 'Video');
+            if (t.tagName === 'AUDIO' && (t.currentSrc || t.src)) window.openFullscreenAudioSrc(t.currentSrc || t.src, 'Audio');
+        });
+
+        document.addEventListener('keydown', (e) => {
+            const modal = el('holoImageModal');
+            if (!modal || !modal.classList.contains('open')) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                window.closeFullscreenMedia();
+            } else if (e.key === 'ArrowLeft') {
+                if (state.kind === 'image' || state.kind === 'music') window.fmStep(-1);
+                else if (state.kind === 'audio') { const a = el('fmStandaloneAudio'); if (a) a.currentTime = Math.max(0, a.currentTime - 5); }
+            } else if (e.key === 'ArrowRight') {
+                if (state.kind === 'image' || state.kind === 'music') window.fmStep(1);
+                else if (state.kind === 'audio') { const a = el('fmStandaloneAudio'); if (a && Number.isFinite(a.duration)) a.currentTime = Math.min(a.duration, a.currentTime + 5); }
+            } else if (e.key === ' ' && (state.kind === 'audio' || state.kind === 'music')) {
+                if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) return;
+                e.preventDefault();
+                window.fmAudioToggle();
+            } else if (state.kind === 'image' && (e.key === '+' || e.key === '=')) {
+                window.fmZoomBy(0.25);
+            } else if (state.kind === 'image' && e.key === '-') {
+                window.fmZoomBy(-0.25);
+            } else if (state.kind === 'image' && e.key === '0') {
+                window.fmResetTransform();
+            }
+        });
     })();
     </script>
 </body>
