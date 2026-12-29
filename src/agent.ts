@@ -3871,6 +3871,8 @@ async function tryZeroTokenFastPath(
     onNonSelfDomainMatched?: () => void;
     onMemorySync?: (op: { action: "save" | "delete"; key: string; value?: string; category?: string }) => void;
     allowLiveLlmReasoning?: boolean;
+    hasConnectedDevice?: boolean;
+    connectedDevicesCount?: number;
   }
 ): Promise<{
   handled: boolean;
@@ -4058,18 +4060,53 @@ async function tryZeroTokenFastPath(
     if (/\b(?:what\s+(?:real\s+)?(?:tools|powers|capabilities)\s+(?:do\s+you|are\s+connected)|what\s+can\s+you\s+(?:actually\s+)?do|list\s+(?:me\s+)?what\s+you\s+can\s+(?:actually\s+)?do|list\s+(?:your\s+)?capabilities|what\s+are\s+your\s+capabilities)\b/i.test(lower)) {
       const registeredDefs = toolRegistry.getDefinitions();
       const regNames = new Set(registeredDefs.map((d) => d.name));
-      const availableCaps: string[] = [];
-      if (regNames.has("save_memory") && regNames.has("list_memories")) availableCaps.push("memory & profile");
-      if (regNames.has("list_tasks") && regNames.has("list_reminders")) availableCaps.push("tasks & reminders");
-      if (regNames.has("set_timer")) availableCaps.push("timers");
-      if (regNames.has("web_search_quick")) availableCaps.push("web search");
-      if (regNames.has("read_file")) availableCaps.push("workspace files");
-      if (regNames.has("generate_3d_script")) availableCaps.push("in-app 3D CAD");
-      if (regNames.has("open_app_or_url")) availableCaps.push("safe link launch");
+      const coreCaps: string[] = [];
+      if (regNames.has("save_memory") && regNames.has("list_memories")) coreCaps.push("memory & profile (explicit-fact gated)");
+      if (regNames.has("list_tasks") && regNames.has("list_reminders")) coreCaps.push("tasks & reminders");
+      if (regNames.has("set_timer")) coreCaps.push("timers & countdowns");
+      if (regNames.has("web_search_quick") || regNames.has("web_fetch_extract")) coreCaps.push("web search & SSRF-safe page reading");
+      if (regNames.has("read_file") || regNames.has("list_files")) coreCaps.push("sandboxed workspace files");
+      if (regNames.has("generate_3d_script")) coreCaps.push("in-app 3D CAD / Three.js scripts");
+      if (regNames.has("analyze_visual_media")) coreCaps.push("camera / screen / image vision analysis");
+      if (regNames.has("self_heal_script") || regNames.has("sandbox_execute")) coreCaps.push("isolated sandbox code execution & self-heal");
+      if (regNames.has("solve_payoff_matrix") || regNames.has("simulate_what_if")) coreCaps.push("strategy & Monte Carlo simulations");
+      if (regNames.has("encrypt_secret") || regNames.has("scan_secrets")) coreCaps.push("AES-256-GCM vault & secret leak scanning");
+      if (regNames.has("create_snapshot") || regNames.has("rollback_snapshot")) coreCaps.push("snapshots & rollback");
+      if (regNames.has("open_app_or_url")) coreCaps.push("safe link launch");
+
+      const suiteCaps = [
+        "1. Routines / automations (scheduled triggers)",
+        "2. Daily proactive check-in (toggleable)",
+        "3. Calendar (create/list/delete, ICS/CalDAV, 10m alert)",
+        "4. Email reader (IMAP unread/read/summarize, send gated)",
+        "5. News briefing (no-key RSS by topic)",
+        "6. Weather briefing (Open-Meteo fuzzy geo + fallback + memory)",
+        "7. Music player (in-app Audius / Radio / YouTube failover + queue)",
+        "8. Translate (with spoken output)",
+        "9. Calculator / unit / currency conversion",
+        "10. Notes / ideas (isolated from profile, full list)",
+        "11. Timers / alarms / stopwatch",
+        "12. Screen & workspace file helper",
+        "13. Camera photo capture, local save & description",
+        "14. Navigation (OpenStreetMap / OSRM routing)",
+        "15. Focus mode (timed alert muting)",
+        "16. Multi-device handoff (shared owner history)",
+        "17. Voice shortcuts (custom triggers)",
+        "18. Emergency SOS (ntfy alert, confirmation gated)",
+        "19. In-app Video player (Internet Archive / YouTube, fullscreen & mutual pause with music)",
+      ];
+
+      const hwOnline = Boolean(
+        fastPathOpts?.hasConnectedDevice ||
+          (fastPathOpts?.connectedDevicesCount && fastPathOpts.connectedDevicesCount > 0)
+      );
       const bullets: string[] = [
-        `- **Registered Tools:** ${registeredDefs.length}`,
-        `- **Available:** ${availableCaps.join(", ") || "none"}, plus browser speech/voice controls`,
-        `- **Unavailable:** raster image, video, and music file generation; unlinked physical hardware`,
+        `- **Registered Tools:** ${registeredDefs.length} (live ToolRegistry)`,
+        `- **Core Brain & Tools:** ${coreCaps.join(", ") || "none"}`,
+        `- **Assistant Suite (18 + Video):** ${suiteCaps.join("; ")}`,
+        `- **Home / Devices / Hardware Bridge:** ${hwOnline ? `connected (${fastPathOpts?.connectedDevicesCount || 1} device(s) paired; gated by confirmation phrases)` : "no hardware bridge connected yet (home/device control stays honestly unavailable until paired over WSS with VISION_BRIDGE_TOKEN)"}`,
+        `- **Voice & Media UI:** Full-duplex voice barge-in with EarPods/speaker echo immunity, low-confidence verification gate, fullscreen media viewer/player`,
+        `- **Unavailable / Requires Setup:** Unlinked physical hardware actuation, IMAP inbox (until configured), ntfy SOS delivery (until configured), MongoDB cloud persistence (if MONGODB_URI is unset), and video/audio file generation`,
       ];
       const capMarkdown = bullets.join("\n");
       const mdCheck = validateStructuredMarkdown(capMarkdown);
@@ -9700,6 +9737,8 @@ export class Agent {
   private lastPersonaCodename: string | null = null;
   private activeFace = "vision";
   private lastHologramContract: HolographicOutputContract | null = null;
+  private lastHasConnectedDevice = false;
+  private lastConnectedDevicesCount = 0;
   private lastAppState: AppStatePromptContext | null = null;
   private lastRouteTrace: {
     primary: MindscapeAgentId;
@@ -10093,6 +10132,8 @@ export class Agent {
             }
           },
           allowLiveLlmReasoning,
+          hasConnectedDevice: this.lastHasConnectedDevice,
+          connectedDevicesCount: this.lastConnectedDevicesCount,
         }
       );
       if (fastPath && fastPath.handled) {
@@ -10822,6 +10863,8 @@ export class Agent {
   ): Promise<string> {
     this.lastPersonaCodename = null;
     this.lastHologramContract = null;
+    this.lastHasConnectedDevice = Boolean(options?.hasConnectedDevice);
+    this.lastConnectedDevicesCount = Number(options?.connectedDevicesCount || 0);
     const isGuestMode = Boolean(options?.guestMode);
     const coreMem = isGuestMode ? null : this.toolRegistry.getCoreMemory();
     const resolvedUserId = isGuestMode ? "" : String(options?.userId || this.activeUserId || "primary").trim();

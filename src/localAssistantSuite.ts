@@ -133,6 +133,34 @@ export interface MusicTrack {
   artwork_url?: string | null;
 }
 
+export interface VideoItem {
+  id: string;
+  title: string;
+  creator: string;
+  source: "archive" | "youtube";
+  stream_url: string | null;
+  embed_url: string | null;
+  page_url?: string | null;
+  duration_sec?: number;
+  thumbnail_url?: string | null;
+}
+
+export interface SuiteMongoMirrorAdapter {
+  isConnected(): boolean;
+  upsertSuiteDoc(collectionName: string, key: string, doc: Record<string, unknown>): Promise<boolean>;
+  deleteSuiteDoc(collectionName: string, key: string): Promise<boolean>;
+  readSuiteCollection(collectionName: string): Promise<Array<Record<string, unknown>>>;
+  setMongoSequenceFloor(counterName: string, floor: number): Promise<void>;
+  readAllMongoCounters(): Promise<Record<string, number>>;
+}
+
+export interface SuiteBackupSnapshot {
+  version: 1;
+  exported_at: string;
+  sequences: Record<string, number>;
+  tables: Record<string, Array<Record<string, unknown>>>;
+}
+
 export interface NewsHeadline {
   title: string;
   link: string;
@@ -604,6 +632,24 @@ export class LocalAssistantSuite {
   private tickTask: ScheduledTask | null = null;
   private tickInterval: NodeJS.Timeout | null = null;
   private closed = false;
+  private mongoMirror: SuiteMongoMirrorAdapter | null = null;
+
+  attachMongoMirror(adapter: SuiteMongoMirrorAdapter | null): void {
+    this.mongoMirror = adapter;
+  }
+
+  private mirrorUpsert(table: string, key: string, row: Record<string, unknown> | undefined): void {
+    if (!this.mongoMirror || !row) return;
+    void this.mongoMirror.upsertSuiteDoc(`suite_${table}`, key, row).catch(() => {});
+    if (typeof row.id === "number" && Number.isFinite(row.id) && row.id > 0) {
+      void this.mongoMirror.setMongoSequenceFloor(`suite_${table}`, row.id).catch(() => {});
+    }
+  }
+
+  private mirrorDelete(table: string, key: string): void {
+    if (!this.mongoMirror) return;
+    void this.mongoMirror.deleteSuiteDoc(`suite_${table}`, key).catch(() => {});
+  }
 
   constructor(options: LocalAssistantSuiteOptions) {
     fs.mkdirSync(options.stateDir, { recursive: true });
@@ -820,13 +866,17 @@ export class LocalAssistantSuite {
   }
 
   private setSetting(ownerId: string, key: string, value: unknown): void {
+    const owner = normalizeOwner(ownerId);
+    const valueJson = JSON.stringify(value);
+    const updatedAt = new Date().toISOString();
     this.db
       .prepare(
         `INSERT INTO assistant_settings (owner_id, key, value_json, updated_at)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(owner_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
       )
-      .run(normalizeOwner(ownerId), key, JSON.stringify(value), new Date().toISOString());
+      .run(owner, key, valueJson, updatedAt);
+    this.mirrorUpsert("assistant_settings", `${owner}::${key}`, { owner_id: owner, key, value_json: valueJson, updated_at: updatedAt });
   }
 
   getLastWeatherCity(ownerId?: string): string | null {
@@ -1058,6 +1108,7 @@ export class LocalAssistantSuite {
       )
       .run(owner, cleanName, input.trigger_type || "daily", `${hh}:${mm}`, cronExpr, tz, JSON.stringify(actions), nowIso);
     const row = this.db.prepare("SELECT * FROM routines WHERE id = ?").get(res.lastInsertRowid) as Record<string, unknown>;
+    this.mirrorUpsert("routines", String(row.id), row);
     return this.mapRoutine(row);
   }
 
@@ -1075,6 +1126,7 @@ export class LocalAssistantSuite {
       .run(enabled ? 1 : 0, id, owner);
     if (info.changes === 0) return null;
     const row = this.db.prepare("SELECT * FROM routines WHERE id = ?").get(id) as Record<string, unknown>;
+    this.mirrorUpsert("routines", String(id), row);
     return this.mapRoutine(row);
   }
 
@@ -1082,6 +1134,7 @@ export class LocalAssistantSuite {
     const info = this.db
       .prepare("DELETE FROM routines WHERE id = ? AND owner_id = ?")
       .run(id, normalizeOwner(ownerId));
+    if (info.changes > 0) this.mirrorDelete("routines", String(id));
     return info.changes > 0;
   }
 
@@ -1198,6 +1251,7 @@ export class LocalAssistantSuite {
         nowIso
       );
     const row = this.db.prepare("SELECT * FROM calendar_events WHERE id = ?").get(res.lastInsertRowid) as Record<string, unknown>;
+    this.mirrorUpsert("calendar_events", String(row.id), row);
     return this.mapCalendarEvent(row);
   }
 
@@ -1217,6 +1271,7 @@ export class LocalAssistantSuite {
     const info = this.db
       .prepare("DELETE FROM calendar_events WHERE id = ? AND owner_id = ?")
       .run(id, normalizeOwner(ownerId));
+    if (info.changes > 0) this.mirrorDelete("calendar_events", String(id));
     return info.changes > 0;
   }
 
@@ -1314,13 +1369,16 @@ export class LocalAssistantSuite {
     const tls = input.tls !== false;
     if (!host || !user || !pass) throw new Error("IMAP host, username, and password/app-password are required.");
     if (isDisallowedImapHost(host)) throw new Error("IMAP host must be a public mail server hostname (private/local hosts are blocked).");
+    const updatedAt = new Date().toISOString();
+    const passEnc = this.encryptSecret(pass);
     this.db
       .prepare(
         `INSERT INTO email_config (owner_id, host, port, user_email, pass_enc, tls, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(owner_id) DO UPDATE SET host=excluded.host, port=excluded.port, user_email=excluded.user_email, pass_enc=excluded.pass_enc, tls=excluded.tls, updated_at=excluded.updated_at`
       )
-      .run(owner, host, port, user, this.encryptSecret(pass), tls ? 1 : 0, new Date().toISOString());
+      .run(owner, host, port, user, passEnc, tls ? 1 : 0, updatedAt);
+    this.mirrorUpsert("email_config", owner, { owner_id: owner, host, port, user_email: user, pass_enc: passEnc, tls: tls ? 1 : 0, updated_at: updatedAt });
     return this.getEmailConfigSummary(owner);
   }
 
@@ -2291,6 +2349,7 @@ export class LocalAssistantSuite {
       )
       .run(owner, derivedTitle.slice(0, 120), body.slice(0, 8000), JSON.stringify(tags.slice(0, 10)), nowIso, nowIso);
     const row = this.db.prepare("SELECT * FROM notes WHERE id = ?").get(res.lastInsertRowid) as Record<string, unknown>;
+    this.mirrorUpsert("notes", String(row.id), row);
     return this.mapNote(row);
   }
 
@@ -2299,16 +2358,19 @@ export class LocalAssistantSuite {
     const q = String(query || "").trim();
     const rows = q
       ? (this.db
-          .prepare("SELECT * FROM notes WHERE owner_id = ? AND (title LIKE ? OR content LIKE ?) ORDER BY id DESC LIMIT 100")
+          .prepare("SELECT * FROM notes WHERE owner_id = ? AND (title LIKE ? OR content LIKE ?) ORDER BY id ASC LIMIT 500")
           .all(owner, `%${q}%`, `%${q}%`) as Array<Record<string, unknown>>)
       : (this.db
-          .prepare("SELECT * FROM notes WHERE owner_id = ? ORDER BY id DESC LIMIT 100")
+          .prepare("SELECT * FROM notes WHERE owner_id = ? ORDER BY id ASC LIMIT 500")
           .all(owner) as Array<Record<string, unknown>>);
     return rows.map((r) => this.mapNote(r));
   }
 
   deleteNote(ownerId: string | undefined, id: number): boolean {
     const info = this.db.prepare("DELETE FROM notes WHERE id = ? AND owner_id = ?").run(id, normalizeOwner(ownerId));
+    if (info.changes > 0) {
+      this.mirrorDelete("notes", String(id));
+    }
     return info.changes > 0;
   }
 
@@ -2338,6 +2400,7 @@ export class LocalAssistantSuite {
       )
       .run(owner, String(label || "Alarm").trim().slice(0, 100), target.toISOString(), target.getTime(), JSON.stringify(repeatDays), nowIso);
     const row = this.db.prepare("SELECT * FROM alarms WHERE id = ?").get(res.lastInsertRowid) as Record<string, unknown>;
+    this.mirrorUpsert("alarms", String(row.id), row);
     return this.mapAlarm(row);
   }
 
@@ -2352,6 +2415,10 @@ export class LocalAssistantSuite {
     const info = this.db
       .prepare("UPDATE alarms SET status = 'cancelled' WHERE id = ? AND owner_id = ?")
       .run(id, normalizeOwner(ownerId));
+    if (info.changes > 0) {
+      const row = this.db.prepare("SELECT * FROM alarms WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+      this.mirrorUpsert("alarms", String(id), row);
+    }
     return info.changes > 0;
   }
 
@@ -2363,6 +2430,7 @@ export class LocalAssistantSuite {
       .run(new Date(nextMs).toISOString(), nextMs, id, normalizeOwner(ownerId));
     if (info.changes === 0) return null;
     const row = this.db.prepare("SELECT * FROM alarms WHERE id = ?").get(id) as Record<string, unknown>;
+    this.mirrorUpsert("alarms", String(id), row);
     return this.mapAlarm(row);
   }
 
@@ -2391,6 +2459,7 @@ export class LocalAssistantSuite {
       )
       .run(owner, safeName, mime, description ? description.slice(0, 1200) : null, buffer.length, nowIso);
     const row = this.db.prepare("SELECT * FROM photos WHERE id = ?").get(res.lastInsertRowid) as Record<string, unknown>;
+    this.mirrorUpsert("photos", String(row.id), row);
     return {
       id: Number(row.id),
       owner_id: String(row.owner_id),
@@ -2432,11 +2501,14 @@ export class LocalAssistantSuite {
     const owner = normalizeOwner(ownerId);
     const file = this.getPhotoFilePath(owner, id);
     const info = this.db.prepare("DELETE FROM photos WHERE id = ? AND owner_id = ?").run(id, owner);
-    if (info.changes > 0 && file) {
-      try {
-        fs.unlinkSync(file.fullPath);
-      } catch {
-        // ignore
+    if (info.changes > 0) {
+      this.mirrorDelete("photos", String(id));
+      if (file) {
+        try {
+          fs.unlinkSync(file.fullPath);
+        } catch {
+          // ignore
+        }
       }
     }
     return info.changes > 0;
@@ -2571,6 +2643,7 @@ export class LocalAssistantSuite {
       )
       .run(owner, String(label || "Focus session").trim().slice(0, 100), dur, new Date(nowMs).toISOString(), new Date(endsMs).toISOString(), endsMs);
     const row = this.db.prepare("SELECT * FROM focus_sessions WHERE id = ?").get(res.lastInsertRowid) as Record<string, unknown>;
+    this.mirrorUpsert("focus_sessions", String(row.id), row);
     return this.mapFocus(row);
   }
 
@@ -2643,6 +2716,7 @@ export class LocalAssistantSuite {
       device_id: input.device_id || null,
       created_at: nowIso,
     };
+    this.mirrorUpsert("conversation_handoff", String(record.id), { ...record });
     this.broadcastSse("handoff_update", {
       owner_id: owner,
       message_id: record.id,
@@ -2700,6 +2774,7 @@ export class LocalAssistantSuite {
     const row = this.db
       .prepare("SELECT * FROM voice_shortcuts WHERE owner_id = ? AND normalized_trigger = ?")
       .get(owner, norm) as Record<string, unknown>;
+    this.mirrorUpsert("voice_shortcuts", String(row.id), row);
     return this.mapShortcut(row);
   }
 
@@ -2714,6 +2789,7 @@ export class LocalAssistantSuite {
     const info = this.db
       .prepare("DELETE FROM voice_shortcuts WHERE id = ? AND owner_id = ?")
       .run(id, normalizeOwner(ownerId));
+    if (info.changes > 0) this.mirrorDelete("voice_shortcuts", String(id));
     return info.changes > 0;
   }
 
@@ -2749,6 +2825,14 @@ export class LocalAssistantSuite {
          ON CONFLICT(owner_id) DO UPDATE SET contact_label=excluded.contact_label, ntfy_server=excluded.ntfy_server, ntfy_topic=excluded.ntfy_topic, include_location=excluded.include_location, updated_at=excluded.updated_at`
       )
       .run(owner, contact, serverRaw, topic, includeLoc ? 1 : 0, nowIso);
+    this.mirrorUpsert("emergency_config", owner, {
+      owner_id: owner,
+      contact_label: contact,
+      ntfy_server: serverRaw,
+      ntfy_topic: topic,
+      include_location: includeLoc ? 1 : 0,
+      updated_at: nowIso,
+    });
     return this.getEmergencyConfig(owner)!;
   }
 
@@ -2881,5 +2965,298 @@ export class LocalAssistantSuite {
         message: `Failed to send ntfy SOS alert (${err instanceof Error ? err.message : "network error"}). Please dial **112** (or your local emergency number) directly.`,
       };
     }
+  }
+
+  // ==================== 19. NO-KEY PLAYABLE VIDEO SEARCH (INTERNET ARCHIVE + YOUTUBE EMBED) ====================
+  private async fetchArchiveVideos(query: string, limit = 6): Promise<VideoItem[]> {
+    const out: VideoItem[] = [];
+    try {
+      const safeQ = query
+        ? `(${query.replace(/["'()]/g, " ").trim()}) AND mediatype:movies`
+        : "mediatype:movies AND format:(MPEG4 OR h.264)";
+      const searchUrl = validateSafePublicUrl(
+        `https://archive.org/advancedsearch.php?q=${encodeURIComponent(safeQ)}&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${Math.min(12, Math.max(4, limit * 2))}&output=json`
+      );
+      const res = await this.fetchImpl(searchUrl.toString(), {
+        headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
+        signal: AbortSignal.timeout(7_000),
+      });
+      if (!res.ok) return out;
+      const data = (await res.json()) as {
+        response?: { docs?: Array<{ identifier?: string; title?: string; creator?: string | string[] }> };
+      };
+      const docs = Array.isArray(data?.response?.docs) ? data.response.docs : [];
+      for (const doc of docs.slice(0, limit)) {
+        const ident = String(doc?.identifier || "").trim();
+        if (!ident || !/^[a-zA-Z0-9._-]+$/.test(ident)) continue;
+        try {
+          const metaUrl = validateSafePublicUrl(`https://archive.org/metadata/${encodeURIComponent(ident)}`);
+          const metaRes = await this.fetchImpl(metaUrl.toString(), {
+            headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (!metaRes.ok) continue;
+          const meta = (await metaRes.json()) as {
+            files?: Array<{ name?: string; format?: string; length?: string | number }>;
+          };
+          const files = Array.isArray(meta?.files) ? meta.files : [];
+          const mp4 =
+            files.find((f) => typeof f.name === "string" && /\.mp4$/i.test(f.name) && !/\.ia\.mp4$/i.test(f.name)) ||
+            files.find((f) => typeof f.name === "string" && /\.mp4$/i.test(f.name)) ||
+            files.find((f) => typeof f.name === "string" && /\.(?:webm|ogv)$/i.test(f.name));
+          if (!mp4 || !mp4.name) continue;
+          const streamUrl = `https://archive.org/download/${encodeURIComponent(ident)}/${mp4.name.split("/").map(encodeURIComponent).join("/")}`;
+          const creatorRaw = Array.isArray(doc.creator) ? doc.creator.join(", ") : String(doc.creator || "Internet Archive");
+          const dur = Number(mp4.length);
+          out.push({
+            id: `ia_${ident}`,
+            title: String(doc.title || ident).slice(0, 140),
+            creator: creatorRaw.slice(0, 100),
+            source: "archive",
+            stream_url: streamUrl,
+            embed_url: null,
+            page_url: `https://archive.org/details/${encodeURIComponent(ident)}`,
+            duration_sec: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : undefined,
+            thumbnail_url: `https://archive.org/services/img/${encodeURIComponent(ident)}`,
+          });
+          if (out.length >= limit) break;
+        } catch {
+          // continue to next candidate
+        }
+      }
+    } catch {
+      // fall through
+    }
+    return out;
+  }
+
+  async searchPlayableVideo(query: string): Promise<{ status: "success" | "error"; videos: VideoItem[]; fallback_used?: boolean; error?: string }> {
+    const clean = String(query || "").trim();
+    const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+    if (ytMatch) {
+      const id = ytMatch[1];
+      return {
+        status: "success",
+        videos: [
+          {
+            id: `yt_${id}`,
+            title: "Video",
+            creator: "YouTube Embed",
+            source: "youtube",
+            stream_url: null,
+            embed_url: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1&rel=0`,
+            page_url: `https://www.youtube.com/watch?v=${id}`,
+          },
+        ],
+      };
+    }
+
+    const videos: VideoItem[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (items: VideoItem[]) => {
+      for (const v of items) {
+        const k = v.stream_url || v.embed_url || v.id;
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        videos.push(v);
+      }
+    };
+
+    if (clean) {
+      pushUnique(await this.fetchArchiveVideos(clean, 5));
+    }
+    let fallbackUsed = false;
+    if (videos.length === 0) {
+      fallbackUsed = Boolean(clean);
+      pushUnique(await this.fetchArchiveVideos("", 5));
+    }
+    if (videos.length === 0) {
+      return {
+        status: "error",
+        videos: [],
+        error: "Unable to reach playable video streams right now.",
+      };
+    }
+    return { status: "success", videos, fallback_used: fallbackUsed };
+  }
+
+  // ==================== 20. FULL SUITE BACKUP / RESTORE & MONGODB REHYDRATION ====================
+  private static readonly SUITE_TABLES = [
+    "assistant_settings",
+    "routines",
+    "calendar_events",
+    "notes",
+    "alarms",
+    "focus_sessions",
+    "voice_shortcuts",
+    "photos",
+    "conversation_handoff",
+    "emergency_config",
+    "email_config",
+    "currency_rates",
+  ] as const;
+
+  private static readonly SEQ_TABLES = [
+    "routines",
+    "calendar_events",
+    "notes",
+    "alarms",
+    "focus_sessions",
+    "voice_shortcuts",
+    "photos",
+    "conversation_handoff",
+  ] as const;
+
+  private suiteRowKey(table: string, row: Record<string, unknown>): string {
+    if (table === "assistant_settings") return `${String(row.owner_id || "primary")}::${String(row.key || "")}`;
+    if (table === "emergency_config" || table === "email_config") return String(row.owner_id || "primary");
+    if (table === "currency_rates") return String(row.base_code || "USD");
+    return String(row.id ?? "");
+  }
+
+  exportSnapshot(): SuiteBackupSnapshot {
+    const tables: Record<string, Array<Record<string, unknown>>> = {};
+    const sequences: Record<string, number> = {};
+    for (const tbl of LocalAssistantSuite.SUITE_TABLES) {
+      try {
+        tables[tbl] = this.db.prepare(`SELECT * FROM ${tbl}`).all() as Array<Record<string, unknown>>;
+      } catch {
+        tables[tbl] = [];
+      }
+    }
+    for (const tbl of LocalAssistantSuite.SEQ_TABLES) {
+      try {
+        const seqRow = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(tbl) as { seq: number } | undefined;
+        const maxRow = this.db.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${tbl}`).get() as { max_id: number } | undefined;
+        sequences[tbl] = Math.max(Number(seqRow?.seq || 0), Number(maxRow?.max_id || 0));
+      } catch {
+        sequences[tbl] = 0;
+      }
+    }
+    return {
+      version: 1,
+      exported_at: new Date().toISOString(),
+      sequences,
+      tables,
+    };
+  }
+
+  importSnapshot(snapshot: SuiteBackupSnapshot, opts?: { replace?: boolean }): { restored_rows: number; tables: Record<string, number>; sequences: Record<string, number> } {
+    if (!snapshot || typeof snapshot !== "object" || !snapshot.tables) {
+      throw new Error("Invalid suite backup snapshot.");
+    }
+    let restored = 0;
+    const counts: Record<string, number> = {};
+    const tx = this.db.transaction(() => {
+      for (const tbl of LocalAssistantSuite.SUITE_TABLES) {
+        const rows = Array.isArray(snapshot.tables[tbl]) ? snapshot.tables[tbl] : [];
+        if (opts?.replace) {
+          this.db.prepare(`DELETE FROM ${tbl}`).run();
+        }
+        let tableCount = 0;
+        for (const row of rows) {
+          if (!row || typeof row !== "object") continue;
+          const cols = Object.keys(row).filter((c) => /^[a-zA-Z0-9_]+$/.test(c));
+          if (!cols.length) continue;
+          const placeholders = cols.map(() => "?").join(", ");
+          const vals = cols.map((c) => {
+            const v = row[c];
+            return v === undefined ? null : v;
+          });
+          try {
+            this.db
+              .prepare(`INSERT OR REPLACE INTO ${tbl} (${cols.join(", ")}) VALUES (${placeholders})`)
+              .run(...vals);
+            tableCount++;
+            restored++;
+          } catch {
+            // skip incompatible row
+          }
+        }
+        counts[tbl] = tableCount;
+      }
+      for (const tbl of LocalAssistantSuite.SEQ_TABLES) {
+        const snapSeq = Number(snapshot.sequences?.[tbl] || 0);
+        const maxRow = this.db.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${tbl}`).get() as { max_id: number } | undefined;
+        const targetFloor = Math.max(snapSeq, Number(maxRow?.max_id || 0));
+        if (targetFloor > 0) {
+          const cur = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(tbl) as { seq: number } | undefined;
+          if (!cur) {
+            this.db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(tbl, targetFloor);
+          } else if (Number(cur.seq) < targetFloor) {
+            this.db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = ?").run(targetFloor, tbl);
+          }
+        }
+      }
+    });
+    tx();
+    this.enforceMonotonicSequences();
+    if (this.mongoMirror && this.mongoMirror.isConnected()) {
+      for (const tbl of LocalAssistantSuite.SUITE_TABLES) {
+        const rows = Array.isArray(snapshot.tables[tbl]) ? snapshot.tables[tbl] : [];
+        for (const row of rows) {
+          const k = this.suiteRowKey(tbl, row);
+          if (k) this.mirrorUpsert(tbl, k, row);
+        }
+      }
+    }
+    const seqOut: Record<string, number> = {};
+    for (const tbl of LocalAssistantSuite.SEQ_TABLES) {
+      const seqRow = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(tbl) as { seq: number } | undefined;
+      seqOut[tbl] = Number(seqRow?.seq || 0);
+    }
+    return { restored_rows: restored, tables: counts, sequences: seqOut };
+  }
+
+  async syncAllToMongo(): Promise<{ synced: number; connected: boolean }> {
+    if (!this.mongoMirror || !this.mongoMirror.isConnected()) {
+      return { synced: 0, connected: false };
+    }
+    const snap = this.exportSnapshot();
+    let synced = 0;
+    for (const tbl of LocalAssistantSuite.SUITE_TABLES) {
+      const rows = snap.tables[tbl] || [];
+      for (const row of rows) {
+        const k = this.suiteRowKey(tbl, row);
+        if (!k) continue;
+        const ok = await this.mongoMirror.upsertSuiteDoc(`suite_${tbl}`, k, row);
+        if (ok) synced++;
+      }
+    }
+    for (const tbl of LocalAssistantSuite.SEQ_TABLES) {
+      const seq = Number(snap.sequences[tbl] || 0);
+      if (seq > 0) await this.mongoMirror.setMongoSequenceFloor(`suite_${tbl}`, seq);
+    }
+    return { synced, connected: true };
+  }
+
+  async rehydrateFromMongo(): Promise<{ loaded: number; connected: boolean }> {
+    if (!this.mongoMirror || !this.mongoMirror.isConnected()) {
+      return { loaded: 0, connected: false };
+    }
+    const tables: Record<string, Array<Record<string, unknown>>> = {};
+    const sequences: Record<string, number> = {};
+    let totalDocs = 0;
+    for (const tbl of LocalAssistantSuite.SUITE_TABLES) {
+      const docs = await this.mongoMirror.readSuiteCollection(`suite_${tbl}`);
+      tables[tbl] = docs;
+      totalDocs += docs.length;
+    }
+    const mongoCounters = await this.mongoMirror.readAllMongoCounters();
+    for (const tbl of LocalAssistantSuite.SEQ_TABLES) {
+      sequences[tbl] = Number(mongoCounters[`suite_${tbl}`] || 0);
+    }
+    if (totalDocs === 0 && Object.values(sequences).every((v) => v === 0)) {
+      // MongoDB is empty — seed it from local cache so nothing is lost
+      await this.syncAllToMongo();
+      return { loaded: 0, connected: true };
+    }
+    const imported = this.importSnapshot({
+      version: 1,
+      exported_at: new Date().toISOString(),
+      sequences,
+      tables,
+    });
+    return { loaded: imported.restored_rows, connected: true };
   }
 }

@@ -566,3 +566,228 @@ test("timer intent supports digits, written number words, and varied phrasing", 
     cleanup();
   }
 });
+
+test("notes route directly to Suite across varied verbs without confirmation or truncation", async () => {
+  const { suite, fileManager, timerStore, cleanup } = makeTempSuite();
+  try {
+    const prompts = [
+      "write a note alpha entry",
+      "can you record an idea beta entry",
+      "keep a memo gamma entry",
+      "note down: delta entry",
+    ];
+    const savedIds: number[] = [];
+    for (const p of prompts) {
+      const res = await routeSuiteChatCommand({
+        message: p,
+        ownerId: "u1",
+        isGuest: false,
+        suite,
+        fileManager,
+        timerStore,
+      });
+      assert.equal(res.handled, true, `Expected Suite notes hit for "${p}"`);
+      assert.equal(res.feature, "notes");
+      assert.doesNotMatch(res.response || "", /confirm|are you sure/i);
+      const idMatch = (res.response || "").match(/#(\d+)/);
+      assert.ok(idMatch, `Expected numeric note ID in "${res.response}"`);
+      savedIds.push(Number(idMatch[1]));
+    }
+    assert.deepEqual(savedIds, [1, 2, 3, 4]);
+
+    // Delete latest and verify next ID is strictly monotonic (5, never 4)
+    const delRes = await routeSuiteChatCommand({
+      message: "delete note 4",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager,
+      timerStore,
+    });
+    assert.equal(delRes.handled, true);
+    assert.equal(delRes.feature, "notes");
+
+    const nextSave = await routeSuiteChatCommand({
+      message: "save a note epsilon entry",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager,
+      timerStore,
+    });
+    assert.match(nextSave.response || "", /#5/);
+
+    const listRes = await routeSuiteChatCommand({
+      message: "what are all my notes",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager,
+      timerStore,
+    });
+    assert.equal(listRes.handled, true);
+    assert.equal(listRes.feature, "notes");
+    for (const token of ["alpha entry", "beta entry", "gamma entry", "epsilon entry"]) {
+      assert.ok((listRes.response || "").includes(token), `Missing note "${token}" in list output`);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("video play and control route to Suite first with Archive playable fallback", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "suite-video-"));
+  const ts = new TaskStore();
+  const rs = new ReminderStore();
+  const fm = new FileManager(path.join(dir, "ws"));
+  const tm = new TimerStore();
+  let calls = 0;
+  const mockFetch = (async (url: string | URL) => {
+    const s = String(url);
+    calls++;
+    if (s.includes("advancedsearch.php")) {
+      const isSpecific = s.includes("zz-no-match");
+      return new Response(
+        JSON.stringify({
+          response: {
+            docs: isSpecific ? [] : [{ identifier: "sample_item_1", title: "Sample Clip", creator: "Creator A" }],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (s.includes("metadata/sample_item_1")) {
+      return new Response(
+        JSON.stringify({ files: [{ name: "clip.mp4", format: "MPEG4", length: "42" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+
+  const suite = new LocalAssistantSuite({
+    stateDir: dir,
+    taskStore: ts,
+    reminderStore: rs,
+    enableScheduler: false,
+    fetchImpl: mockFetch,
+  });
+
+  try {
+    const playRes = await routeSuiteChatCommand({
+      message: "can you play a video about zz-no-match",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager: fm,
+      timerStore: tm,
+    });
+    assert.equal(playRes.handled, true);
+    assert.equal(playRes.feature, "video_player");
+    assert.equal(playRes.suite_action?.type, "video_play");
+    const vids = playRes.suite_action?.payload?.videos as Array<{ stream_url?: string }> | undefined;
+    assert.ok(vids && vids.length > 0 && /^https:\/\/archive\.org\/download\//.test(String(vids[0].stream_url)));
+    assert.ok(calls >= 3, "Expected specific search -> fallback search -> metadata");
+
+    const ctrlRes = await routeSuiteChatCommand({
+      message: "pause the video",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager: fm,
+      timerStore: tm,
+    });
+    assert.equal(ctrlRes.handled, true);
+    assert.equal(ctrlRes.suite_action?.type, "video_control");
+    assert.equal(ctrlRes.suite_action?.payload?.command, "pause");
+  } finally {
+    suite.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("backup snapshot restore and MongoDB mirror rehydration preserve exact IDs and sequences", async () => {
+  const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), "suite-bk1-"));
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "suite-bk2-"));
+  const memCols = new Map<string, Map<string, Record<string, unknown>>>();
+  const memCounters = new Map<string, number>();
+
+  const makeAdapter = () => ({
+    isConnected: () => true,
+    upsertSuiteDoc: async (col: string, key: string, doc: Record<string, unknown>) => {
+      if (!memCols.has(col)) memCols.set(col, new Map());
+      memCols.get(col)!.set(key, { ...doc });
+      return true;
+    },
+    deleteSuiteDoc: async (col: string, key: string) => {
+      memCols.get(col)?.delete(key);
+      return true;
+    },
+    readSuiteCollection: async (col: string) => Array.from(memCols.get(col)?.values() || []),
+    setMongoSequenceFloor: async (name: string, floor: number) => {
+      memCounters.set(name, Math.max(memCounters.get(name) || 0, floor));
+    },
+    readAllMongoCounters: async () => Object.fromEntries(memCounters.entries()),
+  });
+
+  const s1 = new LocalAssistantSuite({ stateDir: dir1, taskStore: new TaskStore(), reminderStore: new ReminderStore(), enableScheduler: false });
+  const s2 = new LocalAssistantSuite({ stateDir: dir2, taskStore: new TaskStore(), reminderStore: new ReminderStore(), enableScheduler: false });
+
+  try {
+    s1.attachMongoMirror(makeAdapter());
+    const n1 = s1.saveNote("u1", "first item");
+    const n2 = s1.saveNote("u1", "second item");
+    assert.equal(n1.id, 1);
+    assert.equal(n2.id, 2);
+    s1.deleteNote("u1", 2);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Rehydrate a completely empty instance from the Mongo mirror
+    s2.attachMongoMirror(makeAdapter());
+    const rehyd = await s2.rehydrateFromMongo();
+    assert.equal(rehyd.connected, true);
+    const notesAfter = s2.listNotes("u1");
+    assert.equal(notesAfter.length, 1);
+    assert.equal(notesAfter[0].id, 1);
+    const n3 = s2.saveNote("u1", "third item");
+    assert.equal(n3.id, 3, "Expected monotonic ID 3 after rehydrating deleted #2");
+
+    // Verify JSON export/import round-trip preserves exact IDs and floor
+    const snap = s2.exportSnapshot();
+    assert.ok(snap.sequences.notes >= 3);
+    const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), "suite-bk3-"));
+    const s3 = new LocalAssistantSuite({ stateDir: dir3, taskStore: new TaskStore(), reminderStore: new ReminderStore(), enableScheduler: false });
+    try {
+      s3.importSnapshot(snap, { replace: true });
+      assert.deepEqual(
+        s3.listNotes("u1").map((n) => n.id),
+        [1, 3]
+      );
+      const n4 = s3.saveNote("u1", "fourth item");
+      assert.equal(n4.id, 4);
+    } finally {
+      s3.close();
+      fs.rmSync(dir3, { recursive: true, force: true });
+    }
+  } finally {
+    s1.close();
+    s2.close();
+    fs.rmSync(dir1, { recursive: true, force: true });
+    fs.rmSync(dir2, { recursive: true, force: true });
+  }
+});
+
+test("core system prompt enforces anti-sycophancy fact correction without auto-saving", async () => {
+  const { buildV7SystemPromptWithProfile } = await import("../server/core/UnrestrictedV7Prompt.js");
+  const prompt = buildV7SystemPromptWithProfile({
+    codename: "V.I.S.I.O.N.",
+    title: "Core",
+    activeTier: "plainspoken",
+    mcuEngine: "Core",
+    personaPrompt: "Concise.",
+  });
+  assert.match(prompt, /Anti-Sycophancy & Fact Correction Law/i);
+  assert.match(prompt, /verifiable wrong fact/i);
+  assert.match(prompt, /Never save a correction/i);
+});
+

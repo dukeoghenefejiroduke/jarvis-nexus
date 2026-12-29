@@ -7329,6 +7329,11 @@
                         activeChatAbortController.signal.removeEventListener('abort', onBargeIn);
                     }
                     if (!res.ok) {
+                        if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
+                            const transientErr = new Error(`HTTP ${res.status}: ${res.statusText}`);
+                            transientErr.name = 'TransientHttpError';
+                            throw transientErr;
+                        }
                         let errMsg = `HTTP ${res.status}: ${res.statusText}`;
                         try {
                             const errBody = await res.json();
@@ -17127,6 +17132,9 @@
             bar.style.display = 'block';
             titleEl.textContent = track.title || 'Audio';
             artistEl.textContent = (track.artist || '') + ' · ' + (track.source || '');
+            // Mutual pause: pause any playing in-app video when music starts
+            const fmVid = byId('fmVideoEl');
+            if (fmVid && !fmVid.paused) { try { fmVid.pause(); } catch {} }
             if (track.source === 'youtube' && isHttpsUrl(track.embed_url)) {
                 audio.pause();
                 audio.src = '';
@@ -17294,6 +17302,49 @@
                 renderMusicTrack();
             } else if (action.type === 'music_control') {
                 window.suiteMusicCommand(p.command, p.value);
+            } else if (action.type === 'video_play' && Array.isArray(p.videos) && p.videos.length) {
+                const vIdx = Math.max(0, Math.min(p.videos.length - 1, Number(p.index || 0)));
+                const v = p.videos[vIdx];
+                // Mutual pause: pause music player before starting video
+                const musicAudio = byId('suiteAudioEl');
+                if (musicAudio && !musicAudio.paused) {
+                    try { musicAudio.pause(); } catch {}
+                    const mBtn = byId('suiteMusicPlayPauseBtn');
+                    if (mBtn) mBtn.textContent = 'Play';
+                }
+                if (v && v.source === 'youtube' && isHttpsUrl(v.embed_url)) {
+                    suiteTracks = [{
+                        id: v.id || 'yt_video',
+                        title: v.title || 'Video',
+                        artist: v.creator || 'YouTube',
+                        source: 'youtube',
+                        stream_url: null,
+                        embed_url: v.embed_url,
+                    }];
+                    suiteTrackIdx = 0;
+                    renderMusicTrack();
+                    if (typeof window.openFullscreenMedia === 'function') {
+                        window.openFullscreenMedia({ kind: 'music', title: v.title || 'Video', caption: v.creator || 'YouTube' });
+                    }
+                } else if (v && isHttpsUrl(v.stream_url) && typeof window.openFullscreenMedia === 'function') {
+                    window.openFullscreenMedia({
+                        kind: 'video',
+                        src: v.stream_url,
+                        title: v.title || 'Video',
+                        caption: (v.creator || '') + (v.source ? ' · ' + v.source : ''),
+                    });
+                }
+            } else if (action.type === 'video_control') {
+                const vid = byId('fmVideoEl');
+                const cmd = String(p.command || '').toLowerCase();
+                if (cmd === 'pause' && vid) { try { vid.pause(); } catch {} }
+                else if (cmd === 'play' && vid) {
+                    const musicAudio = byId('suiteAudioEl');
+                    if (musicAudio && !musicAudio.paused) { try { musicAudio.pause(); } catch {} }
+                    vid.play().catch(() => {});
+                } else if (cmd === 'mute' && vid) { vid.muted = !vid.muted; }
+                else if (cmd === 'close' && typeof window.closeFullscreenMedia === 'function') { window.closeFullscreenMedia(); }
+                else if (cmd === 'fullscreen' && vid && vid.requestFullscreen) { vid.requestFullscreen().catch(() => {}); }
             } else if (action.type === 'speak_translation') {
                 speakInLanguage(p.text, p.lang);
             } else if (action.type === 'take_photo') {

@@ -17,11 +17,14 @@ services:
         sync: false
       - key: MINDSCAPE_VAULT_KEY
         generateValue: true
-      # Persistent memory requires a PAID Render instance with a Persistent Disk mounted at /var/data.
-      # On the free tier above, SQLite memory wipes on every redeploy.
-      # Uncomment when a paid disk is attached at /var/data:
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: vision_mindscape
+      # MongoDB (MONGODB_URI) is primary durable persistence for all Suite, memory, task, reminder,
+      # timer, profile, conversation, and device data. Render free-tier disk is cache-only and resets on redeploy.
+      # Optional persistent SQLite cache disk (paid instance) & hardware bridge token:
       # - key: MINDSCAPE_DB_PATH
       #   value: /var/data/vision_core_memory.db
       # - key: VISION_BRIDGE_TOKEN
       #   generateValue: true
-

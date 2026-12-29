@@ -605,6 +605,14 @@ export function createMindscapeApp(options?: {
       }
     },
   });
+  assistantSuite.attachMongoMirror({
+    isConnected: () => mongoPersistence.getPersistenceMode() === "mongodb",
+    upsertSuiteDoc: (col, key, doc) => mongoPersistence.upsertSuiteDoc(col, key, doc),
+    deleteSuiteDoc: (col, key) => mongoPersistence.deleteSuiteDoc(col, key),
+    readSuiteCollection: (col) => mongoPersistence.readSuiteCollection(col),
+    setMongoSequenceFloor: (name, floor) => mongoPersistence.setMongoSequenceFloor(name, floor),
+    readAllMongoCounters: () => mongoPersistence.readAllMongoCounters(),
+  });
 
   const extractProjectsFromMemoryStore = (): ProjectBuildRecord[] => {
     const out: ProjectBuildRecord[] = [];
@@ -801,6 +809,11 @@ export function createMindscapeApp(options?: {
       if (report.connected) {
         applyPrimaryRecordsToStores();
       }
+    }
+    const mongoInit = await mongoPersistence.init().catch(() => ({ mode: "local_fallback" as const }));
+    if (mongoInit.mode === "mongodb") {
+      await mongoPersistence.flushSuiteQueue().catch(() => undefined);
+      await assistantSuite.rehydrateFromMongo().catch(() => undefined);
     }
   };
 
@@ -2442,6 +2455,12 @@ export function createMindscapeApp(options?: {
   app.get("/api/suite/music/search", async (req: Request, res: Response) => {
     const q = String(req.query.q || "").trim();
     res.json(await assistantSuite.searchPlayableMusic(q));
+  });
+
+  // 7b. In-App Video Search (Internet Archive direct MP4/WebM + YT embed fallback)
+  app.get("/api/suite/video/search", async (req: Request, res: Response) => {
+    const q = String(req.query.q || "").trim();
+    res.json(await assistantSuite.searchPlayableVideo(q));
   });
 
   // 8. Translate
@@ -4553,10 +4572,73 @@ export function createMindscapeApp(options?: {
   app.get("/api/persistence/status", (_req: Request, res: Response) => {
     const dbDiag = coreMemory.getPersistenceDiagnostics();
     const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
+    const mongoStatus = mongoPersistence.getMongoSetupStatus();
     res.json({
       status: "success",
       ...persistentCoordinator.getHealthSnapshot(dbDiag, onRender),
+      mongodb_status: mongoStatus,
     });
+  });
+
+  app.get("/api/persistence/export", (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Persistence export")) return;
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Disabled in Public Demo mode." });
+      return;
+    }
+    const suiteSnap = assistantSuite.exportSnapshot();
+    const memories = memoryStore.exportState();
+    const tasks = taskStore.exportState();
+    const reminders = reminderStore.exportState();
+    const timers = timerStore.listTimers();
+    res.json({
+      status: "success",
+      version: 1,
+      exported_at: new Date().toISOString(),
+      mongodb_status: mongoPersistence.getMongoSetupStatus(),
+      suite: suiteSnap,
+      stores: { memories, tasks, reminders, timers },
+      counts: {
+        notes: (suiteSnap.tables.notes || []).length,
+        routines: (suiteSnap.tables.routines || []).length,
+        calendar_events: (suiteSnap.tables.calendar_events || []).length,
+        alarms: (suiteSnap.tables.alarms || []).length,
+        voice_shortcuts: (suiteSnap.tables.voice_shortcuts || []).length,
+        memories: memories.length,
+        tasks: tasks.length,
+        reminders: reminders.length,
+        timers: timers.length,
+      },
+    });
+  });
+
+  app.post("/api/persistence/import", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Persistence import")) return;
+    if (isPublicDemo()) {
+      res.status(403).json({ status: "error", message: "Disabled in Public Demo mode." });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const suiteSnap = body.suite;
+      const replace = Boolean(body.replace);
+      if (!suiteSnap || typeof suiteSnap !== "object" || !suiteSnap.tables) {
+        res.status(400).json({ status: "error", message: "Request body must include a valid 'suite' snapshot object." });
+        return;
+      }
+      const suiteRes = assistantSuite.importSnapshot(suiteSnap, { replace });
+      await syncStoresToPersistence().catch(() => undefined);
+      res.json({
+        status: "success",
+        restored: suiteRes,
+        mongodb_status: mongoPersistence.getMongoSetupStatus(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        status: "error",
+        message: err instanceof Error ? err.message : "Failed to import backup snapshot.",
+      });
+    }
   });
 
   app.post("/api/persistence/reconcile", async (_req: Request, res: Response) => {
@@ -4565,14 +4647,20 @@ export function createMindscapeApp(options?: {
       return;
     }
     const reconcile = await persistentCoordinator.reconcileOutbox(true);
+    const suiteFlush = await mongoPersistence.flushSuiteQueue().catch(() => ({ flushed: 0, remaining: 0, connected: false }));
     if (reconcile.connected) {
       applyPrimaryRecordsToStores();
+    }
+    if (suiteFlush.connected) {
+      await assistantSuite.syncAllToMongo().catch(() => undefined);
     }
     const dbDiag = coreMemory.getPersistenceDiagnostics();
     const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_HOSTNAME);
     res.json({
-      status: reconcile.remaining === 0 && reconcile.connected ? "synced" : "degraded",
+      status: reconcile.remaining === 0 && reconcile.connected && suiteFlush.remaining === 0 ? "synced" : "degraded",
       reconcile,
+      suite_flush: suiteFlush,
+      mongodb_status: mongoPersistence.getMongoSetupStatus(),
       health: persistentCoordinator.getHealthSnapshot(dbDiag, onRender),
     });
   });

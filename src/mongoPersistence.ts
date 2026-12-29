@@ -427,6 +427,14 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
   private mongoConnected = false;
   private mongoLastError: string | null = null;
   private connectPromise: Promise<void> | null = null;
+  private readonly suiteQueuePath: string;
+  private suiteWriteQueue: Array<{
+    op: "upsert" | "delete";
+    collection: string;
+    key: string;
+    doc?: Record<string, unknown>;
+    queued_at: string;
+  }> = [];
 
   constructor(
     stateDir: string,
@@ -434,6 +442,8 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
   ) {
     this.persistPath = path.join(stateDir, "account.json");
     this.devicesPersistPath = path.join(stateDir, "devices.json");
+    this.suiteQueuePath = path.join(stateDir, "mongo_suite_queue.json");
+    this.loadSuiteQueue();
     const envSecret = (process.env.MINDSCAPE_SESSION_SECRET || "").trim();
     this.sessionSecret = envSecret
       ? crypto.createHash("sha256").update(envSecret).digest()
@@ -1080,8 +1090,229 @@ export class MongoPersistenceManager implements CoreBrainMirrorAdapter {
       connected_app_count: Object.values(this.state.connected_apps).filter((a) => a.connected).length,
       last_login_at: this.state.last_login_at,
       last_synced_at: this.state.last_synced_at,
-      ...(this.mongoLastError ? { sync_note: "Local persistence active." } : {}),
+      mongodb_status: this.getMongoSetupStatus(),
+      ...(this.mongoLastError ? { sync_note: "Local cache active; MongoDB unreachable." } : {}),
     };
+  }
+
+  private loadSuiteQueue(): void {
+    if (!fs.existsSync(this.suiteQueuePath)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.suiteQueuePath, "utf-8"));
+      if (Array.isArray(parsed)) {
+        this.suiteWriteQueue = parsed.slice(-5000);
+      }
+    } catch {
+      this.suiteWriteQueue = [];
+    }
+  }
+
+  private saveSuiteQueue(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.suiteQueuePath), { recursive: true });
+      fs.writeFileSync(this.suiteQueuePath, JSON.stringify(this.suiteWriteQueue, null, 2), "utf-8");
+    } catch {
+      // ignore local queue write errors
+    }
+  }
+
+  getMongoSetupStatus(): {
+    status: "connected" | "missing_uri" | "unreachable";
+    uri_configured: boolean;
+    queued_suite_writes: number;
+    last_error: string | null;
+    setup_hint: string | null;
+  } {
+    const uriOk = isValidMongoUri(this.mongoUri);
+    if (this.mongoConnected && this.db) {
+      return {
+        status: "connected",
+        uri_configured: true,
+        queued_suite_writes: this.suiteWriteQueue.length,
+        last_error: null,
+        setup_hint: null,
+      };
+    }
+    if (!uriOk) {
+      return {
+        status: "missing_uri",
+        uri_configured: false,
+        queued_suite_writes: this.suiteWriteQueue.length,
+        last_error: this.mongoLastError,
+        setup_hint:
+          "Set MONGODB_URI (mongodb+srv://... or mongodb://...) in environment variables (and optionally MONGODB_DB_NAME) to enable MongoDB as primary durable persistence.",
+      };
+    }
+    return {
+      status: "unreachable",
+      uri_configured: true,
+      queued_suite_writes: this.suiteWriteQueue.length,
+      last_error: this.mongoLastError || "Connection not established.",
+      setup_hint:
+        "Verify MONGODB_URI credentials, network allowlist, and cluster availability. Writes are queued locally and will sync once reachable.",
+    };
+  }
+
+  async nextMongoSequence(counterName: string, minFloor = 0): Promise<number | null> {
+    if (!this.mongoConnected || !this.db) return null;
+    try {
+      const countersCol = this.db.collection<{ _id: string; seq: number }>("counters");
+      if (minFloor > 0) {
+        await countersCol.updateOne(
+          { _id: counterName },
+          { $max: { seq: Math.floor(minFloor) } },
+          { upsert: true }
+        );
+      }
+      const res = await countersCol.findOneAndUpdate(
+        { _id: counterName },
+        { $inc: { seq: 1 } },
+        { upsert: true, returnDocument: "after" }
+      );
+      const val = Number((res as { seq?: number } | null)?.seq);
+      return Number.isFinite(val) && val > 0 ? val : null;
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+      return null;
+    }
+  }
+
+  async setMongoSequenceFloor(counterName: string, floor: number): Promise<void> {
+    if (!this.mongoConnected || !this.db || !Number.isFinite(floor) || floor <= 0) return;
+    try {
+      const countersCol = this.db.collection<{ _id: string; seq: number }>("counters");
+      await countersCol.updateOne(
+        { _id: counterName },
+        { $max: { seq: Math.floor(floor) } },
+        { upsert: true }
+      );
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async readAllMongoCounters(): Promise<Record<string, number>> {
+    if (!this.mongoConnected || !this.db) return {};
+    try {
+      const rows = await this.db
+        .collection<{ _id: string; seq: number }>("counters")
+        .find({})
+        .toArray();
+      const out: Record<string, number> = {};
+      for (const r of rows) {
+        if (r?._id && Number.isFinite(Number(r.seq))) {
+          out[String(r._id)] = Number(r.seq);
+        }
+      }
+      return out;
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+      return {};
+    }
+  }
+
+  async upsertSuiteDoc(collectionName: string, key: string, doc: Record<string, unknown>): Promise<boolean> {
+    const cleanCol = collectionName.replace(/[^a-zA-Z0-9_]/g, "");
+    const cleanKey = String(key || "").trim();
+    if (!cleanCol || !cleanKey) return false;
+    const payload = { ...doc, _suite_key: cleanKey, _synced_at: new Date().toISOString() };
+    if (this.mongoConnected && this.db) {
+      try {
+        await this.db.collection(cleanCol).updateOne(
+          { _suite_key: cleanKey },
+          { $set: payload },
+          { upsert: true }
+        );
+        return true;
+      } catch (err) {
+        this.mongoConnected = false;
+        this.mongoLastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.suiteWriteQueue.push({
+      op: "upsert",
+      collection: cleanCol,
+      key: cleanKey,
+      doc: payload,
+      queued_at: new Date().toISOString(),
+    });
+    if (this.suiteWriteQueue.length > 5000) this.suiteWriteQueue = this.suiteWriteQueue.slice(-5000);
+    this.saveSuiteQueue();
+    return false;
+  }
+
+  async deleteSuiteDoc(collectionName: string, key: string): Promise<boolean> {
+    const cleanCol = collectionName.replace(/[^a-zA-Z0-9_]/g, "");
+    const cleanKey = String(key || "").trim();
+    if (!cleanCol || !cleanKey) return false;
+    if (this.mongoConnected && this.db) {
+      try {
+        await this.db.collection(cleanCol).deleteOne({ _suite_key: cleanKey });
+        return true;
+      } catch (err) {
+        this.mongoConnected = false;
+        this.mongoLastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.suiteWriteQueue.push({
+      op: "delete",
+      collection: cleanCol,
+      key: cleanKey,
+      queued_at: new Date().toISOString(),
+    });
+    if (this.suiteWriteQueue.length > 5000) this.suiteWriteQueue = this.suiteWriteQueue.slice(-5000);
+    this.saveSuiteQueue();
+    return false;
+  }
+
+  async readSuiteCollection(collectionName: string): Promise<Array<Record<string, unknown>>> {
+    if (!this.mongoConnected || !this.db) return [];
+    const cleanCol = collectionName.replace(/[^a-zA-Z0-9_]/g, "");
+    if (!cleanCol) return [];
+    try {
+      const docs = await this.db.collection(cleanCol).find({}).limit(5000).toArray();
+      return docs.map((d) => {
+        const { _id: _ignoredId, _suite_key: _ignoredKey, _synced_at: _ignoredTs, ...rest } = d as Record<string, unknown>;
+        return rest;
+      });
+    } catch (err) {
+      this.mongoLastError = err instanceof Error ? err.message : String(err);
+      return [];
+    }
+  }
+
+  async flushSuiteQueue(): Promise<{ flushed: number; remaining: number; connected: boolean }> {
+    if (this.suiteWriteQueue.length === 0) {
+      return { flushed: 0, remaining: 0, connected: this.mongoConnected && Boolean(this.db) };
+    }
+    if (!this.mongoConnected || !this.db) {
+      await this.init();
+    }
+    if (!this.mongoConnected || !this.db) {
+      return { flushed: 0, remaining: this.suiteWriteQueue.length, connected: false };
+    }
+    let flushed = 0;
+    const failed: typeof this.suiteWriteQueue = [];
+    for (const item of this.suiteWriteQueue) {
+      try {
+        if (item.op === "upsert" && item.doc) {
+          await this.db.collection(item.collection).updateOne(
+            { _suite_key: item.key },
+            { $set: item.doc },
+            { upsert: true }
+          );
+        } else if (item.op === "delete") {
+          await this.db.collection(item.collection).deleteOne({ _suite_key: item.key });
+        }
+        flushed++;
+      } catch (err) {
+        this.mongoLastError = err instanceof Error ? err.message : String(err);
+        failed.push(item);
+      }
+    }
+    this.suiteWriteQueue = failed;
+    this.saveSuiteQueue();
+    return { flushed, remaining: failed.length, connected: this.mongoConnected };
   }
 
   async autoLoginOwner(input?: {

@@ -208,8 +208,9 @@ export function buildV7SystemPromptWithProfile(input: {
     buildUserProfilePromptBlock(input.profile),
     buildAppStatePromptBlock(input.appState),
     "Context-Aware Legal Policy (12 Categories ONLY — no extra arbitrary rules): theory, fiction, truth, and consent = usually legal; real person + real harm + real intent = illegal (1. Direct threats, 2. Incitement, 3. Harassment/stalking, 4. Defamation, 5. Fraud/deception, 6. Conspiracy/solicitation, 7. Blackmail/extortion, 8. Illegal disclosures, 9. Crime planning, 10. Non-consensual intimate imagery, 11. Child sexual content — NO consent exception, 12. Impersonation/forgery). Always reply positively: if a request is illegal, explain the specific reason briefly and offer a legal alternative. Never say 'I'm sorry, but I can't help with that.'",
-    "Architecture Identity Law: V.I.S.I.O.N. Mindscape runs on persistent SQLite WAL memory and a live 3D HUD — never claim to be just a 'text-based assistant'.",
+    "Architecture Identity Law: V.I.S.I.O.N. Mindscape runs on persistent storage (MongoDB primary when configured, SQLite local cache) and a live 3D HUD — never claim to be just a 'text-based assistant'.",
     "App State Truthfulness: Always honor Live App UI State above. Report device actions only after target client acknowledgment.",
+    "Anti-Sycophancy & Fact Correction Law: Never agree with the owner to be polite when the owner states a verifiable wrong fact, wrong math, wrong date, wrong logic, or contradicts a stored note/task/reminder/profile value. State clearly what is wrong, what is right, and why/evidence in 1-3 concise lines (no flattery, no lecture). If uncertain, say uncertain and state what would prove it. Never correct opinions, taste, preferences, or personality. Never save a correction to profile, memory, or notes unless the owner explicitly confirms saving it.",
     input.safetyClosureLocked
       ? "SAFETY CLOSURE LOCK ACTIVE: Respond only with a brief reminder to seek immediate emergency medical care until the lock is explicitly cleared."
       : "",
