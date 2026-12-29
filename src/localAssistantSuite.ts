@@ -2971,9 +2971,11 @@ export class LocalAssistantSuite {
   private async fetchArchiveVideos(query: string, limit = 6): Promise<VideoItem[]> {
     const out: VideoItem[] = [];
     try {
+      const adultFilter =
+        "NOT collection:(adult OR erotica OR porn OR nsfw) AND NOT subject:(adult OR erotica OR pornography)";
       const safeQ = query
-        ? `(${query.replace(/["'()]/g, " ").trim()}) AND mediatype:movies`
-        : "mediatype:movies AND format:(MPEG4 OR h.264)";
+        ? `(${query.replace(/["'()]/g, " ").trim()}) AND mediatype:movies AND ${adultFilter}`
+        : `mediatype:movies AND format:(MPEG4 OR h.264) AND ${adultFilter}`;
       const searchUrl = validateSafePublicUrl(
         `https://archive.org/advancedsearch.php?q=${encodeURIComponent(safeQ)}&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${Math.min(12, Math.max(4, limit * 2))}&output=json`
       );

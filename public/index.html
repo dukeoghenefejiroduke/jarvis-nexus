@@ -7385,7 +7385,8 @@
                     showHudRuntimeError(errDetail);
                     const isPayloadLimit = /\b413\b|payload too large|request entity too large|request too large|tpm|tokens per minute/i.test(rawErrDetail);
                     const isRateLimit = !isPayloadLimit && /429|rate limit|quota/i.test(rawErrDetail);
-                    const isMissingKey = /api\s*key|unauthorized|401|403/i.test(rawErrDetail);
+                    const isGuestErr = /GUEST_MODE_RESTRICTED|GUEST_DISABLED_ON_LINKED_DEVICE|disabled in Guest Mode|Guest Mode is disabled/i.test(rawErrDetail);
+                    const isMissingKey = !isGuestErr && /api\s*key|unauthorized|\b401\b|\b403\b/i.test(rawErrDetail);
                     if (isRateLimit) {
                         await enqueueRateLimitedTurn({
                             mode: 'chat',
@@ -15499,6 +15500,10 @@
         }
 
         async function initOwnerAutoLogin() {
+            if (window.__visionGuestMode) return;
+            try {
+                if (sessionStorage.getItem('vision_guest_mode_v1') === '1') return;
+            } catch {}
             try {
                 const res = await fetch('/api/account/auto-login', {
                     method: 'POST',
@@ -15664,16 +15669,21 @@
             try { savedExp = localStorage.getItem('vision_experience_mode') || 'guided'; } catch {}
             setHudExperienceMode(savedExp, false);
             loadRetainedImagesFromStorage();
-            await initOwnerAutoLogin();
+            const isActiveGuestBoot = Boolean(window.__visionGuestMode);
+            if (!isActiveGuestBoot) {
+                await initOwnerAutoLogin();
+            }
             connectBrowserWsBridge();
             initRealtimeSyncStream();
-            refreshSyncMirror();
-            try {
-                const srvMem = await fetch('/api/vision/memory').then(r => r.json()).catch(() => null);
-                if (srvMem && Array.isArray(srvMem.retained_images) && srvMem.retained_images.length > 0) {
-                    syncRetainedImagesFromServer(srvMem);
-                }
-            } catch {}
+            if (!isActiveGuestBoot) {
+                refreshSyncMirror();
+                try {
+                    const srvMem = await fetch('/api/vision/memory').then(r => r.json()).catch(() => null);
+                    if (srvMem && Array.isArray(srvMem.retained_images) && srvMem.retained_images.length > 0) {
+                        syncRetainedImagesFromServer(srvMem);
+                    }
+                } catch {}
+            }
             setHudCoreState('idle');
             await loadMindscapeAgents();
             loadStatus();
@@ -16230,29 +16240,68 @@
                 if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--;
                 badge.textContent = age >= 0 && age <= 130 ? `Age: ${age}` : 'Age: --';
             };
+            const GUEST_SESSION_KEY = 'vision_guest_mode_v1';
             let createFleetMode = false;
             let lastRevealedRecoveryCode = '';
-            window.__visionGuestMode = false;
+            let sessionBootSeq = 0;
+            function readStoredGuestFlag() {
+                try { return sessionStorage.getItem(GUEST_SESSION_KEY) === '1'; } catch { return false; }
+            }
+            function writeStoredGuestFlag(active) {
+                try {
+                    if (active) sessionStorage.setItem(GUEST_SESSION_KEY, '1');
+                    else sessionStorage.removeItem(GUEST_SESSION_KEY);
+                } catch {}
+            }
+            window.__visionGuestMode = readStoredGuestFlag();
+            window.isGuestModeActive = function () {
+                return Boolean(window.__visionGuestMode);
+            };
+            function setGuestModeOff() {
+                window.__visionGuestMode = false;
+                writeStoredGuestFlag(false);
+                const banner = document.getElementById('guestModeBanner');
+                if (banner) banner.style.display = 'none';
+            }
             function clearChatMessagesForModeSwitch() {
                 const box = document.getElementById('messages');
                 if (box) box.textContent = '';
             }
-            window.enterGuestModeUI = function () {
-                window.__visionGuestMode = true;
-                clearChatMessagesForModeSwitch();
+            function showGuestModeChrome() {
                 const modal = document.getElementById('accountLinkModal');
                 if (modal) modal.style.display = 'none';
+                const panel = document.getElementById('recoveryCodeRevealPanel');
+                if (panel) panel.style.display = 'none';
+                const form = document.getElementById('accountAuthForm');
+                if (form) form.style.display = 'flex';
                 const banner = document.getElementById('guestModeBanner');
                 if (banner) banner.style.display = 'flex';
                 const lbl = document.getElementById('ownerAccountStatusLabel');
                 if (lbl) lbl.textContent = 'Guest Mode (chat-only)';
+                if (typeof window.visionMarkServerReady === 'function') window.visionMarkServerReady();
+            }
+            window.enterGuestModeUI = function () {
+                sessionBootSeq += 1;
+                window.__visionGuestMode = true;
+                writeStoredGuestFlag(true);
+                clearChatMessagesForModeSwitch();
+                showGuestModeChrome();
+                if (typeof refreshVisionBriefing === 'function') {
+                    try { void refreshVisionBriefing(); } catch {}
+                }
             };
             window.exitGuestAndOpenAccountModal = async function () {
-                window.__visionGuestMode = false;
+                sessionBootSeq += 1;
+                setGuestModeOff();
                 clearChatMessagesForModeSwitch();
-                const banner = document.getElementById('guestModeBanner');
-                if (banner) banner.style.display = 'none';
-                await bootstrapPermanentSession();
+                const opened = await bootstrapPermanentSession({ ignoreGuest: true });
+                if (!opened) {
+                    applyAccountModalMode('needs_link', {
+                        allow_create_new_user: true,
+                        allow_guest: true,
+                        message: 'Could not verify your session right now. You can sign in, link a device, or continue as Guest.'
+                    });
+                }
             };
             window.addEventListener('beforeunload', () => {
                 if (window.__visionGuestMode) {
@@ -16390,8 +16439,7 @@
             };
             window.openMyProfileDrawer = async function () {
                 if (window.__visionGuestMode) {
-                    if (typeof showToast === 'function') showToast('Create an account to unlock My Profile & Devices.');
-                    await window.exitGuestAndOpenAccountModal();
+                    if (typeof showToast === 'function') showToast('My Profile & Devices needs an account. Tap Sign in on the guest pill when ready.');
                     return;
                 }
                 const modal = document.getElementById('myProfileModal');
@@ -16542,10 +16590,9 @@
                     })
                 });
                 if (ok && data.status === 'success') {
-                    window.__visionGuestMode = false;
+                    sessionBootSeq += 1;
+                    setGuestModeOff();
                     clearChatMessagesForModeSwitch();
-                    const banner = document.getElementById('guestModeBanner');
-                    if (banner) banner.style.display = 'none';
                     document.getElementById('accountLinkModal').style.display = 'none';
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
@@ -16569,9 +16616,8 @@
                     })
                 });
                 if (ok && data.status === 'success') {
-                    window.__visionGuestMode = false;
-                    const banner = document.getElementById('guestModeBanner');
-                    if (banner) banner.style.display = 'none';
+                    sessionBootSeq += 1;
+                    setGuestModeOff();
                     document.getElementById('accountLinkModal').style.display = 'none';
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device.display_label})`;
@@ -16596,9 +16642,8 @@
                     })
                 });
                 if (ok && data.status === 'success') {
-                    window.__visionGuestMode = false;
-                    const banner = document.getElementById('guestModeBanner');
-                    if (banner) banner.style.display = 'none';
+                    sessionBootSeq += 1;
+                    setGuestModeOff();
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (lbl && data.user) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
                     showRecoveryCodeReveal(data.new_recovery_code, data.message);
@@ -16631,10 +16676,9 @@
                         })
                     });
                     if (ok && data.status === 'success') {
-                        window.__visionGuestMode = false;
+                        sessionBootSeq += 1;
+                        setGuestModeOff();
                         clearChatMessagesForModeSwitch();
-                        const banner = document.getElementById('guestModeBanner');
-                        if (banner) banner.style.display = 'none';
                         const lbl = document.getElementById('ownerAccountStatusLabel');
                         if (lbl && data.user) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
                         if (data.recovery_code) {
@@ -16818,7 +16862,38 @@
                 }
             };
 
-            async function bootstrapPermanentSession() {
+            async function bootstrapPermanentSession(opts) {
+                const ignoreGuest = Boolean(opts && opts.ignoreGuest);
+                const mySeq = ++sessionBootSeq;
+                if (!ignoreGuest && (window.__visionGuestMode || readStoredGuestFlag())) {
+                    window.__visionGuestMode = true;
+                    showGuestModeChrome();
+                    // Still verify silently whether this device is actually linked/authenticated
+                    try {
+                        const sig = await window.getVisionDeviceSignature();
+                        const res = await fetch('/api/account/session', {
+                            credentials: 'same-origin',
+                            headers: buildVisionDeviceHeaders(sig)
+                        });
+                        if (mySeq !== sessionBootSeq) return true;
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (mySeq !== sessionBootSeq) return true;
+                            if (data.status === 'authenticated' && data.user) {
+                                setGuestModeOff();
+                                const modal = document.getElementById('accountLinkModal');
+                                if (modal) modal.style.display = 'none';
+                                const lbl = document.getElementById('ownerAccountStatusLabel');
+                                if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
+                                void refreshPostAuthState();
+                            } else if (data.status === 'welcome_back' && data.needs_pin) {
+                                setGuestModeOff();
+                                applyAccountModalMode('welcome_back', data);
+                            }
+                        }
+                    } catch {}
+                    return true;
+                }
                 const endWatch = window.visionBeginColdStartWatch();
                 try {
                     const sig = await window.getVisionDeviceSignature();
@@ -16826,33 +16901,41 @@
                         credentials: 'same-origin',
                         headers: buildVisionDeviceHeaders(sig)
                     });
-                    if (!res.ok) return;
+                    if (mySeq !== sessionBootSeq) return true;
+                    if (!res.ok) return false;
                     window.visionMarkServerReady();
                     const data = await res.json();
+                    if (mySeq !== sessionBootSeq) return true;
                     const lbl = document.getElementById('ownerAccountStatusLabel');
                     if (data.status === 'authenticated' && data.user) {
-                        window.__visionGuestMode = false;
-                        const banner = document.getElementById('guestModeBanner');
-                        if (banner) banner.style.display = 'none';
+                        setGuestModeOff();
                         const modal = document.getElementById('accountLinkModal');
                         if (modal) modal.style.display = 'none';
                         if (lbl) lbl.textContent = `Fleet: ${data.user.username} (${data.device ? data.device.display_label : 'linked'})`;
                         void refreshPostAuthState();
+                        return true;
                     } else if (data.status === 'welcome_back' && data.needs_pin) {
+                        setGuestModeOff();
                         applyAccountModalMode('welcome_back', data);
+                        return true;
                     } else if (data.needs_link) {
                         applyAccountModalMode('needs_link', data);
+                        return true;
                     } else if (data.needs_setup) {
                         applyAccountModalMode('create_fleet', { ...data, hideBackToLink: true });
+                        return true;
                     }
-                } catch {} finally {
+                    return false;
+                } catch {
+                    return false;
+                } finally {
                     endWatch();
                 }
             }
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', bootstrapPermanentSession);
+                document.addEventListener('DOMContentLoaded', () => { void bootstrapPermanentSession(); });
             } else {
-                bootstrapPermanentSession();
+                void bootstrapPermanentSession();
             }
         })();
     </script>

@@ -3999,6 +3999,7 @@ export function createMindscapeApp(options?: {
   });
 
   app.post("/api/account/auto-login", async (req: Request, res: Response) => {
+    if (rejectIfGuestSession(req, res, "Owner auto-login")) return;
     try {
       assertSafeMongoValue(req.body || {});
       const result = await mongoPersistence.autoLoginOwner({

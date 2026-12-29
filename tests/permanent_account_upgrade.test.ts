@@ -500,3 +500,30 @@ test("Permanent Account 5: Gender-aware acute medical emergency triggers hard sa
     await cleanup();
   }
 });
+
+test("Guest session stays in guest mode without bouncing back to account gate", async () => {
+  const { baseUrl, cleanup } = await startTestServer();
+  try {
+    const html = fs.readFileSync(path.join(process.cwd(), "public/index.html"), "utf-8");
+    assert.match(html, /const GUEST_SESSION_KEY = 'vision_guest_mode_v1'/);
+    assert.match(html, /window\.isGuestModeActive = function/);
+    assert.match(html, /let sessionBootSeq = 0;/);
+    assert.match(html, /if \(mySeq !== sessionBootSeq\) return true;/);
+    assert.match(html, /if \(!ignoreGuest && \(window\.__visionGuestMode \|\| readStoredGuestFlag\(\)\)\)/);
+    assert.match(html, /if \(!isActiveGuestBoot\) \{\s*await initOwnerAutoLogin\(\);/);
+    assert.match(html, /My Profile & Devices needs an account\./);
+
+    // Server must block /api/account/auto-login when client declares guest mode
+    const autoLoginRes = await fetch(`${baseUrl}/api/account/auto-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-guest-mode": "true" },
+      body: JSON.stringify({ browser_id: "guest_probe_1", platform: "web", label: "WEB" }),
+    });
+    assert.equal(autoLoginRes.status, 403);
+    const body = (await autoLoginRes.json()) as { code?: string };
+    assert.equal(body.code, "GUEST_MODE_RESTRICTED");
+  } finally {
+    await cleanup();
+  }
+});
+
