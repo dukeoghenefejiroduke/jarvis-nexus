@@ -112,6 +112,7 @@ import {
 } from "./invariants.js";
 import { CognitiveBondEngine, perceiveMultimodalSignals } from "./cognitiveBond.js";
 import { isEmotionalConversationMessage } from "./mindscape.js";
+import { SUITE_ROUTE_CATALOG } from "./localAssistantSuite.js";
 
 const HARDWARE_TOOL_NAMES = new Set([
   "hardware_actuate_device",
@@ -339,17 +340,62 @@ export async function executeToolGuarded(
   toolRegistry.setGuardedSubExecutor?.((subTool, subArgs) =>
     executeToolGuarded(toolRegistry, stageAgentId, subTool, subArgs, options)
   );
-  try {
-    const isolated = await engineHealthTracker.runIsolated<unknown>(
+  const sanitizeToolErrorPayload = (rawValue: unknown): unknown => {
+    if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
+      return rawValue;
+    }
+    const obj = rawValue as Record<string, unknown>;
+    const st = String(obj.status || "").toLowerCase();
+    const isErr = st === "error" || Boolean(obj.error && st !== "success");
+    if (!isErr) return rawValue;
+    const rawMsg = String(obj.message || obj.error || "");
+    const cleaned = rawMsg
+      .replace(new RegExp(`\\b${toolName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi"), "that action")
+      .replace(/\bat\s+[\w.<>-]+\s+\([^)]*\)/g, "")
+      .replace(/\b(?:Error|TypeError|ReferenceError|SyntaxError|RangeError):\s*/g, "")
+      .replace(/\b(?:TOOL\s*ERROR|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ERR_[A-Z_]+)\b/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const safeMsg =
+      cleaned && cleaned.length <= 180 && !/[{}[\]<>]|stack/i.test(cleaned)
+        ? cleaned
+        : "That step could not be completed right now. Please try again.";
+    return {
+      ...obj,
+      status: st === "degraded" ? "degraded" : "error",
+      message: safeMsg,
+      error: safeMsg,
+    };
+  };
+
+  const runOnce = () =>
+    engineHealthTracker.runIsolated<unknown>(
       engineKey,
       () => toolRegistry.execute(toolName, args),
       {
         status: "degraded",
         degraded: true,
         engine: engineKey,
-        message: `${engineKey} engine encountered a temporary error; continuing safely in core chat.`,
+        message: "That step hit a temporary issue. Please try again.",
       }
     );
+
+  const shouldRetryToolOutput = (res: { ok: boolean; value: unknown }): boolean => {
+    if (!res.ok) return true;
+    if (!res.value || typeof res.value !== "object" || Array.isArray(res.value)) return false;
+    const obj = res.value as Record<string, unknown>;
+    const st = String(obj.status || "").toLowerCase();
+    if (st === "rejected_by_memory_gate" || st === "blocked" || st === "requires_confirmation" || st === "confirmation_required") {
+      return false;
+    }
+    return st === "error" || (Boolean(obj.error) && st !== "success");
+  };
+
+  try {
+    let isolated = await runOnce();
+    if (shouldRetryToolOutput(isolated)) {
+      isolated = await runOnce();
+    }
     if (
       isolated.ok &&
       toolName === "save_memory" &&
@@ -388,7 +434,7 @@ export async function executeToolGuarded(
         }
       }
     }
-    return isolated.value;
+    return sanitizeToolErrorPayload(isolated.value);
   } finally {
     toolRegistry.setGuardedSubExecutor?.(null);
   }
@@ -4074,36 +4120,22 @@ async function tryZeroTokenFastPath(
       if (regNames.has("create_snapshot") || regNames.has("rollback_snapshot")) coreCaps.push("snapshots & rollback");
       if (regNames.has("open_app_or_url")) coreCaps.push("safe link launch");
 
-      const suiteCaps = [
-        "1. Routines / automations (scheduled triggers)",
-        "2. Daily proactive check-in (toggleable)",
-        "3. Calendar (create/list/delete, ICS/CalDAV, 10m alert)",
-        "4. Email reader (IMAP unread/read/summarize, send gated)",
-        "5. News briefing (no-key RSS by topic)",
-        "6. Weather briefing (Open-Meteo fuzzy geo + fallback + memory)",
-        "7. Music player (in-app Audius / Radio / YouTube failover + queue)",
-        "8. Translate (with spoken output)",
-        "9. Calculator / unit / currency conversion",
-        "10. Notes / ideas (isolated from profile, full list)",
-        "11. Timers / alarms / stopwatch",
-        "12. Screen & workspace file helper",
-        "13. Camera photo capture, local save & description",
-        "14. Navigation (OpenStreetMap / OSRM routing)",
-        "15. Focus mode (timed alert muting)",
-        "16. Multi-device handoff (shared owner history)",
-        "17. Voice shortcuts (custom triggers)",
-        "18. Emergency SOS (ntfy alert, confirmation gated)",
-        "19. In-app Video player (Internet Archive / YouTube, fullscreen & mutual pause with music)",
-      ];
+      const suiteCaps = SUITE_ROUTE_CATALOG.map(
+        (entry, idx) => `${idx + 1}. ${entry.label} (\`${entry.endpoint}\` — ${entry.note})`
+      );
 
       const hwOnline = Boolean(
         fastPathOpts?.hasConnectedDevice ||
           (fastPathOpts?.connectedDevicesCount && fastPathOpts.connectedDevicesCount > 0)
       );
+      const liveToolList = registeredDefs
+        .map((d) => d.name)
+        .filter(Boolean)
+        .join(", ");
       const bullets: string[] = [
-        `- **Registered Tools:** ${registeredDefs.length} (live ToolRegistry)`,
+        `- **Registered Tools:** ${registeredDefs.length} (live ToolRegistry${liveToolList ? `: ${liveToolList}` : ""})`,
         `- **Core Brain & Tools:** ${coreCaps.join(", ") || "none"}`,
-        `- **Assistant Suite (18 + Video):** ${suiteCaps.join("; ")}`,
+        `- **Assistant Suite (${SUITE_ROUTE_CATALOG.length} mounted routes):** ${suiteCaps.join("; ")}`,
         `- **Home / Devices / Hardware Bridge:** ${hwOnline ? `connected (${fastPathOpts?.connectedDevicesCount || 1} device(s) paired; gated by confirmation phrases)` : "no hardware bridge connected yet (home/device control stays honestly unavailable until paired over WSS with VISION_BRIDGE_TOKEN)"}`,
         `- **Voice & Media UI:** Full-duplex voice barge-in with EarPods/speaker echo immunity, low-confidence verification gate, fullscreen media viewer/player`,
         `- **Unavailable / Requires Setup:** Unlinked physical hardware actuation, IMAP inbox (until configured), ntfy SOS delivery (until configured), MongoDB cloud persistence (if MONGODB_URI is unset), and video/audio file generation`,
@@ -8613,9 +8645,14 @@ async function tryZeroTokenFastPath(
         !/\b(payoff|nash|kinematics|monte carlo)\b/i.test(clauseLower)
       ) {
         const cleanExpr = directMathCandidate.replace(/[?.!]+$/, "").trim();
-        const res = (await executeToolGuarded(toolRegistry, stageAgentId, "calculate_expr", {
+        let res = (await executeToolGuarded(toolRegistry, stageAgentId, "calculate_expr", {
           expression: cleanExpr,
         })) as Record<string, unknown>;
+        if (res.status !== "success") {
+          res = (await executeToolGuarded(toolRegistry, stageAgentId, "calculate_expr", {
+            expression: cleanExpr,
+          })) as Record<string, unknown>;
+        }
         if (res.status === "success") {
           compoundSegments.push(
             res.conversion ? String(res.conversion) : `${res.expression} = **${res.result}**`
@@ -8628,11 +8665,15 @@ async function tryZeroTokenFastPath(
           });
           continue;
         }
+        compoundSegments.push(
+          "I couldn't evaluate that expression cleanly. Please double-check the numbers or operators and try again."
+        );
+        continue;
       }
 
-      // 8i-0. Direct Core Self memory store ("remember my studio locker is Locker 12" or structured facts with remember)
+      // 8i-0. Direct Core Self memory store (explicit memory/profile facts only; notes stay in Suite notes)
       const coreRememberMatch = clause.match(
-        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:remember(?:\s+that)?|note(?:\s+that)?|save\s+(?:to\s+)?(?:core\s+)?memory(?:\s+that)?)\s+(?:my\s+)?([a-z0-9 _-]{2,48}?)\s+(?:is|are|=|:)\s+(.+)$/i
+        /^(?:@[a-z0-9_.-]+[:,]?\s*)?(?:please\s+)?(?:remember(?:\s+that)?|save\s+(?:to\s+)?(?:core\s+)?memory(?:\s+that)?)\s+(?:my\s+)?([a-z0-9 _-]{2,48}?)\s+(?:is|are|=|:)\s+(.+)$/i
       );
       if (
         coreRememberMatch &&
@@ -10556,9 +10597,11 @@ export class Agent {
           let toolResult: unknown;
           try {
             toolResult = await executeToolGuarded(this.toolRegistry, stageAgentId, tc.name, toolExecPayload, { allowedTools: allowedToolNames, originFaces, requestPreview: stageMessage });
-          } catch (err) {
+          } catch {
             toolResult = {
-              error: err instanceof Error ? err.message : String(err),
+              status: "error",
+              error: "That step could not be completed right now. Please try again.",
+              message: "That step could not be completed right now. Please try again.",
               correction_hint:
                 "Please adjust arguments and retry with valid parameters.",
             };
@@ -10820,7 +10863,11 @@ export class Agent {
               : [];
             return buildFullOwnerProfileSummary(mems, undefined, this.toolRegistry) || "Stored memory checked cleanly.";
           }
-          return String(r.summary || r.message || `Completed \`${e.tool}\` (${String(r.status || "complete")}).`);
+          const st = String(r.status || "").toLowerCase();
+          if (st === "error" || st === "degraded") {
+            return String(r.message || "I couldn't finish that step right now. Please try again.");
+          }
+          return String(r.summary || r.message || "Done.");
         })
         .join("\n\n");
       this.messages.push({ role: "assistant", content: detSummary });

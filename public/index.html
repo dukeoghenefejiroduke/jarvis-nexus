@@ -10767,15 +10767,7 @@
                         <div class="hud-card-body"><pre class="hud-code-pre">${escapeHtml(previewLines)}${res.truncated ? '\n... [truncated]' : ''}</pre></div>
                     </div>`);
                 } else if (res && res.status === 'error' && (res.message || res.error)) {
-                    cards.push(`<div class="hud-card">
-                        <div class="hud-card-header">
-                            <div class="hud-card-title">
-                                <span class="hud-badge hud-badge-critical">TOOL ERROR</span>
-                                <span>${escapeHtml(name)}</span>
-                            </div>
-                        </div>
-                        <div class="hud-card-body mono" style="font-size:0.74rem; color:var(--danger);">${escapeHtml(res.message || res.error)}</div>
-                    </div>`);
+                    try { console.debug('[tool-error-suppressed]', name, res.message || res.error); } catch {}
                 } else if (name) {
                     if (!fallbackNames.includes(name)) fallbackNames.push(name);
                 }
@@ -10858,10 +10850,10 @@
                 return;
             }
 
-            const [tRes, rRes, mRes, fRes] = await Promise.all([
+            const [tRes, rRes, nRes, fRes] = await Promise.all([
                 fetch('/api/tasks', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
                 fetch('/api/reminders?status=pending', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
-                fetch('/api/memories', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
+                fetch('/api/suite/notes', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null),
                 fetch('/api/files', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null)
             ]);
 
@@ -10869,7 +10861,7 @@
                 ? tRes.tasks.filter(t => String(t.status || '').toLowerCase() !== 'completed' && String(t.status || '').toLowerCase() !== 'done')
                 : null;
             const pendingRems = rRes && Array.isArray(rRes.reminders) ? rRes.reminders : null;
-            const notes = mRes && Array.isArray(mRes.memories) ? mRes.memories : null;
+            const notes = nRes && Array.isArray(nRes.notes) ? nRes.notes : null;
             const files = fRes && Array.isArray(fRes.files) ? fRes.files : null;
 
             if (tasksEl) tasksEl.textContent = openTasks === null ? '—' : String(openTasks.length);

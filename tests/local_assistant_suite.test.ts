@@ -6,10 +6,10 @@ import test from "node:test";
 import { FileManager } from "../src/fileManager.js";
 import { GroqProvider } from "../src/groqProvider.js";
 import { isVoiceCorrectionDirective } from "../src/invariants.js";
-import { LocalAssistantSuite } from "../src/localAssistantSuite.js";
+import { LocalAssistantSuite, SUITE_ROUTE_CATALOG } from "../src/localAssistantSuite.js";
 import { RouterModelProvider } from "../src/models.js";
 import { MemoryStore, ReminderStore, TaskStore, TimerStore } from "../src/stores.js";
-import { routeSuiteChatCommand } from "../src/suiteChatRouter.js";
+import { classifyCoreIntent, routeSuiteChatCommand } from "../src/suiteChatRouter.js";
 
 function makeTempSuite() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-suite-test-"));
@@ -789,5 +789,219 @@ test("core system prompt enforces anti-sycophancy fact correction without auto-s
   assert.match(prompt, /Anti-Sycophancy & Fact Correction Law/i);
   assert.match(prompt, /verifiable wrong fact/i);
   assert.match(prompt, /Never save a correction/i);
+});
+
+test("signal classifier separates notes, reminders, tasks, music, and video without cross-routing", async () => {
+  const noteSig = classifyCoreIntent("save a note about project draft");
+  assert.equal(noteSig.hasNoteSignal, true);
+  assert.equal(noteSig.hasReminderSignal, false);
+  assert.equal(noteSig.hasTaskSignal, false);
+
+  const remSig = classifyCoreIntent("remind me in 15 minutes to check status");
+  assert.equal(remSig.hasReminderSignal, true);
+  assert.equal(remSig.hasTimeSignal, true);
+
+  const taskSig = classifyCoreIntent("add a task to review pull request");
+  assert.equal(taskSig.hasTaskSignal, true);
+
+  const musicSig = classifyCoreIntent("play some acoustic audio stream");
+  assert.equal(musicSig.hasMusicSignal, true);
+  assert.equal(musicSig.hasVideoSignal, false);
+
+  const videoSig = classifyCoreIntent("play a documentary episode");
+  assert.equal(videoSig.hasVideoSignal, true);
+
+  const { suite, fileManager, timerStore, cleanup } = makeTempSuite();
+  try {
+    const blockedReminder = await routeSuiteChatCommand({
+      message: "remind me in 10 minutes to jot down a note",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager,
+      timerStore,
+    });
+    assert.notEqual(blockedReminder.feature, "notes");
+
+    const altOrderNote = await routeSuiteChatCommand({
+      message: "add to my notes draft outline",
+      ownerId: "u1",
+      isGuest: false,
+      suite,
+      fileManager,
+      timerStore,
+    });
+    assert.equal(altOrderNote.handled, true);
+    assert.equal(altOrderNote.feature, "notes");
+  } finally {
+    cleanup();
+  }
+});
+
+test("music search strips YouTube URLs and never returns YouTube links or embeds", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "suite-music-noyt-"));
+  const mockFetch = (async (url: string | URL) => {
+    const s = String(url);
+    if (s.includes("audius") && s.includes("tracks/search")) {
+      return new Response(
+        JSON.stringify({
+          data: s.includes("query=ambient")
+            ? [{ id: "aud-1", title: "Ambient Flow", user: { name: "Artist A" }, duration: 180, streamable: true }]
+            : [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (s.includes("tracks/trending")) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  const suite = new LocalAssistantSuite({
+    stateDir: dir,
+    taskStore: new TaskStore(),
+    reminderStore: new ReminderStore(),
+    enableScheduler: false,
+    fetchImpl: mockFetch,
+  });
+
+  try {
+    const res = await suite.searchPlayableMusic("ambient youtube https://www.youtube.com/watch?v=abc123");
+    assert.equal(res.status, "success");
+    assert.ok(res.tracks.length > 0);
+    for (const track of res.tracks) {
+      assert.doesNotMatch(String(track.provider || ""), /youtube/i);
+      assert.doesNotMatch(String(track.stream_url || ""), /youtube|youtu\.be/i);
+      assert.doesNotMatch(String(track.embed_url || ""), /youtube|youtu\.be/i);
+    }
+  } finally {
+    suite.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("video search ranks title matches above unrelated items and flags low relevance", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "suite-video-rank-"));
+  const mockFetch = (async (url: string | URL) => {
+    const s = String(url);
+    if (s.includes("advancedsearch.php")) {
+      if (s.includes("obscuretoken")) {
+        return new Response(
+          JSON.stringify({
+            response: {
+              docs: [{ identifier: "misc_clip_1", title: "Unrelated Archive Clip", creator: "Anon", downloads: 99999 }],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          response: {
+            docs: [
+              { identifier: "popular_wrong", title: "Popular Unrelated Item", creator: "Anon", downloads: 999999 },
+              { identifier: "exact_target", title: "Orbital Telemetry Overview", creator: "Lab", downloads: 12 },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (s.includes("/metadata/")) {
+      return new Response(
+        JSON.stringify({ files: [{ name: "movie.mp4", format: "MPEG4", length: "60" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+
+  const suite = new LocalAssistantSuite({
+    stateDir: dir,
+    taskStore: new TaskStore(),
+    reminderStore: new ReminderStore(),
+    enableScheduler: false,
+    fetchImpl: mockFetch,
+  });
+
+  try {
+    const ranked = await suite.searchPlayableVideo("orbital telemetry");
+    assert.equal(ranked.status, "success");
+    assert.equal(ranked.videos[0]?.id, "ia_exact_target");
+    assert.equal(ranked.low_relevance, false);
+
+    const lowRel = await suite.searchPlayableVideo("obscuretoken");
+    assert.equal(lowRel.status, "success");
+    assert.equal(lowRel.low_relevance, true);
+  } finally {
+    suite.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy note migration deduplicates and preserves monotonic IDs", () => {
+  const { suite, cleanup } = makeTempSuite();
+  try {
+    suite.saveNote("u1", "existing record");
+    const migrated = suite.migrateLegacyNotes("u1", ["existing record", "  EXISTING   RECORD ", "second record", "second record"]);
+    assert.equal(migrated.migrated, 1);
+    assert.equal(migrated.skipped_duplicates, 3);
+    assert.deepEqual(
+      suite.listNotes("u1").map((n) => [n.id, n.content]),
+      [
+        [1, "existing record"],
+        [2, "second record"],
+      ]
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("ReminderStore and TimerStore preserve monotonic IDs across delete, reload, and floor bump", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "store-seq-"));
+  const remPath = path.join(dir, "reminders.json");
+  const timerPath = path.join(dir, "timers.json");
+  try {
+    const rs1 = new ReminderStore(remPath);
+    const r1 = rs1.createReminder("alpha check", null, "normal");
+    const r2 = rs1.createReminder("beta check", null, "normal");
+    assert.equal(r1.id, 1);
+    assert.equal(r2.id, 2);
+    rs1.deleteReminder(2);
+    rs1.bumpSequenceFloor(7);
+
+    const rs2 = new ReminderStore(remPath);
+    assert.ok(rs2.getSequenceFloor() >= 7);
+    const r3 = rs2.createReminder("gamma check", null, "normal");
+    assert.equal(r3.id, 8);
+
+    const ts1 = new TimerStore(timerPath);
+    const t1 = ts1.setTimer(30, "first");
+    const t2 = ts1.setTimer(60, "second");
+    assert.equal(t1.id, 1);
+    assert.equal(t2.id, 2);
+    ts1.cancelTimer(2);
+    ts1.bumpSequenceFloor(5);
+
+    const ts2 = new TimerStore(timerPath);
+    assert.ok(ts2.getSequenceFloor() >= 5);
+    const t3 = ts2.setTimer(90, "third");
+    assert.equal(t3.id, 6);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dynamic Suite capability catalog and HUD suppress TOOL ERROR badge and read /api/suite/notes", () => {
+  assert.ok(SUITE_ROUTE_CATALOG.length >= 18);
+  assert.ok(SUITE_ROUTE_CATALOG.some((e) => e.endpoint === "/api/suite/notes"));
+  assert.ok(SUITE_ROUTE_CATALOG.some((e) => e.endpoint === "/api/suite/music/search"));
+  assert.ok(SUITE_ROUTE_CATALOG.some((e) => e.endpoint === "/api/suite/video/search"));
+
+  const html = fs.readFileSync(path.join(process.cwd(), "public/index.html"), "utf8");
+  assert.equal(/hud-badge[^>]*>TOOL ERROR</i.test(html), false, "HUD must not render raw TOOL ERROR badge");
+  assert.match(html, /fetch\('\/api\/suite\/notes'/);
 });
 

@@ -803,6 +803,33 @@ export function createMindscapeApp(options?: {
 
   let persistenceReadyPromise: Promise<void> | null = null;
 
+  const migrateLegacyNotesIntoSuite = (): void => {
+    const legacyRows = memoryStore
+      .listMemories()
+      .filter((m) => {
+        const cat = String(m.category || "").trim().toLowerCase();
+        const key = String(m.key || "").trim().toLowerCase();
+        return (
+          cat === "note" ||
+          cat === "notes" ||
+          cat === "idea" ||
+          cat === "memo" ||
+          key.startsWith("note_") ||
+          key.startsWith("idea_") ||
+          key.startsWith("memo_")
+        );
+      })
+      .map((m) => String(m.value || "").trim())
+      .filter(Boolean);
+    if (legacyRows.length > 0) {
+      try {
+        assistantSuite.migrateLegacyNotes("primary", legacyRows);
+      } catch {
+        // Non-fatal one-time deduplicated note migration
+      }
+    }
+  };
+
   const initPersistence = async (): Promise<void> => {
     if (primaryAdapter) {
       const report = await persistentCoordinator.connectAndLoad(buildLocalMigrationSeed());
@@ -812,15 +839,29 @@ export function createMindscapeApp(options?: {
     }
     const mongoInit = await mongoPersistence.init().catch(() => ({ mode: "local_fallback" as const }));
     if (mongoInit.mode === "mongodb") {
+      const counters = await mongoPersistence.readAllMongoCounters().catch(() => ({} as Record<string, number>));
+      if (typeof counters.memories === "number") memoryStore.bumpSequenceFloor(counters.memories);
+      if (typeof counters.tasks === "number") taskStore.bumpSequenceFloor(counters.tasks);
+      if (typeof counters.reminders === "number") reminderStore.bumpSequenceFloor(counters.reminders);
+      if (typeof counters.timers === "number") timerStore.bumpSequenceFloor(counters.timers);
       await mongoPersistence.flushSuiteQueue().catch(() => undefined);
       await assistantSuite.rehydrateFromMongo().catch(() => undefined);
     }
+    migrateLegacyNotesIntoSuite();
   };
 
   const syncStoresToPersistence = async () => {
     if (isPublicDemo()) return null;
     if (persistenceReadyPromise) {
       await persistenceReadyPromise.catch(() => undefined);
+    }
+    if (mongoPersistence.getPersistenceMode() === "mongodb") {
+      await Promise.all([
+        mongoPersistence.setMongoSequenceFloor("memories", memoryStore.getSequenceFloor()).catch(() => undefined),
+        mongoPersistence.setMongoSequenceFloor("tasks", taskStore.getSequenceFloor()).catch(() => undefined),
+        mongoPersistence.setMongoSequenceFloor("reminders", reminderStore.getSequenceFloor()).catch(() => undefined),
+        mongoPersistence.setMongoSequenceFloor("timers", timerStore.getSequenceFloor()).catch(() => undefined),
+      ]);
     }
     const res = await mongoPersistence.syncStores({
       memories: memoryStore.exportState(),
@@ -849,6 +890,7 @@ export function createMindscapeApp(options?: {
 
   // Hydrate initial local account state (and connect to persistent primary when configured)
   hydrateStoresFromPersistence();
+  migrateLegacyNotesIntoSuite();
   if (primaryAdapter) {
     persistenceReadyPromise = initPersistence().catch(() => undefined);
   }

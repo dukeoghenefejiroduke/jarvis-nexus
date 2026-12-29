@@ -143,7 +143,36 @@ export interface VideoItem {
   page_url?: string | null;
   duration_sec?: number;
   thumbnail_url?: string | null;
+  relevance_score?: number;
 }
+
+export interface SuiteRouteEntry {
+  id: string;
+  label: string;
+  endpoint: string;
+  note: string;
+}
+
+export const SUITE_ROUTE_CATALOG: readonly SuiteRouteEntry[] = [
+  { id: "routines", label: "Routines & automations", endpoint: "/api/suite/routines", note: "scheduled triggers" },
+  { id: "checkin", label: "Proactive check-in", endpoint: "/api/suite/checkin", note: "toggleable daily summary" },
+  { id: "calendar", label: "Calendar", endpoint: "/api/suite/calendar", note: "ICS/CalDAV + 10m alert" },
+  { id: "email", label: "Email reader", endpoint: "/api/suite/email/unread", note: "IMAP unread/read/summarize (requires IMAP config)" },
+  { id: "news", label: "News briefing", endpoint: "/api/suite/news", note: "no-key RSS by topic" },
+  { id: "weather", label: "Weather briefing", endpoint: "/api/suite/weather", note: "fuzzy geocoding + fallback + place context" },
+  { id: "music", label: "In-app Music player", endpoint: "/api/suite/music/search", note: "Audius + Radio Browser 4-step audio stream fallback" },
+  { id: "video", label: "In-app Video player", endpoint: "/api/suite/video/search", note: "title-ranked playable streams, fullscreen & mutual pause" },
+  { id: "translate", label: "Translate", endpoint: "/api/suite/translate", note: "spoken output" },
+  { id: "convert", label: "Unit & currency conversion", endpoint: "/api/suite/convert", note: "local units + cached rates" },
+  { id: "notes", label: "Notes", endpoint: "/api/suite/notes", note: "single source of truth, monotonic IDs" },
+  { id: "alarms", label: "Alarms", endpoint: "/api/suite/alarms", note: "snooze + ring" },
+  { id: "photos", label: "Camera photos", endpoint: "/api/suite/photos", note: "local capture & storage" },
+  { id: "navigate", label: "Navigation", endpoint: "/api/suite/navigate", note: "OpenStreetMap / OSRM routing" },
+  { id: "focus", label: "Focus mode", endpoint: "/api/suite/focus", note: "timed alert muting" },
+  { id: "handoff", label: "Multi-device handoff", endpoint: "/api/suite/handoff", note: "shared owner history" },
+  { id: "shortcuts", label: "Voice shortcuts", endpoint: "/api/suite/shortcuts", note: "custom trigger chains" },
+  { id: "emergency", label: "Emergency SOS", endpoint: "/api/suite/emergency/sos", note: "ntfy alert, confirmation gated" },
+] as const;
 
 export interface SuiteMongoMirrorAdapter {
   isConnected(): boolean;
@@ -2016,30 +2045,17 @@ export class LocalAssistantSuite {
     return out;
   }
 
-  async searchPlayableMusic(query: string): Promise<{ status: "success" | "error"; tracks: MusicTrack[]; error?: string }> {
-    const clean = String(query || "").trim();
-    const ytMatch = clean.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-    if (ytMatch) {
-      const id = ytMatch[1];
-      return {
-        status: "success",
-        tracks: [
-          {
-            id: `yt_${id}`,
-            title: "YouTube Audio/Video",
-            artist: "YouTube Embed",
-            source: "youtube",
-            stream_url: null,
-            embed_url: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1`,
-          },
-        ],
-      };
-    }
+  async searchPlayableMusic(query: string): Promise<{ status: "success" | "error"; tracks: MusicTrack[]; fallback_used?: boolean; error?: string }> {
+    const clean = String(query || "")
+      .replace(/https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 
     const tracks: MusicTrack[] = [];
     const seenUrls = new Set<string>();
     const appendUnique = (items: MusicTrack[]) => {
       for (const t of items) {
+        if (t.source === "youtube" && !t.stream_url) continue;
         const key = t.stream_url || t.embed_url || t.id;
         if (!key || seenUrls.has(key)) continue;
         seenUrls.add(key);
@@ -2048,9 +2064,12 @@ export class LocalAssistantSuite {
     };
 
     const distilled = clean
-      .replace(/\b(?:please|some|any|good|nice|music|songs?|tracks?|tunes?|audio|radio|station|fm|live|play|put|on|me|for|the|a|an|of|to|i|want|would|like|hear|listen|something)\b/gi, " ")
+      .replace(/\b(?:please|some|any|good|nice|music|songs?|tracks?|tunes?|audio|radio|station|fm|live|play|put|on|me|for|the|a|an|of|to|i|want|would|like|hear|listen|something|anything|in\s+app|in-app|youtube|yt)\b/gi, " ")
+      .replace(/[^a-zA-Z0-9\s-]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+    const distilledWords = distilled.split(" ").filter((w) => w.length >= 2);
+    const shortestDistilled = distilledWords.length > 1 ? distilledWords[0] : "";
 
     // 1. Specific Audius search
     if (clean) {
@@ -2060,7 +2079,7 @@ export class LocalAssistantSuite {
         )
       );
     }
-    // 2. Broader distilled keyword search on Audius
+    // 2. Broader distilled keyword search on Audius (retries with primary keyword if multi-word yields 0)
     if (tracks.length === 0 && distilled && distilled.toLowerCase() !== clean.toLowerCase()) {
       appendUnique(
         await this.fetchAudiusTracks(
@@ -2068,8 +2087,17 @@ export class LocalAssistantSuite {
         )
       );
     }
+    if (tracks.length === 0 && shortestDistilled) {
+      appendUnique(
+        await this.fetchAudiusTracks(
+          `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(shortestDistilled)}&app_name=vision_mindscape&limit=8`
+        )
+      );
+    }
+    let fallbackUsed = false;
     // 3. Guaranteed generic playable fallback via Audius trending
     if (tracks.length === 0) {
+      fallbackUsed = Boolean(distilled);
       appendUnique(
         await this.fetchAudiusTracks(
           `https://discoveryprovider.audius.co/v1/tracks/trending?app_name=vision_mindscape&limit=8`
@@ -2087,6 +2115,7 @@ export class LocalAssistantSuite {
         );
       }
       if (tracks.length === 0) {
+        fallbackUsed = Boolean(distilled);
         appendUnique(
           await this.fetchRadioTracks(`https://de1.api.radio-browser.info/json/stations/topvote/5`)
         );
@@ -2096,7 +2125,7 @@ export class LocalAssistantSuite {
     if (tracks.length === 0) {
       return { status: "error", tracks: [], error: "No playable audio streams reachable right now." };
     }
-    return { status: "success", tracks };
+    return { status: "success", tracks, fallback_used: fallbackUsed };
   }
 
   // ==================== 8. TRANSLATE (SELF-HOSTED LIBRETRANSLATE / NO-KEY MYMEMORY) ====================
@@ -2968,16 +2997,46 @@ export class LocalAssistantSuite {
   }
 
   // ==================== 19. NO-KEY PLAYABLE VIDEO SEARCH (INTERNET ARCHIVE + YOUTUBE EMBED) ====================
+  private scoreVideoRelevance(query: string, title: string, creator: string, identifier: string): number {
+    const norm = (s: string) =>
+      String(s || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    const qNorm = norm(query);
+    if (!qNorm) return 0.5;
+    const stop = new Set(["the", "a", "an", "of", "for", "on", "in", "to", "by", "and", "or", "with", "about", "video", "clip", "movie", "film", "watch", "play", "show", "me"]);
+    const tokens = qNorm.split(" ").filter((t) => t.length >= 2 && !stop.has(t));
+    if (tokens.length === 0) return 0.5;
+    const tNorm = norm(title);
+    const cNorm = norm(creator);
+    const idNorm = norm(identifier.replace(/[_-]+/g, " "));
+    const tWords = new Set(tNorm.split(" ").filter(Boolean));
+    let raw = 0;
+    const maxRaw = tokens.length * 3 + 2;
+    for (const tok of tokens) {
+      if (tWords.has(tok)) raw += 3;
+      else if (tNorm.includes(tok)) raw += 2;
+      else if (idNorm.includes(tok)) raw += 1;
+      else if (cNorm.includes(tok)) raw += 1;
+    }
+    if (tNorm.includes(qNorm)) raw += 2;
+    return Math.min(1, Math.round((raw / maxRaw) * 100) / 100);
+  }
+
   private async fetchArchiveVideos(query: string, limit = 6): Promise<VideoItem[]> {
     const out: VideoItem[] = [];
     try {
       const adultFilter =
         "NOT collection:(adult OR erotica OR porn OR nsfw) AND NOT subject:(adult OR erotica OR pornography)";
-      const safeQ = query
-        ? `(${query.replace(/["'()]/g, " ").trim()}) AND mediatype:movies AND ${adultFilter}`
+      const cleanTerm = query.replace(/["'()]/g, " ").trim();
+      const safeQ = cleanTerm
+        ? `(title:(${cleanTerm}) OR (${cleanTerm})) AND mediatype:movies AND ${adultFilter}`
         : `mediatype:movies AND format:(MPEG4 OR h.264) AND ${adultFilter}`;
+      const sortClause = cleanTerm ? "" : "&sort[]=downloads+desc";
       const searchUrl = validateSafePublicUrl(
-        `https://archive.org/advancedsearch.php?q=${encodeURIComponent(safeQ)}&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${Math.min(12, Math.max(4, limit * 2))}&output=json`
+        `https://archive.org/advancedsearch.php?q=${encodeURIComponent(safeQ)}&fl[]=identifier,title,creator,downloads${sortClause}&rows=${cleanTerm ? 20 : Math.min(12, Math.max(4, limit * 2))}&output=json`
       );
       const res = await this.fetchImpl(searchUrl.toString(), {
         headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
@@ -2985,14 +3044,24 @@ export class LocalAssistantSuite {
       });
       if (!res.ok) return out;
       const data = (await res.json()) as {
-        response?: { docs?: Array<{ identifier?: string; title?: string; creator?: string | string[] }> };
+        response?: { docs?: Array<{ identifier?: string; title?: string; creator?: string | string[]; downloads?: number }> };
       };
-      const docs = Array.isArray(data?.response?.docs) ? data.response.docs : [];
-      for (const doc of docs.slice(0, limit)) {
-        const ident = String(doc?.identifier || "").trim();
-        if (!ident || !/^[a-zA-Z0-9._-]+$/.test(ident)) continue;
+      const rawDocs = Array.isArray(data?.response?.docs) ? data.response.docs : [];
+      const rankedDocs = rawDocs
+        .map((doc) => {
+          const ident = String(doc?.identifier || "").trim();
+          const title = String(doc?.title || ident);
+          const creatorRaw = Array.isArray(doc?.creator) ? doc.creator.join(", ") : String(doc?.creator || "");
+          const rel = cleanTerm ? this.scoreVideoRelevance(cleanTerm, title, creatorRaw, ident) : 0.5;
+          const downloads = Number(doc?.downloads || 0);
+          return { doc, ident, title, creatorRaw, rel, downloads };
+        })
+        .filter((r) => Boolean(r.ident) && /^[a-zA-Z0-9._-]+$/.test(r.ident))
+        .sort((a, b) => (b.rel !== a.rel ? b.rel - a.rel : b.downloads - a.downloads));
+
+      for (const entry of rankedDocs.slice(0, Math.min(10, limit * 2))) {
         try {
-          const metaUrl = validateSafePublicUrl(`https://archive.org/metadata/${encodeURIComponent(ident)}`);
+          const metaUrl = validateSafePublicUrl(`https://archive.org/metadata/${encodeURIComponent(entry.ident)}`);
           const metaRes = await this.fetchImpl(metaUrl.toString(), {
             headers: { "User-Agent": "VISION-Mindscape/1.0", Accept: "application/json" },
             signal: AbortSignal.timeout(5_000),
@@ -3007,32 +3076,40 @@ export class LocalAssistantSuite {
             files.find((f) => typeof f.name === "string" && /\.mp4$/i.test(f.name)) ||
             files.find((f) => typeof f.name === "string" && /\.(?:webm|ogv)$/i.test(f.name));
           if (!mp4 || !mp4.name) continue;
-          const streamUrl = `https://archive.org/download/${encodeURIComponent(ident)}/${mp4.name.split("/").map(encodeURIComponent).join("/")}`;
-          const creatorRaw = Array.isArray(doc.creator) ? doc.creator.join(", ") : String(doc.creator || "Internet Archive");
+          const streamUrl = `https://archive.org/download/${encodeURIComponent(entry.ident)}/${mp4.name.split("/").map(encodeURIComponent).join("/")}`;
           const dur = Number(mp4.length);
           out.push({
-            id: `ia_${ident}`,
-            title: String(doc.title || ident).slice(0, 140),
-            creator: creatorRaw.slice(0, 100),
+            id: `ia_${entry.ident}`,
+            title: entry.title.slice(0, 140),
+            creator: (entry.creatorRaw || "Internet Archive").slice(0, 100),
             source: "archive",
             stream_url: streamUrl,
             embed_url: null,
-            page_url: `https://archive.org/details/${encodeURIComponent(ident)}`,
+            page_url: `https://archive.org/details/${encodeURIComponent(entry.ident)}`,
             duration_sec: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : undefined,
-            thumbnail_url: `https://archive.org/services/img/${encodeURIComponent(ident)}`,
+            thumbnail_url: `https://archive.org/services/img/${encodeURIComponent(entry.ident)}`,
+            relevance_score: entry.rel,
           });
           if (out.length >= limit) break;
         } catch {
           // continue to next candidate
         }
       }
+      out.sort((a, b) => (b.relevance_score ?? 0) - (a.relevance_score ?? 0));
     } catch {
       // fall through
     }
     return out;
   }
 
-  async searchPlayableVideo(query: string): Promise<{ status: "success" | "error"; videos: VideoItem[]; fallback_used?: boolean; error?: string }> {
+  async searchPlayableVideo(query: string): Promise<{
+    status: "success" | "error";
+    videos: VideoItem[];
+    fallback_used?: boolean;
+    low_relevance?: boolean;
+    relevance_score?: number;
+    error?: string;
+  }> {
     const clean = String(query || "").trim();
     const ytMatch = clean.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
     if (ytMatch) {
@@ -3048,8 +3125,11 @@ export class LocalAssistantSuite {
             stream_url: null,
             embed_url: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1&rel=0`,
             page_url: `https://www.youtube.com/watch?v=${id}`,
+            relevance_score: 1,
           },
         ],
+        relevance_score: 1,
+        low_relevance: false,
       };
     }
 
@@ -3079,7 +3159,35 @@ export class LocalAssistantSuite {
         error: "Unable to reach playable video streams right now.",
       };
     }
-    return { status: "success", videos, fallback_used: fallbackUsed };
+    const topScore = videos[0]?.relevance_score ?? 0;
+    const lowRelevance = Boolean(clean) && (fallbackUsed || topScore < 0.4);
+    return {
+      status: "success",
+      videos,
+      fallback_used: fallbackUsed,
+      low_relevance: lowRelevance,
+      relevance_score: topScore,
+    };
+  }
+
+  migrateLegacyNotes(ownerId: string, legacyContents: string[]): { migrated: number; skipped_duplicates: number } {
+    const existing = this.listNotes(ownerId);
+    const seen = new Set(existing.map((n) => n.content.trim().toLowerCase().replace(/\s+/g, " ")));
+    let migrated = 0;
+    let skipped = 0;
+    for (const raw of legacyContents) {
+      const clean = String(raw || "").trim();
+      if (!clean) continue;
+      const norm = clean.toLowerCase().replace(/\s+/g, " ");
+      if (seen.has(norm)) {
+        skipped += 1;
+        continue;
+      }
+      this.saveNote(ownerId, clean);
+      seen.add(norm);
+      migrated += 1;
+    }
+    return { migrated, skipped_duplicates: skipped };
   }
 
   // ==================== 20. FULL SUITE BACKUP / RESTORE & MONGODB REHYDRATION ====================

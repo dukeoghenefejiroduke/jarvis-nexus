@@ -129,6 +129,18 @@ export class MemoryStore {
     }
   }
 
+  getSequenceFloor(): number {
+    return Math.max(this.lastMemoryId, this.nextId - 1, readHighWaterSeq(this.persistPath));
+  }
+
+  bumpSequenceFloor(floor: number): void {
+    if (Number.isInteger(floor) && floor > this.lastMemoryId) {
+      this.lastMemoryId = floor;
+      this.nextId = Math.max(this.nextId, this.lastMemoryId + 1);
+      writeHighWaterSeq(this.persistPath, this.lastMemoryId);
+    }
+  }
+
   private isVoiceCorrectionRecord(key: string, category?: string): boolean {
     const k = String(key || "").trim().toLowerCase();
     const cat = String(category || "").trim().toLowerCase();
@@ -547,6 +559,18 @@ export class TaskStore {
     }
   }
 
+  getSequenceFloor(): number {
+    return Math.max(this.lastTaskId, this.nextId - 1, readHighWaterSeq(this.persistPath));
+  }
+
+  bumpSequenceFloor(floor: number): void {
+    if (Number.isInteger(floor) && floor > this.lastTaskId) {
+      this.lastTaskId = floor;
+      this.nextId = Math.max(this.nextId, this.lastTaskId + 1);
+      writeHighWaterSeq(this.persistPath, this.lastTaskId);
+    }
+  }
+
   createTask(
     title: string,
     description = "",
@@ -798,6 +822,11 @@ export class ReminderStore {
   }
 
   private loadCounterFromDisk(): void {
+    const seqVal = readHighWaterSeq(this.persistPath);
+    if (seqVal > this.lastReminderId) {
+      this.lastReminderId = seqVal;
+      this.nextId = Math.max(this.nextId, this.lastReminderId + 1);
+    }
     const counterPath = this.getCounterPath();
     if (!counterPath || !fs.existsSync(counterPath)) return;
     try {
@@ -815,6 +844,7 @@ export class ReminderStore {
   }
 
   private saveCounterToDisk(): void {
+    writeHighWaterSeq(this.persistPath, this.lastReminderId);
     const counterPath = this.getCounterPath();
     if (!counterPath) return;
     try {
@@ -827,6 +857,14 @@ export class ReminderStore {
     } catch {
       // ignore counter write errors
     }
+  }
+
+  getSequenceFloor(): number {
+    return Math.max(this.lastReminderId, this.nextId - 1, readHighWaterSeq(this.persistPath));
+  }
+
+  bumpSequenceFloor(floor: number): void {
+    this.bumpMonotonicFloor(floor);
   }
 
   private bumpMonotonicFloor(candidateId: number): void {
@@ -843,7 +881,7 @@ export class ReminderStore {
       ...Array.from(this.reminders.keys()),
       ...Array.from(this.reminders.values()).map((r) => r.id)
     );
-    return Math.max(this.lastReminderId, maxExisting, this.nextId - 1) + 1;
+    return Math.max(this.lastReminderId, readHighWaterSeq(this.persistPath), maxExisting, this.nextId - 1) + 1;
   }
 
   private loadFromDisk(): void {
@@ -1218,6 +1256,18 @@ export class TimerStore {
     }
   }
 
+  getSequenceFloor(): number {
+    return Math.max(this.lastTimerId, this.nextId - 1, readHighWaterSeq(this.persistPath));
+  }
+
+  bumpSequenceFloor(floor: number): void {
+    if (Number.isInteger(floor) && floor > this.lastTimerId) {
+      this.lastTimerId = floor;
+      this.nextId = Math.max(this.nextId, this.lastTimerId + 1);
+      writeHighWaterSeq(this.persistPath, this.lastTimerId);
+    }
+  }
+
   private refreshStatuses(): void {
     const nowMs = Date.now();
     let changed = false;
@@ -1234,9 +1284,10 @@ export class TimerStore {
     const secs = Math.max(1, Math.min(86400, Math.round(Number(durationSeconds) || 60)));
     const nowMs = Date.now();
     const endsAtMs = nowMs + secs * 1000;
-    const id = Math.max(this.nextId, this.lastTimerId + 1);
+    const id = Math.max(this.nextId, this.lastTimerId + 1, readHighWaterSeq(this.persistPath) + 1);
     this.nextId = id + 1;
     this.lastTimerId = id;
+    writeHighWaterSeq(this.persistPath, this.lastTimerId);
     const rec: TimerRecord = {
       id,
       label: (label || "Timer").trim().slice(0, 80) || "Timer",

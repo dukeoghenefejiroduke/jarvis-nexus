@@ -255,6 +255,43 @@ function extractWeatherPlace(raw: string): string {
   return "";
 }
 
+export function classifyCoreIntent(raw: string): {
+  hasTimeSignal: boolean;
+  hasReminderSignal: boolean;
+  hasTaskSignal: boolean;
+  hasNoteSignal: boolean;
+  hasVideoSignal: boolean;
+  hasMusicSignal: boolean;
+} {
+  const lower = raw.toLowerCase();
+  const hasTimeSignal =
+    /\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|in\s+(?:\d+|a|an|one|two|three|five|ten|fifteen|twenty|thirty|half)\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)|tomorrow|tonight|later|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|by\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|this\s+(?:morning|afternoon|evening|night)|due\b)\b/i.test(
+      lower
+    );
+  const hasReminderSignal =
+    /\b(?:remind\s+me|don'?t\s+let\s+me\s+forget|alert\s+me|notify\s+me|ping\s+me|wake\s+me|set\s+(?:a\s+)?reminder)\b/i.test(
+      lower
+    ) || (hasTimeSignal && /\b(?:need\s+to|have\s+to|must|gotta|remember\s+to)\b/i.test(lower));
+  const hasTaskSignal =
+    /\b(?:(?:add|create|new|log|make|put)\s+(?:a\s+|an\s+|my\s+)?(?:task|to[\s-]?do|work\s+item|action\s+item)|(?:to|in)\s+my\s+(?:tasks?|to[\s-]?do(?:\s+list)?))\b/i.test(
+      lower
+    );
+  const hasNoteSignal =
+    /\b(?:note|notes|memo|memos|idea|ideas|jot(?:\s+down)?|write\s+down|put\s+down|record\s+this|in\s+my\s+notes|to\s+my\s+notes)\b/i.test(
+      lower
+    );
+  const video = detectVideoPlayIntent(raw);
+  const music = detectMusicPlayIntent(raw);
+  return {
+    hasTimeSignal,
+    hasReminderSignal,
+    hasTaskSignal,
+    hasNoteSignal,
+    hasVideoSignal: video.isPlay,
+    hasMusicSignal: music.isPlay,
+  };
+}
+
 function detectVideoPlayIntent(raw: string): { isPlay: boolean; query: string } {
   const cleaned = raw.replace(/[?!.]+$/g, "").trim();
   const lower = cleaned.toLowerCase();
@@ -265,8 +302,8 @@ function detectVideoPlayIntent(raw: string): { isPlay: boolean; query: string } 
   }
   if (/\bvideo\s+games?\b/i.test(lower)) return { isPlay: false, query: "" };
 
-  const videoNounRe = /\b(?:videos?|clips?|movies?|films?|footage|documentar(?:y|ies)|reels?|trailers?|watch\s+party)\b/i;
-  const watchVerbRe = /\b(?:play|watch|stream|show|put\s+on|open|load|queue|start|cue|launch|pull\s+up|find\s+and\s+play|let(?:'s|\s+us)\s+watch|want\s+to\s+watch|wanna\s+watch)\b/i;
+  const videoNounRe = /\b(?:videos?|clips?|movies?|films?|footage|documentar(?:y|ies)|reels?|trailers?|shows?|episodes?|series|watch\s+party)\b/i;
+  const watchVerbRe = /\b(?:play|watch|stream|show|put\s+on|open|load|queue|start|cue|launch|pull\s+up|find\s+and\s+play|let(?:'s|\s+us)\s+watch|want\s+to\s+watch|wanna\s+watch|recommend\s+and\s+play|give\s+me)\b/i;
   const ytUrlMatch = cleaned.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}/i);
 
   const isPlay =
@@ -279,7 +316,7 @@ function detectVideoPlayIntent(raw: string): { isPlay: boolean; query: string } 
 
   const query = cleaned
     .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey\s+|yo\s+|jarvis\s+|friday\s+|vision\s+)*/gi, "")
-    .replace(/^(?:play|watch|stream|show\s+me|show|put\s+on|open|load|queue|start|cue|launch|pull\s+up|find\s+and\s+play|let(?:'s|\s+us)\s+watch|i\s+(?:want|wanna|would\s+like|'d\s+like)\s+to\s+watch)\s+/i, "")
+    .replace(/^(?:play|watch|stream|show\s+me|show|put\s+on|open|load|queue|start|cue|launch|pull\s+up|find\s+and\s+play|give\s+me|let(?:'s|\s+us)\s+watch|i\s+(?:want|wanna|would\s+like|'d\s+like)\s+to\s+watch)\s+/i, "")
     .replace(/\b(?:for\s+me|right\s+now|please|now|in\s+app|in-app|on\s+screen|full\s*screen|some|any|a|an|the|videos?|clips?|movies?|films?|footage|about|of)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -303,25 +340,24 @@ function detectMusicPlayIntent(raw: string): { isPlay: boolean; query: string } 
     .trim();
   const strippedLower = strippedLead.toLowerCase();
 
-  const audioNounRe = /\b(?:music|song|songs|track|tracks|tune|tunes|audio|radio|station|fm|beat|beats|soundtrack|playlist|melody|melodies|jams?|vibes?|album|artist|podcast)\b/i;
-  const playVerbRe = /\b(?:play|put\s+on|spin|queue|stream|start|drop|blast|turn\s+on|cue|launch|load|hit\s+me\s+with|throw\s+on|let(?:'s|\s+us)\s+(?:hear|listen)|want\s+to\s+(?:hear|listen)|wanna\s+(?:hear|listen)|give\s+me|need|hear|listen)\b/i;
-  const urlMatch = cleaned.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)[a-zA-Z0-9_-]{11}/i);
+  const audioNounRe = /\b(?:music|song|songs|track|tracks|tune|tunes|audio|radio|station|fm|beat|beats|soundtrack|playlist|melody|melodies|jams?|vibes?|album|artist|podcast|singing)\b/i;
+  const playVerbRe = /\b(?:play|put\s+on|spin|queue|stream|start|drop|blast|turn\s+on|cue|launch|load|hit\s+me\s+with|throw\s+on|find(?:\s+me)?|let(?:'s|\s+us)\s+(?:hear|listen)|want\s+to\s+(?:hear|listen)|wanna\s+(?:hear|listen)|give\s+me|need|hear|listen)\b/i;
 
   const isPlay =
-    Boolean(urlMatch) ||
     (playVerbRe.test(lower) && audioNounRe.test(lower)) ||
     /^play\s+/i.test(strippedLower) ||
     /^spin\s+(?!up\b|off\b|around\b|out\b)/i.test(strippedLower) ||
-    /^put\s+on\s+(?:some(?:thing)?|anything)\b/i.test(strippedLower) ||
+    /^put\s+(?:on\s+)?(?:some(?:thing)?|anything)\b/i.test(strippedLower) ||
     /^throw\s+on\s+/i.test(strippedLower) ||
     /^(?:listen|listening)\s+to\s+/i.test(strippedLower);
 
   if (!isPlay) return { isPlay: false, query: "" };
-  if (urlMatch) return { isPlay: true, query: urlMatch[0] };
 
+  // Strip raw YouTube links so music ALWAYS goes through in-app audio streams
   const query = strippedLead
-    .replace(/^(?:play|put\s+on|throw\s+on|hit\s+me\s+with|spin|queue|stream|start|drop|blast|turn\s+on|cue|launch|load|give\s+me|let(?:'s|\s+us)\s+(?:hear|listen\s+to)|i\s+(?:want|wanna|would\s+like|'d\s+like)\s+to\s+(?:hear|listen\s+to)|listen\s+to)\s+/i, "")
-    .replace(/\b(?:for\s+me|right\s+now|please|now|some|any|a|an|the|music|songs?|tracks?|tunes?|audio|me)\b/gi, " ")
+    .replace(/https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/\S+/gi, " ")
+    .replace(/^(?:play|put\s+on|throw\s+on|hit\s+me\s+with|spin|queue|stream|start|drop|blast|turn\s+on|cue|launch|load|find(?:\s+me)?|give\s+me|let(?:'s|\s+us)\s+(?:hear|listen\s+to)|i\s+(?:want|wanna|would\s+like|'d\s+like)\s+to\s+(?:hear|listen\s+to)|listen\s+to)\s+/i, "")
+    .replace(/\b(?:for\s+me|right\s+now|please|now|some|any|a|an|the|music|songs?|tracks?|tunes?|audio|on\s+youtube|youtube|yt|me)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -452,16 +488,25 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
     }
   }
 
-  // 10. Notes / Ideas — ALWAYS route directly to Suite notes BEFORE PROTECTED_CORE_RE or LLM.
-  // Zero confirmation, strictly separate from profile memories, list returns ALL notes.
+  // 10. Notes / Ideas — Single source of truth (Suite notes table ONLY).
+  // Signal-gated: reminders (action + time/later) and tasks (work item) stay strictly in their own stores.
+  const signals = classifyCoreIntent(raw);
   const strippedNoteLead = raw
     .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|hey\s+|yo\s+|jarvis\s+|friday\s+|vision\s+)*/gi, "")
     .trim();
   const saveNoteMatch =
     strippedNoteLead.match(/^(?:save|add|take|create|jot(?:\s+down)?|write(?:\s+down)?|record|keep|log|put(?:\s+down)?|store|capture|make)\s+(?:a\s+|an\s+|this\s+|new\s+|my\s+)?(?:note|idea|memo)(?:\s+(?:saying|that|reading|titled|called|about))?\s*[:,-]?\s+(.+)$/i) ||
-    strippedNoteLead.match(/^note(?:\s+down|\s+this|\s+that)?\s*[:,-]\s+(.+)$/i) ||
-    strippedNoteLead.match(/^note\s+(?:down|this)\s+(.+)$/i);
-  if (saveNoteMatch && saveNoteMatch[1].trim()) {
+    strippedNoteLead.match(/^(?:add|put|save|log|append)\s+(?:this\s+|that\s+)?(.+?)\s+(?:to|in|into)\s+(?:my\s+)?(?:notes|ideas|memos)[.!?]*$/i) ||
+    strippedNoteLead.match(/^(?:add|put|save|log|append|store|record)\s+(?:to|in|into)\s+(?:my\s+)?(?:notes|ideas|memos)(?:\s+(?:that|saying|reading))?\s*[:,-]?\s+(.+)$/i) ||
+    strippedNoteLead.match(/^(?:jot|write|put)\s+down\s*[:,-]?\s+(.+)$/i) ||
+    strippedNoteLead.match(/^(?:note|memo)(?:\s+down|\s+this|\s+that)?\s*[:,-]\s+(.+)$/i) ||
+    strippedNoteLead.match(/^(?:note|memo)\s+(?:down|this|that)\s+(.+)$/i);
+  if (
+    saveNoteMatch &&
+    saveNoteMatch[1].trim() &&
+    !signals.hasReminderSignal &&
+    !signals.hasTaskSignal
+  ) {
     if (ctx.isGuest) return guestBlocked("Notes");
     const note = ctx.suite.saveNote(ctx.ownerId, saveNoteMatch[1].trim());
     return {
@@ -470,13 +515,31 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
       response: `Saved note **#${note.id}**: "${note.content}"`,
     };
   }
+  const searchNoteMatch = strippedNoteLead.match(
+    /^(?:search|find|lookup|look\s+up)\s+(?:in\s+)?(?:my\s+)?(?:saved\s+)?(?:notes|ideas|memos)\s+(?:for\s+)?(.+?)[.!?]*$/i
+  );
+  if (searchNoteMatch && searchNoteMatch[1].trim()) {
+    if (ctx.isGuest) return guestBlocked("Notes");
+    const needle = searchNoteMatch[1].trim().toLowerCase();
+    const list = ctx.suite.listNotes(ctx.ownerId).filter((n) => n.content.toLowerCase().includes(needle));
+    return {
+      handled: true,
+      feature: "notes",
+      response:
+        list.length === 0
+          ? `No saved notes matched "${searchNoteMatch[1].trim()}".`
+          : `**Matching Notes (${list.length}):**\n` + list.map((n) => `- **#${n.id}** ${n.content}`).join("\n"),
+      suite_action: { type: "open_suite_tab", payload: { tab: "notes" } },
+    };
+  }
   if (
     /^(?:list|show|read|view|get|open|display|pull\s+up|fetch|give\s+me)\s+(?:all\s+(?:of\s+)?)?(?:my\s+|every\s+)?(?:saved\s+)?(?:notes|ideas|memos)(?:\s+please)?[.!?]*$/i.test(
       strippedNoteLead
     ) ||
-    /^(?:what(?:'s|\s+are|\s+is\s+in)|read\s+back|check)\s+(?:all\s+(?:of\s+)?)?(?:my\s+|every\s+)?(?:saved\s+)?(?:notes|ideas|memos)[.!?]*$/i.test(
+    /^(?:what(?:'s|\s+are|\s+is\s+in|\s+do\s+i\s+have\s+in)|read\s+back|check)\s+(?:all\s+(?:of\s+)?)?(?:my\s+|every\s+)?(?:saved\s+)?(?:notes|ideas|memos)(?:\s+do\s+i\s+have)?[.!?]*$/i.test(
       strippedNoteLead
-    )
+    ) ||
+    /^what\s+(?:notes|ideas|memos)\s+do\s+i\s+have[.!?]*$/i.test(strippedNoteLead)
   ) {
     if (ctx.isGuest) return guestBlocked("Notes");
     const list = ctx.suite.listNotes(ctx.ownerId);
@@ -720,11 +783,16 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
       };
     }
     const first = res.videos[0];
+    const matchNote = res.fallback_used
+      ? " No title match found (low relevance), so I loaded the closest playable video."
+      : res.low_relevance
+        ? " Low title relevance match — playing the closest playable video."
+        : "";
     return {
       handled: true,
       feature: "video_player",
-      response: `Playing **${first.title}** by ${first.creator} (${first.source}) in the in-app video player.${res.fallback_used ? " Exact match returned no streams, so I loaded the closest playable video." : ""}`,
-      suite_action: { type: "video_play", payload: { videos: res.videos, index: 0 } },
+      response: `Playing **${first.title}** by ${first.creator} (${first.source}) in the in-app video player.${matchNote}`,
+      suite_action: { type: "video_play", payload: { videos: res.videos, index: 0, low_relevance: Boolean(res.low_relevance) } },
     };
   }
 
@@ -760,15 +828,24 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
   }
   const musicIntent = detectMusicPlayIntent(raw);
   if (musicIntent.isPlay) {
-    const res = await ctx.suite.searchPlayableMusic(musicIntent.query);
+    let res = await ctx.suite.searchPlayableMusic(musicIntent.query);
     if (res.status === "error" || res.tracks.length === 0) {
-      return { handled: true, feature: "music_control", response: res.error || "Could not reach playable audio streams right now." };
+      const retryKw = musicIntent.query
+        .replace(/[^a-zA-Z0-9\s]/g, " ")
+        .trim()
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)[0] || "";
+      res = await ctx.suite.searchPlayableMusic(retryKw);
+    }
+    if (res.status === "error" || res.tracks.length === 0) {
+      return { handled: true, feature: "music_control", response: "Could not reach playable audio streams right now." };
     }
     const first = res.tracks[0];
+    const fallbackNote = res.fallback_used ? " Playing the closest available stream." : "";
     return {
       handled: true,
       feature: "music_control",
-      response: `Now playing **${first.title}** by ${first.artist} (${first.source}). Use the player bar to pause, skip, or adjust volume.`,
+      response: `Now playing **${first.title}** by ${first.artist} (${first.source}) in the in-app audio player.${fallbackNote}`,
       suite_action: { type: "music_play", payload: { tracks: res.tracks, index: 0 } },
     };
   }
