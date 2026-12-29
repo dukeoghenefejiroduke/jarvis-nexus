@@ -3841,16 +3841,16 @@
                 autoGainControl: true,
                 sidetoneEnabled: false,
                 monitoringGain: 0,
-                bargeInThreshold: 0.068,
-                sustainedFramesRequired: 2,
-                muteMicWhileSpeaking: false,
-                speechEndBlankingMs: 380,
-                toneEndBlankingMs: 650,
-                speakerOutputSubtractionGain: 0.78,
-                echoDetectThreshold: 0.028,
+                bargeInThreshold: 0.14,
+                sustainedFramesRequired: 6,
+                muteMicWhileSpeaking: true,
+                speechEndBlankingMs: 1100,
+                toneEndBlankingMs: 1000,
+                speakerOutputSubtractionGain: 0.95,
+                echoDetectThreshold: 0.045,
                 echoDuckStep: 0.08,
                 minSpeakerVolume: 0.4,
-                bargeInCooldownMs: 550
+                bargeInCooldownMs: 1000
             },
             earpods: {
                 mode: 'earpods',
@@ -3859,16 +3859,16 @@
                 autoGainControl: true,
                 sidetoneEnabled: false,
                 monitoringGain: 0,
-                bargeInThreshold: 0.055,
-                sustainedFramesRequired: 2,
-                muteMicWhileSpeaking: false,
-                speechEndBlankingMs: 420,
-                toneEndBlankingMs: 750,
-                speakerOutputSubtractionGain: 0.92,
-                echoDetectThreshold: 0.032,
+                bargeInThreshold: 0.095,
+                sustainedFramesRequired: 4,
+                muteMicWhileSpeaking: true,
+                speechEndBlankingMs: 850,
+                toneEndBlankingMs: 900,
+                speakerOutputSubtractionGain: 0.96,
+                echoDetectThreshold: 0.038,
                 echoDuckStep: 0.1,
                 minSpeakerVolume: 0.35,
-                bargeInCooldownMs: 550
+                bargeInCooldownMs: 900
             }
         };
         let speakerOutputRefRms = 0;
@@ -4676,6 +4676,13 @@
         async function startWhisperMediaFallback(mode, fallbackOpts) {
             const fOpts = fallbackOpts || {};
             if (whisperFallbackRecording) return;
+            if (mode === 'duplex') {
+                const mediaStateNow = getDeviceMediaAudioState();
+                if (mediaStateNow.anyDeviceAudio || isInPostAudioEchoTail()) {
+                    syncMicPauseWithDeviceAudio();
+                    return;
+                }
+            }
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
                 showToast('Voice recording & SpeechRecognition unavailable in this browser.');
                 if (mode === 'duplex') setHudCoreState('idle', 'Browser speech & microphone capture unsupported.');
@@ -4693,13 +4700,23 @@
 
             const scheduleNextDuplexWhisper = (delayMs) => {
                 if (mode === 'duplex' && duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                    const st = getDeviceMediaAudioState();
+                    if (st.anyDeviceAudio || isInPostAudioEchoTail()) {
+                        syncMicPauseWithDeviceAudio();
+                        return;
+                    }
                     if (duplexRearmTimer) clearTimeout(duplexRearmTimer);
                     duplexRearmTimer = setTimeout(() => {
                         duplexRearmTimer = null;
                         if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                            const stLater = getDeviceMediaAudioState();
+                            if (stLater.anyDeviceAudio || isInPostAudioEchoTail()) {
+                                syncMicPauseWithDeviceAudio();
+                                return;
+                            }
                             startWhisperMediaFallback('duplex');
                         }
-                    }, delayMs || 380);
+                    }, Math.max(delayMs || 380, 480));
                 }
             };
 
@@ -4952,6 +4969,17 @@
             setWakeLockIndicator(false);
         }
 
+        let mediaPauseRecheckTimer = null;
+        function isInPostAudioEchoTail() {
+            const now = Date.now();
+            const profile = getActiveAudioEchoProfile();
+            const speechTailMs = Math.max(800, profile.speechEndBlankingMs || 850);
+            if (lastSpeechEndedAt > 0 && (now - lastSpeechEndedAt < speechTailMs)) return true;
+            if (lastDeviceMediaEndedAt > 0 && (now - lastDeviceMediaEndedAt < 1200)) return true;
+            if (now < beepBlankingUntil) return true;
+            return false;
+        }
+
         function pauseDuplexRecognitionForSpeech() {
             if (duplexRearmTimer) {
                 clearTimeout(duplexRearmTimer);
@@ -4961,16 +4989,57 @@
                 try { duplexRecognition.abort(); } catch {}
                 duplexRecognitionRunning = false;
             }
+            if (wakeStandbyRecognition) {
+                try { wakeStandbyRecognition.abort(); } catch {}
+            }
+            if (wakeStandbyRestartTimer) {
+                clearTimeout(wakeStandbyRestartTimer);
+                wakeStandbyRestartTimer = null;
+            }
+        }
+
+        function syncMicPauseWithDeviceAudio() {
+            const mediaState = getDeviceMediaAudioState();
+            if (mediaState.anyDeviceAudio || isInPostAudioEchoTail()) {
+                pauseDuplexRecognitionForSpeech();
+                if (duplexActive && !mediaPauseRecheckTimer) {
+                    mediaPauseRecheckTimer = setInterval(() => {
+                        if (!duplexActive) {
+                            clearInterval(mediaPauseRecheckTimer);
+                            mediaPauseRecheckTimer = null;
+                            return;
+                        }
+                        const st = getDeviceMediaAudioState();
+                        if (!st.anyDeviceAudio && !isInPostAudioEchoTail() && !duplexChatInFlight && !duplexStoppingAfterSpeech) {
+                            clearInterval(mediaPauseRecheckTimer);
+                            mediaPauseRecheckTimer = null;
+                            resumeDuplexRecognitionAfterSpeech(260);
+                        }
+                    }, 600);
+                }
+            }
         }
 
         function resumeDuplexRecognitionAfterSpeech(delayMs) {
             if (!duplexActive || duplexStoppingAfterSpeech || duplexSpeakingNow || duplexChatInFlight) return;
+            const mediaState = getDeviceMediaAudioState();
+            if (mediaState.anyDeviceAudio || isInPostAudioEchoTail()) {
+                syncMicPauseWithDeviceAudio();
+                return;
+            }
             if (duplexRearmTimer) clearTimeout(duplexRearmTimer);
+            const profile = getActiveAudioEchoProfile();
+            const safeDelay = Math.max(typeof delayMs === 'number' ? delayMs : 280, Math.min(profile.speechEndBlankingMs || 850, 900));
             duplexRearmTimer = setTimeout(() => {
                 duplexRearmTimer = null;
                 if (!duplexActive || duplexStoppingAfterSpeech || duplexSpeakingNow || duplexChatInFlight) return;
+                const st = getDeviceMediaAudioState();
+                if (st.anyDeviceAudio || isInPostAudioEchoTail()) {
+                    syncMicPauseWithDeviceAudio();
+                    return;
+                }
                 startContinuousSpeechRecognition();
-            }, typeof delayMs === 'number' ? delayMs : 80);
+            }, safeDelay);
         }
 
         function isVoicePauseCalmCommand(transcript) {
@@ -5288,12 +5357,21 @@
         }
 
         function bargeInInterrupt(reason) {
+            const mediaState = getDeviceMediaAudioState();
+            const isAutoAcousticReason = reason === 'vad_barge_in' || reason === 'speech_final';
             if (
                 reason !== 'manual_stop' &&
                 reason !== 'voice_input' &&
                 reason !== 'replay' &&
-                (systemBeepingNow || Date.now() < beepBlankingUntil)
+                (systemBeepingNow || Date.now() < beepBlankingUntil || isInPostAudioEchoTail())
             ) {
+                return;
+            }
+            if (isAutoAcousticReason && mediaState.anyMediaPlaying) {
+                return;
+            }
+            if (reason === 'vad_barge_in' && !earpodsModeActive) {
+                // On device speakers, acoustic VAD cannot separate speaker echo from user voice.
                 return;
             }
             cancelScheduledChatScroll();
@@ -5359,14 +5437,23 @@
             const maxDur = Math.max(...(tones || []).map(t => (t.start || 0) + (t.dur || 0)), 0.2);
             beepBlankingUntil = Date.now() + Math.round(maxDur * 1000) + profile.toneEndBlankingMs;
             speakerOutputRefRms = Math.max(speakerOutputRefRms, 0.08);
+            pauseDuplexRecognitionForSpeech();
             if (hudSfxMuted) {
-                setTimeout(() => { systemBeepingNow = false; speakerOutputRefRms = 0; }, Math.round(maxDur * 1000) + 200);
+                setTimeout(() => {
+                    systemBeepingNow = false;
+                    speakerOutputRefRms = 0;
+                    if (duplexActive) resumeDuplexRecognitionAfterSpeech(260);
+                }, Math.round(maxDur * 1000) + 200);
                 return;
             }
             try {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtx) {
-                    setTimeout(() => { systemBeepingNow = false; speakerOutputRefRms = 0; }, Math.round(maxDur * 1000) + 200);
+                    setTimeout(() => {
+                        systemBeepingNow = false;
+                        speakerOutputRefRms = 0;
+                        if (duplexActive) resumeDuplexRecognitionAfterSpeech(260);
+                    }, Math.round(maxDur * 1000) + 200);
                     return;
                 }
                 const ctx = new AudioCtx();
@@ -5395,6 +5482,7 @@
                     activeToneRefDataArray = null;
                     speakerOutputRefRms = 0;
                     try { ctx.close(); } catch {}
+                    if (duplexActive) resumeDuplexRecognitionAfterSpeech(260);
                 }, Math.round(maxDur * 1000) + 300);
             } catch {
                 systemBeepingNow = false;
@@ -5493,6 +5581,14 @@
         function startWakeStandbyRecognition() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition || !wakeStandbyActive || duplexActive) return;
+            const mediaState = getDeviceMediaAudioState();
+            if (mediaState.anyDeviceAudio || isInPostAudioEchoTail()) {
+                if (wakeStandbyRestartTimer) clearTimeout(wakeStandbyRestartTimer);
+                wakeStandbyRestartTimer = setTimeout(() => {
+                    if (wakeStandbyActive && !duplexActive) startWakeStandbyRecognition();
+                }, 900);
+                return;
+            }
             try {
                 if (wakeStandbyRecognition) {
                     try { wakeStandbyRecognition.abort(); } catch {}
@@ -5503,15 +5599,16 @@
                 wakeStandbyRecognition.interimResults = true;
                 wakeStandbyRecognition.onresult = function(event) {
                     if (!wakeStandbyActive) return;
+                    const st = getDeviceMediaAudioState();
+                    if (st.anyDeviceAudio || isInPostAudioEchoTail()) return;
                     const res = event.results[event.results.length - 1];
                     const transcript = (res && res[0] && res[0].transcript ? res[0].transcript : '').trim();
-                    if (!transcript) return;
+                    if (!transcript || isLikelySelfEchoTranscript(transcript)) return;
                     const m = transcript.match(/\b(?:hey\s+)?(vision|jarvis|friday)\b[\s,.:;-]*(.*)$/i);
                     if (m) {
                         const agentKey = m[1].toLowerCase();
                         const trailing = (m[2] || '').trim();
                         if (!res.isFinal && trailing.length > 0) {
-                            // Wait briefly for final if trailing command is still being spoken
                             return;
                         }
                         stopWakeStandby();
@@ -5524,7 +5621,7 @@
                         if (wakeStandbyRestartTimer) clearTimeout(wakeStandbyRestartTimer);
                         wakeStandbyRestartTimer = setTimeout(() => {
                             if (wakeStandbyActive && !duplexActive) startWakeStandbyRecognition();
-                        }, 280);
+                        }, 650);
                     }
                 };
                 wakeStandbyRecognition.start();
@@ -5645,9 +5742,9 @@
                 activeMicMonitorGainNode = audioCtx.createGain();
                 activeMicMonitorGainNode.gain.value = 0;
                 source.connect(activeMicMonitorGainNode);
-                // Preamp boost for normal-conversation VAD sensitivity without requiring shouting
+                // Neutral preamp gain (1.0) so speaker bleed is not amplified into false VAD barge-in
                 const vadPreampGain = audioCtx.createGain();
-                vadPreampGain.gain.value = 1.85;
+                vadPreampGain.gain.value = 1.0;
                 vadAnalyser = audioCtx.createAnalyser();
                 vadAnalyser.fftSize = 512;
                 source.connect(vadPreampGain);
@@ -5703,6 +5800,10 @@
                 clearTimeout(duplexRearmTimer);
                 duplexRearmTimer = null;
             }
+            if (mediaPauseRecheckTimer) {
+                clearInterval(mediaPauseRecheckTimer);
+                mediaPauseRecheckTimer = null;
+            }
             if (duplexNudgePollTimer) {
                 clearInterval(duplexNudgePollTimer);
                 duplexNudgePollTimer = null;
@@ -5750,25 +5851,36 @@
             const standaloneAudio = document.getElementById('fmStandaloneAudio');
             const fmVideo = document.getElementById('fmVideoEl');
             const ytEl = document.getElementById('suiteYoutubeEl');
-            const isElAudible = (el) => Boolean(el && !el.paused && !el.ended && !el.muted && Number(el.volume || 0) > 0 && (el.currentSrc || el.src));
+            const isElAudible = (el) => Boolean(el && !el.paused && !el.ended && !el.muted && Number(el.volume || 0) > 0 && (el.currentSrc || el.src || el.srcObject));
             const isMusicPlaying = isElAudible(suiteAudio);
             const isStandaloneAudioPlaying = isElAudible(standaloneAudio);
             const isVideoPlaying = isElAudible(fmVideo);
+            let anyOtherDomMediaPlaying = false;
+            try {
+                const allMedia = document.querySelectorAll('audio, video');
+                for (let i = 0; i < allMedia.length; i++) {
+                    const m = allMedia[i];
+                    if (m !== suiteAudio && m !== standaloneAudio && m !== fmVideo && isElAudible(m)) {
+                        anyOtherDomMediaPlaying = true;
+                        break;
+                    }
+                }
+            } catch {}
             const isYoutubePlaying = Boolean(ytEl && ytEl.style.display !== 'none' && ytEl.src && ytEl.src.trim().length > 0);
             const isTtsSpeaking = Boolean(
                 duplexSpeakingNow ||
-                ('speechSynthesis' in window && window.speechSynthesis.speaking) ||
+                ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) ||
                 (window.__ttsQueueController && typeof window.__ttsQueueController.isPlaying === 'function' && window.__ttsQueueController.isPlaying())
             );
             const isBeeping = Boolean(systemBeepingNow || Date.now() < beepBlankingUntil);
-            const anyMediaPlaying = isMusicPlaying || isStandaloneAudioPlaying || isVideoPlaying || isYoutubePlaying;
+            const anyMediaPlaying = isMusicPlaying || isStandaloneAudioPlaying || isVideoPlaying || anyOtherDomMediaPlaying || isYoutubePlaying;
             let estimatedRefRms = 0;
             if (isBeeping) estimatedRefRms = Math.max(speakerOutputRefRms, 0.08);
-            if (isTtsSpeaking) estimatedRefRms = Math.max(estimatedRefRms, currentSpeakerVolume * 0.085);
-            if (isMusicPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(suiteAudio.volume || 0.8) * 0.14);
-            if (isStandaloneAudioPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(standaloneAudio.volume || 0.8) * 0.14);
-            if (isVideoPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(fmVideo.volume || 0.8) * 0.14);
-            if (isYoutubePlaying) estimatedRefRms = Math.max(estimatedRefRms, 0.14);
+            if (isTtsSpeaking) estimatedRefRms = Math.max(estimatedRefRms, currentSpeakerVolume * 0.11);
+            if (isMusicPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(suiteAudio.volume || 0.8) * 0.16);
+            if (isStandaloneAudioPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(standaloneAudio.volume || 0.8) * 0.16);
+            if (isVideoPlaying) estimatedRefRms = Math.max(estimatedRefRms, Number(fmVideo.volume || 0.8) * 0.16);
+            if (anyOtherDomMediaPlaying || isYoutubePlaying) estimatedRefRms = Math.max(estimatedRefRms, 0.16);
             return {
                 isTtsSpeaking,
                 isMusicPlaying,
@@ -5780,6 +5892,31 @@
                 anyDeviceAudio: isTtsSpeaking || anyMediaPlaying || isBeeping,
                 estimatedRefRms,
             };
+        }
+
+        if (!window.__visionGlobalMediaPauseWired) {
+            window.__visionGlobalMediaPauseWired = true;
+            document.addEventListener('play', (ev) => {
+                const t = ev && ev.target;
+                if (t && (t.tagName === 'AUDIO' || t.tagName === 'VIDEO')) {
+                    syncMicPauseWithDeviceAudio();
+                }
+            }, true);
+            document.addEventListener('playing', (ev) => {
+                const t = ev && ev.target;
+                if (t && (t.tagName === 'AUDIO' || t.tagName === 'VIDEO')) {
+                    syncMicPauseWithDeviceAudio();
+                }
+            }, true);
+            ['pause', 'ended'].forEach((evName) => {
+                document.addEventListener(evName, (ev) => {
+                    const t = ev && ev.target;
+                    if (t && (t.tagName === 'AUDIO' || t.tagName === 'VIDEO')) {
+                        lastDeviceMediaEndedAt = Date.now();
+                        syncMicPauseWithDeviceAudio();
+                    }
+                }, true);
+            });
         }
 
         function normalizeSpeechTokens(text) {
@@ -5890,8 +6027,15 @@
             }
 
             if (isSpeakingOrBusy && isSpeakingNow) {
-                // During AI speech require strong residual energy well above speaker bleed for >= 320ms real time
-                const strictBargeThreshold = Math.max(profile.bargeInThreshold * 1.45, refRms * 0.65);
+                // Only allow acoustic VAD barge-in when wearing EarPods/headphones; device speakers feed directly into the mic
+                if (!earpodsModeActive) {
+                    earpodBargeInFrames = 0;
+                    vadLoudSinceMs = 0;
+                    vadRafId = requestAnimationFrame(runVadLoop);
+                    return;
+                }
+                // During AI speech require strong sustained residual energy well above speaker bleed for >= 480ms
+                const strictBargeThreshold = Math.max(profile.bargeInThreshold * 1.55, refRms * 0.85);
                 const exceedsHumanThreshold = rms >= strictBargeThreshold;
                 if (exceedsHumanThreshold) {
                     if (vadLoudSinceMs === 0) vadLoudSinceMs = now;
@@ -5899,7 +6043,7 @@
                     const sustainedMs = now - vadLoudSinceMs;
                     if (
                         earpodBargeInFrames >= profile.sustainedFramesRequired &&
-                        sustainedMs >= 320 &&
+                        sustainedMs >= 480 &&
                         now - lastBargeInAt > profile.bargeInCooldownMs
                     ) {
                         earpodBargeInFrames = 0;
@@ -5939,6 +6083,11 @@
         function startContinuousSpeechRecognition() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!duplexActive || duplexSpeakingNow || duplexChatInFlight || duplexRecognitionRunning) return;
+            const mediaStateNow = getDeviceMediaAudioState();
+            if (mediaStateNow.anyDeviceAudio || isInPostAudioEchoTail()) {
+                syncMicPauseWithDeviceAudio();
+                return;
+            }
             if (!SpeechRecognition || speechRecErrorCount >= 2) {
                 startWhisperMediaFallback('duplex');
                 return;
@@ -6028,8 +6177,13 @@
                 };
                 duplexRecognition.onend = function() {
                     duplexRecognitionRunning = false;
+                    const st = getDeviceMediaAudioState();
                     if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech && !whisperFallbackRecording) {
-                        resumeDuplexRecognitionAfterSpeech(200);
+                        if (st.anyDeviceAudio || isInPostAudioEchoTail()) {
+                            syncMicPauseWithDeviceAudio();
+                        } else {
+                            resumeDuplexRecognitionAfterSpeech(320);
+                        }
                     }
                 };
                 duplexRecognition.start();
@@ -7582,10 +7736,6 @@
                 await window.mindscapeHardwareBridge.executeActions(data.device_bridge_actions);
             }
 
-            if (!duplexActive) {
-                playHudConfirmPing();
-            }
-
             speakText(data.speakText || data.response || 'No response', {
                 voicePitch: data.voice_pitch_recommended || 1.0,
                 voiceRate: data.voice_rate_recommended || 1.08,
@@ -7598,10 +7748,10 @@
                 has3dCad: generated3dEntries.length > 0,
                 recommendedRate: data.voice_rate_recommended,
                 recommendedPitch: data.voice_pitch_recommended,
-                maxChunkChars: 110,
+                maxChunkChars: 140,
                 onComplete: () => {
                     if (duplexActive && !duplexStoppingAfterSpeech) {
-                        resumeDuplexRecognitionAfterSpeech(60);
+                        resumeDuplexRecognitionAfterSpeech(320);
                     }
                 }
             });
@@ -12285,11 +12435,12 @@
                         nudgeKey !== lastSpokenNudgeKey &&
                         !duplexSpeakingNow &&
                         !duplexChatInFlight &&
-                        !('speechSynthesis' in window && window.speechSynthesis.speaking)
+                        !getDeviceMediaAudioState().anyDeviceAudio &&
+                        !isInPostAudioEchoTail()
                     ) {
                         lastSpokenNudgeKey = nudgeKey;
                         speakText(`Heads up. ${data.summary}`, mindscapeAgents.vision, {
-                            onComplete: () => resumeDuplexRecognitionAfterSpeech(240)
+                            onComplete: () => resumeDuplexRecognitionAfterSpeech(320)
                         });
                     }
                 } else {
@@ -12673,6 +12824,11 @@
                 let retriesUsed = 0;
                 let watchdogRecovered = 0;
 
+                // Keep strong JS references so Chromium/Android/Safari GC never collects active utterances mid-sentence
+                const activeUtterances = (typeof window !== 'undefined')
+                    ? (window.__activeTtsUtterances = window.__activeTtsUtterances || new Set())
+                    : new Set();
+
                 for (let idx = 0; idx < chunks.length; idx++) {
                     if (mySession !== sessionId) break;
                     const chunkText = chunks[idx];
@@ -12684,6 +12840,8 @@
                         const attemptNum = attempt;
                         const result = await new Promise((resolve) => {
                             const utterance = new UtteranceCtor(chunkText);
+                            activeUtterances.add(utterance);
+                            if (typeof window !== 'undefined') window.__activeUtterance = utterance;
                             if (lockedVoice) utterance.voice = lockedVoice;
                             utterance.lang = (lockedVoice && lockedVoice.lang) || (voiceProfile && voiceProfile.lang) || 'en-NG';
                             utterance.rate = lockedRate;
@@ -12691,6 +12849,8 @@
                             utterance.volume = typeof currentSpeakerVolume === 'number' ? Math.max(0.35, Math.min(1.0, currentSpeakerVolume)) : lockedVolume;
 
                             let settled = false;
+                            let sawStart = false;
+                            let lastActivityAt = Date.now();
                             const watchdogMs = typeof opts.watchdogMsOverride === 'number'
                                 ? Math.max(40, opts.watchdogMsOverride)
                                 : computeChunkWatchdogMs(chunkText, lockedRate);
@@ -12700,13 +12860,14 @@
                                 if (settled || mySession !== sessionId || paused) return;
                                 activeWatchdogTimer = setTimeout(() => {
                                     if (settled || mySession !== sessionId || paused) return;
-                                    // NEVER cancel an actively speaking utterance — extend watchdog cleanly instead!
-                                    if (synth && synth.speaking) {
+                                    const idleMs = Date.now() - lastActivityAt;
+                                    // Extend watchdog while engine is actively progressing; recover if truly frozen
+                                    if (synth && synth.speaking && idleMs < Math.max(12000, watchdogMs)) {
                                         scheduleWatchdog();
                                         return;
                                     }
                                     watchdogRecovered++;
-                                    settle('watchdog_timeout');
+                                    settle(sawStart ? 'watchdog_timeout_started' : 'watchdog_timeout_unstarted');
                                 }, watchdogMs);
                             };
                             currentWatchdogSchedule = scheduleWatchdog;
@@ -12715,6 +12876,10 @@
                                 if (settled) return;
                                 settled = true;
                                 clearWatchdog();
+                                activeUtterances.delete(utterance);
+                                if (typeof window !== 'undefined' && window.__activeUtterance === utterance) {
+                                    window.__activeUtterance = null;
+                                }
                                 if (currentWatchdogSchedule === scheduleWatchdog) {
                                     currentWatchdogSchedule = null;
                                 }
@@ -12723,6 +12888,8 @@
 
                             utterance.onstart = () => {
                                 if (mySession === sessionId) {
+                                    sawStart = true;
+                                    lastActivityAt = Date.now();
                                     scheduleWatchdog();
                                     if (typeof opts.onChunkActive === 'function') {
                                         opts.onChunkActive(idx, chunkText);
@@ -12731,6 +12898,8 @@
                             };
                             utterance.onboundary = () => {
                                 if (mySession === sessionId) {
+                                    sawStart = true;
+                                    lastActivityAt = Date.now();
                                     scheduleWatchdog();
                                     if (typeof opts.onChunkActive === 'function') {
                                         opts.onChunkActive(idx, chunkText);
@@ -12745,19 +12914,24 @@
                         });
 
                         if (mySession !== sessionId) break;
-                        if (result === 'ended' || result === 'watchdog_timeout') {
+                        if (result === 'ended' || result === 'watchdog_timeout_started') {
                             spokenChunks.push(chunkText);
                             chunkSucceeded = true;
-                        } else if (result === 'error') {
+                        } else if (result === 'error' || result === 'watchdog_timeout_unstarted') {
                             if (attemptNum < maxRetries) {
                                 retriesUsed++;
                                 attempt++;
+                                await new Promise((r) => setTimeout(r, 45));
                             } else {
-                                // After single retry exhaustion, preserve queue progress without silent infinite loop
+                                // After retry exhaustion, move on cleanly so remaining chunks still play
                                 spokenChunks.push(chunkText);
                                 chunkSucceeded = true;
                             }
                         }
+                    }
+                    // Brief inter-chunk yield prevents Chromium/Android from dropping the next utterance
+                    if (mySession === sessionId && idx < chunks.length - 1) {
+                        await new Promise((r) => setTimeout(r, 35));
                     }
                 }
 
@@ -12996,7 +13170,7 @@
 
             const wasSpeaking = duplexSpeakingNow;
             duplexSpeakingNow = true;
-            activeAssistantSpeechText = String(text || '').slice(0, 600);
+            activeAssistantSpeechText = String(text || '').slice(0, 1600);
             lastAssistantSpeechText = activeAssistantSpeechText;
             pauseDuplexRecognitionForSpeech();
             const speakerLabel = opts.codename ? `${opts.codename} speaking...` : 'Voice cadence active...';
@@ -13050,9 +13224,12 @@
                 cancelReason: opts.cancelReason || (wasSpeaking ? 'replay' : null),
                 recommendedRate: opts.recommendedRate,
                 recommendedPitch: opts.recommendedPitch,
-                maxChunkChars: opts.maxChunkChars || 110,
+                maxChunkChars: opts.maxChunkChars || 140,
                 onChunkStart: (chunkIdx, chunkText) => {
-                    if (chunkText) activeAssistantSpeechText = String(chunkText).slice(0, 400);
+                    if (chunkText) {
+                        activeAssistantSpeechText = String(chunkText).slice(0, 400);
+                        lastAssistantSpeechText = (lastAssistantSpeechText + ' ' + activeAssistantSpeechText).slice(-1600);
+                    }
                     const activateSegment = () => highlightChunkInBubble(chunkIdx, chunkText);
                     activateSegment();
                 },
@@ -17218,6 +17395,7 @@
                 yt.style.display = 'block';
                 btn.textContent = 'Playing';
                 suiteStreamErrors = 0;
+                if (typeof syncMicPauseWithDeviceAudio === 'function') syncMicPauseWithDeviceAudio();
             } else if (isHttpsUrl(track.stream_url)) {
                 yt.style.display = 'none';
                 yt.src = '';
