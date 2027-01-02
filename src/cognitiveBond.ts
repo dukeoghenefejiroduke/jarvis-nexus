@@ -21,6 +21,11 @@ import {
   validateCanonicalFact,
   validateMemoryWriteCandidate,
 } from "./invariants.js";
+import {
+  computeSemanticEmbedding,
+  cosineSimilarity,
+  extractBrainTokens,
+} from "./humanBrain.js";
 import type { MemoryStore } from "./stores.js";
 
 export type ModalityChannel =
@@ -807,15 +812,13 @@ export class CognitiveBondEngine {
 
   /**
    * Natural relevant recall ONLY — merges Bond memories + canonical MemoryStore facts
-   * without duplicating keys or dumping full user profiles.
+   * using both stemmed lexical overlap and local semantic embeddings without duplicating keys.
    */
   recallRelevant(userId: string, query: string, limit = 3): TypedBondMemoryEntry[] {
     const uid = userId || "primary";
-    const tokens = String(query || "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3 && !/^(?:what|where|when|how|the|and|for|with|you|are|can|tell|about|that|this|have|from)$/.test(t));
-    if (tokens.length === 0) return [];
+    const tokens = extractBrainTokens(query);
+    const qEmb = computeSemanticEmbedding(query);
+    if (tokens.length === 0 && !String(query || "").trim()) return [];
     const now = nowIso();
 
     const pool = new Map<string, TypedBondMemoryEntry>();
@@ -847,11 +850,14 @@ export class CognitiveBondEngine {
 
     const scored = Array.from(pool.values())
       .map((m) => {
-        const hay = `${m.key.replace(/_/g, " ")} ${m.value} ${m.category} ${m.tags.join(" ")}`.toLowerCase();
-        const hits = tokens.filter((t) => hay.includes(t)).length;
-        return { m, score: hits };
+        const hayText = `${m.key.replace(/_/g, " ")} ${m.value} ${m.category} ${m.tags.join(" ")}`;
+        const mTokens = extractBrainTokens(hayText);
+        const tokenHits = tokens.filter((t) => mTokens.includes(t)).length;
+        const semSim = cosineSimilarity(qEmb, computeSemanticEmbedding(hayText));
+        const score = tokenHits * 0.45 + (semSim >= 0.24 ? semSim : 0);
+        return { m, score, tokenHits, semSim };
       })
-      .filter((s) => s.score > 0)
+      .filter((s) => s.tokenHits > 0 || s.semSim >= 0.24)
       .sort((a, b) => b.score - a.score || b.m.updatedAt.localeCompare(a.m.updatedAt))
       .slice(0, Math.max(1, limit));
 

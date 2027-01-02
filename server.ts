@@ -2608,6 +2608,7 @@ export function createMindscapeApp(options?: {
       return;
     }
     res.setHeader("Content-Type", file.mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.sendFile(file.fullPath);
   });
   app.delete("/api/suite/photos/:id", (req: Request, res: Response) => {
@@ -6765,6 +6766,23 @@ export function createMindscapeApp(options?: {
     res.json({
       status: "success",
       ...agent.getCognitiveSnapshot(),
+      brain: agent.getHumanBrainSnapshot(),
+    });
+  });
+
+  app.get("/api/mindscape/brain", (_req: Request, res: Response) => {
+    res.json({
+      status: "success",
+      ...agent.getHumanBrainSnapshot(),
+    });
+  });
+
+  app.post("/api/mindscape/brain/consolidate", (_req: Request, res: Response) => {
+    const report = agent.getHumanBrain().consolidate();
+    res.json({
+      status: "success",
+      report,
+      snapshot: agent.getHumanBrainSnapshot(),
     });
   });
 
@@ -6987,9 +7005,15 @@ export function createMindscapeApp(options?: {
       ? String(req.body.subsystemId).slice(0, 48)
       : undefined;
     const result = agent.getCognitiveCore().runMaintenance({ mode, subsystemId });
+    const brainConsolidation =
+      mode === "calibrate" || mode === "migrate"
+        ? agent.getHumanBrain().consolidate()
+        : undefined;
     res.json({
       status: "success",
       ...result,
+      ...(brainConsolidation ? { brainConsolidation } : {}),
+      brain: agent.getHumanBrainSnapshot(),
     });
   });
 
@@ -7131,7 +7155,7 @@ export function createMindscapeApp(options?: {
       const health = await systemWatchdog.checkSystemHealth();
       res.json({ status: "success", health });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(500).json({ error: safeExceptionMessage(err) });
     }
   });
 
@@ -7173,7 +7197,7 @@ export function createMindscapeApp(options?: {
         status: "success",
         base_origin: baseOrigin,
         providers: {
-          gemini: { configured: Boolean((process.env.GEMINI_API_KEY || "").trim()) },
+          gemini: { configured: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim()) },
           groq: { configured: Boolean((process.env.GROQ_API_KEY || "").trim()) },
           openrouter: { configured: Boolean((process.env.OPENROUTER_API_KEY || "").trim()) },
           ollama: {

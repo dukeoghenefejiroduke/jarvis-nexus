@@ -117,7 +117,7 @@ test("LIVE-INV-1 (Fuzz): temporal/filler stripping, schedule-vs-profile separati
   const rems = new ReminderStore();
   tasks.createTask("Submit report", "", "medium", "pending", "2026-12-20T09:00:00Z");
   rems.createReminder("Submit report", "2026-12-20T09:00:00Z");
-  rems.createReminder("Buy rice", "2026-12-30T10:00:00Z");
+  rems.createReminder("Buy rice", new Date(Date.now() + 7 * 86400_000).toISOString());
   const snap = rems.getUnifiedScheduleSnapshot(tasks);
   assert.equal(snap.items.length, 2, "Duplicate task+reminder should dedupe to 1");
   assert.equal(snap.duplicatesSuppressed, 1);

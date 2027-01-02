@@ -1370,13 +1370,25 @@ export class LocalAssistantSuite {
   }
 
   async syncCalDavUrl(ownerId: string | undefined, caldavUrl: string): Promise<{ imported: number; skipped: number }> {
-    const parsedUrl = validateSafePublicUrl(caldavUrl);
-    const res = await this.fetchImpl(parsedUrl.toString(), {
-      method: "GET",
-      headers: { Accept: "text/calendar, application/xml;q=0.9, */*;q=0.8", "User-Agent": "VISION-Mindscape/1.0" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`CalDAV/ICS fetch failed with HTTP ${res.status}.`);
+    let currentUrl = validateSafePublicUrl(caldavUrl).toString();
+    let res: Response | null = null;
+    for (let hops = 0; hops < 4; hops++) {
+      res = await this.fetchImpl(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        headers: { Accept: "text/calendar, application/xml;q=0.9, */*;q=0.8", "User-Agent": "VISION-Mindscape/1.0" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) break;
+        const resolvedNext = new URL(loc, currentUrl).toString();
+        currentUrl = validateSafePublicUrl(resolvedNext).toString();
+        continue;
+      }
+      break;
+    }
+    if (!res || !res.ok) throw new Error(`CalDAV/ICS fetch failed with HTTP ${res ? res.status : "error"}.`);
     const text = await res.text();
     return this.importIcsText(ownerId, text, "caldav");
   }

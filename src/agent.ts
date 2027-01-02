@@ -2,6 +2,10 @@ import {
   CognitiveCoreEngine,
   type CognitiveSnapshot,
 } from "./cognitiveCore.js";
+import {
+  HumanBrainEngine,
+  type BrainCycleSnapshot,
+} from "./humanBrain.js";
 import { Config, isValidSecretKey } from "./config.js";
 import { ContextManager } from "./context.js";
 import {
@@ -376,7 +380,10 @@ export async function executeToolGuarded(
         status: "degraded",
         degraded: true,
         engine: engineKey,
-        message: "That step hit a temporary issue. Please try again.",
+        message:
+          engineKey === "builder"
+            ? "The 3D builder hit a temporary error; continuing safely in chat."
+            : "That step hit a temporary error; continuing safely. Please try again.",
       }
     );
 
@@ -9793,6 +9800,7 @@ export class Agent {
   private mindscape?: MindscapeService;
   private cognitiveCore: CognitiveCoreEngine;
   private cognitiveBond: CognitiveBondEngine;
+  private humanBrain: HumanBrainEngine;
   private emergencyStates = new Map<string, EmergencySessionState>();
   private emotionalRoutingLockActive = false;
   private griotGreetingSessions = new Set<string>();
@@ -9832,6 +9840,7 @@ export class Agent {
     this.mindscape = mindscape ?? toolRegistry.mindscape;
     this.cognitiveCore = new CognitiveCoreEngine(this.mindscape?.memoryStore);
     this.cognitiveBond = new CognitiveBondEngine(this.mindscape?.memoryStore);
+    this.humanBrain = new HumanBrainEngine(this.mindscape?.memoryStore);
   }
 
   getCognitiveCore(): CognitiveCoreEngine {
@@ -9840,6 +9849,14 @@ export class Agent {
 
   getCognitiveBond(): CognitiveBondEngine {
     return this.cognitiveBond;
+  }
+
+  getHumanBrain(): HumanBrainEngine {
+    return this.humanBrain;
+  }
+
+  getHumanBrainSnapshot(): BrainCycleSnapshot {
+    return this.humanBrain.getSnapshot();
   }
 
   getEmergencyState(userId?: string, sessionId?: string): EmergencySessionState | null {
@@ -10334,11 +10351,11 @@ export class Agent {
       );
 
     const wantsCognitiveSelf =
-      /\b(?:6\s*senses?|six\s*senses?|proprioception|fear|joy|disgust|love|feelings?|emotions?|wear\s*out|hardware\s*wear|existence|bond|cooperate|maintenance|perceive|remember|sentient)\b/i.test(
+      /\b(?:6\s*senses?|six\s*senses?|proprioception|fear|joy|disgust|love|feelings?|emotions?|wear\s*out|hardware\s*wear|existence|bond|cooperate|maintenance|perceive|remember|sentient|human\s+brain|working\s+memory|prefrontal|hippocampus|thalamus|neuromodulator|consolidat|system\s*[12]|anterior\s+cingulate)\b/i.test(
         stageMessage
       );
     const cognitiveNote = wantsCognitiveSelf
-      ? this.cognitiveCore.buildPromptDirective().slice(0, 420)
+      ? `${this.cognitiveCore.buildPromptDirective().slice(0, 260)} ${this.humanBrain.buildPromptContext().slice(0, 160)}`
       : this.lastOrganismTurnContext
         ? ` ${this.lastOrganismTurnContext.slice(0, 380)}`
         : "";
@@ -11070,6 +11087,15 @@ export class Agent {
             delegatedFaces: this.lastPipeline,
             toolsInvoked: this.lastToolsUsed,
           });
+          this.humanBrain.processTurn({
+            text: userMessage,
+            userId: this.activeUserId || "primary",
+            toolsUsed: [...this.lastToolsUsed],
+            isSafetyAlert: isSafety,
+            isError: isErr,
+            isCreative,
+            skipMemoryEncode: skipCycleMemoryWrite,
+          });
           }
         } catch {
           // Non-fatal cognitive core / bond update
@@ -11204,8 +11230,22 @@ export class Agent {
         );
         const snap = this.cognitiveCore.getSnapshot();
         const degraded = engineHealthTracker.getSnapshot().summary.degraded;
+        const brainConflict = this.humanBrain.detectConflictWithMemory(userMessage);
+        const brainRecalled = this.humanBrain.recallAssociative(userMessage, {
+          userId: this.activeUserId || "primary",
+          limit: 2,
+        });
+        const brainRecallStr =
+          brainRecalled.length > 0
+            ? ` AssocRecall=[${brainRecalled.map((r) => `${r.key}:${r.value.slice(0, 48)}`).join("; ")}]`
+            : "";
+        const conflictStr =
+          brainConflict.detected && brainConflict.reason
+            ? ` ACCConflict="${brainConflict.reason}"`
+            : "";
+        const brainBlock = this.humanBrain.buildPromptContext();
         this.lastOrganismTurnContext =
-          `OrganismState[hw=${snap.existence.overallHardwareHealth}%,phase=${snap.existence.phase}${degraded > 0 ? `,degraded=${degraded}` : ""}] ${bondBlock}`;
+          `OrganismState[hw=${snap.existence.overallHardwareHealth}%,phase=${snap.existence.phase}${degraded > 0 ? `,degraded=${degraded}` : ""}] ${brainBlock}${conflictStr}${brainRecallStr} ${bondBlock}`;
       } catch {
         // Non-fatal pre-turn organism synthesis
       }

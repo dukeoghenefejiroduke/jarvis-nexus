@@ -296,18 +296,26 @@ function detectVideoPlayIntent(raw: string): { isPlay: boolean; query: string } 
   const cleaned = raw.replace(/[?!.]+$/g, "").trim();
   const lower = cleaned.toLowerCase();
 
-  // Exclude video generation/editing requests and game discussions
+  // Exclude video generation/editing requests, game discussions, and system/personal/3D commands
   if (/\b(?:generate|create|make\s+me\s+a\s+new|render|export|edit|compress|convert)\s+(?:a\s+)?(?:video|clip|movie|film)\b/i.test(lower)) {
     return { isPlay: false, query: "" };
   }
   if (/\bvideo\s+games?\b/i.test(lower)) return { isPlay: false, query: "" };
+  if (
+    /\b(?:3d\s+(?:model|bracket|gizmo|cad|mesh|script|drone)|build\s+a\s+3d|show\s+(?:me\s+)?(?:my\s+|the\s+|all\s+)?(?:battery|telemetry|stored|details?|profile|info|data|notes?|tasks?|reminders?|calendar|events?|emails?|settings?|status|files?|code|script|capabilities|routines?|shortcuts?))\b/i.test(
+      lower
+    )
+  ) {
+    return { isPlay: false, query: "" };
+  }
 
-  const videoNounRe = /\b(?:videos?|clips?|movies?|films?|footage|documentar(?:y|ies)|reels?|trailers?|shows?|episodes?|series|watch\s+party)\b/i;
+  const videoNounRe =
+    /\b(?:videos?|clips?|movies?|films?|footage|documentar(?:y|ies)|reels?|trailers?|tv\s+shows?|web\s+series|episodes?|series|watch\s+party)\b|\b(?:tv|comedy|drama|live|new|favorite|popular|full)\s+shows\b/i;
   const watchVerbRe = /\b(?:play|watch|stream|show|put\s+on|open|load|queue|start|cue|launch|pull\s+up|find\s+and\s+play|let(?:'s|\s+us)\s+watch|want\s+to\s+watch|wanna\s+watch|recommend\s+and\s+play|give\s+me)\b/i;
   const ytUrlMatch = cleaned.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}/i);
 
   const isPlay =
-    (Boolean(ytUrlMatch) && /\b(?:watch|video|clip|movie|film|show)\b/i.test(lower)) ||
+    (Boolean(ytUrlMatch) && /\b(?:watch|video|clip|movie|film|tv\s+show)\b/i.test(lower)) ||
     (watchVerbRe.test(lower) && videoNounRe.test(lower)) ||
     /^watch\s+/i.test(lower);
 
@@ -328,8 +336,8 @@ function detectMusicPlayIntent(raw: string): { isPlay: boolean; query: string } 
   const cleaned = raw.replace(/[?!.]+$/g, "").trim();
   const lower = cleaned.toLowerCase();
 
-  // Exclude games, sports, acting roles, instruments, and educational "how to" queries
-  if (/\b(?:chess|checkers|tic[\s-]?tac|soccer|football|basketball|tennis|cricket|golf|cards|poker|video\s+games?|board\s+games?|a\s+game|games|the\s+role|role\s+of|devil'?s\s+advocate|along\b|fair\b|safe\b|dumb\b|it\s+cool|by\s+ear|pretend|how\s+to\s+play|learn\s+to\s+play)\b/i.test(lower)) {
+  // Exclude games, sports, acting roles, instruments, creative writing, file lookups, and educational "how to" queries
+  if (/\b(?:chess|checkers|tic[\s-]?tac|soccer|football|basketball|tennis|cricket|golf|cards|poker|video\s+games?|board\s+games?|a\s+game|games|the\s+role|role\s+of|devil'?s\s+advocate|along\b|fair\b|safe\b|dumb\b|it\s+cool|by\s+ear|pretend|how\s+to\s+play|learn\s+to\s+play|write\s+(?:a\s+)?(?:song|melody|beat|lyrics)|compose\s+(?:a\s+)?(?:song|melody|beat|music)|generate\s+(?:a\s+)?(?:song|music|beat|audio)|lyrics\s+(?:for|to|of)|find\s+(?:my\s+)?(?:music|audio)\s+file)\b/i.test(lower)) {
     return { isPlay: false, query: "" };
   }
   if (/^play\s+with\b/i.test(lower)) return { isPlay: false, query: "" };
@@ -914,7 +922,7 @@ export async function routeSuiteChatCommand(ctx: SuiteChatContext): Promise<Suit
       suite_action: { type: "timer_set", payload: { timer } },
     };
   }
-  const swMatch = raw.match(/^(start|stop|pause|reset)\s+stopwatch[.!?]*$/i);
+  const swMatch = raw.match(/^(start|stop|pause|reset)\s+(?:the\s+|my\s+)?stopwatch[.!?]*$/i);
   if (swMatch) {
     return {
       handled: true,

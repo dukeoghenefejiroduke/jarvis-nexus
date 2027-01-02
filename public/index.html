@@ -3334,6 +3334,24 @@
                 <div id="cogSubsystemsGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:6px; font-size:0.74rem;"></div>
                 <div id="cogWearWarning" style="display:none; margin-top:8px; padding:6px 8px; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); color:var(--warning); font-size:0.75rem;"></div>
             </div>
+            <div style="background:var(--bg-inset); border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:10px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                    <div style="font-weight:600; font-size:0.82rem;">Human Brain Architecture (Thalamus · PFC Working Memory · ACC · Hippocampus · System 1/2)</div>
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span id="brainModeBadge" class="mono" style="font-size:0.72rem; padding:2px 8px; border-radius:999px; background:var(--accent-soft); border:1px solid var(--accent-border); color:var(--accent);">System 1 Reflex</span>
+                        <button class="btn btn-sm btn-secondary" onclick="consolidateBrainMemory()">Consolidate Memory (Sleep Replay)</button>
+                    </div>
+                </div>
+                <div class="health-strip" style="margin-bottom:8px;">
+                    <div class="health-cell"><div class="health-cell-label">Thalamus Attn</div><div class="health-cell-val" id="brainAttnVal">55%</div></div>
+                    <div class="health-cell"><div class="health-cell-label">Cognitive Load</div><div class="health-cell-val" id="brainLoadVal">22%</div></div>
+                    <div class="health-cell"><div class="health-cell-label">Working Mem (7)</div><div class="health-cell-val" id="brainWmCount">0 / 7</div></div>
+                    <div class="health-cell"><div class="health-cell-label">Hippocampus</div><div class="health-cell-val" id="brainHippoVal">0 traces · 0 cons</div></div>
+                    <div class="health-cell"><div class="health-cell-label">ACC Conflict</div><div class="health-cell-val" id="brainAccVal">Clear</div></div>
+                </div>
+                <div id="brainNeuroRow" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:6px; font-size:0.74rem; margin-bottom:8px;"></div>
+                <div id="brainWmSlots" style="display:flex; flex-wrap:wrap; gap:6px; font-size:0.73rem; color:var(--text-secondary);"></div>
+            </div>
             <pre id="cogTracePre" style="font-size:0.74rem;">Open Ops Lab or click Refresh Core to inspect the perceive → remember → feel → think → reason → act → respond → learn → connect → create cycle.</pre>
         </div>
 
@@ -11058,10 +11076,28 @@
             const endWatch = typeof window.visionBeginColdStartWatch === 'function'
                 ? window.visionBeginColdStartWatch()
                 : () => {};
+            const reqOpts = Object.assign({ credentials: 'same-origin' }, options || {});
+            const method = String(reqOpts.method || 'GET').toUpperCase();
+            const isIdempotent = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
             let res;
             try {
-                const reqOpts = Object.assign({ credentials: 'same-origin' }, options || {});
-                res = await fetch(url, reqOpts);
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        res = await fetch(url, reqOpts);
+                        if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
+                            await new Promise(r => setTimeout(r, 600));
+                            continue;
+                        }
+                        break;
+                    } catch (err) {
+                        const isAbort = err && (err.name === 'AbortError' || String(err).includes('abort'));
+                        if (attempt === 0 && isIdempotent && !isAbort && navigator.onLine !== false) {
+                            await new Promise(r => setTimeout(r, 600));
+                            continue;
+                        }
+                        throw err;
+                    }
+                }
             } finally {
                 endWatch();
             }
@@ -11738,6 +11774,85 @@
                     tracePre.textContent = data.disclaimer || 'No cycles recorded yet. Send a chat or click Sense.';
                 }
             }
+            if (data.brain) {
+                renderHumanBrain(data.brain);
+            } else {
+                loadHumanBrain();
+            }
+        }
+
+        function renderHumanBrain(b) {
+            if (!b || !b.thalamus || !b.prefrontal) return;
+            const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+            const modeBadge = document.getElementById('brainModeBadge');
+            const isSys2 = b.mode === 'system2_deliberative';
+            if (modeBadge) {
+                modeBadge.textContent = isSys2 ? 'System 2 Deliberative' : 'System 1 Reflex';
+                modeBadge.style.color = isSys2 ? 'var(--warning)' : 'var(--accent)';
+            }
+            setTxt('brainAttnVal', `${Math.round((b.thalamus.attentionGain || 0) * 100)}%`);
+            setTxt('brainLoadVal', `${Math.round((b.cognitiveLoad || 0) * 100)}%`);
+            const slots = Array.isArray(b.prefrontal.activeSlots) ? b.prefrontal.activeSlots : [];
+            setTxt('brainWmCount', `${slots.length} / ${b.prefrontal.workingMemoryCapacity || 7}`);
+            const hip = b.hippocampus || {};
+            setTxt('brainHippoVal', `${hip.traceCount || 0} traces · ${hip.consolidatedCount || 0} cons · ${hip.associativeEdgeCount || 0} edges`);
+            const acc = b.accConflict || {};
+            const accEl = document.getElementById('brainAccVal');
+            if (accEl) {
+                accEl.textContent = acc.detected ? `Conflict (${Math.round((acc.conflictScore || 0) * 100)}%)` : 'Clear';
+                accEl.style.color = acc.detected ? 'var(--warning)' : 'var(--success)';
+            }
+
+            const neuroEl = document.getElementById('brainNeuroRow');
+            if (neuroEl && b.neuromodulators) {
+                const n = b.neuromodulators;
+                const items = [
+                    ['Dopamine (Drive)', n.dopamine, '#38bdf8'],
+                    ['Noradrenaline (Alert)', n.noradrenaline, '#f59e0b'],
+                    ['Serotonin (Balance)', n.serotonin, '#22c55e'],
+                    ['Acetylcholine (Encode)', n.acetylcholine, '#a855f7'],
+                ];
+                neuroEl.innerHTML = items.map(([label, val, col]) => {
+                    const pct = Math.round((Number(val) || 0) * 100);
+                    return `<div style="padding:5px 7px; border:1px solid var(--border); border-radius:6px;">
+                        <div style="display:flex; justify-content:space-between;"><span>${label}</span><span class="mono">${pct}%</span></div>
+                        <div style="height:4px; background:rgba(148,163,184,0.16); border-radius:999px; overflow:hidden; margin-top:3px;">
+                            <div style="width:${pct}%; height:100%; background:${col};"></div>
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+
+            const wmEl = document.getElementById('brainWmSlots');
+            if (wmEl) {
+                if (slots.length === 0) {
+                    wmEl.innerHTML = '<span style="color:var(--text-muted);">Working memory buffer empty. Active topics, places, entities, and goals appear here (max 7 slots).</span>';
+                } else {
+                    wmEl.innerHTML = slots.map(s => `<span style="padding:3px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg-card);">
+                        <strong style="color:var(--accent);">${escapeHtml(s.kind)}</strong>: ${escapeHtml(s.value)} <span class="mono" style="color:var(--text-muted);">(${Math.round((s.salience || 0) * 100)}%)</span>
+                    </span>`).join('');
+                }
+            }
+        }
+
+        async function loadHumanBrain() {
+            try {
+                const data = await apiJson('/api/mindscape/brain');
+                renderHumanBrain(data);
+            } catch {
+                // Non-fatal
+            }
+        }
+
+        async function consolidateBrainMemory() {
+            try {
+                const data = await apiJson('/api/mindscape/brain/consolidate', { method: 'POST' });
+                if (data.snapshot) renderHumanBrain(data.snapshot);
+                const r = data.report || {};
+                showToast(`Hippocampal replay: +${r.promotedToShortTerm || 0} short-term, +${r.promotedToConsolidated || 0} consolidated, ${r.mergedDuplicates || 0} merged.`);
+            } catch (err) {
+                showToast('Brain consolidation error: ' + err.message);
+            }
         }
 
         async function loadCognitiveCore() {
@@ -11788,6 +11903,7 @@
                     body: JSON.stringify({ mode })
                 });
                 if (data.snapshot) renderCognitiveCore(data.snapshot);
+                if (data.brain) renderHumanBrain(data.brain);
                 showToast(data.message || `Maintenance (${mode}) complete.`);
             } catch (err) {
                 showToast('Maintenance error: ' + err.message);
