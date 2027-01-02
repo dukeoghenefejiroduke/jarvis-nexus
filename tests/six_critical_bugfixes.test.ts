@@ -205,6 +205,10 @@ test("Bug 3: Raw <!DOCTYPE html>...</html> code walls are stripped from spokenRe
   assert.doesNotMatch(strippedIframe, /<iframe|&lt;iframe|3dviewer\.net|style="border:none;"/i);
   assert.match(strippedIframe, /Preview your pot model here/i);
   assert.match(strippedIframe, /Use the built-in viewer to rotate it/i);
+
+  // Display responses keep safe HTML/embed tags intact so the sandboxed in-app viewport renders them
+  const preservedForDisplay = sanitizeModelResponseText(withIframe, "preview my model");
+  assert.match(preservedForDisplay, /<iframe src="https:\/\/3dviewer\.net\//i);
 });
 
 test("Bug 4: Vision frames route directly to Google Gemini first, not deprecated OpenRouter free slugs", async () => {

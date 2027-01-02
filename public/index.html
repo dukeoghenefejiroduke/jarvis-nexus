@@ -2913,6 +2913,168 @@
                 animation: none;
             }
         }
+
+        /* Sandboxed In-App HTML / Embed Viewport Cards */
+        .inapp-embed-slot {
+            margin: 10px 0;
+        }
+        .inapp-embed-card {
+            margin: 10px 0;
+            border: 1px solid var(--accent-border, rgba(56, 189, 248, 0.35));
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.85);
+            overflow: hidden;
+        }
+        .inapp-embed-card.inapp-embed-fullscreen {
+            position: fixed;
+            inset: 12px;
+            z-index: 2300;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+        }
+        .inapp-embed-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 7px 10px;
+            background: rgba(2, 6, 23, 0.75);
+            border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+            flex-wrap: wrap;
+        }
+        .inapp-embed-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.76rem;
+            color: var(--text-primary);
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .inapp-embed-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .inapp-embed-frame {
+            display: block;
+            width: 100%;
+            min-height: 360px;
+            height: 440px;
+            border: 0;
+            background: #0b1120;
+        }
+        .inapp-embed-card.inapp-embed-fullscreen .inapp-embed-frame {
+            flex: 1 1 auto;
+            height: 100%;
+            min-height: 0;
+        }
+        .inapp-embed-note {
+            padding: 5px 10px;
+            font-size: 0.7rem;
+            color: var(--text-muted, #94a3b8);
+            background: rgba(2, 6, 23, 0.55);
+            border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+        }
+        .inapp-embed-source {
+            margin: 0;
+            padding: 10px;
+            max-height: 220px;
+            overflow: auto;
+            font-size: 0.72rem;
+            background: rgba(2, 6, 23, 0.92);
+            color: #cbd5e1;
+            border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        /* Reusable In-App Link Preview Modal */
+        #inAppBrowserModal {
+            position: fixed;
+            inset: 0;
+            z-index: 2250;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 14px;
+            background: rgba(2, 6, 23, 0.84);
+            backdrop-filter: blur(8px);
+        }
+        #inAppBrowserModal.open {
+            display: flex;
+        }
+        .inapp-browser-shell {
+            width: min(1160px, 98vw);
+            height: min(86vh, 920px);
+            display: flex;
+            flex-direction: column;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--accent-border, rgba(56, 189, 248, 0.4));
+            background: #0f172a;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+        }
+        #inAppBrowserModal.is-maximized .inapp-browser-shell {
+            width: 100vw;
+            height: 100vh;
+            border-radius: 0;
+        }
+        .inapp-browser-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 12px;
+            background: rgba(2, 6, 23, 0.9);
+            border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+            flex-wrap: wrap;
+        }
+        .inapp-browser-meta {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            flex: 1 1 200px;
+        }
+        .inapp-browser-title {
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .inapp-browser-url {
+            font-size: 0.7rem;
+            color: var(--text-muted, #94a3b8);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .inapp-browser-frame {
+            flex: 1 1 auto;
+            width: 100%;
+            min-height: 0;
+            border: 0;
+            background: #0b1120;
+        }
+        .inapp-browser-hint {
+            padding: 6px 12px;
+            font-size: 0.72rem;
+            color: var(--text-muted, #94a3b8);
+            background: rgba(2, 6, 23, 0.75);
+            border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
     </style>
 </head>
 <body class="hud-chat-viewport" data-theme="synthezoid" data-experience-mode="guided">
@@ -3835,6 +3997,7 @@
         let duplexStoppingAfterSpeech = false;
         let duplexRearmTimer = null;
         let duplexNudgePollTimer = null;
+        let duplexHealthTimer = null;
         let screenWakeLock = null;
         let lastSpokenNudgeKey = '';
         let lastBargeInAt = 0;
@@ -5507,6 +5670,7 @@
                 activeToneRefAnalyser = null;
                 activeToneRefDataArray = null;
                 speakerOutputRefRms = 0;
+                if (duplexActive) resumeDuplexRecognitionAfterSpeech(260);
             }
         }
 
@@ -5611,12 +5775,13 @@
                 if (wakeStandbyRecognition) {
                     try { wakeStandbyRecognition.abort(); } catch {}
                 }
-                wakeStandbyRecognition = new SpeechRecognition();
-                wakeStandbyRecognition.lang = 'en-US';
-                wakeStandbyRecognition.continuous = true;
-                wakeStandbyRecognition.interimResults = true;
-                wakeStandbyRecognition.onresult = function(event) {
-                    if (!wakeStandbyActive) return;
+                const rec = new SpeechRecognition();
+                wakeStandbyRecognition = rec;
+                rec.lang = 'en-US';
+                rec.continuous = true;
+                rec.interimResults = true;
+                rec.onresult = function(event) {
+                    if (!wakeStandbyActive || wakeStandbyRecognition !== rec) return;
                     const st = getDeviceMediaAudioState();
                     if (st.anyDeviceAudio || isInPostAudioEchoTail()) return;
                     const res = event.results[event.results.length - 1];
@@ -5633,8 +5798,9 @@
                         summonHudFromWake(agentKey, trailing, earpodsModeActive ? 'earpods_hey_jarvis' : 'wake_word');
                     }
                 };
-                wakeStandbyRecognition.onerror = function() {};
-                wakeStandbyRecognition.onend = function() {
+                rec.onerror = function() {};
+                rec.onend = function() {
+                    if (wakeStandbyRecognition !== rec) return;
                     if (wakeStandbyActive && !duplexActive) {
                         if (wakeStandbyRestartTimer) clearTimeout(wakeStandbyRestartTimer);
                         wakeStandbyRestartTimer = setTimeout(() => {
@@ -5642,7 +5808,7 @@
                         }, 650);
                     }
                 };
-                wakeStandbyRecognition.start();
+                rec.start();
             } catch {
                 stopWakeStandby();
                 showToast('Wake Standby unavailable in this browser.');
@@ -5755,6 +5921,9 @@
                 }
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 audioCtx = new AudioCtx();
+                if (audioCtx && audioCtx.state === 'suspended') {
+                    audioCtx.resume().catch(() => {});
+                }
                 const source = audioCtx.createMediaStreamSource(duplexStream);
                 // Explicitly disable sidetone/monitoring by holding mic monitor gain at 0 and never routing mic to destination
                 activeMicMonitorGainNode = audioCtx.createGain();
@@ -5785,6 +5954,19 @@
                 showToast('Hands-free Duplex Voice + Wake Lock enabled. Say "stop listening" to end.');
                 runVadLoop();
                 startContinuousSpeechRecognition();
+
+                if (duplexHealthTimer) clearInterval(duplexHealthTimer);
+                duplexHealthTimer = setInterval(() => {
+                    if (!duplexActive || duplexStoppingAfterSpeech || duplexSpeakingNow || duplexChatInFlight) return;
+                    if (duplexRecognitionRunning || whisperFallbackRecording || duplexRearmTimer || systemBeepingNow) return;
+                    if (isInPostAudioEchoTail()) return;
+                    const st = getDeviceMediaAudioState();
+                    if (st.anyDeviceAudio) return;
+                    if (audioCtx && audioCtx.state === 'suspended') {
+                        audioCtx.resume().catch(() => {});
+                    }
+                    startContinuousSpeechRecognition();
+                }, 3000);
 
                 if (duplexNudgePollTimer) clearInterval(duplexNudgePollTimer);
                 duplexNudgePollTimer = setInterval(() => {
@@ -5825,6 +6007,10 @@
             if (duplexNudgePollTimer) {
                 clearInterval(duplexNudgePollTimer);
                 duplexNudgePollTimer = null;
+            }
+            if (duplexHealthTimer) {
+                clearInterval(duplexHealthTimer);
+                duplexHealthTimer = null;
             }
             if ('speechSynthesis' in window) {
                 try { window.speechSynthesis.cancel(); } catch {}
@@ -6114,18 +6300,22 @@
                 if (duplexRecognition) {
                     try { duplexRecognition.abort(); } catch {}
                 }
-                duplexRecognition = new SpeechRecognition();
-                duplexRecognition.lang = 'en-US';
-                duplexRecognition.continuous = true;
-                duplexRecognition.interimResults = false;
-                duplexRecognition.onstart = function() {
+                const rec = new SpeechRecognition();
+                duplexRecognition = rec;
+                rec.lang = 'en-US';
+                rec.continuous = true;
+                rec.interimResults = false;
+                rec.onstart = function() {
+                    if (duplexRecognition !== rec) return;
+                    speechRecErrorCount = 0;
                     duplexRecognitionRunning = true;
                     const mediaState = getDeviceMediaAudioState();
                     if (!mediaState.isTtsSpeaking && !mediaState.anyMediaPlaying && !duplexChatInFlight) {
                         setHudCoreState('listening');
                     }
                 };
-                duplexRecognition.onresult = function(event) {
+                rec.onresult = function(event) {
+                    if (duplexRecognition !== rec) return;
                     speechRecErrorCount = 0;
                     const now = Date.now();
                     const profile = getActiveAudioEchoProfile();
@@ -6173,7 +6363,8 @@
                         }
                     }
                 };
-                duplexRecognition.onerror = function(ev) {
+                rec.onerror = function(ev) {
+                    if (duplexRecognition !== rec) return;
                     duplexRecognitionRunning = false;
                     const errCode = ev && ev.error;
                     if (errCode === 'no-speech' || errCode === 'aborted') {
@@ -6190,10 +6381,13 @@
                         if (speechRecErrorCount >= 2) {
                             showToast('Speech connection degraded — switching to cloud voice capture.');
                             startWhisperMediaFallback('duplex');
+                        } else if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight) {
+                            resumeDuplexRecognitionAfterSpeech(650);
                         }
                     }
                 };
-                duplexRecognition.onend = function() {
+                rec.onend = function() {
+                    if (duplexRecognition !== rec) return;
                     duplexRecognitionRunning = false;
                     const st = getDeviceMediaAudioState();
                     if (duplexActive && !duplexSpeakingNow && !duplexChatInFlight && !duplexStoppingAfterSpeech && !whisperFallbackRecording) {
@@ -6204,7 +6398,7 @@
                         }
                     }
                 };
-                duplexRecognition.start();
+                rec.start();
             } catch {
                 duplexRecognitionRunning = false;
                 startWhisperMediaFallback('duplex');
@@ -6681,7 +6875,7 @@
         function annotateSpeechSegments(messageEl) {
             if (!messageEl || !messageEl.classList || !messageEl.classList.contains('assistant')) return [];
             let nextIndex = 0;
-            const skipSelector = '.meta, .handoff-stepper, .tool-activity, .hud-card, pre, code, table, button, a.btn';
+            const skipSelector = '.meta, .handoff-stepper, .tool-activity, .hud-card, .inapp-embed-card, .inapp-embed-slot, pre, code, table, button, a.btn';
             const inlineTags = new Set(['STRONG', 'EM', 'B', 'I', 'CODE', 'A', 'SPAN']);
 
             const splitTextNode = (node) => {
@@ -6754,8 +6948,11 @@
             }
             messagesDiv.insertAdjacentHTML('beforeend', html);
             const appendedEl = messagesDiv.lastElementChild;
-            if (appendedEl && appendedEl.classList.contains('assistant')) {
-                annotateSpeechSegments(appendedEl);
+            if (appendedEl) {
+                if (typeof hydrateInAppEmbeds === 'function') hydrateInAppEmbeds(appendedEl);
+                if (appendedEl.classList.contains('assistant')) {
+                    annotateSpeechSegments(appendedEl);
+                }
             }
 
             const shouldScroll =
@@ -10352,20 +10549,17 @@
                 /^mailto:[^\s?@]+@[^\s?@]+\.[^\s?@]+(?:\?.*)?$/i.test(trimmed);
         }
 
-        function triggerSafeLaunch(url) {
+        function triggerSafeLaunch(url, label) {
             if (!isSafeLaunchUrl(url)) return false;
             const trimmed = String(url).trim();
+            if (/^https?:\/\//i.test(trimmed) && typeof window.openInAppBrowser === 'function') {
+                return window.openInAppBrowser(trimmed, label || 'In-App Preview');
+            }
             if (duplexActive) {
                 duplexShouldResume = true;
                 try { if (speechSynthesis) speechSynthesis.cancel(); } catch {}
                 if (duplexRecognition) { try { duplexRecognition.abort(); } catch {} duplexRecognition = null; }
                 duplexRecognitionRunning = false;
-            }
-            if (/^https?:\/\//i.test(trimmed)) {
-                try {
-                    const opened = window.open(trimmed, '_blank', 'noopener,noreferrer');
-                    if (opened) return true;
-                } catch {}
             }
             const a = document.createElement('a');
             a.href = trimmed;
@@ -12579,6 +12773,16 @@
                     ''
                 );
 
+            // Replace raw or escaped HTML documents & embed widgets with natural speech summary (never speak markup)
+            text = text
+                .replace(/```(?:html?|htm|xml|svg)?\s*(?:<!DOCTYPE\s+html|<html\b|<(?:iframe|script|style|embed|object|svg|canvas|video|audio)\b)[\s\S]*?```/gi, ' The interactive preview is shown on screen. ')
+                .replace(/<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)/gi, ' The interactive preview is shown on screen. ')
+                .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, ' The interactive preview is shown on screen. ')
+                .replace(/<(?:iframe|script|style|object|svg|canvas|video|audio)\b[^>]*>[\s\S]*?<\/(?:iframe|script|style|object|svg|canvas|video|audio)>/gi, ' The interactive preview is shown on screen. ')
+                .replace(/<(?:iframe|embed|object)\b[^>]*\/?>/gi, ' The interactive preview is shown on screen. ')
+                .replace(/&lt;(?:iframe|script|style|object|svg|canvas)\b[\s\S]*?&lt;\/(?:iframe|script|style|object|svg|canvas)&gt;/gi, ' The interactive preview is shown on screen. ')
+                .replace(/&lt;(?:iframe|embed|object)\b[\s\S]*?\/?&gt;/gi, ' The interactive preview is shown on screen. ');
+
             // Strip emojis and pictographs so speech synthesis never reads symbol names
             text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '');
 
@@ -13260,6 +13464,7 @@
                 clearSpeechHighlights();
                 syncIdleOrStandbyCoreState();
                 if (onComplete) onComplete();
+                else if (duplexActive && !duplexStoppingAfterSpeech) resumeDuplexRecognitionAfterSpeech(260);
                 return;
             }
 
@@ -13369,6 +13574,7 @@
                     stopSyntheticAudioPulse();
                     syncIdleOrStandbyCoreState();
                     if (onComplete) onComplete();
+                    else if (duplexActive && !duplexStoppingAfterSpeech) resumeDuplexRecognitionAfterSpeech(280);
                 }
             });
         }
@@ -13503,28 +13709,347 @@
             </div>`;
         }
 
+        window.__hudEmbedStore = window.__hudEmbedStore || new Map();
+
+        function decodeHtmlEntitiesBasic(str) {
+            return String(str || '')
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>')
+                .replace(/&quot;/g, '"')
+                .replace(/&#39;|&#x27;/gi, "'")
+                .replace(/&amp;/g, '&');
+        }
+
+        function extractEmbedAttr(tag, attrName) {
+            const re = new RegExp('\\b' + attrName + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
+            const m = String(tag || '').match(re);
+            if (!m) return '';
+            return decodeHtmlEntitiesBasic(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : (m[3] || ''))).trim();
+        }
+
+        function registerHudEmbed(rawHtml, kindHint) {
+            const id = 'emb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+            const raw = String(rawHtml || '').trim();
+            const unescaped = (/^&lt;/i.test(raw) && !raw.startsWith('<')) ? decodeHtmlEntitiesBasic(raw) : raw;
+            const iframeMatch = unescaped.match(/<iframe\b([^>]*)>/i);
+            const videoMatch = !iframeMatch && /^<video\b([^>]*)>[\s\S]*<\/video>$/i.test(unescaped) ? unescaped.match(/<video\b([^>]*)>/i) : null;
+            const audioMatch = !iframeMatch && !videoMatch && /^<audio\b([^>]*)>[\s\S]*<\/audio>$/i.test(unescaped) ? unescaped.match(/<audio\b([^>]*)>/i) : null;
+            let entry;
+            if (iframeMatch && !/<!DOCTYPE|<html\b/i.test(unescaped)) {
+                const src = extractEmbedAttr(iframeMatch[1], 'src');
+                const title = extractEmbedAttr(iframeMatch[1], 'title') || '';
+                const heightRaw = extractEmbedAttr(iframeMatch[1], 'height');
+                const heightNum = Math.max(220, Math.min(720, parseInt(heightRaw, 10) || 440));
+                if (isSafeHttpUrl(src)) {
+                    let host = 'Embedded View';
+                    try { host = new URL(src).hostname.replace(/^www\./, ''); } catch {}
+                    entry = { id, kind: 'iframe', src, title: title || host, host, height: heightNum, raw: unescaped };
+                } else {
+                    entry = { id, kind: 'blocked', title: 'Blocked Embed', reason: 'Embed URL must use https:// or http://.', raw: unescaped };
+                }
+            } else if (videoMatch) {
+                const src = extractEmbedAttr(videoMatch[1], 'src') || extractEmbedAttr((unescaped.match(/<source\b[^>]*>/i) || [''])[0], 'src');
+                if (isSafeHttpUrl(src)) {
+                    entry = { id, kind: 'video', src, title: 'Video Preview', raw: unescaped };
+                } else {
+                    entry = { id, kind: 'srcdoc', title: 'Interactive Video Widget', html: unescaped, height: 360, raw: unescaped };
+                }
+            } else if (audioMatch) {
+                const src = extractEmbedAttr(audioMatch[1], 'src') || extractEmbedAttr((unescaped.match(/<source\b[^>]*>/i) || [''])[0], 'src');
+                if (isSafeHttpUrl(src)) {
+                    entry = { id, kind: 'audio', src, title: 'Audio Preview', raw: unescaped };
+                } else {
+                    entry = { id, kind: 'srcdoc', title: 'Interactive Audio Widget', html: unescaped, height: 140, raw: unescaped };
+                }
+            } else {
+                const isSvg = /^\s*<svg\b/i.test(unescaped);
+                const docHtml = /<!DOCTYPE\s+html|<html\b/i.test(unescaped)
+                    ? unescaped
+                    : `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;}svg{max-width:100%;height:auto;display:block;margin:0 auto;}canvas{max-width:100%;}</style></head><body>${unescaped}</body></html>`;
+                entry = {
+                    id,
+                    kind: 'srcdoc',
+                    title: kindHint || (isSvg ? 'Interactive SVG' : 'Interactive HTML Preview'),
+                    html: docHtml,
+                    height: isSvg ? 340 : 440,
+                    raw: unescaped
+                };
+            }
+            window.__hudEmbedStore.set(id, entry);
+            return `\n\n@@VISION_EMBED_${id}@@\n\n`;
+        }
+
+        function extractHtmlEmbedsForMarkdown(input) {
+            let text = String(input || '');
+            // 1. Extract fenced html/htm/xml/svg blocks that contain full docs or renderable tags
+            text = text.replace(/```(?:html?|htm|xml|svg)\s*\n?([\s\S]*?)```/gi, (full, inner) => {
+                const body = String(inner || '').trim();
+                if (/<!DOCTYPE\s+html|<html\b|<(?:iframe|svg|canvas|video|audio|embed|object|script|style|div|section|main|form|table|button|canvas)\b/i.test(body)) {
+                    return registerHudEmbed(body, /<svg\b/i.test(body) && !/<html/i.test(body) ? 'Interactive SVG' : 'Interactive HTML Preview');
+                }
+                return full;
+            });
+            // 2. Preserve remaining non-HTML fenced code blocks (python, js, ts, etc.) untouched
+            const codeStash = [];
+            text = text.replace(/```[\s\S]*?```/g, (block) => {
+                const token = `@@VISION_CODE_STASH_${codeStash.length}@@`;
+                codeStash.push(block);
+                return token;
+            });
+            // 3. Extract unfenced HTML documents and embed tags
+            text = text
+                .replace(/<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)/gi, (m) => registerHudEmbed(m, 'Interactive HTML Preview'))
+                .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, (m) => registerHudEmbed(m, 'Interactive HTML Preview'))
+                .replace(/<(?:iframe|svg|canvas|video|audio|script|style|object)\b[^>]*>[\s\S]*?<\/(?:iframe|svg|canvas|video|audio|script|style|object)>/gi, (m) => registerHudEmbed(m))
+                .replace(/<(?:iframe|embed|object)\b[^>]*\/?>/gi, (m) => registerHudEmbed(m))
+                .replace(/&lt;(?:iframe|svg|canvas|video|audio|object)\b[\s\S]*?&lt;\/(?:iframe|svg|canvas|video|audio|object)&gt;/gi, (m) => registerHudEmbed(m))
+                .replace(/&lt;(?:iframe|embed|object)\b[\s\S]*?\/?&gt;/gi, (m) => registerHudEmbed(m));
+            // 4. Restore non-HTML code blocks
+            codeStash.forEach((block, idx) => {
+                text = text.replace(`@@VISION_CODE_STASH_${idx}@@`, () => block);
+            });
+            return text;
+        }
+
+        function hydrateInAppEmbeds(root) {
+            const scope = root || document;
+            const slots = scope.querySelectorAll('.inapp-embed-slot:not([data-embed-hydrated="1"])');
+            slots.forEach((slot) => {
+                slot.setAttribute('data-embed-hydrated', '1');
+                const id = slot.getAttribute('data-embed-id');
+                const entry = id && window.__hudEmbedStore ? window.__hudEmbedStore.get(id) : null;
+                if (!entry) return;
+
+                const card = document.createElement('div');
+                card.className = 'inapp-embed-card';
+                card.setAttribute('data-embed-card-id', id);
+
+                const header = document.createElement('div');
+                header.className = 'inapp-embed-header';
+
+                const titleWrap = document.createElement('div');
+                titleWrap.className = 'inapp-embed-title';
+                const badge = document.createElement('span');
+                badge.className = 'hud-badge ' + (entry.kind === 'blocked' ? 'hud-badge-warn' : 'hud-badge-info');
+                badge.textContent = entry.kind === 'iframe' ? 'LIVE EMBED' : (entry.kind === 'video' ? 'VIDEO' : (entry.kind === 'audio' ? 'AUDIO' : (entry.kind === 'blocked' ? 'BLOCKED' : 'INTERACTIVE')));
+                const labelEl = document.createElement('span');
+                labelEl.textContent = entry.title || 'Interactive Preview';
+                titleWrap.appendChild(badge);
+                titleWrap.appendChild(labelEl);
+
+                const actions = document.createElement('div');
+                actions.className = 'inapp-embed-actions';
+
+                let reloadTarget = null;
+                let sourcePre = null;
+
+                if (entry.kind === 'iframe' || entry.kind === 'srcdoc') {
+                    const reloadBtn = document.createElement('button');
+                    reloadBtn.type = 'button';
+                    reloadBtn.className = 'btn btn-secondary btn-sm';
+                    reloadBtn.textContent = 'Reload';
+                    reloadBtn.addEventListener('click', () => {
+                        if (!reloadTarget) return;
+                        if (entry.kind === 'iframe') reloadTarget.src = entry.src;
+                        else reloadTarget.srcdoc = entry.html;
+                    });
+                    actions.appendChild(reloadBtn);
+
+                    const fsBtn = document.createElement('button');
+                    fsBtn.type = 'button';
+                    fsBtn.className = 'btn btn-secondary btn-sm';
+                    fsBtn.textContent = 'Full Screen';
+                    fsBtn.addEventListener('click', () => {
+                        const isFs = card.classList.toggle('inapp-embed-fullscreen');
+                        fsBtn.textContent = isFs ? 'Exit Full' : 'Full Screen';
+                    });
+                    actions.appendChild(fsBtn);
+                }
+
+                if (entry.kind === 'srcdoc') {
+                    const codeBtn = document.createElement('button');
+                    codeBtn.type = 'button';
+                    codeBtn.className = 'btn btn-secondary btn-sm';
+                    codeBtn.textContent = 'View Source';
+                    codeBtn.addEventListener('click', () => {
+                        if (!sourcePre) return;
+                        const hidden = sourcePre.style.display === 'none';
+                        sourcePre.style.display = hidden ? 'block' : 'none';
+                        codeBtn.textContent = hidden ? 'Hide Source' : 'View Source';
+                    });
+                    actions.appendChild(codeBtn);
+                }
+
+                if (entry.kind === 'iframe' && isSafeHttpUrl(entry.src)) {
+                    const extLink = document.createElement('a');
+                    extLink.className = 'btn btn-secondary btn-sm';
+                    extLink.href = entry.src;
+                    extLink.target = '_blank';
+                    extLink.rel = 'noopener noreferrer';
+                    extLink.setAttribute('data-external-fallback', 'true');
+                    extLink.style.textDecoration = 'none';
+                    extLink.textContent = 'Open Externally';
+                    actions.appendChild(extLink);
+                }
+
+                header.appendChild(titleWrap);
+                header.appendChild(actions);
+                card.appendChild(header);
+
+                if (entry.kind === 'iframe') {
+                    const iframe = document.createElement('iframe');
+                    iframe.className = 'inapp-embed-frame';
+                    iframe.style.height = (entry.height || 440) + 'px';
+                    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+                    iframe.setAttribute('referrerpolicy', 'no-referrer');
+                    iframe.setAttribute('loading', 'lazy');
+                    iframe.setAttribute('allowfullscreen', '');
+                    iframe.setAttribute('title', entry.title || 'Embedded View');
+                    iframe.src = entry.src;
+                    reloadTarget = iframe;
+                    card.appendChild(iframe);
+
+                    const note = document.createElement('div');
+                    note.className = 'inapp-embed-note';
+                    note.textContent = 'Rendered in sandboxed in-app viewport (' + (entry.host || 'external site') + '). If the site blocks embedding, use "Open Externally".';
+                    card.appendChild(note);
+                } else if (entry.kind === 'srcdoc') {
+                    const iframe = document.createElement('iframe');
+                    iframe.className = 'inapp-embed-frame';
+                    iframe.style.height = (entry.height || 420) + 'px';
+                    iframe.setAttribute('sandbox', 'allow-scripts');
+                    iframe.setAttribute('referrerpolicy', 'no-referrer');
+                    iframe.setAttribute('loading', 'lazy');
+                    iframe.setAttribute('title', entry.title || 'Interactive Preview');
+                    iframe.srcdoc = entry.html;
+                    reloadTarget = iframe;
+                    card.appendChild(iframe);
+
+                    sourcePre = document.createElement('pre');
+                    sourcePre.className = 'inapp-embed-source';
+                    sourcePre.style.display = 'none';
+                    sourcePre.textContent = entry.raw || entry.html;
+                    card.appendChild(sourcePre);
+                } else if (entry.kind === 'video') {
+                    const vid = document.createElement('video');
+                    vid.controls = true;
+                    vid.playsInline = true;
+                    vid.style.width = '100%';
+                    vid.style.maxHeight = '440px';
+                    vid.style.display = 'block';
+                    vid.style.background = '#000';
+                    vid.src = entry.src;
+                    card.appendChild(vid);
+                } else if (entry.kind === 'audio') {
+                    const aud = document.createElement('audio');
+                    aud.controls = true;
+                    aud.style.width = '100%';
+                    aud.style.padding = '12px';
+                    aud.src = entry.src;
+                    card.appendChild(aud);
+                } else {
+                    const blocked = document.createElement('div');
+                    blocked.className = 'inapp-embed-note';
+                    blocked.textContent = entry.reason || 'Embed could not be loaded safely.';
+                    card.appendChild(blocked);
+                }
+
+                slot.innerHTML = '';
+                slot.appendChild(card);
+            });
+        }
+
+        let __inAppBrowserActiveUrl = '';
+        window.openInAppBrowser = function(url, title) {
+            if (!isSafeHttpUrl(url)) return false;
+            const cleanUrl = String(url).trim();
+            const modal = document.getElementById('inAppBrowserModal');
+            const frame = document.getElementById('inAppBrowserFrame');
+            const titleEl = document.getElementById('inAppBrowserTitle');
+            const urlEl = document.getElementById('inAppBrowserUrl');
+            const extBtn = document.getElementById('inAppBrowserExternalBtn');
+            if (!modal || !frame) return false;
+            __inAppBrowserActiveUrl = cleanUrl;
+            let host = cleanUrl;
+            try { host = new URL(cleanUrl).hostname.replace(/^www\./, ''); } catch {}
+            if (titleEl) titleEl.textContent = title || host;
+            if (urlEl) urlEl.textContent = cleanUrl;
+            if (extBtn) extBtn.href = cleanUrl;
+            frame.src = cleanUrl;
+            modal.classList.add('open');
+            return true;
+        };
+
+        window.closeInAppBrowser = function() {
+            const modal = document.getElementById('inAppBrowserModal');
+            const frame = document.getElementById('inAppBrowserFrame');
+            if (modal) {
+                modal.classList.remove('open');
+                modal.classList.remove('is-maximized');
+            }
+            if (frame) frame.src = 'about:blank';
+            __inAppBrowserActiveUrl = '';
+            const fsBtn = document.getElementById('inAppBrowserFsBtn');
+            if (fsBtn) fsBtn.textContent = 'Full Screen';
+        };
+
+        window.reloadInAppBrowser = function() {
+            const frame = document.getElementById('inAppBrowserFrame');
+            if (frame && __inAppBrowserActiveUrl) frame.src = __inAppBrowserActiveUrl;
+        };
+
+        window.toggleInAppBrowserFullscreen = function() {
+            const modal = document.getElementById('inAppBrowserModal');
+            const fsBtn = document.getElementById('inAppBrowserFsBtn');
+            if (!modal) return;
+            const max = modal.classList.toggle('is-maximized');
+            if (fsBtn) fsBtn.textContent = max ? 'Exit Full' : 'Full Screen';
+        };
+
+        if (!window.__inAppLinkInterceptorInstalled) {
+            window.__inAppLinkInterceptorInstalled = true;
+            document.addEventListener('click', (e) => {
+                const target = e.target;
+                if (!(target instanceof Element)) return;
+                const anchor = target.closest('a[href]');
+                if (!anchor) return;
+                if (anchor.hasAttribute('download')) return;
+                if (anchor.getAttribute('data-external-fallback') === 'true') return;
+                if (anchor.id === 'modalOpenFullTabLink' || anchor.id === 'inAppBrowserExternalBtn') return;
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                const href = anchor.getAttribute('href') || '';
+                if (!isSafeHttpUrl(href)) return;
+                try {
+                    const parsed = new URL(href, window.location.origin);
+                    if (parsed.origin === window.location.origin) return;
+                } catch { return; }
+                e.preventDefault();
+                const label = (anchor.textContent || '').trim().replace(/[↗\s]+$/, '') || 'In-App Preview';
+                window.openInAppBrowser(href, label);
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key !== 'Escape') return;
+                const fsCard = document.querySelector('.inapp-embed-card.inapp-embed-fullscreen');
+                if (fsCard) {
+                    fsCard.classList.remove('inapp-embed-fullscreen');
+                    const btns = fsCard.querySelectorAll('button');
+                    btns.forEach(b => { if (b.textContent === 'Exit Full') b.textContent = 'Full Screen'; });
+                    return;
+                }
+                const browserModal = document.getElementById('inAppBrowserModal');
+                if (browserModal && browserModal.classList.contains('open')) {
+                    window.closeInAppBrowser();
+                }
+            });
+        }
+
         function renderMarkdown(text, mdOptions) {
             if (!text) return '';
-            const strText = String(text).trim();
-            const hadEmbedHtml = /<(?:iframe|embed|object|script|style|svg|canvas)\b|&lt;(?:iframe|embed|object|script|style)\b/i.test(strText);
-            const cleanedText = String(text)
-                .replace(/```(?:html?|xml)?\s*<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
-                .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
-                .replace(/```(?:html?|xml)?\s*<(?:iframe|script|style|embed|object|svg|canvas|video|audio)\b[\s\S]*?```/gi, '')
-                .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, '')
-                .replace(/<!DOCTYPE\s+html[\s\S]*$/gi, '')
-                .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, '')
-                .replace(/<(?:iframe|script|style|object|svg|canvas|video|audio)\b[^>]*>[\s\S]*?<\/(?:iframe|script|style|object|svg|canvas|video|audio)>/gi, '')
-                .replace(/<(?:iframe|embed|object)\b[^>]*\/?>/gi, '')
-                .replace(/&lt;(?:iframe|script|style|object|svg|canvas)\b[\s\S]*?&lt;\/(?:iframe|script|style|object|svg|canvas)&gt;/gi, '')
-                .replace(/&lt;(?:iframe|embed|object)\b[^&]*\/?&gt;/gi, '')
+            const extracted = extractHtmlEmbedsForMarkdown(String(text))
                 .replace(/^(?:tool_calls?|latency_ms|route_trace|core_sources)\s*:.*$/gim, '')
                 .replace(/\n{3,}/g, '\n\n')
                 .trim();
-            const fallbackNotice = strText.includes('<!DOCTYPE html')
-                ? 'Interactive 3D viewport ready below. Expand Code & Export to inspect source.'
-                : (hadEmbedHtml ? 'Use the built-in 3D viewer or media player to preview this item (raw HTML embeds are hidden).' : '');
-            const lines = (cleanedText || fallbackNotice).split('\n');
+            const lines = extracted.split('\n');
             const htmlLines = [];
             let inTable = false;
             let tableRows = [];
@@ -13595,6 +14120,12 @@
                 if (line.startsWith('### ')) { htmlLines.push(`<h3>${formatInline(line.substring(4))}</h3>`); continue; }
                 if (line.startsWith('## ')) { htmlLines.push(`<h3>${formatInline(line.substring(3))}</h3>`); continue; }
                 if (line.startsWith('# ')) { htmlLines.push(`<h3>${formatInline(line.substring(2))}</h3>`); continue; }
+
+                const embedTokenMatch = line.match(/^@@VISION_EMBED_(emb_[a-z0-9_]+)@@$/);
+                if (embedTokenMatch) {
+                    htmlLines.push(`<div class="inapp-embed-slot" data-embed-id="${escapeHtml(embedTokenMatch[1])}"></div>`);
+                    continue;
+                }
 
                 const isBullet = /^[-*]\s+/.test(line);
                 const isOrdered = /^\d+\.\s+/.test(line);
@@ -16254,6 +16785,26 @@
                 <button type="button" class="btn btn-secondary btn-sm" onclick="fmResetTransform()">Reset</button>
             </div>
             <div id="fmCaption" class="fm-caption"></div>
+        </div>
+    </div>
+    <div id="inAppBrowserModal" role="dialog" aria-modal="true" aria-label="In-App Preview" onclick="if(event.target===this) closeInAppBrowser()">
+        <div class="inapp-browser-shell">
+            <div class="inapp-browser-bar">
+                <div class="inapp-browser-meta">
+                    <span id="inAppBrowserTitle" class="inapp-browser-title">In-App Preview</span>
+                    <span id="inAppBrowserUrl" class="inapp-browser-url mono"></span>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="reloadInAppBrowser()">Reload</button>
+                    <button type="button" id="inAppBrowserFsBtn" class="btn btn-secondary btn-sm" onclick="toggleInAppBrowserFullscreen()">Full Screen</button>
+                    <a id="inAppBrowserExternalBtn" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer" data-external-fallback="true" style="text-decoration:none;">Open Externally</a>
+                    <button type="button" class="btn btn-sm" onclick="closeInAppBrowser()">Close</button>
+                </div>
+            </div>
+            <iframe id="inAppBrowserFrame" class="inapp-browser-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation" referrerpolicy="no-referrer" allowfullscreen title="In-App Preview"></iframe>
+            <div class="inapp-browser-hint">
+                <span>Viewing inside V.I.S.I.O.N. If a website refuses embedded display, use &ldquo;Open Externally&rdquo;.</span>
+            </div>
         </div>
     </div>
     <div id="toast" style="position: fixed; bottom: 20px; right: 20px; background: var(--bg-surface); border: 1px solid var(--accent-border); color: var(--text-primary); padding: 10px 16px; border-radius: 8px; font-size: 0.84rem; display: none; z-index: 1000;"></div>

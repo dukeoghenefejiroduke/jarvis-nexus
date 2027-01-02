@@ -1185,10 +1185,8 @@ function buildPositiveAlternativeForRefusal(userMessage?: string): string {
 
 export function sanitizeModelResponseText(content: string, userMessage?: string): string {
   if (!content) return content;
-  const explicitHtmlAsk = /\b(?:html|iframe|embed\s+code|svg\s+code|script\s+tag|web\s*page\s+code)\b/i.test(
-    String(userMessage || "")
-  );
-  let cleaned = stripRawHtmlCodeBlocks(String(content), { preserveExplicitHtml: explicitHtmlAsk })
+  void userMessage;
+  let cleaned = String(content)
     // Strip leaked XML-style function calls
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*?<\/function>/gi, "")
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*$/gi, "")
