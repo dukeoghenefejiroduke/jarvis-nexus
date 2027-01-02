@@ -190,6 +190,21 @@ test("Bug 3: Raw <!DOCTYPE html>...</html> code walls are stripped from spokenRe
   assert.doesNotMatch(stripped, /<html/i);
   assert.match(stripped, /interactive 3D Arc Reactor/i);
   assert.match(stripped, /Code & Export/i);
+
+  // Raw, fenced, and entity-escaped <iframe> embeds are stripped cleanly
+  const withIframe = [
+    "Preview your pot model here:",
+    '<iframe src="https://3dviewer.net/#model=https://example.org/model.stl?raw=1" width="100%" height="480" style="border:none;"></iframe>',
+    "```html",
+    '<iframe src="https://3dviewer.net/#model=https://example.org/other.stl"></iframe>',
+    "```",
+    '&lt;iframe src="https://3dviewer.net/#model=https://example.org/esc.stl"&gt;&lt;/iframe&gt;',
+    "Use the built-in viewer to rotate it.",
+  ].join("\n");
+  const strippedIframe = stripRawHtmlCodeBlocks(withIframe);
+  assert.doesNotMatch(strippedIframe, /<iframe|&lt;iframe|3dviewer\.net|style="border:none;"/i);
+  assert.match(strippedIframe, /Preview your pot model here/i);
+  assert.match(strippedIframe, /Use the built-in viewer to rotate it/i);
 });
 
 test("Bug 4: Vision frames route directly to Google Gemini first, not deprecated OpenRouter free slugs", async () => {

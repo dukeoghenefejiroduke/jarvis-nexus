@@ -5694,7 +5694,7 @@ export function createMindscapeApp(options?: {
             device_id: req.body?.device_id ? String(req.body.device_id) : null,
           });
         }
-        const speakBundle = buildSpeakText(suiteHit.response, { allowDetail: false, slowMode: false, emergency: suiteHit.feature === "emergency_sos" });
+        const speakBundle = buildSpeakText(suiteHit.response, { preserveFull: true, allowDetail: true, slowMode: false, emergency: suiteHit.feature === "emergency_sos" });
         res.json({
           response: suiteHit.response,
           displayText: suiteHit.response,
@@ -5878,9 +5878,8 @@ export function createMindscapeApp(options?: {
 
     const speechReqText = String(combinedMsg || msg || "");
     const speakBundle = buildSpeakText(responseText, {
-      allowDetail: /\b(?:detail(?:ed|s)?|explain\s+in\s+full|full\s+(?:guide|breakdown|list)|step\s+by\s+step)\b/i.test(
-        speechReqText
-      ),
+      preserveFull: true,
+      allowDetail: true,
       slowMode: /\b(?:slow(?:ly)?|calm(?:ly)?|speak\s+slower)\b/i.test(speechReqText),
       emergency: Boolean(
         (!isGuestChat && activeSessionState?.safety_closure_lock) ||

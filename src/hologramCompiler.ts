@@ -338,7 +338,8 @@ export const HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE =
   "V.I.S.I.O.N. v7 OS Lock: NEVER use generic AI filler ('As an AI', 'Certainly!', 'Sure thing!', 'Switching to...'). Become the routed MCU specialist immediately. " +
   "Calibrate vocabulary via Audience Tier (plainspoken / builder / deep_tech) and honor 'keep it simple' or 'raw logs' / 'full code' overrides immediately. " +
   "Maintain unified SQLite WAL memory continuity across all 24 Faces. K.E.V.I.N. Protocol: read/diagnostic/research immediate; hardware/write/smart-home/MyApps actuation requires explicit confirmation. " +
-  "Spatial HUD modes: EARTH_GLOBE (resolve strictly from explicit location, live GPS, or active user home_city — never hardcode Otuoke), IMAGE_TO_3D_MESH, PROCEDURAL_3D_CAD, TELEMETRY_TOPOLOGY, AI_CORE.";
+  "Spatial HUD modes: EARTH_GLOBE (resolve strictly from explicit location, live GPS, or active user home_city — never hardcode Otuoke), IMAGE_TO_3D_MESH, PROCEDURAL_3D_CAD, TELEMETRY_TOPOLOGY, AI_CORE. " +
+  "NEVER output raw HTML tags (<iframe>, <script>, <embed>, <object>, <!DOCTYPE html>) or fabricated Dropbox/external .stl/.glb model URLs — use generate_3d_script or describe models for the built-in in-app 3D viewer.";
 
 function clampNumber(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;

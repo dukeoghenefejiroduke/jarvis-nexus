@@ -7766,7 +7766,7 @@
                 has3dCad: generated3dEntries.length > 0,
                 recommendedRate: data.voice_rate_recommended,
                 recommendedPitch: data.voice_pitch_recommended,
-                maxChunkChars: 140,
+                maxChunkChars: 125,
                 onComplete: () => {
                     if (duplexActive && !duplexStoppingAfterSpeech) {
                         resumeDuplexRecognitionAfterSpeech(320);
@@ -12912,7 +12912,7 @@
                 const cleanText = opts.isPreSerializedSpeakText
                     ? normalizeSpeechPunctuation(text)
                     : (typeof deps.formatSpeech === 'function' ? deps.formatSpeech(text) : normalizeSpeechPunctuation(text));
-                const chunks = splitSpeechIntoNaturalChunks(cleanText, opts.maxChunkChars || 190);
+                const chunks = splitSpeechIntoNaturalChunks(cleanText, opts.maxChunkChars || 125);
                 if (chunks.length === 0) {
                     active = false;
                     if (typeof opts.onDone === 'function') opts.onDone();
@@ -12981,6 +12981,9 @@
                                     if (synth && synth.speaking && idleMs < Math.max(12000, watchdogMs)) {
                                         scheduleWatchdog();
                                         return;
+                                    }
+                                    if (synth && typeof synth.resume === 'function' && synth.paused) {
+                                        try { synth.resume(); } catch {}
                                     }
                                     watchdogRecovered++;
                                     settle(sawStart ? 'watchdog_timeout_started' : 'watchdog_timeout_unstarted');
@@ -13286,7 +13289,7 @@
 
             const wasSpeaking = duplexSpeakingNow;
             duplexSpeakingNow = true;
-            activeAssistantSpeechText = String(text || '').slice(0, 1600);
+            activeAssistantSpeechText = String(text || '').slice(0, 8000);
             lastAssistantSpeechText = activeAssistantSpeechText;
             pauseDuplexRecognitionForSpeech();
             const speakerLabel = opts.codename ? `${opts.codename} speaking...` : 'Voice cadence active...';
@@ -13340,11 +13343,11 @@
                 cancelReason: opts.cancelReason || (wasSpeaking ? 'replay' : null),
                 recommendedRate: opts.recommendedRate,
                 recommendedPitch: opts.recommendedPitch,
-                maxChunkChars: opts.maxChunkChars || 140,
+                maxChunkChars: opts.maxChunkChars || 125,
                 onChunkStart: (chunkIdx, chunkText) => {
                     if (chunkText) {
-                        activeAssistantSpeechText = String(chunkText).slice(0, 400);
-                        lastAssistantSpeechText = (lastAssistantSpeechText + ' ' + activeAssistantSpeechText).slice(-1600);
+                        activeAssistantSpeechText = String(chunkText).slice(0, 600);
+                        lastAssistantSpeechText = (lastAssistantSpeechText + ' ' + activeAssistantSpeechText).slice(-6000);
                     }
                     const activateSegment = () => highlightChunkInBubble(chunkIdx, chunkText);
                     activateSegment();
@@ -13503,15 +13506,25 @@
         function renderMarkdown(text, mdOptions) {
             if (!text) return '';
             const strText = String(text).trim();
+            const hadEmbedHtml = /<(?:iframe|embed|object|script|style|svg|canvas)\b|&lt;(?:iframe|embed|object|script|style)\b/i.test(strText);
             const cleanedText = String(text)
                 .replace(/```(?:html?|xml)?\s*<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
                 .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, '')
+                .replace(/```(?:html?|xml)?\s*<(?:iframe|script|style|embed|object|svg|canvas|video|audio)\b[\s\S]*?```/gi, '')
                 .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, '')
+                .replace(/<!DOCTYPE\s+html[\s\S]*$/gi, '')
                 .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, '')
+                .replace(/<(?:iframe|script|style|object|svg|canvas|video|audio)\b[^>]*>[\s\S]*?<\/(?:iframe|script|style|object|svg|canvas|video|audio)>/gi, '')
+                .replace(/<(?:iframe|embed|object)\b[^>]*\/?>/gi, '')
+                .replace(/&lt;(?:iframe|script|style|object|svg|canvas)\b[\s\S]*?&lt;\/(?:iframe|script|style|object|svg|canvas)&gt;/gi, '')
+                .replace(/&lt;(?:iframe|embed|object)\b[^&]*\/?&gt;/gi, '')
                 .replace(/^(?:tool_calls?|latency_ms|route_trace|core_sources)\s*:.*$/gim, '')
                 .replace(/\n{3,}/g, '\n\n')
                 .trim();
-            const lines = (cleanedText || (strText.includes('<!DOCTYPE html') ? 'Interactive 3D viewport ready below. Expand Code & Export to inspect source.' : '')).split('\n');
+            const fallbackNotice = strText.includes('<!DOCTYPE html')
+                ? 'Interactive 3D viewport ready below. Expand Code & Export to inspect source.'
+                : (hadEmbedHtml ? 'Use the built-in 3D viewer or media player to preview this item (raw HTML embeds are hidden).' : '');
+            const lines = (cleanedText || fallbackNotice).split('\n');
             const htmlLines = [];
             let inTable = false;
             let tableRows = [];

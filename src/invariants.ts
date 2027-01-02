@@ -1171,9 +1171,13 @@ export function buildSpeakText(displayText: string, options?: SpeakTextOptions):
     .join(" ");
 
   text = text
-    // Remove fenced code blocks & raw HTML tags
+    // Remove fenced code blocks, raw HTML embeds/documents, and escaped HTML tags
     .replace(/```[\s\S]*?```/g, " Code is shown on screen. ")
     .replace(/<!DOCTYPE[^>]*>[\s\S]*?<\/html>/gi, " The preview is shown on screen. ")
+    .replace(/<(?:iframe|script|style|object|svg|canvas|video|audio)\b[^>]*>[\s\S]*?<\/(?:iframe|script|style|object|svg|canvas|video|audio)>/gi, " ")
+    .replace(/<(?:iframe|embed|object|input|source)\b[^>]*\/?>/gi, " ")
+    .replace(/&lt;(?:iframe|script|style|object)\b[\s\S]*?&lt;\/(?:iframe|script|style|object)&gt;/gi, " ")
+    .replace(/&lt;[^&]{1,400}&gt;/gi, " ")
     .replace(/<[^>]+>/g, " ")
     // Remove inline JSON objects
     .replace(/\{[^{}]*"[a-zA-Z0-9_-]+"[^{}]*\}/g, " ")

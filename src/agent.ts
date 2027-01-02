@@ -1104,18 +1104,38 @@ export function sanitizeIdentityHallucinations(content: string): string {
     .replace(/\bchatgpt\b/gi, "V.I.S.I.O.N. Mindscape");
 }
 
-export function stripRawHtmlCodeBlocks(content: string): string {
+export function stripRawHtmlCodeBlocks(content: string, opts?: { preserveExplicitHtml?: boolean }): string {
   if (!content) return "";
-  return String(content)
+  let out = String(content)
     // Remove fenced HTML document blocks containing <!DOCTYPE html> or <html>
     .replace(/```(?:html?|xml)?\s*<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)\s*```/gi, "")
     .replace(/```(?:html?|xml)?\s*<html[\s\S]*?(?:<\/html>|$)\s*```/gi, "")
     // Remove unfenced raw HTML documents
     .replace(/<!DOCTYPE\s+html[\s\S]*?<\/html>/gi, "")
     .replace(/<!DOCTYPE\s+html[\s\S]*$/gi, "")
-    .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/<html\b[^>]*>[\s\S]*?<\/html>/gi, "");
+
+  if (!opts?.preserveExplicitHtml) {
+    out = out
+      // Remove fenced HTML embed snippets (iframe, script, embed, object, svg, canvas)
+      .replace(
+        /```(?:html?|xml)?\s*<(?:iframe|script|style|embed|object|svg|canvas|video|audio)\b[\s\S]*?```/gi,
+        ""
+      )
+      // Remove unfenced raw HTML embed/script tags and escaped equivalents
+      .replace(
+        /<(?:iframe|script|style|object|svg|canvas|video|audio)\b[^>]*>[\s\S]*?<\/(?:iframe|script|style|object|svg|canvas|video|audio)>/gi,
+        ""
+      )
+      .replace(/<(?:iframe|embed|object)\b[^>]*\/?>/gi, "")
+      .replace(
+        /&lt;(?:iframe|script|style|object|svg|canvas)\b[\s\S]*?&lt;\/(?:iframe|script|style|object|svg|canvas)&gt;/gi,
+        ""
+      )
+      .replace(/&lt;(?:iframe|embed|object)\b[^&]*\/?&gt;/gi, "");
+  }
+
+  return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function normalizeApostrophes(text: string): string {
@@ -1165,7 +1185,10 @@ function buildPositiveAlternativeForRefusal(userMessage?: string): string {
 
 export function sanitizeModelResponseText(content: string, userMessage?: string): string {
   if (!content) return content;
-  let cleaned = stripRawHtmlCodeBlocks(String(content))
+  const explicitHtmlAsk = /\b(?:html|iframe|embed\s+code|svg\s+code|script\s+tag|web\s*page\s+code)\b/i.test(
+    String(userMessage || "")
+  );
+  let cleaned = stripRawHtmlCodeBlocks(String(content), { preserveExplicitHtml: explicitHtmlAsk })
     // Strip leaked XML-style function calls
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*?<\/function>/gi, "")
     .replace(/<function=[a-zA-Z0-9_]+\s*>?[\s\S]*$/gi, "")
