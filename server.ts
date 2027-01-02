@@ -104,8 +104,10 @@ import {
 } from "./src/stores.js";
 import { ToolRegistry } from "./src/tools.js";
 import {
+  checkPublicLinkStatus,
   generate3dScript,
   selfHealScript,
+  validateAndAnnotateLinksInResponse,
   webFetchExtract,
   webWorkflow,
 } from "./src/webAndSelfHeal.js";
@@ -5719,7 +5721,7 @@ export function createMindscapeApp(options?: {
       }
     }
 
-    const responseText = await agent.chat(
+    let responseText = await agent.chat(
       combinedMsg || "Analyze this visual capture and provide clear HUD observations.",
       {
         agent: explicitAgent,
@@ -5750,6 +5752,29 @@ export function createMindscapeApp(options?: {
     const activeAgent = agent.getActiveAgent();
     const activePersonaKey = agent.getLastPersonaCodename() || activeAgent;
     const agentMeta = getMindscapeAgentMeta(activePersonaKey);
+    if (!isOfflineClient && /https?:\/\//i.test(responseText)) {
+      const verifiedUrls = new Set<string>();
+      for (const exec of agent.getLastToolExecutions()) {
+        if (exec.tool === "web_search_quick" || exec.tool === "web_fetch_extract") {
+          const r = exec.result as Record<string, unknown> | undefined;
+          if (r && r.status === "success") {
+            if (typeof r.url === "string") verifiedUrls.add(r.url);
+            if (typeof r.search_url === "string") verifiedUrls.add(r.search_url);
+            if (Array.isArray(r.results)) {
+              for (const item of r.results) {
+                const u = (item as Record<string, unknown> | undefined)?.url;
+                if (typeof u === "string") verifiedUrls.add(u);
+              }
+            }
+          }
+        }
+      }
+      try {
+        responseText = await validateAndAnnotateLinksInResponse(responseText, verifiedUrls);
+      } catch {
+        // Non-fatal; keep original response if link verification fails unexpectedly
+      }
+    }
     if (!isGuestChat && !isPublicDemo()) {
       const handoffOwner = activeChatUserId || "primary";
       assistantSuite.appendHandoffMessage({
@@ -7155,6 +7180,34 @@ export function createMindscapeApp(options?: {
       res.json({ status: "success", health });
     } catch (err) {
       res.status(500).json({ error: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/link/verify", async (req: Request, res: Response) => {
+    const rawUrl = String(req.query.url || "").trim();
+    if (!rawUrl) {
+      res.status(400).json({ ok: false, status: "error", error: "Missing url query parameter." });
+      return;
+    }
+    try {
+      const check = await checkPublicLinkStatus(rawUrl);
+      res.json(check);
+    } catch (err) {
+      res.status(500).json({ ok: false, status: "error", error: safeExceptionMessage(err) });
+    }
+  });
+
+  app.get("/api/link/reader", async (req: Request, res: Response) => {
+    const rawUrl = String(req.query.url || "").trim();
+    if (!rawUrl) {
+      res.status(400).json({ status: "error", message: "Missing url query parameter." });
+      return;
+    }
+    try {
+      const extracted = await webFetchExtract(rawUrl);
+      res.json(extracted);
+    } catch (err) {
+      res.status(500).json({ status: "error", message: safeExceptionMessage(err) });
     }
   });
 

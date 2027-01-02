@@ -13911,8 +13911,28 @@
 
                     const note = document.createElement('div');
                     note.className = 'inapp-embed-note';
-                    note.textContent = 'Rendered in sandboxed in-app viewport (' + (entry.host || 'external site') + '). If the site blocks embedding, use "Open Externally".';
+                    note.textContent = 'Checking embedded view (' + (entry.host || 'external site') + ')...';
                     card.appendChild(note);
+
+                    fetch('/api/link/verify?url=' + encodeURIComponent(entry.src))
+                        .then(r => r.json())
+                        .then(info => {
+                            if (!info) return;
+                            if (info.status === 'not_found') {
+                                iframe.style.display = 'none';
+                                const codeLabel = info.http_status ? ('HTTP ' + info.http_status) : 'host not found';
+                                note.style.color = '#fca5a5';
+                                note.textContent = 'This embed could not load (' + codeLabel + '). The target page or file may be moved or unavailable.';
+                            } else if (info.embeddable === false) {
+                                note.style.color = '#fde68a';
+                                note.textContent = 'This site restricts embedded display (' + (info.frame_blocked_reason || 'blocked') + '). Use "Open Externally" to view it directly.';
+                            } else {
+                                note.textContent = 'Rendered in sandboxed in-app viewport (' + (entry.host || 'external site') + '). If the site blocks embedding, use "Open Externally".';
+                            }
+                        })
+                        .catch(() => {
+                            note.textContent = 'Rendered in sandboxed in-app viewport (' + (entry.host || 'external site') + '). If the site blocks embedding, use "Open Externally".';
+                        });
                 } else if (entry.kind === 'srcdoc') {
                     const iframe = document.createElement('iframe');
                     iframe.className = 'inapp-embed-frame';
@@ -13960,6 +13980,159 @@
         }
 
         let __inAppBrowserActiveUrl = '';
+        let __inAppBrowserActiveTitle = '';
+        let __inAppBrowserReqId = 0;
+
+        function setInAppBrowserMode(mode) {
+            const frame = document.getElementById('inAppBrowserFrame');
+            const reader = document.getElementById('inAppBrowserReader');
+            const modeBtn = document.getElementById('inAppBrowserModeBtn');
+            if (mode === 'reader') {
+                if (frame) frame.style.display = 'none';
+                if (reader) reader.style.display = 'block';
+                if (modeBtn) { modeBtn.style.display = 'inline-flex'; modeBtn.textContent = 'Show Live Frame'; }
+            } else {
+                if (reader) reader.style.display = 'none';
+                if (frame) frame.style.display = 'block';
+                if (modeBtn) { modeBtn.style.display = 'inline-flex'; modeBtn.textContent = 'Reader View'; }
+            }
+        }
+
+        function renderInAppReaderHtml(container, opts) {
+            if (!container) return;
+            container.innerHTML = '';
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'max-width:760px; margin:0 auto; padding:22px 20px; line-height:1.62; color:var(--text-primary);';
+
+            const badge = document.createElement('div');
+            badge.className = 'hud-badge ' + (opts.error ? 'hud-badge-warn' : 'hud-badge-info');
+            badge.style.marginBottom = '10px';
+            badge.textContent = opts.badge || 'IN-APP READER';
+            wrap.appendChild(badge);
+
+            const h = document.createElement('h3');
+            h.style.cssText = 'margin:0 0 10px 0; font-size:1.12rem; color:var(--text-primary);';
+            h.textContent = opts.title || 'Preview';
+            wrap.appendChild(h);
+
+            if (opts.message) {
+                const p = document.createElement('p');
+                p.style.cssText = 'margin:0 0 12px 0; font-size:0.88rem; color:var(--text-secondary);';
+                p.textContent = opts.message;
+                wrap.appendChild(p);
+            }
+
+            if (Array.isArray(opts.headings) && opts.headings.length > 0) {
+                const ul = document.createElement('ul');
+                ul.style.cssText = 'margin:0 0 14px 18px; padding:0; font-size:0.84rem; color:var(--text-secondary);';
+                opts.headings.slice(0, 8).forEach(txt => {
+                    const li = document.createElement('li');
+                    li.textContent = txt;
+                    ul.appendChild(li);
+                });
+                wrap.appendChild(ul);
+            }
+
+            if (opts.excerpt) {
+                const body = document.createElement('div');
+                body.style.cssText = 'font-size:0.9rem; color:var(--text-primary); white-space:pre-wrap; background:rgba(2,6,23,0.45); border:1px solid var(--border-subtle,rgba(255,255,255,0.08)); border-radius:8px; padding:14px;';
+                body.textContent = opts.excerpt;
+                wrap.appendChild(body);
+            }
+
+            const btnRow = document.createElement('div');
+            btnRow.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap; margin-top:16px;';
+            if (opts.allowSearch && opts.searchQuery) {
+                const searchBtn = document.createElement('button');
+                searchBtn.type = 'button';
+                searchBtn.className = 'btn btn-sm';
+                searchBtn.textContent = 'Search In App Instead';
+                searchBtn.addEventListener('click', () => {
+                    window.closeInAppBrowser();
+                    const input = document.getElementById('chatInput');
+                    if (input) {
+                        input.value = 'search for ' + opts.searchQuery;
+                        if (typeof sendChat === 'function') sendChat();
+                    }
+                });
+                btnRow.appendChild(searchBtn);
+            }
+            if (opts.url && isSafeHttpUrl(opts.url)) {
+                const ext = document.createElement('a');
+                ext.className = 'btn btn-secondary btn-sm';
+                ext.href = opts.url;
+                ext.target = '_blank';
+                ext.rel = 'noopener noreferrer';
+                ext.setAttribute('data-external-fallback', 'true');
+                ext.style.textDecoration = 'none';
+                ext.textContent = 'Open Externally';
+                btnRow.appendChild(ext);
+            }
+            if (btnRow.childNodes.length) wrap.appendChild(btnRow);
+            container.appendChild(wrap);
+        }
+
+        async function loadInAppReader(url, reqId, reasonNote) {
+            const reader = document.getElementById('inAppBrowserReader');
+            if (!reader) return;
+            setInAppBrowserMode('reader');
+            renderInAppReaderHtml(reader, {
+                badge: 'LOADING READER',
+                title: __inAppBrowserActiveTitle || 'Loading page preview...',
+                message: reasonNote || 'Fetching readable content inside V.I.S.I.O.N...',
+                url
+            });
+            try {
+                const res = await fetch('/api/link/reader?url=' + encodeURIComponent(url));
+                if (reqId !== __inAppBrowserReqId) return;
+                const data = await res.json();
+                if (data && data.status === 'success') {
+                    renderInAppReaderHtml(reader, {
+                        badge: 'IN-APP READER',
+                        title: data.title || __inAppBrowserActiveTitle || url,
+                        message: reasonNote || 'Showing readable text inside the app so you never hit a blank refused frame.',
+                        headings: Array.isArray(data.headings) ? data.headings : [],
+                        excerpt: data.text_excerpt || data.excerpt || '',
+                        url: data.url || url
+                    });
+                } else {
+                    const codeTxt = data && data.http_status ? ('HTTP ' + data.http_status) : 'unavailable';
+                    renderInAppReaderHtml(reader, {
+                        badge: 'PREVIEW UNAVAILABLE',
+                        error: true,
+                        title: __inAppBrowserActiveTitle || 'Page could not be previewed',
+                        message: (data && data.message) || ('This site could not be loaded inside the app (' + codeTxt + ').'),
+                        url,
+                        allowSearch: true,
+                        searchQuery: __inAppBrowserActiveTitle || url.replace(/^https?:\/\//i, '').replace(/[-_/]+/g, ' ').slice(0, 60)
+                    });
+                }
+            } catch {
+                if (reqId !== __inAppBrowserReqId) return;
+                renderInAppReaderHtml(reader, {
+                    badge: 'PREVIEW UNAVAILABLE',
+                    error: true,
+                    title: __inAppBrowserActiveTitle || 'Could not reach page',
+                    message: 'The site timed out or could not be fetched directly. You can open it externally or search inside the app.',
+                    url,
+                    allowSearch: true,
+                    searchQuery: __inAppBrowserActiveTitle || url.replace(/^https?:\/\//i, '').replace(/[-_/]+/g, ' ').slice(0, 60)
+                });
+            }
+        }
+
+        window.toggleInAppBrowserMode = function() {
+            const reader = document.getElementById('inAppBrowserReader');
+            if (!reader || !__inAppBrowserActiveUrl) return;
+            if (reader.style.display === 'block') {
+                const frame = document.getElementById('inAppBrowserFrame');
+                if (frame && frame.src !== __inAppBrowserActiveUrl) frame.src = __inAppBrowserActiveUrl;
+                setInAppBrowserMode('frame');
+            } else {
+                loadInAppReader(__inAppBrowserActiveUrl, ++__inAppBrowserReqId, 'Switched to In-App Reader View.');
+            }
+        };
+
         window.openInAppBrowser = function(url, title) {
             if (!isSafeHttpUrl(url)) return false;
             const cleanUrl = String(url).trim();
@@ -13967,35 +14140,81 @@
             const frame = document.getElementById('inAppBrowserFrame');
             const titleEl = document.getElementById('inAppBrowserTitle');
             const urlEl = document.getElementById('inAppBrowserUrl');
+            const hintEl = document.getElementById('inAppBrowserHintText');
             const extBtn = document.getElementById('inAppBrowserExternalBtn');
             if (!modal || !frame) return false;
+            const reqId = ++__inAppBrowserReqId;
             __inAppBrowserActiveUrl = cleanUrl;
             let host = cleanUrl;
             try { host = new URL(cleanUrl).hostname.replace(/^www\./, ''); } catch {}
-            if (titleEl) titleEl.textContent = title || host;
+            __inAppBrowserActiveTitle = title || host;
+            if (titleEl) titleEl.textContent = __inAppBrowserActiveTitle;
             if (urlEl) urlEl.textContent = cleanUrl;
             if (extBtn) extBtn.href = cleanUrl;
-            frame.src = cleanUrl;
+            if (hintEl) hintEl.textContent = 'Verifying link and loading inside V.I.S.I.O.N...';
+            setInAppBrowserMode('frame');
+            frame.src = 'about:blank';
             modal.classList.add('open');
+
+            fetch('/api/link/verify?url=' + encodeURIComponent(cleanUrl))
+                .then(r => r.json())
+                .then(info => {
+                    if (reqId !== __inAppBrowserReqId) return;
+                    if (info && info.status === 'not_found') {
+                        const codeLabel = info.http_status ? ('HTTP ' + info.http_status) : 'domain not found';
+                        if (hintEl) hintEl.textContent = 'Link check: ' + codeLabel + ' — page appears unavailable.';
+                        setInAppBrowserMode('reader');
+                        renderInAppReaderHtml(document.getElementById('inAppBrowserReader'), {
+                            badge: 'LINK ERROR · ' + codeLabel.toUpperCase(),
+                            error: true,
+                            title: 'This link returned ' + codeLabel,
+                            message: 'The page at ' + host + ' could not be found or no longer exists.',
+                            url: cleanUrl,
+                            allowSearch: true,
+                            searchQuery: __inAppBrowserActiveTitle !== host ? __inAppBrowserActiveTitle : host
+                        });
+                    } else if (info && info.embeddable === false) {
+                        if (hintEl) hintEl.textContent = 'Site restricts iframe embedding — switched to In-App Reader View.';
+                        loadInAppReader(info.final_url || cleanUrl, reqId, 'This site restricts embedded frames, so V.I.S.I.O.N. opened a readable preview inside the app.');
+                    } else {
+                        if (hintEl) hintEl.textContent = 'Viewing inside V.I.S.I.O.N. Switch to "Reader View" or "Open Externally" if a site looks blank.';
+                        frame.src = (info && info.final_url && isSafeHttpUrl(info.final_url)) ? info.final_url : cleanUrl;
+                    }
+                })
+                .catch(() => {
+                    if (reqId !== __inAppBrowserReqId) return;
+                    if (hintEl) hintEl.textContent = 'Viewing inside V.I.S.I.O.N. If a website refuses embedded display, use "Reader View" or "Open Externally".';
+                    frame.src = cleanUrl;
+                });
             return true;
         };
 
         window.closeInAppBrowser = function() {
+            __inAppBrowserReqId++;
             const modal = document.getElementById('inAppBrowserModal');
             const frame = document.getElementById('inAppBrowserFrame');
+            const reader = document.getElementById('inAppBrowserReader');
             if (modal) {
                 modal.classList.remove('open');
                 modal.classList.remove('is-maximized');
             }
-            if (frame) frame.src = 'about:blank';
+            if (frame) { frame.src = 'about:blank'; frame.style.display = 'block'; }
+            if (reader) { reader.innerHTML = ''; reader.style.display = 'none'; }
             __inAppBrowserActiveUrl = '';
+            __inAppBrowserActiveTitle = '';
             const fsBtn = document.getElementById('inAppBrowserFsBtn');
             if (fsBtn) fsBtn.textContent = 'Full Screen';
         };
 
         window.reloadInAppBrowser = function() {
+            if (!__inAppBrowserActiveUrl) return;
+            const reader = document.getElementById('inAppBrowserReader');
+            if (reader && reader.style.display === 'block') {
+                loadInAppReader(__inAppBrowserActiveUrl, ++__inAppBrowserReqId, 'Refreshing readable preview...');
+                return;
+            }
             const frame = document.getElementById('inAppBrowserFrame');
-            if (frame && __inAppBrowserActiveUrl) frame.src = __inAppBrowserActiveUrl;
+            if (frame) frame.src = __inAppBrowserActiveUrl;
         };
 
         window.toggleInAppBrowserFullscreen = function() {
@@ -14057,15 +14276,39 @@
             let codeLines = [];
 
             const formatInline = (raw) => {
+                const links = [];
                 let out = escapeHtml(raw)
-                    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+                    .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)/g, (_m, label, url) => {
                         const rawUrl = url.replace(/&amp;/g, '&');
-                        return isSafeHttpUrl(rawUrl)
-                            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`
-                            : `${label} (${url})`;
+                        if (!isSafeHttpUrl(rawUrl)) return `${label} (${url})`;
+                        const tok = `@@MDLINK_${links.length}@@`;
+                        links.push(`<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`);
+                        return tok;
                     })
-                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                    .replace(/`([^`]+)`/g, '<code>$1</code>');
+                    .replace(/`([^`]+)`/g, (m) => {
+                        const tok = `@@MDLINK_${links.length}@@`;
+                        links.push(`<code>${m.slice(1, -1)}</code>`);
+                        return tok;
+                    })
+                    .replace(/(https?:\/\/[^\s<>"'\]]+)/g, (rawMatch) => {
+                        let clean = rawMatch.replace(/(?:&quot;|&gt;|&lt;|&#39;|[.,;:!?])+$/g, '');
+                        while (clean.endsWith(')') && (clean.match(/\)/g) || []).length > (clean.match(/\(/g) || []).length) {
+                            clean = clean.slice(0, -1).replace(/(?:&quot;|&gt;|&lt;|&#39;|[.,;:!?])+$/g, '');
+                        }
+                        const trailing = rawMatch.slice(clean.length);
+                        const unescapedUrl = clean.replace(/&amp;/g, '&');
+                        if (!isSafeHttpUrl(unescapedUrl)) return rawMatch;
+                        let label = clean;
+                        try {
+                            const u = new URL(unescapedUrl);
+                            label = u.hostname.replace(/^www\./, '') + (u.pathname && u.pathname !== '/' ? u.pathname.slice(0, 32) : '');
+                        } catch {}
+                        return `<a href="${escapeHtml(unescapedUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${escapeHtml(label)}</a>${trailing}`;
+                    })
+                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+                links.forEach((html, idx) => {
+                    out = out.replace(`@@MDLINK_${idx}@@`, () => html);
+                });
                 if ((out.match(/`/g) || []).length % 2 === 1) {
                     out = out.replace(/`([^`]*)$/, '<code>$1</code>');
                 }
@@ -14170,15 +14413,34 @@
                 html += '<tr style="border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">';
                 for (let c = 0; c < maxCols; c++) {
                     const rawCell = item.cells[c] !== undefined ? item.cells[c] : '—';
+                    const cellLinks = [];
                     let cellContent = escapeHtml(rawCell)
-                        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+                        .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]+|\([^\s()]*\))+)\)/g, (_m, label, url) => {
                             const rawUrl = url.replace(/&amp;/g, '&');
-                            return isSafeHttpUrl(rawUrl)
-                                ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`
-                                : `${label} (${url})`;
+                            if (!isSafeHttpUrl(rawUrl)) return `${label} (${url})`;
+                            const tok = `@@TBLINK_${cellLinks.length}@@`;
+                            cellLinks.push(`<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${label}</a>`);
+                            return tok;
                         })
-                        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                        .replace(/`([^`]+)`/g, '<code>$1</code>');
+                        .replace(/`([^`]+)`/g, (m) => {
+                            const tok = `@@TBLINK_${cellLinks.length}@@`;
+                            cellLinks.push(`<code>${m.slice(1, -1)}</code>`);
+                            return tok;
+                        })
+                        .replace(/(https?:\/\/[^\s<>"'\]]+)/g, (rawMatch) => {
+                            let clean = rawMatch.replace(/(?:&quot;|&gt;|&lt;|&#39;|[.,;:!?])+$/g, '');
+                            while (clean.endsWith(')') && (clean.match(/\)/g) || []).length > (clean.match(/\(/g) || []).length) {
+                                clean = clean.slice(0, -1).replace(/(?:&quot;|&gt;|&lt;|&#39;|[.,;:!?])+$/g, '');
+                            }
+                            const trailing = rawMatch.slice(clean.length);
+                            const unescapedUrl = clean.replace(/&amp;/g, '&');
+                            if (!isSafeHttpUrl(unescapedUrl)) return rawMatch;
+                            return `<a href="${escapeHtml(unescapedUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:underline;">${clean}</a>${trailing}`;
+                        })
+                        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+                    cellLinks.forEach((html, idx) => {
+                        cellContent = cellContent.replace(`@@TBLINK_${idx}@@`, () => html);
+                    });
                     if ((cellContent.match(/`/g) || []).length % 2 === 1) {
                         cellContent = cellContent.replace(/`([^`]*)$/, '<code>$1</code>');
                     }
@@ -16795,6 +17057,7 @@
                     <span id="inAppBrowserUrl" class="inapp-browser-url mono"></span>
                 </div>
                 <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="inAppBrowserModeBtn" class="btn btn-secondary btn-sm" onclick="toggleInAppBrowserMode()">Reader View</button>
                     <button type="button" class="btn btn-secondary btn-sm" onclick="reloadInAppBrowser()">Reload</button>
                     <button type="button" id="inAppBrowserFsBtn" class="btn btn-secondary btn-sm" onclick="toggleInAppBrowserFullscreen()">Full Screen</button>
                     <a id="inAppBrowserExternalBtn" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer" data-external-fallback="true" style="text-decoration:none;">Open Externally</a>
@@ -16802,8 +17065,9 @@
                 </div>
             </div>
             <iframe id="inAppBrowserFrame" class="inapp-browser-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation" referrerpolicy="no-referrer" allowfullscreen title="In-App Preview"></iframe>
+            <div id="inAppBrowserReader" style="display:none; flex:1 1 auto; overflow-y:auto; background:#0b1120;"></div>
             <div class="inapp-browser-hint">
-                <span>Viewing inside V.I.S.I.O.N. If a website refuses embedded display, use &ldquo;Open Externally&rdquo;.</span>
+                <span id="inAppBrowserHintText">Viewing inside V.I.S.I.O.N. If a website refuses embedded display, switch to &ldquo;Reader View&rdquo; or &ldquo;Open Externally&rdquo;.</span>
             </div>
         </div>
     </div>

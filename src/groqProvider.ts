@@ -701,14 +701,31 @@ export class GroqProvider implements BaseModelProvider {
     });
   }
 
+  private stitchContinuation(base: string, cont: string): string {
+    const a = base.trimEnd();
+    const b = cont.trimStart();
+    if (!a) return b;
+    if (!b) return a;
+    // Deduplicate brief overlap if the continuation repeats the last words of base
+    const maxOverlap = Math.min(120, a.length, b.length);
+    for (let len = maxOverlap; len >= 12; len--) {
+      if (a.slice(-len).toLowerCase() === b.slice(0, len).toLowerCase()) {
+        return a + b.slice(len);
+      }
+    }
+    const needsSpace = /[a-zA-Z0-9,;:]$/.test(a) && /^[a-zA-Z0-9]/.test(b);
+    return needsSpace ? `${a} ${b}` : `${a}${b}`;
+  }
+
   private async parseSuccessResponse(
     res: Response,
     modelName?: string,
     tools?: ToolDefinition[]
-  ): Promise<ModelResponse> {
+  ): Promise<ModelResponse & { finishReason?: string }> {
     const effectiveModel = modelName || this.model;
     const data = (await res.json()) as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: {
           content?: string | null;
           tool_calls?: Array<{
@@ -722,7 +739,9 @@ export class GroqProvider implements BaseModelProvider {
       }>;
     };
 
-    const message = data.choices?.[0]?.message ?? {};
+    const choice = data.choices?.[0];
+    const message = choice?.message ?? {};
+    const finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : undefined;
     const toolCalls: ToolCall[] = [];
     const allowedNames = new Set((tools || []).map((t) => t.name));
     for (const tc of message.tool_calls ?? []) {
@@ -757,6 +776,7 @@ export class GroqProvider implements BaseModelProvider {
       content: cleanedContent,
       tool_calls: toolCalls,
       provider_mode: `Active (${this.providerName} / ${effectiveModel})`,
+      finishReason,
     };
   }
 
@@ -809,7 +829,7 @@ export class GroqProvider implements BaseModelProvider {
           stripToolsHistory: !useTools,
         }),
         temperature,
-        max_tokens: opts?.maxTokens ?? 2048,
+        max_tokens: opts?.maxTokens ?? 4096,
       };
       if (useTools && formattedTools) {
         p.tools = formattedTools;
@@ -906,7 +926,47 @@ export class GroqProvider implements BaseModelProvider {
           provider_mode: parsed.provider_mode,
         };
       }
-      return parsed;
+      if (
+        parsed.finishReason === "length" &&
+        parsed.content &&
+        parsed.content.trim().length > 20 &&
+        parsed.tool_calls.length === 0
+      ) {
+        try {
+          const contPayload: Record<string, unknown> = {
+            model: targetModel,
+            messages: [
+              ...this.buildApiMessages(messages, systemPrompt, { stripToolsHistory: true }),
+              { role: "assistant", content: parsed.content },
+              {
+                role: "user",
+                content:
+                  "Your previous reply was cut off. Continue directly from the exact word where you stopped, without repeating earlier text, and finish completely.",
+              },
+            ],
+            temperature: hasTools ? 0.5 : 0.65,
+            max_tokens: 2048,
+          };
+          const contRes = await this.postChatCompletion(url, contPayload, 12000);
+          if (contRes.ok) {
+            const contParsed = await this.parseSuccessResponse(contRes, targetModel);
+            if (contParsed.content && contParsed.content.trim()) {
+              return {
+                content: this.stitchContinuation(parsed.content, contParsed.content),
+                tool_calls: [],
+                provider_mode: parsed.provider_mode,
+              };
+            }
+          }
+        } catch {
+          // Return first segment cleanly if continuation times out
+        }
+      }
+      return {
+        content: parsed.content,
+        tool_calls: parsed.tool_calls,
+        provider_mode: parsed.provider_mode,
+      };
     }
 
     if (res.status === 429) {
@@ -956,7 +1016,7 @@ export class GroqProvider implements BaseModelProvider {
           maxToolChars: 700,
           maxTotalChars: 4200,
           keepRecent: 3,
-          maxTokens: 1024,
+          maxTokens: 2048,
           compactTools: true,
         })
       );
@@ -1028,7 +1088,7 @@ export class GroqProvider implements BaseModelProvider {
           maxToolChars: 380,
           maxTotalChars: 2100,
           keepRecent: 2,
-          maxTokens: 1024,
+          maxTokens: 2048,
           compactTools: true,
         })
       );

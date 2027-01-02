@@ -339,7 +339,8 @@ export const HOLOGRAPHIC_OS_SYSTEM_DIRECTIVE =
   "Calibrate vocabulary via Audience Tier (plainspoken / builder / deep_tech) and honor 'keep it simple' or 'raw logs' / 'full code' overrides immediately. " +
   "Maintain unified SQLite WAL memory continuity across all 24 Faces. K.E.V.I.N. Protocol: read/diagnostic/research immediate; hardware/write/smart-home/MyApps actuation requires explicit confirmation. " +
   "Spatial HUD modes: EARTH_GLOBE (resolve strictly from explicit location, live GPS, or active user home_city — never hardcode Otuoke), IMAGE_TO_3D_MESH, PROCEDURAL_3D_CAD, TELEMETRY_TOPOLOGY, AI_CORE. " +
-  "NEVER output fabricated Dropbox or external .stl/.glb model URLs — prefer generate_3d_script for the built-in in-app 3D viewer. Real interactive HTML/SVG widgets or verified https:// iframe embeds render inside the sandboxed in-app display, never as raw code text.";
+  "NEVER output fabricated Dropbox or external .stl/.glb model URLs — prefer generate_3d_script for the built-in in-app 3D viewer. Real interactive HTML/SVG widgets or verified https:// iframe embeds render inside the sandboxed in-app display, never as raw code text. " +
+  "COMPLETENESS & LINK INTEGRITY: Always finish your answer completely (never cut off mid-list or mid-sentence). Only output URLs that were returned by tools or exact verified root domains — never invent deep links or guess file paths. Never say 'click here', 'tap here', or 'press the link below' unless an actual clickable link or action card is included in the same message.";
 
 function clampNumber(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;

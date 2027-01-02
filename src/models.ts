@@ -127,12 +127,13 @@ export class NebiusProvider implements BaseModelProvider {
         Authorization: `Bearer ${Config.NEBIUS_API_KEY}`,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!res.ok) throw new Error(`Nebius HTTP ${res.status}`);
     const data = (await res.json()) as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: {
           content?: string | null;
           tool_calls?: Array<{
@@ -142,7 +143,8 @@ export class NebiusProvider implements BaseModelProvider {
         };
       }>;
     };
-    const message = data.choices?.[0]?.message ?? {};
+    const choice = data.choices?.[0];
+    const message = choice?.message ?? {};
     const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((tc, i) => {
       let args: Record<string, unknown> = {};
       if (typeof tc.function?.arguments === "string") {
@@ -161,10 +163,44 @@ export class NebiusProvider implements BaseModelProvider {
       };
     });
 
-    const normalizedContent =
+    let normalizedContent =
       typeof message.content === "string" && message.content.trim().length > 0
         ? message.content
         : null;
+    if (choice?.finish_reason === "length" && normalizedContent && toolCalls.length === 0) {
+      try {
+        const contRes = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${Config.NEBIUS_API_KEY}`,
+          },
+          body: JSON.stringify({
+            model: Config.NEBIUS_MODEL,
+            messages: [
+              ...apiMessages,
+              { role: "assistant", content: normalizedContent },
+              {
+                role: "user",
+                content: "Continue directly from where you stopped without repeating earlier text, and finish completely.",
+              },
+            ],
+            temperature: 0.5,
+            max_tokens: 2048,
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (contRes.ok) {
+          const contData = (await contRes.json()) as {
+            choices?: Array<{ message?: { content?: string | null } }>;
+          };
+          const contText = contData.choices?.[0]?.message?.content?.trim();
+          if (contText) normalizedContent = `${normalizedContent.trimEnd()} ${contText}`;
+        }
+      } catch {
+        // Keep initial response if continuation fails
+      }
+    }
     return {
       content: normalizedContent,
       tool_calls: toolCalls,

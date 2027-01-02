@@ -80,6 +80,231 @@ export function validateSafePublicUrl(rawUrl: string): URL {
   return parsed;
 }
 
+export interface LinkVerificationResult {
+  ok: boolean;
+  reachable: boolean;
+  status: "ok" | "not_found" | "blocked" | "error";
+  http_status: number | null;
+  url: string;
+  final_url: string;
+  embeddable: boolean;
+  frame_blocked_reason: string | null;
+  content_type: string;
+  error?: string;
+}
+
+const linkVerifyCache = new Map<string, { expiresAt: number; result: LinkVerificationResult }>();
+const LINK_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function isFrameBlockedByHeaders(headers: Headers): string | null {
+  const xfo = (headers.get("x-frame-options") || "").trim().toLowerCase();
+  if (xfo.includes("deny") || xfo.includes("sameorigin")) {
+    return `X-Frame-Options: ${xfo}`;
+  }
+  const csp = (headers.get("content-security-policy") || "").toLowerCase();
+  if (csp.includes("frame-ancestors")) {
+    const match = csp.match(/frame-ancestors\s+([^;]+)/);
+    const val = match ? match[1].trim() : "";
+    if (val && !val.includes("*") && (val.includes("'none'") || val.includes("'self'") || !val.includes("https:"))) {
+      return "CSP frame-ancestors restricts embedding";
+    }
+  }
+  return null;
+}
+
+async function fetchWithSafeRedirects(
+  rawUrl: string,
+  init: RequestInit,
+  fetchFn: typeof fetch,
+  maxHops = 3
+): Promise<{ res: Response; finalUrl: string }> {
+  let current = validateSafePublicUrl(rawUrl).toString();
+  for (let hop = 0; hop <= maxHops; hop++) {
+    const res = await fetchFn(current, {
+      ...init,
+      redirect: "manual",
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location || hop === maxHops) {
+        return { res, finalUrl: current };
+      }
+      const nextUrl = new URL(location, current).toString();
+      current = validateSafePublicUrl(nextUrl).toString();
+      continue;
+    }
+    return { res, finalUrl: current };
+  }
+  throw new Error("Too many redirects.");
+}
+
+export async function checkPublicLinkStatus(
+  rawUrl: string,
+  fetchFn: typeof fetch = fetch,
+  options?: { timeoutMs?: number; skipCache?: boolean }
+): Promise<LinkVerificationResult> {
+  let parsed: URL;
+  try {
+    parsed = validateSafePublicUrl(rawUrl);
+  } catch (err) {
+    return {
+      ok: false,
+      reachable: false,
+      status: "blocked",
+      http_status: null,
+      url: rawUrl,
+      final_url: rawUrl,
+      embeddable: false,
+      frame_blocked_reason: "Invalid or restricted URL",
+      content_type: "",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  const key = parsed.toString();
+  const useCache = fetchFn === fetch && !options?.skipCache;
+  if (useCache) {
+    const hit = linkVerifyCache.get(key);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.result;
+    }
+  }
+
+  const timeoutMs = Math.max(800, Math.min(5000, options?.timeoutMs ?? 3200));
+  const headers = {
+    "User-Agent": "Mozilla/5.0 (compatible; VISION-Mindscape-LinkCheck/1.0)",
+    Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+  };
+
+  const storeCache = (result: LinkVerificationResult): LinkVerificationResult => {
+    if (useCache) {
+      if (linkVerifyCache.size >= 250) {
+        const firstKey = linkVerifyCache.keys().next().value;
+        if (firstKey) linkVerifyCache.delete(firstKey);
+      }
+      linkVerifyCache.set(key, { expiresAt: Date.now() + LINK_CACHE_TTL_MS, result });
+    }
+    return result;
+  };
+
+  try {
+    let { res, finalUrl } = await fetchWithSafeRedirects(
+      key,
+      { method: "HEAD", headers, signal: AbortSignal.timeout(timeoutMs) },
+      fetchFn
+    );
+    // Many servers reject HEAD (405/403/400/501) — retry lightweight GET with Range header
+    if ([400, 403, 405, 501].includes(res.status)) {
+      const retry = await fetchWithSafeRedirects(
+        key,
+        {
+          method: "GET",
+          headers: { ...headers, Range: "bytes=0-1023" },
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+        fetchFn
+      );
+      res = retry.res;
+      finalUrl = retry.finalUrl;
+    }
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    const frameReason = isFrameBlockedByHeaders(res.headers);
+    const isNotFound = res.status === 404 || res.status === 410;
+    const isOk = res.status >= 200 && res.status < 400;
+    const isBotWall = res.status === 401 || res.status === 403 || res.status === 429;
+    return storeCache({
+      ok: isOk,
+      reachable: !isNotFound && res.status < 500,
+      status: isNotFound ? "not_found" : isOk || isBotWall ? "ok" : "error",
+      http_status: res.status,
+      url: key,
+      final_url: finalUrl,
+      embeddable: isOk && !frameReason,
+      frame_blocked_reason: frameReason || (isBotWall ? `Site restricts automated preview (HTTP ${res.status})` : null),
+      content_type: contentType,
+      ...(isNotFound ? { error: `HTTP ${res.status} Not Found` } : {}),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isDeadHost = /ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED/i.test(msg);
+    return storeCache({
+      ok: false,
+      reachable: !isDeadHost,
+      status: isDeadHost ? "not_found" : "error",
+      http_status: null,
+      url: key,
+      final_url: key,
+      embeddable: false,
+      frame_blocked_reason: isDeadHost ? "Domain could not be resolved" : "Preview request timed out",
+      content_type: "",
+      error: isDeadHost ? "Domain not found" : msg,
+    });
+  }
+}
+
+export async function validateAndAnnotateLinksInResponse(
+  text: string,
+  alreadyVerifiedUrls: Set<string> = new Set(),
+  fetchFn: typeof fetch = fetch
+): Promise<string> {
+  if (!text || !/https?:\/\//i.test(text)) return text;
+
+  // Skip URLs inside non-HTML fenced code blocks
+  const stashed: string[] = [];
+  let working = text.replace(/```(?!(?:html?|htm|xml)\b)[a-zA-Z0-9_-]*\s*\n[\s\S]*?```/gi, (m) => {
+    const tok = `@@LINK_CODE_STASH_${stashed.length}@@`;
+    stashed.push(m);
+    return tok;
+  });
+
+  const urlRegex = /https?:\/\/[^\s)<>"'\]`]+/gi;
+  const rawMatches = Array.from(working.matchAll(urlRegex)).map((m) =>
+    m[0].replace(/[.,;:!?]+$/, "")
+  );
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (const u of rawMatches) {
+    if (seen.has(u) || alreadyVerifiedUrls.has(u)) continue;
+    try {
+      validateSafePublicUrl(u);
+    } catch {
+      continue;
+    }
+    seen.add(u);
+    candidates.push(u);
+    if (candidates.length >= 4) break;
+  }
+
+  if (candidates.length > 0) {
+    const checks = await Promise.all(
+      candidates.map(async (u) => ({
+        url: u,
+        res: await checkPublicLinkStatus(u, fetchFn, { timeoutMs: 2400 }),
+      }))
+    );
+    for (const { url, res } of checks) {
+      if (res.status !== "not_found") continue;
+      const esc = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const reason = res.http_status ? `HTTP ${res.http_status}` : "domain not found";
+      // Replace markdown links [Label](deadUrl) -> Label (unverified link removed — HTTP 404)
+      working = working.replace(
+        new RegExp(`\\[([^\\]]+)\\]\\(${esc}[.,;:!?]*\\)`, "g"),
+        `$1 *(link unavailable — ${reason})*`
+      );
+      // Annotate bare dead URLs outside iframe src attributes
+      working = working.replace(
+        new RegExp(`(?<!src=["'])${esc}`, "g"),
+        `*(unavailable link — ${reason})*`
+      );
+    }
+  }
+
+  stashed.forEach((block, idx) => {
+    working = working.replace(`@@LINK_CODE_STASH_${idx}@@`, () => block);
+  });
+  return working;
+}
+
 export async function webFetchExtract(
   rawUrl: string,
   fetchFn: typeof fetch = fetch
@@ -95,16 +320,20 @@ export async function webFetchExtract(
   }
 
   try {
-    const res = await fetchFn(parsed.toString(), {
-      method: "GET",
-      headers: {
-        "User-Agent": "VISION-Mindscape-WebAgent/1.0",
-        Accept: "text/html,application/json,text/plain;q=0.9,*/*;q=0.8",
+    const { res, finalUrl } = await fetchWithSafeRedirects(
+      parsed.toString(),
+      {
+        method: "GET",
+        headers: {
+          "User-Agent": "VISION-Mindscape-WebAgent/1.0",
+          Accept: "text/html,application/json,text/plain;q=0.9,*/*;q=0.8",
+        },
+        signal: AbortSignal.timeout(4500),
       },
-      signal: AbortSignal.timeout(4000),
-    });
+      fetchFn
+    );
     if (!res.ok) {
-      return { status: "error", message: `Remote server returned HTTP ${res.status}.` };
+      return { status: "error", http_status: res.status, message: `Remote server returned HTTP ${res.status}.` };
     }
     const contentType = res.headers.get("content-type") || "";
     const body = await res.text();
@@ -112,7 +341,7 @@ export async function webFetchExtract(
     if (contentType.includes("application/json")) {
       return {
         status: "success",
-        url: parsed.toString(),
+        url: finalUrl,
         content_type: "application/json",
         excerpt: body.slice(0, 2500),
       };
@@ -146,7 +375,7 @@ export async function webFetchExtract(
 
     return {
       status: "success",
-      url: parsed.toString(),
+      url: finalUrl,
       title,
       headings,
       links,

@@ -131,11 +131,15 @@ function parseInteractionOutputs(interaction: unknown): {
   text: string | null;
   toolCalls: ToolCall[];
   citations: Array<{ title: string; url: string }>;
+  truncated: boolean;
 } {
   const rec = (interaction && typeof interaction === "object"
     ? interaction
     : {}) as {
     output_text?: string;
+    status?: string;
+    stop_reason?: string;
+    finish_reason?: string;
     steps?: Array<{
       type?: string;
       id?: string;
@@ -243,10 +247,17 @@ function parseInteractionOutputs(interaction: unknown): {
         ? rec.output_text
         : null;
 
+  const truncated = Boolean(
+    (typeof rec.status === "string" && /^incomplete$/i.test(rec.status)) ||
+      (typeof rec.stop_reason === "string" && /max_tokens|length/i.test(rec.stop_reason)) ||
+      (typeof rec.finish_reason === "string" && /max_tokens|length/i.test(rec.finish_reason))
+  );
+
   return {
     text: combinedText,
     toolCalls,
     citations,
+    truncated,
   };
 }
 
@@ -518,7 +529,7 @@ export class GeminiProvider implements BaseModelProvider {
       const hasNextCandidate = candidateModel !== candidates[candidates.length - 1];
       const effectiveTimeoutMs =
         !this.clientOverride && hasNextCandidate
-          ? Math.min(this.timeoutMs, 8_000)
+          ? Math.min(this.timeoutMs, 14_000)
           : this.timeoutMs;
 
       const attemptStart = Date.now();
@@ -550,8 +561,42 @@ export class GeminiProvider implements BaseModelProvider {
           lastErr = new Error(`Gemini returned an empty response on ${candidateModel}.`);
           continue;
         }
+        let finalText = parsed.text;
+        if (parsed.truncated && finalText && finalText.trim().length > 20 && !hasCalls) {
+          try {
+            const contInteraction = await Promise.race([
+              interactionsClient.interactions.create({
+                model: candidateModel,
+                input: [
+                  ...steps,
+                  { type: "text", text: finalText },
+                  {
+                    type: "text",
+                    text: "Your previous reply was cut off. Continue directly from where you stopped without repeating earlier text, and finish completely.",
+                  },
+                ],
+                system_instruction: systemPrompt,
+                store: false,
+                ...(isGemini4OrHelium(candidateModel)
+                  ? { generation_config: { thinking_level: "low" } }
+                  : { generation_config: { temperature: 0.6, top_p: 0.94 } }),
+              }),
+              new Promise<never>((_, reject) => {
+                setTimeout(() => reject(new Error("Continuation timeout")), 12_000);
+              }),
+            ]);
+            const contParsed = parseInteractionOutputs(contInteraction);
+            if (contParsed.text && contParsed.text.trim()) {
+              const a = finalText.trimEnd();
+              const b = contParsed.text.trimStart();
+              finalText = /[a-zA-Z0-9,;:]$/.test(a) && /^[a-zA-Z0-9]/.test(b) ? `${a} ${b}` : `${a}${b}`;
+            }
+          } catch {
+            // Keep initial response cleanly if continuation fails
+          }
+        }
         return {
-          content: parsed.text,
+          content: finalText,
           tool_calls: parsed.toolCalls,
           provider_mode: `Active (Google Gemini / ${candidateModel})`,
         };

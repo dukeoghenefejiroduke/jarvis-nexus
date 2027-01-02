@@ -1809,6 +1809,24 @@ export function validateFinalResponse(
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+  // Strip cut-off trailing markdown links like "[label](https://..." without closing paren
+  text = text.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]*$/g, "$1");
+
+  // Guard against dangling "click here" / "tap below" when no clickable link or tool action exists
+  const hasRealUrl = /https?:\/\/[^\s)>\]]+/i.test(text);
+  const hasActionTool =
+    executedTools.has("open_app_or_url") ||
+    executedTools.has("web_search_quick") ||
+    executedTools.has("web_fetch_extract") ||
+    executedTools.has("generate_3d_script");
+  if (!hasRealUrl && !hasActionTool && /\b(?:click\s+here|tap\s+here|click\s+the\s+link\s+(?:below|above)|tap\s+the\s+link\s+(?:below|above))\b/i.test(text)) {
+    text = text
+      .replace(/\b(?:click|tap)\s+here\b(?:\s+to\s+([a-zA-Z0-9\s,'-]{2,40}))?/gi, (_m, action) =>
+        action ? `ask me to ${action.trim()}` : "tell me what you want to open"
+      )
+      .replace(/\b(?:click|tap)\s+the\s+link\s+(?:below|above)\b/gi, "ask me for a verified link");
+  }
+
   return validateAndNormalizeMarkdown(text).text;
 }
 
